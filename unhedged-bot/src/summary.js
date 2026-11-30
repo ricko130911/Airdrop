@@ -13,6 +13,11 @@ import { escapeHtml as h } from './notify.js';
 
 const usd = (x, sign = false) =>
   Number.isFinite(x) ? `${x < 0 ? '−' : sign && x > 0 ? '+' : ''}$${Math.abs(x).toFixed(2)}` : '-';
+/** Win rate: "100%" bila tidak pernah kalah, selain itu 1 desimal ("99.2%"). */
+const winPct = (w, n) => (n > 0 ? `${((w / n) * 100).toFixed(w === n ? 0 : 1)}%` : '-');
+/** Jam WIB (UTC+7, tanpa musim panas). */
+const wib = (ms) => new Date(ms + 7 * 3600_000).toISOString().slice(11, 16);
+const LINE = '━━━━━━━━━━━━━━━━━━';
 
 /** Baca file .env sederhana TANPA mengubah process.env (aman untuk banyak akun dalam satu proses). */
 export function parseEnvFile(file) {
@@ -138,36 +143,52 @@ export class SummaryWatcher {
     const order = new Map(this.accounts.map((a, i) => [a.name, i]));
     const items = [...b.items].sort((x, y) => (order.get(x.account) ?? 99) - (order.get(y.account) ?? 99));
     const roundPnl = items.reduce((s, x) => s + x.pnl, 0);
-    const lines = [`📊 <b>Ringkasan semua akun</b> · round ${new Date(b.endMs).toISOString().slice(11, 16)} UTC`, '<b>Hasil round ini</b>'];
+    const lines = ['📊 <b>RINGKASAN SEMUA AKUN</b>', `🕒 Round berakhir ${wib(b.endMs)} WIB`, '', '🎯 <b>Hasil round ini</b>'];
     for (const x of items) {
-      lines.push(`${x.won ? '✅' : '❌'} ${h(x.account)} · ${h(label(x))} ${x.side.toUpperCase()} · ${Math.round(x.quantity)} @ ${x.price.toFixed(2)} → <b>${usd(x.pnl, true)}</b>`);
+      lines.push(
+        `${x.won ? '✅' : '❌'} <b>${h(x.account)}</b> · ${h(label(x))} ${x.side.toUpperCase()} · ${Math.round(x.quantity)} @ ${x.price.toFixed(2)} → <b>${usd(x.pnl, true)}</b>`,
+      );
     }
     // "Hari ini" bot berganti setiap 00:00 UTC = 07:00 WIB
-    lines.push(`Total round: <b>${usd(roundPnl, true)}</b>`, '', '<b>Per akun</b> (hari ini mulai 07:00 WIB · total · saldo)');
-    let today = 0;
-    let todayShots = 0;
-    let total = 0;
-    let saldo = 0;
-    let saldoKnown = false;
+    lines.push(`💵 Total round: <b>${usd(roundPnl, true)}</b>`, '', LINE, '👤 <b>PER AKUN</b> · hari ini mulai 07:00 WIB', '');
+    const all = { today: 0, shots: 0, wins: 0, total: 0, w: 0, n: 0, saldo: 0, saldoKnown: false };
     for (const a of this.accounts) {
       const s = this.statusOf(a);
       if (!s) {
-        lines.push(`${h(a.name)}: belum ada data`);
+        lines.push(`⚪ <b>${h(a.name)}</b> · belum ada data`, '');
         continue;
       }
       const t = s.today ?? {};
-      today += t.sniperPnl ?? 0;
-      todayShots += t.sniperTrades ?? 0;
-      total += s.total?.pnl ?? 0;
+      const tPnl = t.sniperPnl ?? 0;
+      const tN = t.sniperTrades ?? 0;
+      const tW = t.sniperWins ?? Math.max(0, tN - (t.snipeLosses ?? 0));
+      const w = s.total?.w ?? 0;
+      const n = s.total?.n ?? 0;
+      all.today += tPnl;
+      all.shots += tN;
+      all.wins += tW;
+      all.total += s.total?.pnl ?? 0;
+      all.w += w;
+      all.n += n;
       if (Number.isFinite(s.balance)) {
-        saldo += s.balance;
-        saldoKnown = true;
+        all.saldo += s.balance;
+        all.saldoKnown = true;
       }
+      const dot = tN === 0 ? '⚪' : tPnl < 0 ? '🔴' : '🟢';
       lines.push(
-        `${h(a.name)}: ${usd(t.sniperPnl ?? 0, true)} (${t.sniperTrades ?? 0}) · ${usd(s.total?.pnl ?? 0, true)} (${s.total?.w ?? 0}/${s.total?.n ?? 0}) · ${usd(s.balance)}`,
+        `${dot} <b>${h(a.name)}</b> · saldo <b>${usd(s.balance)}</b>`,
+        `├ Hari ini: <b>${usd(tPnl, true)}</b> · ${tN} tembakan · win ${winPct(tW, tN)}`,
+        `└ Total: <b>${usd(s.total?.pnl ?? 0, true)}</b> · win ${winPct(w, n)} (${w}/${n})`,
+        '',
       );
     }
-    lines.push(`<b>Semua akun</b>: hari ini <b>${usd(today, true)}</b> (${todayShots} tembakan) · total <b>${usd(total, true)}</b>${saldoKnown ? ` · saldo <b>${usd(saldo)}</b>` : ''}`);
+    lines.push(
+      LINE,
+      '🏆 <b>SEMUA AKUN</b>',
+      `├ Hari ini: <b>${usd(all.today, true)}</b> · ${all.shots} tembakan · win ${winPct(all.wins, all.shots)}`,
+      `├ Total: <b>${usd(all.total, true)}</b> · win ${winPct(all.w, all.n)} (${all.w}/${all.n})`,
+      `└ Saldo: <b>${all.saldoKnown ? usd(all.saldo) : '-'}</b>`,
+    );
     return lines.join('\n');
   }
 

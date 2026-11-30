@@ -68,11 +68,11 @@ test('SummaryWatcher: satu pesan gabungan per round setelah menunggu hasil semua
   now += 45_000;
   const [msg] = w.poll();
   assert.equal(sent.length, 1);
-  assert.match(msg, /Ringkasan semua akun<\/b> · round 13:35 UTC/);
-  assert.match(msg, /✅ Akun1 · BTC UP · 30 @ 0\.97 → <b>\+\$0\.86<\/b>/);
-  assert.match(msg, /✅ Akun2 · BTC UP · 10 @ 0\.97/);
-  assert.match(msg, /Akun1: \+\$12\.96 \(14\) · \+\$243\.92 \(533\/538\) · \$276\.23/);
-  assert.match(msg, /Semua akun<\/b>: hari ini <b>\+\$22\.55<\/b> \(26 tembakan\) · total <b>\+\$295\.37<\/b> · saldo <b>\$445\.48<\/b>/);
+  assert.match(msg, /RINGKASAN SEMUA AKUN<\/b>\n🕒 Round berakhir 20:35 WIB/);
+  assert.match(msg, /✅ <b>Akun1<\/b> · BTC UP · 30 @ 0\.97 → <b>\+\$0\.86<\/b>/);
+  assert.match(msg, /✅ <b>Akun2<\/b> · BTC UP · 10 @ 0\.97/);
+  assert.match(msg, /🟢 <b>Akun1<\/b> · saldo <b>\$276\.23<\/b>\n├ Hari ini: <b>\+\$12\.96<\/b> · 14 tembakan · win 100%\n└ Total: <b>\+\$243\.92<\/b> · win 99\.1% \(533\/538\)/);
+  assert.match(msg, /SEMUA AKUN<\/b>\n├ Hari ini: <b>\+\$22\.55<\/b> · 26 tembakan · win 100%\n├ Total: <b>\+\$295\.37<\/b> · win 99\.1% \(642\/648\)\n└ Saldo: <b>\$445\.48<\/b>/);
   assert.deepEqual(w.poll(), []); // tidak dikirim dua kali
 });
 

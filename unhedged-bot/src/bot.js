@@ -921,6 +921,7 @@ export class Bot {
     let snipeLosses = 0;
     let sniperPnl = 0;
     let sniperTrades = 0;
+    let sniperWins = 0;
     for (const t of this.recentTrades) {
       if (new Date(t.ts).toISOString().slice(0, 10) !== day) continue;
       trades++;
@@ -928,11 +929,12 @@ export class Bot {
       if (String(t.strategy ?? '').startsWith('sniper')) {
         sniperPnl += t.pnl;
         sniperTrades++;
+        if (t.won) sniperWins++;
       }
       if (t.won) wins++;
       else if (t.strategy === 'sniper') snipeLosses++;
     }
-    return { day, pnl, trades, wins, snipeLosses, sniperPnl, sniperTrades };
+    return { day, pnl, trades, wins, snipeLosses, sniperPnl, sniperTrades, sniperWins };
   }
 
   /**
