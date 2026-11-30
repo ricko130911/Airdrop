@@ -17,8 +17,7 @@ const files = fs
 // Batas request publik Unhedged 600/menit berlaku PER IP: bagi jatahnya antar akun di VPS ini
 const publicRps = String(Math.max(2, Math.floor(9 / Math.max(1, files.length))));
 
-module.exports = {
-  apps: (files.length ? files : ['.env']).map((f) => ({
+const apps = (files.length ? files : ['.env']).map((f) => ({
     name: f === '.env' ? 'unhedged-bot' : `unhedged-bot-${f.slice(5)}`,
     script: 'src/index.js',
     args: 'run',
@@ -37,5 +36,24 @@ module.exports = {
       ENV_FILE: path.join(__dirname, f),
       PUBLIC_RPS: publicRps,
     },
-  })),
-};
+  }));
+
+// Ringkasan PnL gabungan semua akun ke Telegram (hanya membaca file log, tidak memanggil API Unhedged)
+if (files.length >= 2) {
+  apps.push({
+    name: 'unhedged-summary',
+    script: 'src/index.js',
+    args: 'summary',
+    cwd: __dirname,
+    interpreter: 'node',
+    instances: 1,
+    exec_mode: 'fork',
+    autorestart: true,
+    restart_delay: 5000,
+    max_memory_restart: '150M',
+    time: true,
+    env: { NODE_ENV: 'production', ENV_FILE: path.join(__dirname, files[0]) },
+  });
+}
+
+module.exports = { apps };

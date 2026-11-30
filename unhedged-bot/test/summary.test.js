@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { discoverAccounts, JournalTail, SummaryWatcher } from '../src/summary.js';
+import { RECORD_VERSION } from '../src/analytics.js';
+import { Bot } from '../src/bot.js';
+import { loadConfig } from '../src/config.js';
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'unh-sum-'));
+
+test('discoverAccounts: membaca .env & .env.<nama>, lewati .example dan .bak', () => {
+  const d = tmp();
+  fs.writeFileSync(path.join(d, '.env'), 'ACCOUNT_NAME=Akun1\nUNHEDGED_API_KEY=x\n');
+  fs.writeFileSync(path.join(d, '.env.akun2'), 'ACCOUNT_NAME=Akun2\n');
+  fs.writeFileSync(path.join(d, '.env.akun3'), 'SNIPE_USD=30\n');
+  fs.writeFileSync(path.join(d, '.env.example'), 'X=1\n');
+  fs.writeFileSync(path.join(d, '.env.akun2.bak'), 'ACCOUNT_NAME=Lama\n');
+  const acc = discoverAccounts(d);
+  assert.deepEqual(acc.map((a) => a.name), ['Akun1', 'Akun2', 'akun3']);
+  assert.deepEqual(acc.map((a) => path.basename(a.logDir)), ['logs', 'logs-akun2', 'logs-akun3']);
+});
+
+test('JournalTail: hanya baris baru, baris yang belum lengkap ditunggu', () => {
+  const f = path.join(tmp(), 'decisions.jsonl');
+  fs.writeFileSync(f, JSON.stringify({ old: 1 }) + '\n');
+  const t = new JournalTail(f);
+  assert.deepEqual(t.read(), []); // riwayat lama dilewati
+  fs.appendFileSync(f, '{"a":');
+  assert.deepEqual(t.read(), []); // belum lengkap
+  fs.appendFileSync(f, '1}\n');
+  assert.deepEqual(t.read(), [{ a: 1 }]);
+});
+
+function settle({ endMs, won, side = 'up', live = true, probe = false, qty = 30, asset = 'BTC' }) {
+  return {
+    kind: 'settle', v: RECORD_VERSION, live, ts: new Date(endMs + 25_000).toISOString(), marketId: 'm' + Math.random(), asset, endMs, durationSec: 300,
+    outcomeUp: (side === 'up') === won ? 1 : 0, checkpoints: [],
+    paper: { side, price: 0.97, quantity: qty, fee: 0.04, strategy: probe ? 'sniper-probe' : 'sniper', probe, fill: { secondsLeft: 20 } },
+  };
+}
+
+test('SummaryWatcher: satu pesan gabungan per round setelah menunggu hasil semua akun', () => {
+  const d = tmp();
+  const accounts = [
+    { name: 'Akun1', logDir: path.join(d, 'logs') },
+    { name: 'Akun2', logDir: path.join(d, 'logs-akun2') },
+  ];
+  for (const a of accounts) {
+    fs.mkdirSync(a.logDir);
+    fs.writeFileSync(path.join(a.logDir, 'decisions.jsonl'), JSON.stringify(settle({ endMs: 1, won: false })) + '\n'); // lama: diabaikan
+  }
+  fs.writeFileSync(path.join(accounts[0].logDir, 'status.json'), JSON.stringify({ balance: 276.23, today: { sniperPnl: 12.96, sniperTrades: 14 }, total: { pnl: 243.92, w: 533, n: 538 } }));
+  fs.writeFileSync(path.join(accounts[1].logDir, 'status.json'), JSON.stringify({ balance: 169.25, today: { sniperPnl: 9.59, sniperTrades: 12 }, total: { pnl: 51.45, w: 109, n: 110 } }));
+
+  let now = 1_000_000;
+  const sent = [];
+  const w = new SummaryWatcher({ accounts, notifier: { send: (m) => sent.push(m) }, waitMs: 45_000, now: () => now });
+  const endMs = Date.UTC(2026, 10, 30, 13, 35);
+  const add = (a, r) => fs.appendFileSync(path.join(a.logDir, 'decisions.jsonl'), JSON.stringify(r) + '\n');
+  add(accounts[0], settle({ endMs, won: true }));
+  add(accounts[1], settle({ endMs, won: true, qty: 10 }));
+  add(accounts[1], settle({ endMs, won: true, live: false })); // simulasi: diabaikan
+  add(accounts[1], settle({ endMs, won: true, probe: true })); // probe: diabaikan
+
+  assert.deepEqual(w.poll(), []); // masih menunggu akun lain
+  now += 45_000;
+  const [msg] = w.poll();
+  assert.equal(sent.length, 1);
+  assert.match(msg, /Ringkasan semua akun<\/b> · round 13:35 UTC/);
+  assert.match(msg, /✅ Akun1 · BTC UP · 30 @ 0\.97 → <b>\+\$0\.86<\/b>/);
+  assert.match(msg, /✅ Akun2 · BTC UP · 10 @ 0\.97/);
+  assert.match(msg, /Akun1: \+\$12\.96 \(14\) · \+\$243\.92 \(533\/538\) · \$276\.23/);
+  assert.match(msg, /Semua akun<\/b>: hari ini <b>\+\$22\.55<\/b> · total <b>\+\$295\.37<\/b> · saldo <b>\$445\.48<\/b>/);
+  assert.deepEqual(w.poll(), []); // tidak dikirim dua kali
+});
+
+test('Bot.writeStatus: status.json berisi saldo, hari ini, dan total', () => {
+  const d = tmp();
+  process.env.DRY_RUN = 'false';
+  const cfg = { ...loadConfig(), dryRun: false, logDir: d, accountName: 'Akun9' };
+  const bot = new Bot({ cfg, api: {}, prices: {}, log: { info() {}, warn() {}, error() {}, debug() {}, journal() {} } });
+  bot.account.available = 74.81;
+  bot.applySettleRecord(settle({ endMs: Date.now() - 30_000, won: true }));
+  bot.writeStatus();
+  const st = JSON.parse(fs.readFileSync(path.join(d, 'status.json'), 'utf8'));
+  assert.equal(st.account, 'Akun9');
+  assert.equal(st.balance, 74.81);
+  assert.equal(st.total.n, 1);
+  assert.equal(st.today.sniperTrades, 1);
+  assert.ok(st.today.sniperPnl > 0.8);
+});

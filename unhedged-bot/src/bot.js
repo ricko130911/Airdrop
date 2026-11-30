@@ -3,6 +3,7 @@ import { estimateVolatility, estimateDrift, probabilityUp, probabilityUpTwap, tw
 import { decideOrderBook, decideParimutuel, parimutuelPools, completeSetArb, decideSnipe, feeFor, updateSnipeScan, describeSnipeScan, lockStability } from './strategy.js';
 import { Learner, CHECKPOINTS, RECORD_VERSION, forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
 import path from 'node:path';
+import fs from 'node:fs';
 import { escapeHtml as h } from './notify.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -248,6 +249,7 @@ export class Bot {
       const dayPnl = Number(eq?.equity?.dayPnl ?? eq?.equity?.dayChange);
       if (Number.isFinite(dayPnl)) this.dayPnl = dayPnl;
       if (initial) this.log.info(`Saldo available=$${fmt(available, 2)} | PnL hari ini=$${fmt(this.dayPnl, 2)}`);
+      this.writeStatus();
 
       if (this.dayPnl <= -this.cfg.maxDailyLossUsd && !this.halted) {
         this.halted = `rugi harian $${fmt(-this.dayPnl, 2)} >= batas $${this.cfg.maxDailyLossUsd}`;
@@ -751,6 +753,7 @@ export class Bot {
     this.learner.addRecord(record);
     const trade = this.applySettleRecord(record);
     if (trade && !trade.probe && (this.live || this.cfg.telegramNotifyDry)) await this.notifyResult(entry, trade, outcomeUp, source);
+    if (trade) this.writeStatus();
     const s = this.stats;
     const tradeNote = trade
       ? ` | posisi ${trade.side.toUpperCase()} ${trade.won ? 'MENANG' : 'KALAH'} ${trade.pnl >= 0 ? '+' : ''}$${trade.pnl.toFixed(2)}${trade.probe ? ' (probe)' : ''}`
@@ -812,6 +815,7 @@ export class Bot {
   }
 
   notifyShot(entry, d, price, status) {
+    if (this.cfg.telegramNotifyShots === false) return;
     const cost = d.quantity * price;
     const left = Math.max(0, Math.round((entry.window.endMs - Date.now()) / 1000));
     const prob = Number.isFinite(d.prob) ? ` · yakin ${(d.prob * 100).toFixed(1)}%` : '';
@@ -822,14 +826,44 @@ export class Bot {
     );
   }
 
-  async notifyResult(entry, trade, outcomeUp, source) {
-    if (this.live) await this.refreshRisk().catch(() => {}); // saldo terbaru
-    const today = this.todayStats();
+  /** Total sniper akun ini (tembakan + probe). */
+  sniperTotals() {
     const by = this.stratStats;
-    const tot = ['sniper', 'sniper-probe'].reduce(
+    return ['sniper', 'sniper-probe'].reduce(
       (a, k) => ({ pnl: a.pnl + (by[k]?.pnl ?? 0), n: a.n + (by[k]?.trades ?? 0), w: a.w + (by[k]?.wins ?? 0) }),
       { pnl: 0, n: 0, w: 0 },
     );
+  }
+
+  /**
+   * Tulis ringkasan akun ke <logDir>/status.json (atomik). Dibaca proses ringkasan gabungan
+   * semua akun (`node src/index.js summary`).
+   */
+  writeStatus() {
+    try {
+      const file = path.join(this.cfg.logDir ?? 'logs', 'status.json');
+      const st = {
+        account: this.cfg.accountName || null,
+        username: this.account.username ?? null,
+        live: this.live,
+        at: Date.now(),
+        balance: Number.isFinite(this.account.available) ? this.account.available : null,
+        today: this.todayStats(),
+        total: this.sniperTotals(),
+      };
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file + '.tmp', JSON.stringify(st));
+      fs.renameSync(file + '.tmp', file);
+    } catch (e) {
+      this.log.debug?.(`status.json gagal ditulis: ${e.message}`);
+    }
+  }
+
+  async notifyResult(entry, trade, outcomeUp, source) {
+    if (this.live) await this.refreshRisk().catch(() => {}); // saldo terbaru
+    if (this.cfg.telegramNotifyResults === false) return;
+    const today = this.todayStats();
+    const tot = this.sniperTotals();
     const cost = trade.quantity * trade.price;
     this.notify(
       `${trade.won ? '✅ <b>MENANG</b>' : '❌ <b>KALAH</b>'} — ${h(this.label(entry))} ${trade.side.toUpperCase()}${this.live ? '' : ' [SIMULASI]'}\n` +

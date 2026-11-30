@@ -356,6 +356,11 @@ pm2 start ecosystem.config.cjs && pm2 restart ecosystem.config.cjs --update-env 
 - Semua akun menembak market yang sama dan berebut penjual yang sama: akun kedua biasanya hanya
   mendapat sisa kontrak yang tidak diambil akun pertama.
 - Laporan per akun: `ENV_FILE=.env.akun2 node src/index.js analyze --live`.
+- **Ringkasan gabungan di Telegram**: bila ada >= 2 akun, `ecosystem.config.cjs` juga menjalankan proses
+  `unhedged-summary`. Setiap round yang ditembak selesai, proses ini menunggu `SUMMARY_WAIT_MS` (45 dtk)
+  agar hasil semua akun masuk, lalu mengirim satu pesan: hasil round per akun, lalu hari ini · total · saldo
+  per akun, dan jumlah semua akun. Pesan per akun bisa dimatikan dengan `TELEGRAM_NOTIFY_SHOTS=false` /
+  `TELEGRAM_NOTIFY_RESULTS=false` (di `.env` masing-masing akun).
 - Pastikan penggunaan beberapa akun sesuai aturan Unhedged; itu tanggung jawab pemilik akun.
 
 ## Pengaturan penting (`.env`)

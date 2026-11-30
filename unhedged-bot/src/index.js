@@ -5,6 +5,7 @@ import { UnhedgedApi } from './api.js';
 import { PriceFeed } from './prices.js';
 import { Telegram, escapeHtml } from './notify.js';
 import { LatencyMonitor } from './latency.js';
+import { SummaryWatcher, discoverAccounts } from './summary.js';
 import { Bot } from './bot.js';
 import { startDashboard } from './dashboard/server.js';
 import { Learner, loadRecords, groupSummary, timeBucket, TIME_BUCKETS, priceBucket, PRICE_BUCKETS } from './analytics.js';
@@ -21,6 +22,7 @@ Perintah:
   node src/index.js check      Cek koneksi ke sumber harga resmi (Binance, Bybit) dari server ini
   node src/index.js analyze    Analisis hasil: untung/rugi per zona waktu & aset, kalibrasi model
   node src/index.js telegram   Atur & uji notifikasi Telegram (isi TELEGRAM_CHAT_ID)
+  node src/index.js summary    Ringkasan PnL gabungan semua akun ke Telegram (dijalankan PM2 otomatis bila >= 2 akun)
   node src/index.js status     Tampilkan saldo, equity, order terbuka, dan posisi (butuh API key)
 
 Konfigurasi lewat file .env (salin dari .env.example).`;
@@ -33,7 +35,8 @@ async function main() {
   }
 
   const cfg = loadConfig();
-  const log = createLogger({ level: cfg.logLevel, dir: cfg.logDir });
+  // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
+  const log = createLogger({ level: cfg.logLevel, dir: cmd === 'summary' ? 'logs-summary' : cfg.logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
 
@@ -41,6 +44,7 @@ async function main() {
   if (cmd === 'check') return check(api, cfg, log);
   if (cmd === 'analyze') return analyze(cfg);
   if (cmd === 'telegram') return telegramSetup(cfg);
+  if (cmd === 'summary') return runSummary(cfg, log);
   if (cmd === 'status') return status(api);
   if (cmd !== 'run') {
     console.log(HELP);
@@ -108,6 +112,28 @@ async function discover(api, cfg) {
       '\nTidak ada market yang cocok. Jalankan dengan --raw untuk melihat format market, lalu atur MARKET_REGEX / FEED_CATEGORY di .env.',
     );
   }
+}
+
+/** Ringkasan PnL gabungan semua akun ke Telegram setiap ada round yang ditembak & selesai. */
+async function runSummary(cfg, log) {
+  const notifier = new Telegram({ token: cfg.telegramBotToken, chatId: cfg.telegramChatId, log });
+  if (!notifier.enabled) {
+    log.error('Ringkasan gabungan butuh TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID di .env');
+    process.exitCode = 1;
+    return;
+  }
+  const accounts = discoverAccounts(process.cwd());
+  log.info(`Ringkasan gabungan aktif untuk ${accounts.length} akun: ${accounts.map((a) => `${a.name} (${path.basename(a.logDir)})`).join(', ')}`);
+  const w = new SummaryWatcher({ accounts, notifier, waitMs: cfg.summaryWaitMs, log });
+  w.start();
+  const stop = async () => {
+    w.stop();
+    await notifier.flush().catch(() => {});
+    process.exit(0);
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  await new Promise(() => {}); // berjalan terus
 }
 
 /** Bantu mengisi TELEGRAM_CHAT_ID dan kirim pesan uji. */

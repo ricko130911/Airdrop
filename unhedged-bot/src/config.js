@@ -155,6 +155,11 @@ export function loadConfig() {
     telegramBotToken: str('TELEGRAM_BOT_TOKEN'),
     telegramChatId: str('TELEGRAM_CHAT_ID'),
     telegramNotifyDry: bool('TELEGRAM_NOTIFY_DRY', false),
+    // Pesan per akun: tembakan & hasil. Bisa dimatikan bila ringkasan gabungan sudah cukup.
+    telegramNotifyShots: bool('TELEGRAM_NOTIFY_SHOTS', true),
+    telegramNotifyResults: bool('TELEGRAM_NOTIFY_RESULTS', true),
+    // Ringkasan gabungan semua akun: tunggu sekian ms setelah hasil pertama sebuah round masuk
+    summaryWaitMs: num('SUMMARY_WAIT_MS', 45_000),
 
     // Pengukur ping VPS -> server Unhedged (ms), tampil di bagian atas dashboard
     latencyIntervalMs: num('LATENCY_INTERVAL_MS', 15_000),
