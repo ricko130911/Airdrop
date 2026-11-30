@@ -142,8 +142,10 @@ export class SummaryWatcher {
     for (const x of items) {
       lines.push(`${x.won ? '✅' : '❌'} ${h(x.account)} · ${h(label(x))} ${x.side.toUpperCase()} · ${Math.round(x.quantity)} @ ${x.price.toFixed(2)} → <b>${usd(x.pnl, true)}</b>`);
     }
-    lines.push(`Total round: <b>${usd(roundPnl, true)}</b>`, '', '<b>Per akun</b> (hari ini · total · saldo)');
+    // "Hari ini" bot berganti setiap 00:00 UTC = 07:00 WIB
+    lines.push(`Total round: <b>${usd(roundPnl, true)}</b>`, '', '<b>Per akun</b> (hari ini mulai 07:00 WIB · total · saldo)');
     let today = 0;
+    let todayShots = 0;
     let total = 0;
     let saldo = 0;
     let saldoKnown = false;
@@ -155,6 +157,7 @@ export class SummaryWatcher {
       }
       const t = s.today ?? {};
       today += t.sniperPnl ?? 0;
+      todayShots += t.sniperTrades ?? 0;
       total += s.total?.pnl ?? 0;
       if (Number.isFinite(s.balance)) {
         saldo += s.balance;
@@ -164,7 +167,7 @@ export class SummaryWatcher {
         `${h(a.name)}: ${usd(t.sniperPnl ?? 0, true)} (${t.sniperTrades ?? 0}) · ${usd(s.total?.pnl ?? 0, true)} (${s.total?.w ?? 0}/${s.total?.n ?? 0}) · ${usd(s.balance)}`,
       );
     }
-    lines.push(`<b>Semua akun</b>: hari ini <b>${usd(today, true)}</b> · total <b>${usd(total, true)}</b>${saldoKnown ? ` · saldo <b>${usd(saldo)}</b>` : ''}`);
+    lines.push(`<b>Semua akun</b>: hari ini <b>${usd(today, true)}</b> (${todayShots} tembakan) · total <b>${usd(total, true)}</b>${saldoKnown ? ` · saldo <b>${usd(saldo)}</b>` : ''}`);
     return lines.join('\n');
   }
 

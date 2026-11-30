@@ -72,7 +72,7 @@ test('SummaryWatcher: satu pesan gabungan per round setelah menunggu hasil semua
   assert.match(msg, /✅ Akun1 · BTC UP · 30 @ 0\.97 → <b>\+\$0\.86<\/b>/);
   assert.match(msg, /✅ Akun2 · BTC UP · 10 @ 0\.97/);
   assert.match(msg, /Akun1: \+\$12\.96 \(14\) · \+\$243\.92 \(533\/538\) · \$276\.23/);
-  assert.match(msg, /Semua akun<\/b>: hari ini <b>\+\$22\.55<\/b> · total <b>\+\$295\.37<\/b> · saldo <b>\$445\.48<\/b>/);
+  assert.match(msg, /Semua akun<\/b>: hari ini <b>\+\$22\.55<\/b> \(26 tembakan\) · total <b>\+\$295\.37<\/b> · saldo <b>\$445\.48<\/b>/);
   assert.deepEqual(w.poll(), []); // tidak dikirim dua kali
 });
 
