@@ -116,7 +116,12 @@ export class SummaryWatcher {
         if (!t || t.probe) continue;
         const endMs = r.endMs ?? Date.parse(r.ts);
         const key = Math.round(endMs / 60_000);
-        const b = this.batches.get(key) ?? { firstAt: this.now(), endMs, items: [] };
+        let b = this.batches.get(key);
+        if (!b) {
+          b = { firstAt: this.now(), endMs, items: [] };
+          // Round baru: ambil kurs terbaru sekarang, siap dipakai saat ringkasan dikirim
+          this.fx?.refresh?.()?.catch?.(() => {});
+        }
         b.items.push({ account: a.name, asset: r.asset, durationSec: r.durationSec ?? 300, side: t.side, won: t.won, pnl: t.pnl, quantity: t.quantity, price: t.price });
         this.batches.set(key, b);
       }

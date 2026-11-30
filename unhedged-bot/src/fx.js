@@ -1,7 +1,10 @@
 // Kurs USD -> IDR untuk tampilan rupiah di ringkasan Telegram.
 // Sumber gratis tanpa API key, dicoba berurutan. USD_IDR di .env (> 0) = kurs tetap, tanpa internet.
+//  1. Indodax USDT/IDR: harga real-time dolar digital di bursa Indonesia (berubah tiap saat)
+//  2. open.er-api.com & frankfurter.app: kurs resmi USD/IDR (diperbarui sekali sehari), sebagai cadangan
 
 const SOURCES = [
+  { name: 'Indodax USDT/IDR', url: 'https://indodax.com/api/ticker/usdtidr', pick: (j) => j?.ticker?.last },
   { name: 'open.er-api.com', url: 'https://open.er-api.com/v6/latest/USD', pick: (j) => j?.rates?.IDR },
   { name: 'frankfurter.app', url: 'https://api.frankfurter.app/latest?from=USD&to=IDR', pick: (j) => j?.rates?.IDR },
 ];
@@ -19,7 +22,9 @@ export class UsdIdrRate {
   /**
    * @param {{fixed?: number, fetchImpl?: typeof fetch, ttlMs?: number, log?: any}} o
    */
-  constructor({ fixed = 0, fetchImpl = globalThis.fetch, ttlMs = 6 * 3600_000, log = null } = {}) {
+  constructor({ fixed = 0, fetchImpl = globalThis.fetch, ttlMs = 30 * 60_000, minIntervalMs = 20_000, log = null } = {}) {
+    this.minIntervalMs = minIntervalMs; // jangan ambil ulang lebih sering dari ini
+    this.lastTry = 0;
     this.fixed = fixed > 0 ? fixed : 0;
     this.fetchImpl = fetchImpl;
     this.ttlMs = ttlMs;
@@ -33,6 +38,8 @@ export class UsdIdrRate {
   /** Ambil kurs terbaru. Bila semua sumber gagal, kurs terakhir tetap dipakai. */
   async refresh() {
     if (this.fixed) return this.rate;
+    if (Date.now() - this.lastTry < this.minIntervalMs) return this.rate;
+    this.lastTry = Date.now();
     for (const s of SOURCES) {
       try {
         const res = await this.fetchImpl(s.url, { signal: AbortSignal.timeout(8000) });
@@ -43,10 +50,15 @@ export class UsdIdrRate {
         this.rate = v;
         this.source = s.name;
         this.at = Date.now();
-        this.log?.info?.(`Kurs USD/IDR: ${formatIdr(v)} (${s.name})`);
+        this.log?.debug?.(`Kurs USD/IDR: ${formatIdr(v)} (${s.name})`);
+        if (!this.logged) this.log?.info?.(`Kurs USD/IDR: ${formatIdr(v)} (${s.name})`);
+        this.logged = true;
         return v;
       } catch (e) {
-        this.log?.warn?.(`Kurs dari ${s.name} gagal: ${e.message}`);
+        // Peringatan cukup sekali per sumber agar log tidak penuh bila sumber itu terus gagal
+        this.warned ??= new Set();
+        if (!this.warned.has(s.name)) this.log?.warn?.(`Kurs dari ${s.name} gagal: ${e.message}`);
+        this.warned.add(s.name);
       }
     }
     return this.rate;
