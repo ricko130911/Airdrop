@@ -6,6 +6,7 @@ import { PriceFeed } from './prices.js';
 import { Telegram, escapeHtml } from './notify.js';
 import { LatencyMonitor } from './latency.js';
 import { SummaryWatcher, discoverAccounts } from './summary.js';
+import { UsdIdrRate } from './fx.js';
 import { Bot } from './bot.js';
 import { startDashboard } from './dashboard/server.js';
 import { Learner, loadRecords, groupSummary, timeBucket, TIME_BUCKETS, priceBucket, PRICE_BUCKETS } from './analytics.js';
@@ -124,10 +125,14 @@ async function runSummary(cfg, log) {
   }
   const accounts = discoverAccounts(process.cwd());
   log.info(`Ringkasan gabungan aktif untuk ${accounts.length} akun: ${accounts.map((a) => `${a.name} (${path.basename(a.logDir)})`).join(', ')}`);
-  const w = new SummaryWatcher({ accounts, notifier, waitMs: cfg.summaryWaitMs, log });
+  // Kurs USD->IDR untuk tampilan rupiah (USD_IDR di .env = kurs tetap; kosong = otomatis tiap 6 jam)
+  const fx = new UsdIdrRate({ fixed: cfg.usdIdr, log });
+  fx.start();
+  const w = new SummaryWatcher({ accounts, notifier, waitMs: cfg.summaryWaitMs, log, fx });
   w.start();
   const stop = async () => {
     w.stop();
+    fx.stop();
     await notifier.flush().catch(() => {});
     process.exit(0);
   };

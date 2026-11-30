@@ -10,6 +10,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { isSettleRecord, tradesFromRecords } from './analytics.js';
 import { durationLabel } from './markets.js';
 import { escapeHtml as h } from './notify.js';
+import { formatIdr } from './fx.js';
 
 const usd = (x, sign = false) =>
   Number.isFinite(x) ? `${x < 0 ? '−' : sign && x > 0 ? '+' : ''}$${Math.abs(x).toFixed(2)}` : '-';
@@ -96,8 +97,9 @@ export class SummaryWatcher {
   /**
    * @param {{accounts: {name:string, logDir:string}[], notifier: {send:(html:string)=>void}, waitMs?: number, log?: any, now?: () => number}} o
    */
-  constructor({ accounts, notifier, waitMs = 45_000, log = null, now = () => Date.now() }) {
+  constructor({ accounts, notifier, waitMs = 45_000, log = null, now = () => Date.now(), fx = null }) {
     this.accounts = accounts.map((a) => ({ ...a, tail: new JournalTail(path.join(a.logDir, 'decisions.jsonl')) }));
+    this.fx = fx; // kurs USD->IDR (opsional), {rate, source}
     this.notifier = notifier;
     this.waitMs = waitMs;
     this.log = log;
@@ -185,11 +187,19 @@ export class SummaryWatcher {
     lines.push(
       LINE,
       '🏆 <b>SEMUA AKUN</b>',
-      `├ Hari ini: <b>${usd(all.today, true)}</b> · ${all.shots} tembakan · win ${winPct(all.wins, all.shots)}`,
-      `├ Total: <b>${usd(all.total, true)}</b> · win ${winPct(all.w, all.n)} (${all.w}/${all.n})`,
-      `└ Saldo: <b>${all.saldoKnown ? usd(all.saldo) : '-'}</b>`,
+      `├ Hari ini: <b>${usd(all.today, true)}</b>${this.idr(all.today, true)} · ${all.shots} tembakan · win ${winPct(all.wins, all.shots)}`,
+      `├ Total: <b>${usd(all.total, true)}</b>${this.idr(all.total, true)} · win ${winPct(all.w, all.n)} (${all.w}/${all.n})`,
+      `└ Saldo: <b>${all.saldoKnown ? usd(all.saldo) : '-'}</b>${all.saldoKnown ? this.idr(all.saldo) : ''}`,
     );
+    const rate = this.fx?.rate;
+    if (rate > 0) lines.push('', `💱 Kurs 1 USD = ${formatIdr(rate)}${this.fx.source ? ` (${h(this.fx.source)})` : ''}`);
     return lines.join('\n');
+  }
+
+  /** " (≈ Rp ...)" bila kurs tersedia. */
+  idr(usdAmount, sign = false) {
+    const rate = this.fx?.rate;
+    return rate > 0 && Number.isFinite(usdAmount) ? ` (≈ ${formatIdr(usdAmount * rate, sign)})` : '';
   }
 
   start(intervalMs = 5000) {

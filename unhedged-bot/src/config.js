@@ -160,6 +160,8 @@ export function loadConfig() {
     telegramNotifyResults: bool('TELEGRAM_NOTIFY_RESULTS', true),
     // Ringkasan gabungan semua akun: tunggu sekian ms setelah hasil pertama sebuah round masuk
     summaryWaitMs: num('SUMMARY_WAIT_MS', 45_000),
+    // Kurs USD->IDR untuk ringkasan (0 / kosong = ambil otomatis dari internet tiap 6 jam)
+    usdIdr: num('USD_IDR', 0),
 
     // Pengukur ping VPS -> server Unhedged (ms), tampil di bagian atas dashboard
     latencyIntervalMs: num('LATENCY_INTERVAL_MS', 15_000),

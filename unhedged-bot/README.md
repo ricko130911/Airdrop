@@ -361,6 +361,8 @@ pm2 start ecosystem.config.cjs && pm2 restart ecosystem.config.cjs --update-env 
   agar hasil semua akun masuk, lalu mengirim satu pesan: hasil round per akun, lalu hari ini · total · saldo
   per akun, dan jumlah semua akun. Pesan per akun bisa dimatikan dengan `TELEGRAM_NOTIFY_SHOTS=false` /
   `TELEGRAM_NOTIFY_RESULTS=false` (di `.env` masing-masing akun).
+- Blok **SEMUA AKUN** juga menampilkan rupiah (≈ Rp). Kurs diambil otomatis tiap 6 jam; isi `USD_IDR=16500`
+  di `.env` utama untuk kurs tetap.
 - Pastikan penggunaan beberapa akun sesuai aturan Unhedged; itu tanggung jawab pemilik akun.
 
 ## Pengaturan penting (`.env`)
