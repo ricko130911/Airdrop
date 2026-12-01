@@ -141,7 +141,9 @@ BTC 5 menit, hanya jika peluang menang (versi konservatif) lebih tinggi dari har
    **≥80¢**, saat pasar juga sudah yakin. Membeli saat pasar jauh lebih murah dari
    model terbukti rugi (lihat hasil di bawah). Hanya 50% ukuran yang tampil dianggap
    bisa didapat, karena ada latensi.
-5. **Ukuran posisi.** ¼ Kelly dari `p_low`, maksimal $50 per order dan $100 per pasar.
+5. **Ukuran posisi.** ¼ Kelly dari `p_low`. Modal simulasi default **$100**; batas mengikuti modal:
+   maks 5% per order ($5), 10% per pasar ($10), rugi harian 20% ($20), eksposur 30% ($30).
+   Semua bisa diubah (`--bankroll`, `--max-order`, `--max-market`, `--daily-loss`, `--max-exposure`).
 6. **Risiko.** Batas rugi harian, batas eksposur terbuka, jeda 1 jam setelah 3 kali kalah
    beruntun, cooldown 5 detik antar entry, serta lewati data spot yang basi (>3 detik).
 7. **Penyelesaian.** Setelah pasar selesai, bot mengambil pemenang dari Gamma API, lalu
@@ -293,6 +295,9 @@ Pakai Wi-Fi dan charger. Bot memakai sekitar 50 MB data per hari, dan wake lock 
 baterai. Hentikan dengan `pkill -f run_forever.sh; pkill -f "pmbot --db data/paper.db"`.
 Latih ulang model sesekali dengan `python -m pmbot collect --days 2 --no-trades && python -m pmbot train`,
 lalu jalankan ulang bot. Kalau `python-numpy` tidak tersedia, pakai `pip install numpy`.
+
+**Mulai ulang paper trading** (misalnya setelah mengganti modal): `bash polymarket-tracker/scripts/reset_paper.sh`.
+Jurnal lama dipindah ke `data/archive/`, tidak dihapus.
 
 **Dashboard di claude.ai.** `python -m pmbot --db data/paper.db export --out data/export`
 menulis file JSON (status, ringkasan, kurva ekuitas, pasar, order, harian) untuk diunggah

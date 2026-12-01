@@ -178,7 +178,7 @@ def live_payload(bot_live: dict, prices: PolymarketCryptoPrices | None, now: flo
 
 
 def make_server(db_path: str, host: str = "127.0.0.1", port: int = 8787, mode: str = "paper",
-                bankroll: float = 1000.0, token: str | None = None, window_min: int = 5,
+                bankroll: float = 100.0, token: str | None = None, window_min: int = 5,
                 prices: PolymarketCryptoPrices | None = None) -> ThreadingHTTPServer:
     prices = prices if prices is not None else PolymarketCryptoPrices(KeepAlive().get, window_min=window_min)
 

@@ -124,7 +124,7 @@ def test_backtest_trades_and_settles():
                        confident_model(), StrategyConfig(), RiskConfig())
     assert res.markets_traded == 1 and all(f.side == "Up" for f in res.fills)
     assert {round(f.avg_price, 2) for f in res.fills} <= {0.96, 0.97}  # trade price + 1c slippage
-    assert res.pnl > 0 and res.equity[-1] == pytest.approx(1000 + res.pnl)
+    assert res.pnl > 0 and res.equity[-1] == pytest.approx(100 + res.pnl)
 
 
 class FakeSpot:
@@ -167,7 +167,7 @@ def test_live_bot_buys_then_settles():
     bot.settle_due(now[0])
     s = store.db.execute("SELECT * FROM bot_settlements").fetchone()
     assert s["winner"] == "Up" and s["pnl"] > 0
-    assert bot.risk.equity == pytest.approx(1000 + s["pnl"])
+    assert bot.risk.equity == pytest.approx(100 + s["pnl"])
     # restart restores equity from the journal
     bot2 = LiveBot(store, confident_model(), StrategyConfig(), RiskConfig(), api=gamma,
                    spot=FakeSpot({}), clob=FakeClob(), clock=lambda: now[0])
@@ -222,7 +222,7 @@ def test_web_server_token_and_quiet_errors(tmp_path, capsys):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         body = json.load(opener.open(f"http://127.0.0.1:{port}/api/data?token=rahasia", timeout=5))
-        assert body["summary"][0]["equity"] == 1000.0
+        assert body["summary"][0]["equity"] == 100.0
         for bad in ("salah", "%C3%A9"):  # wrong token, non-ASCII token
             try:
                 opener.open(f"http://127.0.0.1:{port}/?token={bad}", timeout=5)
@@ -363,3 +363,26 @@ def test_two_quick_sigterms_stop_the_server(tmp_path):
         proc.kill()
         raise AssertionError("server did not stop after two SIGTERMs")
     assert proc.returncode in (0, -signal.SIGTERM)
+
+
+
+def test_limits_scale_with_bankroll():
+    import argparse
+
+    from pmbot.__main__ import describe_limits, risk_from, strategy_from
+
+    def args(**kw):
+        base = dict(bankroll=100.0, max_order=None, max_market=None, daily_loss=None, max_exposure=None,
+                    min_left=3, max_left=120, min_move=3, min_edge=0.4, quantile=0.1, kelly=0.25,
+                    min_price=80, max_price=99.5)
+        return argparse.Namespace(**{**base, **kw})
+
+    st, rk = strategy_from(args()), risk_from(args())
+    assert (st.max_stake_per_order, st.max_stake_per_market) == (5.0, 10.0)
+    assert (rk.bankroll, rk.daily_loss_limit, rk.max_open_exposure) == (100.0, 20.0, 30.0)
+    assert strategy_from(args(max_order=8)).max_stake_per_order == 8  # explicit value wins
+    assert risk_from(args(bankroll=1000)).daily_loss_limit == 200
+    assert "modal $100.00" in describe_limits(args())
+    # a $5 order at 90c still clears Polymarket's 5-share minimum
+    plan, _ = plan_order(Signal("Up", 0.99, 0.97, 3.0, 10.0, 30.0), [(0.90, 500)], 100, 0, st)
+    assert plan is not None and plan.shares >= 5 and plan.cost + plan.fee <= 5.0 + 1e-9

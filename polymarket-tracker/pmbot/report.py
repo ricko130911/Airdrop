@@ -23,7 +23,7 @@ def iso(ts: float | None) -> str | None:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if ts else None
 
 
-def snapshot(store: Store, mode: str = "paper", bankroll: float = 1000.0, now: float | None = None) -> dict:
+def snapshot(store: Store, mode: str = "paper", bankroll: float = 100.0, now: float | None = None) -> dict:
     """Every dataset the dashboards show, as lists of rows."""
     store.db.executescript(JOURNAL)
     now = now or time.time()
@@ -100,7 +100,7 @@ def snapshot(store: Store, mode: str = "paper", bankroll: float = 1000.0, now: f
             "orders": orders, "daily": daily}
 
 
-def export(store: Store, out_dir: str | Path, mode: str = "paper", bankroll: float = 1000.0) -> dict:
+def export(store: Store, out_dir: str | Path, mode: str = "paper", bankroll: float = 100.0) -> dict:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     snap = snapshot(store, mode, bankroll)

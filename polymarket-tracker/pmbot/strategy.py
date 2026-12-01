@@ -18,8 +18,8 @@ class StrategyConfig:
     min_price: float = 0.80  # only buy when the market agrees it is likely (avoids adverse selection)
     max_price: float = 0.995
     kelly_fraction: float = 0.25
-    max_stake_per_order: float = 50.0
-    max_stake_per_market: float = 100.0
+    max_stake_per_order: float = 5.0
+    max_stake_per_market: float = 10.0
     min_order_shares: float = 5.0  # Polymarket orderMinSize
     cooldown_sec: float = 5.0  # between entries in the same market
     book_share: float = 0.5  # assume we only get this share of displayed size (latency)
@@ -109,9 +109,9 @@ def plan_order(signal: Signal, asks: list[tuple[float, float]], bankroll: float,
 
 @dataclass
 class RiskConfig:
-    bankroll: float = 1000.0
-    daily_loss_limit: float = 100.0
-    max_open_exposure: float = 300.0
+    bankroll: float = 100.0
+    daily_loss_limit: float = 20.0
+    max_open_exposure: float = 30.0
     max_consecutive_losses: int = 3
     pause_sec: float = 3600.0
 

@@ -29,15 +29,31 @@ def day(ts: int) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
+# Limits not given on the command line scale with the bankroll (modal).
+SCALE = {"max_order": 0.05, "max_market": 0.10, "daily_loss": 0.20, "max_exposure": 0.30}
+
+
+def limit(args, name: str) -> float:
+    value = getattr(args, name)
+    return value if value is not None else round(SCALE[name] * args.bankroll, 2)
+
+
 def strategy_from(args) -> StrategyConfig:
     return StrategyConfig(min_seconds_left=args.min_left, max_seconds_left=args.max_left, min_move_bps=args.min_move,
                           min_edge=args.min_edge / 100, quantile=args.quantile, kelly_fraction=args.kelly,
-                          max_stake_per_order=args.max_order, max_stake_per_market=args.max_market,
+                          max_stake_per_order=limit(args, "max_order"), max_stake_per_market=limit(args, "max_market"),
                           min_price=args.min_price / 100, max_price=args.max_price / 100)
 
 
 def risk_from(args) -> RiskConfig:
-    return RiskConfig(bankroll=args.bankroll, daily_loss_limit=args.daily_loss, max_open_exposure=args.max_exposure)
+    return RiskConfig(bankroll=args.bankroll, daily_loss_limit=limit(args, "daily_loss"),
+                      max_open_exposure=limit(args, "max_exposure"))
+
+
+def describe_limits(args) -> str:
+    return (f"modal ${args.bankroll:,.2f} | maks ${limit(args, 'max_order'):,.2f}/order, "
+            f"${limit(args, 'max_market'):,.2f}/pasar | batas rugi harian ${limit(args, 'daily_loss'):,.2f} | "
+            f"eksposur maks ${limit(args, 'max_exposure'):,.2f}")
 
 
 def load_markets(store, args, since=None, until=None):
@@ -155,13 +171,14 @@ def cmd_paper(args, store):
         raise SystemExit(f"Model {args.model} belum ada. Jalankan dulu: python -m pmbot train")
     bot = LiveBot(store, model, strategy_from(args), risk_from(args), args.asset, args.window,
                   idle_refresh=args.idle_refresh, quotes_every=args.quotes_every)
+    log.info("Batas risiko: %s", describe_limits(args))
     with stop_on_signals():
         bot.run(minutes=args.minutes)
     cmd_report(args, store)
 
 
 def cmd_report(args, store):
-    snap = snapshot(store, "paper", getattr(args, "bankroll", 1000.0))
+    snap = snapshot(store, "paper", getattr(args, "bankroll", 100.0))
     st_, m = snap["status"][0], snap["summary"][0]
     print(f"\nStatus bot: {st_['state']} (heartbeat {st_['heartbeat_age_sec']} detik lalu: {st_['reason']})")
     print(f"Paper trading: {m['orders']} order, {m['markets_settled']} pasar selesai, {m['open_positions']} terbuka")
@@ -204,6 +221,7 @@ def cmd_serve(args, store):
 
     threading.Thread(target=bot_thread, daemon=True, name="pmbot").start()
     server = make_server(args.db, args.host, args.port, "paper", args.bankroll, args.token, args.window)
+    log.info("Batas risiko: %s", describe_limits(args))
     link = f"http://{'localhost' if args.host in ('127.0.0.1', '0.0.0.0') else args.host}:{args.port}/"
     log.info("Dashboard: %s%s", link, f"?token={args.token}" if args.token else "")
     with stop_on_signals():
@@ -242,11 +260,11 @@ def main(argv=None) -> int:
         p.add_argument("--kelly", type=float, default=0.25, help="pecahan Kelly")
         p.add_argument("--min-price", type=float, default=80, help="harga minimum (sen): hanya beli saat pasar juga yakin")
         p.add_argument("--max-price", type=float, default=99.5, help="harga maksimum (sen)")
-        p.add_argument("--max-order", type=float, default=50)
-        p.add_argument("--max-market", type=float, default=100)
-        p.add_argument("--bankroll", type=float, default=1000)
-        p.add_argument("--daily-loss", type=float, default=100)
-        p.add_argument("--max-exposure", type=float, default=300)
+        p.add_argument("--bankroll", type=float, default=100, help="modal simulasi dalam $ (default 100)")
+        p.add_argument("--max-order", type=float, default=None, help="maks $ per order (default 5%% modal)")
+        p.add_argument("--max-market", type=float, default=None, help="maks $ per pasar (default 10%% modal)")
+        p.add_argument("--daily-loss", type=float, default=None, help="batas rugi harian $ (default 20%% modal)")
+        p.add_argument("--max-exposure", type=float, default=None, help="maks $ posisi terbuka (default 30%% modal)")
 
     p = sub.add_parser("train", help="latih model peluang dari data yang terkumpul")
     p.add_argument("--days", type=float, default=None, help="hanya N hari terakhir")
@@ -279,12 +297,12 @@ def main(argv=None) -> int:
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser("report", help="ringkasan hasil paper trading")
-    p.add_argument("--bankroll", type=float, default=1000)
+    p.add_argument("--bankroll", type=float, default=100)
     p.set_defaults(func=cmd_report)
 
     p = sub.add_parser("export", help="tulis data dashboard (JSON) ke folder")
     p.add_argument("--out", default="data/export")
-    p.add_argument("--bankroll", type=float, default=1000)
+    p.add_argument("--bankroll", type=float, default=100)
     p.set_defaults(func=cmd_export)
 
     p = sub.add_parser("restore", help="isi jurnal kosong dari folder ekspor (setelah mesin di-reset)")
