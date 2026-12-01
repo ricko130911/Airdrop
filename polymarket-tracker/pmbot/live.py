@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+import gzip
+import http.client
 import json
 import logging
+import ssl
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from collections import defaultdict
 from dataclasses import dataclass
@@ -21,7 +27,7 @@ from .strategy import OrderPlan, RiskConfig, RiskManager, StrategyConfig, evalua
 
 log = logging.getLogger("pmbot")
 CLOB = "https://clob.polymarket.com"
-HEADERS = {"User-Agent": "pmbot/0.1", "Accept": "application/json"}
+HEADERS = {"User-Agent": "pmbot/0.1", "Accept": "application/json", "Accept-Encoding": "gzip"}
 
 JOURNAL = """
 CREATE TABLE IF NOT EXISTS bot_fills (
@@ -41,7 +47,60 @@ CREATE TABLE IF NOT EXISTS bot_status (
 
 def http_json(url: str, timeout: float = 10):
     with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=timeout) as resp:
-        return json.load(resp)
+        body = resp.read()
+        if resp.headers.get("Content-Encoding") == "gzip":  # ~4x less mobile data
+            body = gzip.decompress(body)
+        return json.loads(body)
+
+
+class KeepAlive:
+    """GET JSON over one reused HTTPS connection per host.
+
+    The bot asks Binance for prices every second; a fresh TLS handshake each time
+    costs several KB, more than the answer. Honours HTTPS_PROXY (CONNECT tunnel).
+    """
+
+    def __init__(self, timeout: float = 10):
+        self.timeout = timeout
+        self.conns: dict[str, http.client.HTTPSConnection] = {}
+        self.ctx = ssl.create_default_context()
+
+    def _connect(self, host: str, port: int) -> http.client.HTTPSConnection:
+        proxy = urllib.request.getproxies().get("https")
+        if proxy and not urllib.request.proxy_bypass(host):
+            p = urllib.parse.urlsplit(proxy if "://" in proxy else "http://" + proxy)
+            conn = http.client.HTTPSConnection(p.hostname, p.port or 8080, timeout=self.timeout, context=self.ctx)
+            headers = {}
+            if p.username:
+                cred = f"{urllib.parse.unquote(p.username)}:{urllib.parse.unquote(p.password or '')}"
+                headers["Proxy-Authorization"] = "Basic " + base64.b64encode(cred.encode()).decode()
+            conn.set_tunnel(host, port, headers=headers)
+            return conn
+        return http.client.HTTPSConnection(host, port, timeout=self.timeout, context=self.ctx)
+
+    def get(self, url: str):
+        u = urllib.parse.urlsplit(url)
+        path = u.path + ("?" + u.query if u.query else "")
+        for attempt in (0, 1):  # a kept-alive connection may have been closed by the server
+            conn = self.conns.get(u.netloc)
+            if conn is None:
+                conn = self.conns[u.netloc] = self._connect(u.hostname, u.port or 443)
+            try:
+                conn.request("GET", path, headers=HEADERS)
+                resp = conn.getresponse()
+                body = resp.read()
+            except (http.client.HTTPException, OSError):
+                conn.close()
+                self.conns.pop(u.netloc, None)
+                if attempt:
+                    raise
+                continue
+            if resp.status >= 400:
+                raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, None)
+            if resp.getheader("Content-Encoding") == "gzip":
+                body = gzip.decompress(body)
+            return json.loads(body)
+        raise OSError(f"{url}: no response")  # pragma: no cover
 
 
 def hhmmss(ts: float) -> str:
@@ -51,12 +110,15 @@ def hhmmss(ts: float) -> str:
 class LiveSpot:
     """Rolling window of Binance 1-second klines (same data the model was trained on)."""
 
-    def __init__(self, symbol: str, keep_sec: int = 1500, get=http_json):
-        self.symbol, self.keep, self.get = symbol, keep_sec, get
+    def __init__(self, symbol: str, keep_sec: int = 1500, get=None):
+        self.symbol, self.keep = symbol, keep_sec
+        self.get = get or KeepAlive().get
         self.prices: dict[int, tuple[float, float]] = {}
 
     def refresh(self) -> None:
-        limit = 1000 if len(self.prices) < 600 else 10
+        # Fetch only the seconds we are missing (plus a few, since the newest second is still open).
+        gap = int(time.time()) - self.newest
+        limit = 1000 if len(self.prices) < 600 else min(1000, max(5, gap + 3))
         rows = self.get(f"{BINANCE_KLINES}?symbol={self.symbol}&interval=1s&limit={limit}")
         for r in rows:
             self.prices[int(r[0]) // 1000] = (float(r[1]), float(r[4]))
@@ -114,6 +176,7 @@ class LiveBot:
         self._last_status = 0.0
         self._last_skip = 0.0
         self._last_hb = 0.0
+        self._last_spot = 0.0
         self._hb: dict = {}
         store.db.executescript(JOURNAL)
         self._restore()
@@ -193,13 +256,16 @@ class LiveBot:
                                    hb["move_bps"], hb["p_low"], reason, self.risk.equity))
 
     def _tick(self, now: float) -> str:
-        self.spot.refresh()
-        self.settle_due(now)
         start = int(now) // self.window * self.window
         end = start + self.window
         left = end - now
-        self._hb.update(slug=slug_for(self.asset, self.window_min, start), seconds_left=left)
         cfg = self.strategy
+        # Every second near the end of a window, every 10s otherwise (saves data on a phone).
+        if left <= cfg.max_seconds_left + 5 or now - self._last_spot >= 10:
+            self.spot.refresh()
+            self._last_spot = now
+        self.settle_due(now)
+        self._hb.update(slug=slug_for(self.asset, self.window_min, start), seconds_left=left)
         if not cfg.min_seconds_left <= left <= cfg.max_seconds_left:
             return "menunggu jendela"
         if self.spot.newest < int(now) - 3:

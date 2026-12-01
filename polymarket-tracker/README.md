@@ -233,6 +233,37 @@ Tanpa systemd, `scripts/ensure_bot.sh` menyalakan bot (`paper`) di latar belakan
 berjalan. Di mesin baru ia otomatis mengumpulkan data dan melatih model dulu. Cocok
 dipasang di cron setiap 5 menit.
 
+**Di HP Android (Termux).** Bot dan website-nya bisa jalan langsung di HP:
+
+```bash
+# 1. Pasang Termux dari F-Droid atau GitHub (versi Play Store sudah usang), lalu:
+pkg update && pkg upgrade -y
+pkg install -y python python-numpy git gh
+
+# 2. Ambil kode. Repo ini privat, jadi login GitHub dulu.
+gh auth login
+gh repo clone ricko130911/Airdrop -- -b ccr-53576143-jjnmt8
+cd Airdrop/polymarket-tracker
+
+# 3. Jalankan (pertama kali: unduh ±30 MB riwayat dan latih model, beberapa menit)
+nohup scripts/run_forever.sh > /dev/null 2>&1 &
+
+# 4. Buka http://localhost:8080 di browser HP
+```
+
+Agar tidak dimatikan Android:
+- Biarkan notifikasi Termux tetap ada. `run_forever.sh` otomatis memanggil `termux-wake-lock`.
+- Atur Termux ke **Unrestricted / Tanpa batasan** di Setelan → Aplikasi → Termux → Baterai.
+- Agar bot otomatis jalan setelah HP restart, pasang aplikasi Termux:Boot dan buat file
+  `~/.termux/boot/pmbot` berisi
+  `cd ~/Airdrop/polymarket-tracker && nohup scripts/run_forever.sh > /dev/null 2>&1 &`
+  lalu `chmod +x ~/.termux/boot/pmbot`.
+
+Pakai Wi-Fi dan charger. Bot memakai sekitar 50 MB data per hari, dan wake lock menguras
+baterai. Hentikan dengan `pkill -f run_forever.sh; pkill -f "pmbot --db data/paper.db"`.
+Latih ulang model sesekali dengan `python -m pmbot collect --days 2 --no-trades && python -m pmbot train`,
+lalu jalankan ulang bot. Kalau `python-numpy` tidak tersedia, pakai `pip install numpy`.
+
 **Dashboard di claude.ai.** `python -m pmbot --db data/paper.db export --out data/export`
 menulis file JSON (status, ringkasan, kurva ekuitas, pasar, order, harian) untuk diunggah
 ke dashboard. Sumber halamannya ada di `dashboard/claude_dashboard.html`. Jika mesin

@@ -14,12 +14,15 @@ if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
 fi
 if [ ! -f data/model.json ]; then
   echo "model belum ada: mengumpulkan data dan melatih (±10 menit)..."
-  python3 -m pmbot collect --days 3
+  python3 -m pmbot collect --days 3 --no-trades
   python3 -m pmbot train
 fi
 if [ -f data/export/orders.json ]; then
   python3 -m pmbot --db data/paper.db restore --dir data/export || true
 fi
-setsid nohup python3 -u -m pmbot --db data/paper.db paper "$@" >> data/paper.log 2>&1 < /dev/null &
+# setsid detaches from the terminal where available (not always installed on Termux)
+DETACH=""
+command -v setsid >/dev/null 2>&1 && DETACH=setsid
+$DETACH nohup python3 -u -m pmbot --db data/paper.db paper "$@" >> data/paper.log 2>&1 < /dev/null &
 echo $! > "$PID_FILE"
 echo "bot dijalankan (pid $!)"
