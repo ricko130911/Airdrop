@@ -6,7 +6,12 @@
 //   pm2 restart poly-lab              # after `git pull && cargo build --release`
 //   pm2 save && pm2 startup           # start again automatically after a VPS reboot
 //
-// The dashboard password is read from .env (WEB_PASSWORD), so it is not stored here.
+// Settings live in .env next to this file (not tracked by git, so `git pull` never conflicts):
+//   WEB_PASSWORD=...        dashboard password (required to open it on the VPS IP)
+//   ASSETS=btc,eth,sol      which coins          (default btc,eth,sol)
+//   INTERVALS=5m            5m, 15m, 1h, ...     (default 5m)
+//   RECORD_DIR=data         where recordings go  (default data)
+//   WEB_PORT=8080 / WEB_USER=admin
 // This process has no wallet and cannot place orders.
 module.exports = {
   apps: [
@@ -23,11 +28,6 @@ module.exports = {
       max_memory_restart: "800M", // the in-process backtest can use RAM on small VPSes
       time: true, // timestamp each log line
       env: {
-        ASSETS: "btc,eth,sol",
-        INTERVALS: "5m",
-        RECORD_DIR: "data",
-        WEB_PORT: "8080",
-        WEB_USER: "admin",
         RUST_LOG: "info,polymarket_client_sdk_v2=warn",
       },
     },

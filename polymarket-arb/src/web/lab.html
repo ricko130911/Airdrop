@@ -187,7 +187,7 @@
       <div class="mhead"><span class="asset" id="d-title">–</span><span class="win" id="d-slug"></span></div>
       <div class="legend"><span><span class="sw" style="background:var(--series-up)"></span>UP ask</span>
         <span><span class="sw" style="background:var(--series-down)"></span>DOWN ask</span>
-        <span class="sub">5 menit terakhir · arahkan kursor/jari ke grafik</span></div>
+        <span class="sub"><span id="d-span">5</span> menit terakhir · arahkan kursor/jari ke grafik</span></div>
       <div class="chart" id="detail"></div>
     </div>
     <div class="card">
@@ -230,6 +230,7 @@ const dur = s => { s = Math.max(0, s|0); const d = s/86400|0, h = (s/3600|0)%24,
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m ${s%60}s`; };
 const bytes = b => b > 1e9 ? (b/1e9).toFixed(2)+' GB' : b > 1e6 ? (b/1e6).toFixed(1)+' MB' : (b/1e3|0)+' KB';
 const hhmmss = t => new Date(t*1000).toISOString().slice(11,19);
+const winSec = m => { const x = /-(\d+)([mh])-\d+$/.exec(m.slug || ''); return x ? (+x[1]) * (x[2] === 'h' ? 3600 : 60) : 300; };
 const sigma = (u, d) => (u == null || d == null) ? null : u + d;
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
@@ -313,7 +314,8 @@ function renderLab(L){
   $('feedtxt').textContent = L.demo ? 'DEMO DATA' : L.ws_ok ? 'LIVE FEED' : 'RECONNECTING';
   $('f-demo').textContent = L.demo ? 'mode demo (data simulasi)' : 'data asli dari Polymarket';
   $('t-mk').textContent = L.markets.length;
-  $('t-mk2').textContent = (L.assets || []).join(' · ').toUpperCase() + ' · 5m';
+  const ivs = [...new Set(L.markets.map(m => winSec(m) / 60 + 'm'))].join(' · ') || '–';
+  $('t-mk2').textContent = (L.assets || []).join(' · ').toUpperCase() + ' · ' + ivs;
   $('t-rows').textContent = num(L.rows);
   $('t-res').textContent = num(L.resolved);
   $('t-msg').textContent = num(L.msgs_per_sec);
@@ -341,8 +343,9 @@ function renderLab(L){
     c.classList.toggle('ended', ended(m));
     const left = m.end_ts - now, sg = sigma(m.up_ask, m.down_ask);
     c.querySelector('.asset').textContent = m.asset.toUpperCase();
-    c.querySelector('.win').textContent = m.label.split(' ').slice(-1)[0] + (left > 300 ? ' · berikutnya' : '');
-    c.querySelector('.cd').textContent = left <= 0 ? 'SELESAI' : left > 300 ? `mulai ${dur(left-300)}` : `T-${left|0}s`;
+    const win = winSec(m);
+    c.querySelector('.win').textContent = m.label.split(' ').slice(-1)[0] + ' · ' + (win / 60) + 'm' + (left > win ? ' · berikutnya' : '');
+    c.querySelector('.cd').textContent = left <= 0 ? 'SELESAI' : left > win ? `mulai ${dur(left - win)}` : left >= 60 ? `T-${dur(left)}` : `T-${left|0}s`;
     c.querySelector('.sigma .v').textContent = sg == null ? '–' : sg.toFixed(3);
     c.querySelector('.flag').innerHTML = sg != null && sg <= 0.98 ? '<span class="chip warn">⚡ Σ ≤ 0,98</span>' : '';
     c.querySelector('.legs').innerHTML =
@@ -350,7 +353,7 @@ function renderLab(L){
       `<span><span class="sw" style="background:var(--series-down)"></span>DOWN ${px(m.down_ask)}</span>` +
       `<span>Σ bid ${sigma(m.up_bid, m.down_bid) == null ? '–' : sigma(m.up_bid, m.down_bid).toFixed(3)}</span>` +
       `<span>fee ${m.fee_rate}</span>`;
-    const h = m.history.slice(-300);
+    const h = m.history.slice(-win);
     if (h.length > 1) {
       const xs = h.map(p => p[0]), ys = h.map(p => sigma(p[1], p[2]));
       const vals = ys.filter(v => v != null);
@@ -407,7 +410,9 @@ function renderDetail(m){
   if (!m) { $('d-title').textContent = '–'; el.innerHTML = '<div class="sub">Menunggu market…</div>'; return; }
   $('d-title').textContent = m.label.toUpperCase();
   $('d-slug').textContent = m.slug;
-  const h = m.history.slice(-300);
+  const win = winSec(m);
+  $('d-span').textContent = win / 60;
+  const h = m.history.slice(-win);
   if (h.length > 1) {
     const xs = h.map(p => p[0]);
     lineChart(el, { xs, yMin: 0, yMax: 1, yTicks: [0, 0.25, 0.5, 0.75, 1], xTicks: true, pad: { l: 40, r: 64, t: 8, b: 22 },

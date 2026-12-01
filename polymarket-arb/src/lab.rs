@@ -39,7 +39,7 @@ pub struct LiveMarket {
     pub down_bid: Option<f64>,
     pub down_ask: Option<f64>,
     pub fee_rate: f64,
-    /// one point per second: (unix seconds, up ask, down ask)
+    /// one point per second, up to 15 minutes: (unix seconds, up ask, down ask)
     pub history: Vec<(i64, Option<f64>, Option<f64>)>,
 }
 
@@ -337,7 +337,7 @@ pub async fn demo(dir: PathBuf) -> anyhow::Result<()> {
                 let spread = if rnd() < 0.02 { -0.02 } else { 0.01 + (rnd() * 2.0).floor() / 100.0 };
                 let ua = round((p + spread / 2.0 + 0.005).clamp(0.01, 0.99));
                 let da = round((1.0 - p + spread / 2.0 + 0.005).clamp(0.01, 0.99));
-                if h.len() == 600 {
+                if h.len() == 900 {
                     h.pop_front();
                 }
                 h.push_back((t, Some(ua), Some(da)));

@@ -10,7 +10,7 @@
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PORT="${WEB_PORT:-8080}"
+PORT="$(grep -s '^WEB_PORT=' "$APP_DIR/.env" | cut -d= -f2)"; PORT="${PORT:-${WEB_PORT:-8080}}"
 step() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 
 [ "$(id -u)" -eq 0 ] || { echo "Jalankan sebagai root."; exit 1; }
@@ -68,11 +68,9 @@ ufw allow 22/tcp >/dev/null      # keep SSH reachable
 ufw allow "${PORT}/tcp" >/dev/null
 
 step "7/7 Jalankan dengan pm2"
-if pm2 describe poly-lab >/dev/null 2>&1; then
-  pm2 restart poly-lab --update-env
-else
-  pm2 start ecosystem.config.js
-fi
+# delete + start (not restart) so changed .env settings are always picked up cleanly
+pm2 delete poly-lab >/dev/null 2>&1 || true
+pm2 start ecosystem.config.js
 pm2 save
 pm2 startup systemd -u root --hp /root >/dev/null 2>&1 || true
 sleep 3

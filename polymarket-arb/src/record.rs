@@ -106,7 +106,7 @@ struct RecMarket {
     written: Top,
     dirty: bool,
     changed_ms: i64,
-    /// one point per second for the dashboard: (unix s, up ask, down ask)
+    /// one point per second for the dashboard, up to 15 min: (unix s, up ask, down ask)
     history: VecDeque<(i64, Option<f64>, Option<f64>)>,
 }
 
@@ -282,7 +282,7 @@ impl Books {
             .flatten()
             .map(|m| {
                 let top = m.top();
-                if m.history.len() == 600 {
+                if m.history.len() == 900 {
                     m.history.pop_front();
                 }
                 m.history.push_back((now_s, px(top[1]), px(top[3])));
