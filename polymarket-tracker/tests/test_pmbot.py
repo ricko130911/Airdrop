@@ -1,0 +1,173 @@
+import math
+
+import numpy as np
+import pytest
+
+from pmbot.backtest import run as run_backtest
+from pmbot.live import LiveBot
+from pmbot.model import Dataset, LeadModel, SpotSeries, State, train, wilson_lower
+from pmbot.strategy import (RiskConfig, RiskManager, Signal, StrategyConfig, evaluate, fee_per_share,
+                            plan_order)
+from pmtracker.store import Store
+
+START = 1_796_095_200
+
+
+def confident_model(p=0.999, markets=100, basis=0.0):
+    """A model that says p for every z, with bins wide enough to be used."""
+    logit = math.log(p / (1 - p))
+    return LeadModel([logit, 0.0], [], [{"lo": 0.0, "hi": 1.0000001, "markets": markets, "lower": p}],
+                     {"basis": basis})
+
+
+def test_spot_series_sigma_and_fill():
+    rng = np.random.default_rng(1)
+    closes = 100 * np.exp(np.cumsum(rng.normal(0, 1e-4, 1000)))
+    prices = {1000 + i: (c, c) for i, c in enumerate(closes) if i != 500}  # one missing second
+    s = SpotSeries(prices)
+    assert s.close_at(1500) == pytest.approx(closes[499])  # forward filled
+    assert s.open_at(1500) is None and s.open_at(1501) == pytest.approx(closes[501])
+    r = np.diff(np.log(np.r_[closes[:500], closes[499], closes[501:]]))
+    assert s.sigma(1999) == pytest.approx(r[-300:].std(), rel=1e-6)
+    assert s.sigma(1100) is None  # not enough history
+
+
+def test_state_and_basis():
+    st = State(ref=100.0, spot=100.1, sigma=1e-4, seconds_left=4)
+    assert st.lead == "Up" and st.move_bps == pytest.approx(9.995, rel=1e-3)
+    assert st.z(0.0) > st.z(2e-4)  # basis noise lowers confidence near the end
+
+
+def test_train_recovers_logistic_and_is_conservative():
+    rng = np.random.default_rng(0)
+    n_markets, per = 600, 40
+    move = rng.uniform(0, 3e-3, n_markets * per)
+    sigma = np.full_like(move, 1e-4)
+    left = rng.uniform(1, 300, len(move))
+    z = move / np.sqrt(sigma ** 2 * left)
+    y = (rng.random(len(z)) < 1 / (1 + np.exp(-(0.2 + 1.5 * z)))).astype(float)
+    ds = Dataset(move, sigma, left, y, np.repeat(np.arange(n_markets), per))
+    model = train(ds, n_boot=20)
+    assert model.coef[1] == pytest.approx(1.5, abs=0.15)
+    assert model.meta["basis_bps"] == 0
+    for zz in (0.5, 2.0, 4.0):
+        assert model.p_low(zz) <= model.p(zz)
+    model.bins = [dict(b, markets=5) for b in model.bins]
+    assert model.p_low(4.0) == 0.0  # thin history -> never trade
+
+
+def test_wilson_lower():
+    assert wilson_lower(0.99, 1000) == pytest.approx(0.9827, abs=1e-3)
+    assert wilson_lower(1.0, 0) == 0.0
+
+
+def test_evaluate_filters():
+    cfg = StrategyConfig()
+    model = confident_model()
+    sig, _ = evaluate(State(100, 100.1, 1e-4, 30), model, cfg)
+    assert sig and sig.side == "Up"
+    assert evaluate(State(100, 100.1, 1e-4, 200), model, cfg)[0] is None  # too early
+    assert evaluate(State(100, 100.01, 1e-4, 30), model, cfg)[0] is None  # 1bp < min move
+    assert evaluate(State(100, 99.9, 1e-4, 30), confident_model(0.9), cfg)[0].side == "Down"
+
+
+def test_plan_order_walks_book_until_edge_runs_out():
+    cfg = StrategyConfig(min_edge=0.004, max_stake_per_order=1000, max_stake_per_market=1000, kelly_fraction=1)
+    sig = Signal("Up", 0.995, 0.99, 5.0, 10.0, 20.0)
+    asks = [(0.99, 100), (0.97, 40), (0.98, 60)]
+    plan, _ = plan_order(sig, asks, bankroll=10_000, spent_in_market=0, cfg=cfg)
+    # 0.97 and 0.98 clear 0.4c edge after fee, 0.99 does not; half of displayed size each
+    assert plan.limit_price == 0.98
+    assert plan.shares == pytest.approx(20 + 30)
+    assert plan.fee == pytest.approx(20 * fee_per_share(0.97, cfg) + 30 * fee_per_share(0.98, cfg))
+    assert plan.edge >= cfg.min_edge
+    assert plan_order(sig, [(0.99, 100)], 10_000, 0, cfg)[0] is None
+
+
+def test_plan_order_respects_caps_and_minimum():
+    cfg = StrategyConfig(max_stake_per_order=50, max_stake_per_market=60, kelly_fraction=1)
+    sig = Signal("Down", 0.999, 0.995, 5.0, 10.0, 20.0)
+    plan, _ = plan_order(sig, [(0.95, 1000)], 10_000, 0, cfg)
+    assert plan.cost + plan.fee == pytest.approx(50)
+    plan, _ = plan_order(sig, [(0.95, 1000)], 10_000, 55, cfg)
+    assert plan.cost + plan.fee == pytest.approx(5) or plan is None
+    assert plan_order(sig, [(0.95, 6)], 10_000, 0, cfg)[0] is None  # 3 shares < 5 minimum
+
+
+def test_risk_manager():
+    rm = RiskManager(RiskConfig(bankroll=100, daily_loss_limit=10, max_consecutive_losses=2, pause_sec=60))
+    assert rm.can_trade(0, 5)[0]
+    rm.opened(5)
+    rm.settled(10, 5, -5)
+    rm.opened(5)
+    rm.settled(20, 5, -5)
+    assert rm.equity == 90
+    assert not rm.can_trade(30)[0]  # paused after 2 losses / daily limit
+    assert not rm.can_trade(100)[0]  # pause over but daily limit hit
+    assert rm.can_trade(86_400 + 100)[0]  # new day
+
+
+def flat_then_up_spot(start, up_from=200, bps=10):
+    prices = {}
+    for t in range(start - 400, start + 301):
+        c = 100.0 * (1 + (bps / 1e4 if t >= start + up_from else 0)) * (1 + 1e-5 * ((t % 2) - 0.5))
+        prices[t] = (c, c)
+    prices[start] = (100.0, 100.0)
+    return prices
+
+
+def test_backtest_trades_and_settles():
+    market = {"slug": f"btc-updown-5m-{START}", "start": START, "window": 300, "winner": "Up", "condition_id": "c"}
+    trades = [(START + 250, "Up", "BUY", 0.95, 200.0), (START + 260, "Down", "SELL", 0.04, 200.0)]
+    res = run_backtest([market], lambda cid: trades, SpotSeries(flat_then_up_spot(START)),
+                       confident_model(), StrategyConfig(), RiskConfig())
+    assert res.markets_traded == 1 and all(f.side == "Up" for f in res.fills)
+    assert {round(f.avg_price, 2) for f in res.fills} <= {0.96, 0.97}  # trade price + 1c slippage
+    assert res.pnl > 0 and res.equity[-1] == pytest.approx(1000 + res.pnl)
+
+
+class FakeSpot:
+    def __init__(self, prices):
+        self.prices = prices
+
+    def refresh(self):
+        pass
+
+    @property
+    def newest(self):
+        return max(self.prices)
+
+
+class FakeClob:
+    def asks(self, token):
+        return [(0.95, 500.0)]
+
+
+class FakeGamma:
+    closed = False
+
+    def market_by_slug(self, slug):
+        return {"conditionId": "c", "clobTokenIds": '["up", "down"]', "outcomes": '["Up", "Down"]',
+                "outcomePrices": '["1", "0"]' if self.closed else '["0.9", "0.1"]', "closed": self.closed}
+
+
+def test_live_bot_buys_then_settles():
+    store = Store(":memory:")
+    now = [START + 250.5]
+    gamma = FakeGamma()
+    bot = LiveBot(store, confident_model(), StrategyConfig(), RiskConfig(), api=gamma,
+                  spot=FakeSpot(flat_then_up_spot(START)), clob=FakeClob(), clock=lambda: now[0])
+    assert bot.tick() == "beli"
+    fills = store.db.execute("SELECT * FROM bot_fills").fetchall()
+    assert len(fills) == 1 and fills[0]["side"] == "Up"
+    assert bot.tick() == "cooldown"
+    now[0] = START + 330
+    gamma.closed = True
+    bot.settle_due(now[0])
+    s = store.db.execute("SELECT * FROM bot_settlements").fetchone()
+    assert s["winner"] == "Up" and s["pnl"] > 0
+    assert bot.risk.equity == pytest.approx(1000 + s["pnl"])
+    # restart restores equity from the journal
+    bot2 = LiveBot(store, confident_model(), StrategyConfig(), RiskConfig(), api=gamma,
+                   spot=FakeSpot({}), clob=FakeClob(), clock=lambda: now[0])
+    assert bot2.risk.equity == pytest.approx(bot.risk.equity) and not bot2.positions

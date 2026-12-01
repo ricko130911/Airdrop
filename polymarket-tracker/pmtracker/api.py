@@ -96,6 +96,10 @@ class PolymarketAPI:
         """All activity (TRADE, REDEEM, MERGE, SPLIT, ...) newest first."""
         return self._paged("/activity", {"user": wallet}, page_size)
 
+    def market_trades(self, condition_id: str, max_items: int = 50_000) -> list[dict]:
+        """Every trade in one market (all users), newest first."""
+        return list(self._paged("/trades", {"condition": condition_id}, 1000, max_items))
+
     def positions(self, wallet: str, max_items: int = 1000) -> list[dict]:
         return list(self._paged("/positions", {"user": wallet}, 500, max_items))
 

@@ -8,7 +8,8 @@ dari mana sebenarnya profitnya.
 
 Tidak butuh API key. Semua data berasal dari API publik Polymarket
 (Data API v2 dan Gamma API), plus harga BTC per detik dari Binance.
-Hanya memakai library standar Python (3.10+).
+Tracker hanya memakai library standar Python (3.10+). Bot `pmbot`
+(lihat bagian bawah) butuh `numpy` (`pip install numpy`).
 
 ## Mulai cepat
 
@@ -115,3 +116,49 @@ minggu sebelum mengambil keputusan.
 ```bash
 python -m pytest -q
 ```
+
+## Bot `pmbot`: Up/Down terkalibrasi (paper trading)
+
+Bot ini meniru inti strategi Bonereaper yang terbukti menguntungkan, tapi dengan
+aturan yang terukur: **beli sisi yang sedang unggul di menit-menit terakhir pasar
+BTC 5 menit, hanya jika peluang menang (versi konservatif) lebih tinggi dari harga
++ fee + margin aman.**
+
+### Cara kerja
+
+1. **Data spot.** Harga BTC per detik dari Binance. Harga pembuka pasar diambil dari
+   detik pertama pasar, volatilitas σ dari 300 detik terakhir.
+2. **Model peluang.** P(sisi unggul menang) = sigmoid(a + b·z), dengan
+   z = gerak / √(σ²·sisa_detik + basis²). *Basis* adalah noise tetap beberapa bp,
+   karena Polymarket menyelesaikan pasar dengan harga Chainlink, bukan Binance.
+   Besarnya dipilih otomatis lewat uji silang (hasil data 5 hari: 2 bp).
+3. **Batas bawah konservatif `p_low`.** Nilai terkecil dari (a) kuantil 10% prediksi
+   200 model bootstrap (resampling per pasar) dan (b) batas bawah Wilson 95% dari win
+   rate nyata di rentang prediksi yang sama, dengan setiap pasar dihitung satu kali.
+   Rentang yang datanya kurang dari 30 pasar tidak pernah dipakai.
+4. **Eksekusi.** Baca orderbook CLOB live, ambil level ask selama
+   `p_low − harga − fee ≥ edge minimum` (default 0,4¢/share). Hanya 50% ukuran yang
+   tampil dianggap bisa didapat, karena ada latensi.
+5. **Ukuran posisi.** ¼ Kelly dari `p_low`, maksimal $50 per order dan $100 per pasar.
+6. **Risiko.** Batas rugi harian, batas eksposur terbuka, jeda 1 jam setelah 3 kali kalah
+   beruntun, cooldown 5 detik antar entry, serta lewati data spot yang basi (>3 detik).
+7. **Penyelesaian.** Setelah pasar selesai, bot mengambil pemenang dari Gamma API, lalu
+   mencatat PnL di SQLite. Saat di-restart, ekuitas dan posisi terbuka dipulihkan.
+
+### Perintah
+
+```bash
+pip install numpy
+python -m pmbot collect --days 5      # riwayat pasar + harga spot + semua trade (±10 menit)
+python -m pmbot train                 # latih model -> data/model.json, tampilkan kalibrasi
+python -m pmbot backtest --test-days 2   # latih di data lama, uji di 2 hari terbaru
+python -m pmbot paper                 # jalankan live dengan uang simulasi
+python -m pmbot report                # ringkasan hasil paper trading
+```
+
+Parameter penting (`backtest` dan `paper`): `--min-edge` (sen/share), `--max-left` dan
+`--min-left` (detik), `--min-move` (bp), `--quantile`, `--kelly`, `--max-order`,
+`--max-market`, `--bankroll`, `--daily-loss`, `--max-exposure`.
+
+Latih ulang model secara berkala (misalnya setiap hari) dengan `collect` + `train`, karena
+kondisi pasar berubah.

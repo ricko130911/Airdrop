@@ -1,0 +1,259 @@
+"""Live loop: Binance 1s spot + Polymarket orderbook -> strategy -> executor (paper by default)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+import urllib.request
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from pmtracker.api import ApiError, PolymarketAPI
+from pmtracker.prices import BINANCE_KLINES, SYMBOLS
+from pmtracker.store import Store
+
+from .data import parse_market, slug_for
+from .model import LeadModel, SpotSeries, State
+from .strategy import OrderPlan, RiskConfig, RiskManager, StrategyConfig, evaluate, plan_order
+
+log = logging.getLogger("pmbot")
+CLOB = "https://clob.polymarket.com"
+HEADERS = {"User-Agent": "pmbot/0.1", "Accept": "application/json"}
+
+JOURNAL = """
+CREATE TABLE IF NOT EXISTS bot_fills (
+    id INTEGER PRIMARY KEY, mode TEXT, ts INTEGER, slug TEXT, side TEXT, shares REAL, cost REAL, fee REAL,
+    limit_price REAL, p REAL, p_low REAL, z REAL, move_bps REAL, seconds_left REAL
+);
+CREATE TABLE IF NOT EXISTS bot_settlements (
+    slug TEXT, mode TEXT, ts INTEGER, winner TEXT, cost REAL, payout REAL, pnl REAL, equity REAL,
+    PRIMARY KEY (slug, mode)
+);
+"""
+
+
+def http_json(url: str, timeout: float = 10):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=timeout) as resp:
+        return json.load(resp)
+
+
+def hhmmss(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%H:%M:%S")
+
+
+class LiveSpot:
+    """Rolling window of Binance 1-second klines (same data the model was trained on)."""
+
+    def __init__(self, symbol: str, keep_sec: int = 1500, get=http_json):
+        self.symbol, self.keep, self.get = symbol, keep_sec, get
+        self.prices: dict[int, tuple[float, float]] = {}
+
+    def refresh(self) -> None:
+        limit = 1000 if len(self.prices) < 600 else 10
+        rows = self.get(f"{BINANCE_KLINES}?symbol={self.symbol}&interval=1s&limit={limit}")
+        for r in rows:
+            self.prices[int(r[0]) // 1000] = (float(r[1]), float(r[4]))
+        newest = max(self.prices)
+        for ts in [t for t in self.prices if t < newest - self.keep]:
+            del self.prices[ts]
+
+    @property
+    def newest(self) -> int:
+        return max(self.prices) if self.prices else 0
+
+
+class Clob:
+    def __init__(self, get=http_json):
+        self.get = get
+
+    def asks(self, token_id: str) -> list[tuple[float, float]]:
+        book = self.get(f"{CLOB}/book?token_id={token_id}")
+        return [(float(a["price"]), float(a["size"])) for a in book.get("asks") or []]
+
+
+class PaperExecutor:
+    """Fills the plan exactly as planned against the book snapshot it was built from."""
+
+    mode = "paper"
+
+    def buy(self, token_id: str, plan: OrderPlan) -> OrderPlan | None:
+        return plan
+
+
+@dataclass
+class OpenPosition:
+    slug: str
+    end: int
+    shares: dict  # side -> shares
+    cost: float = 0.0  # including fees
+
+
+class LiveBot:
+    def __init__(self, store: Store, model: LeadModel, strategy: StrategyConfig, risk: RiskConfig,
+                 asset: str = "btc", window_min: int = 5, executor=None, api: PolymarketAPI | None = None,
+                 spot: LiveSpot | None = None, clob: Clob | None = None, clock=time.time):
+        self.store, self.model, self.strategy = store, model, strategy
+        self.asset, self.window_min, self.window = asset, window_min, window_min * 60
+        self.executor = executor or PaperExecutor()
+        self.api = api or PolymarketAPI()
+        self.spot = spot or LiveSpot(SYMBOLS[asset])
+        self.clob = clob or Clob()
+        self.clock = clock
+        self.risk = RiskManager(risk)
+        self.markets: dict[int, dict] = {}
+        self.positions: dict[str, OpenPosition] = {}
+        self.spent: dict[str, float] = defaultdict(float)
+        self.last_entry: dict[str, float] = {}
+        self._last_status = 0.0
+        self._last_skip = 0.0
+        store.db.executescript(JOURNAL)
+        self._restore()
+
+    # -- state -----------------------------------------------------------------------
+    def _restore(self) -> None:
+        """Rebuild equity and unsettled positions from the journal after a restart."""
+        mode = self.executor.mode
+        for (pnl,) in self.store.db.execute("SELECT pnl FROM bot_settlements WHERE mode=? ORDER BY ts", (mode,)):
+            self.risk.equity += pnl
+        rows = self.store.db.execute(
+            "SELECT f.slug, f.side, f.shares, f.cost + f.fee AS c FROM bot_fills f LEFT JOIN bot_settlements s "
+            "ON s.slug=f.slug AND s.mode=f.mode WHERE f.mode=? AND s.slug IS NULL", (mode,)).fetchall()
+        for r in rows:
+            pos = self.positions.setdefault(r["slug"], OpenPosition(
+                r["slug"], int(r["slug"].rsplit("-", 1)[1]) + self.window, defaultdict(float)))
+            pos.shares[r["side"]] += r["shares"]
+            pos.cost += r["c"]
+            self.spent[r["slug"]] += r["c"]
+            self.risk.opened(r["c"])
+
+    def market(self, start: int) -> dict | None:
+        if start not in self.markets:
+            slug = slug_for(self.asset, self.window_min, start)
+            try:
+                raw = self.api.market_by_slug(slug)
+            except ApiError as exc:
+                log.warning("gamma %s: %s", slug, exc)
+                return None
+            if not raw:
+                return None
+            self.markets = {k: v for k, v in self.markets.items() if k >= start - 3 * self.window}
+            self.markets[start] = parse_market(slug, self.asset, self.window, raw)
+        return self.markets[start]
+
+    # -- settlement ------------------------------------------------------------------
+    def settle_due(self, now: float) -> None:
+        for slug, pos in list(self.positions.items()):
+            if now < pos.end + 20:
+                continue
+            try:
+                raw = self.api.market_by_slug(slug)
+            except ApiError as exc:
+                log.warning("settle %s: %s", slug, exc)
+                continue
+            m = parse_market(slug, self.asset, self.window, raw) if raw else None
+            if not m or not m["closed"]:
+                continue  # not resolved yet, try again next tick
+            payout = pos.shares.get(m["winner"], 0.0)
+            pnl = payout - pos.cost
+            self.risk.settled(now, pos.cost, pnl)
+            with self.store.db:
+                self.store.db.execute("INSERT OR REPLACE INTO bot_settlements VALUES (?,?,?,?,?,?,?,?)",
+                                      (slug, self.executor.mode, int(now), m["winner"], pos.cost, payout, pnl,
+                                       self.risk.equity))
+            del self.positions[slug]
+            log.info("SELESAI %s: pemenang %s, modal $%.2f, kembali $%.2f, PnL %+.2f, ekuitas $%.2f",
+                     slug, m["winner"], pos.cost, payout, pnl, self.risk.equity)
+
+    # -- main tick -------------------------------------------------------------------
+    def tick(self) -> str:
+        now = self.clock()
+        self.spot.refresh()
+        self.settle_due(now)
+        start = int(now) // self.window * self.window
+        end = start + self.window
+        left = end - now
+        cfg = self.strategy
+        if not cfg.min_seconds_left <= left <= cfg.max_seconds_left:
+            return "menunggu jendela"
+        if self.spot.newest < int(now) - 3:
+            return "data spot basi"
+        m = self.market(start)
+        if not m or not m["up_token"]:
+            return "pasar belum ditemukan"
+        series = SpotSeries(self.spot.prices)
+        ref, price, sigma = series.open_at(start), series.close_at(int(now) - 1), series.sigma(int(now) - 1)
+        if ref is None or price is None or sigma is None:
+            return "riwayat spot kurang"
+        state = State(ref, price, sigma, left)
+        signal, reason = evaluate(state, self.model, cfg)
+        self._status(now, m["slug"], state, signal, reason)
+        if signal is None:
+            return reason
+        if now - self.last_entry.get(m["slug"], -1e9) < cfg.cooldown_sec:
+            return "cooldown"
+        token = m["up_token"] if signal.side == "Up" else m["down_token"]
+        plan, reason = plan_order(signal, self.clob.asks(token), self.risk.equity, self.spent[m["slug"]], cfg)
+        if plan is None:
+            if now - self._last_skip >= 10:
+                self._last_skip = now
+                log.info("%s sisa %2.0fs %s %+.1fbp p_low %.3f: lewati (%s)",
+                         hhmmss(now), left, signal.side, state.move_bps, signal.p_low, reason)
+            return reason
+        ok, why = self.risk.can_trade(now, plan.cost + plan.fee)
+        if not ok:
+            log.info("%s risiko: %s", hhmmss(now), why)
+            return why
+        fill = self.executor.buy(token, plan)
+        if fill is None:
+            return "order tidak terisi"
+        self._record(now, m, signal, fill)
+        return "beli"
+
+    def _record(self, now, m, signal, fill: OrderPlan) -> None:
+        slug, total = m["slug"], fill.cost + fill.fee
+        with self.store.db:
+            self.store.db.execute(
+                "INSERT INTO bot_fills (mode, ts, slug, side, shares, cost, fee, limit_price, p, p_low, z, move_bps, "
+                "seconds_left) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (self.executor.mode, int(now), slug, fill.side, fill.shares, fill.cost, fill.fee, fill.limit_price,
+                 signal.p, signal.p_low, signal.z, signal.move_bps, signal.seconds_left))
+        pos = self.positions.setdefault(slug, OpenPosition(slug, m["start"] + m["window"], defaultdict(float)))
+        pos.shares[fill.side] += fill.shares
+        pos.cost += total
+        self.spent[slug] += total
+        self.last_entry[slug] = now
+        self.risk.opened(total)
+        log.info("%s BELI %s %.1f share @ %.3f (rata %.3f) biaya $%.2f + fee $%.2f | sisa %.0fs, gerak %.1fbp, "
+                 "p %.3f, p_low %.3f, edge %+.2f¢/share",
+                 hhmmss(now), fill.side, fill.shares, fill.limit_price, fill.avg_price, fill.cost, fill.fee,
+                 signal.seconds_left, signal.move_bps, signal.p, signal.p_low, fill.edge * 100)
+
+    def _status(self, now, slug, state: State, signal, reason) -> None:
+        if now - self._last_status < 15:
+            return
+        self._last_status = now
+        z = self.model.z(state)
+        p_low = self.model.p_low(z, self.strategy.quantile) if state.lead else 0.0
+        log.info("%s %s sisa %3.0fs | %s %+.1fbp z=%.2f p_low=%.3f | %s | ekuitas $%.2f",
+                 hhmmss(now), slug, state.seconds_left, state.lead or "-", state.move_bps, z, p_low,
+                 "SINYAL" if signal else reason, self.risk.equity)
+
+    def run(self, minutes: float | None = None, stop: threading.Event | None = None) -> None:
+        stop = stop or threading.Event()
+        deadline = self.clock() + minutes * 60 if minutes else None
+        log.info("Bot %s mulai: %s %dm, ekuitas $%.2f. Ctrl+C untuk berhenti.",
+                 self.executor.mode, self.asset.upper(), self.window_min, self.risk.equity)
+        while not stop.is_set() and (deadline is None or self.clock() < deadline or self.positions):
+            started = time.monotonic()
+            try:
+                if deadline is not None and self.clock() >= deadline:
+                    self.spot.refresh()
+                    self.settle_due(self.clock())  # wind down: only settle what is open
+                else:
+                    self.tick()
+            except Exception as exc:  # network hiccups must not kill the loop
+                log.warning("tick gagal: %s", exc)
+            stop.wait(max(0.0, 1.0 - (time.monotonic() - started)))
