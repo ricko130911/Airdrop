@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Keep "pmbot serve" (paper-trading bot + website) running, restarting it if it stops.
 # Made for a phone (Termux) or any machine without systemd.
-#   scripts/run_forever.sh                 -> website at http://localhost:8080
+#   scripts/run_forever.sh                 -> website at http://localhost:8787
 #   scripts/run_forever.sh --port 9000     -> any extra "pmbot serve" options
 # Stop it with: pkill -f run_forever.sh; pkill -f "pmbot --db data/paper.db"
 set -u
@@ -13,7 +13,7 @@ if [ ! -f data/model.json ]; then
   echo "Model belum ada: mengunduh 3 hari riwayat (±30 MB) dan melatih model..."
   python3 -m pmbot collect --days 3 --no-trades && python3 -m pmbot train || exit 1
 fi
-PORT=8080
+PORT=8787
 prev=""
 for a in "$@"; do [ "$prev" = "--port" ] && PORT="$a"; prev="$a"; done
 echo "Bot + website berjalan. Buka http://localhost:$PORT di browser HP. Log: data/paper.log"

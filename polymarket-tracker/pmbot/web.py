@@ -84,7 +84,7 @@ load(); setInterval(load, 10000); addEventListener('resize', load);
 </script></body></html>"""
 
 
-def make_server(db_path: str, host: str = "127.0.0.1", port: int = 8080, mode: str = "paper",
+def make_server(db_path: str, host: str = "127.0.0.1", port: int = 8787, mode: str = "paper",
                 bankroll: float = 1000.0, token: str | None = None) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, body: bytes, ctype: str) -> None:

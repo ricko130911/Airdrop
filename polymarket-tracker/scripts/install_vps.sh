@@ -2,7 +2,7 @@
 # Install pmbot (paper trading) and its dashboard website as always-on services
 # on a Debian/Ubuntu VPS. Run as root; safe to run again (it updates in place).
 #
-#   bash polymarket-tracker/scripts/install_vps.sh          # dashboard on port 8080
+#   bash polymarket-tracker/scripts/install_vps.sh          # dashboard on port 8787 (or the next free one)
 #   bash polymarket-tracker/scripts/install_vps.sh 9000     # another port
 #
 # What it sets up:
@@ -10,7 +10,7 @@
 #   pmbot-retrain.timer   daily: fetch the latest markets, retrain, restart the bot
 set -euo pipefail
 
-PORT="${1:-8080}"
+REQUESTED_PORT="${1:-}"
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 UNIT_DIR="${UNIT_DIR:-/etc/systemd/system}"
 cd "$APP_DIR"
@@ -22,6 +22,34 @@ apt-get install -y -qq python3 python3-numpy ca-certificates > /dev/null
 python3 -c "import numpy" || { echo "numpy gagal dipasang"; exit 1; }
 
 mkdir -p data
+
+# Pick the port: the one given, else the one used last time, else 8787. Never take a port
+# another program already listens on (with no port given, move to the next free one).
+port_free() {
+  python3 -c "import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('0.0.0.0', int(sys.argv[1]))); s.close()" "$1" 2> /dev/null
+}
+systemctl stop pmbot.service 2> /dev/null || true  # free our own port when re-installing
+if [ -n "$REQUESTED_PORT" ]; then
+  PORT="$REQUESTED_PORT"
+  if ! port_free "$PORT"; then
+    echo "Port $PORT sudah dipakai program lain. Jalankan lagi dengan port lain, misalnya: bash $0 9123"
+    exit 1
+  fi
+else
+  PORT="$(cat data/web_port 2> /dev/null || echo 8787)"
+  start="$PORT"
+  while ! port_free "$PORT"; do
+    PORT=$((PORT + 1))
+    if [ "$PORT" -gt $((start + 50)) ]; then
+      echo "Tidak menemukan port kosong di $start-$((start + 50))"
+      exit 1
+    fi
+  done
+  if [ "$PORT" != "$start" ]; then
+    echo "==> Port $start sudah dipakai, memakai port $PORT"
+  fi
+fi
+echo "$PORT" > data/web_port
 TOKEN_FILE=data/web_token
 if [ ! -s "$TOKEN_FILE" ]; then
   python3 -c "import secrets; print(secrets.token_urlsafe(12))" > "$TOKEN_FILE"
@@ -103,6 +131,7 @@ else
 fi
 echo
 echo "  Dashboard : http://${IP:-IP-VPS}:$PORT/?token=$TOKEN"
+echo "  (Jika tidak bisa dibuka, izinkan port $PORT/TCP di firewall panel penyedia VPS.)"
 echo "  Status    : systemctl status pmbot"
 echo "  Log       : journalctl -u pmbot -f"
 echo "  Berhenti  : systemctl disable --now pmbot pmbot-retrain.timer"

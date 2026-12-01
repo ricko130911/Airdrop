@@ -205,20 +205,22 @@ orderbook sisi unggul sering **kosong**, karena tidak ada yang mau menjual. Pelu
 **VPS Debian/Ubuntu, otomatis.** Sebagai root, cukup jalankan:
 
 ```bash
-bash polymarket-tracker/scripts/install_vps.sh        # port 8080 (atau beri nomor port lain)
+bash polymarket-tracker/scripts/install_vps.sh        # port 8787, atau port kosong berikutnya
 ```
 
 Skrip ini memasang Python dan numpy, melatih model (±5 menit), lalu memasang layanan
 systemd `pmbot` (bot + website, restart otomatis, ikut menyala saat VPS reboot) dan timer
 `pmbot-retrain` yang melatih ulang model setiap hari. Di akhir, skrip mencetak link
-dashboard lengkap dengan token. Jika firewall penyedia VPS aktif, buka port 8080 di sana.
+dashboard lengkap dengan token. Port yang sudah dipakai program lain tidak akan diambil;
+port tertentu bisa dipilih dengan `install_vps.sh 9123`. Jika firewall penyedia VPS aktif,
+buka port itu di sana.
 Untuk memperbarui kode: `git pull && systemctl restart pmbot`.
 
 **Di server sendiri (manual).** `serve` menjalankan bot sekaligus website kecil:
 
 ```bash
-python -m pmbot serve --host 0.0.0.0 --port 8080 --token GANTI_DENGAN_RAHASIA
-# buka http://IP-SERVER:8080/?token=GANTI_DENGAN_RAHASIA dari HP atau laptop
+python -m pmbot serve --host 0.0.0.0 --port 8787 --token GANTI_DENGAN_RAHASIA
+# buka http://IP-SERVER:8787/?token=GANTI_DENGAN_RAHASIA dari HP atau laptop
 ```
 
 Halaman itu menampilkan status bot (hidup/mati, pasar, keputusan terakhir), ekuitas,
@@ -233,7 +235,7 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=/home/USER/Airdrop/polymarket-tracker
-ExecStart=/usr/bin/python3 -m pmbot --db data/paper.db serve --host 0.0.0.0 --port 8080 --token GANTI
+ExecStart=/usr/bin/python3 -m pmbot --db data/paper.db serve --host 0.0.0.0 --port 8787 --token GANTI
 Restart=always
 RestartSec=10
 
@@ -260,7 +262,7 @@ cd Airdrop/polymarket-tracker
 # 3. Jalankan (pertama kali: unduh ±30 MB riwayat dan latih model, beberapa menit)
 nohup scripts/run_forever.sh > /dev/null 2>&1 &
 
-# 4. Buka http://localhost:8080 di browser HP
+# 4. Buka http://localhost:8787 di browser HP
 ```
 
 Agar tidak dimatikan Android:

@@ -267,7 +267,7 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("serve", help="jalankan bot + website dashboard")
     p.add_argument("--host", default="127.0.0.1", help="0.0.0.0 agar bisa dibuka dari perangkat lain")
-    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--port", type=int, default=8787)
     p.add_argument("--token", default=None, help="wajibkan ?token=... di URL (disarankan jika host 0.0.0.0)")
     strategy_args(p)
     p.set_defaults(func=cmd_serve)
