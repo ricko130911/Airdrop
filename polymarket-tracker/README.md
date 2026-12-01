@@ -223,9 +223,22 @@ python -m pmbot serve --host 0.0.0.0 --port 8787 --token GANTI_DENGAN_RAHASIA
 # buka http://IP-SERVER:8787/?token=GANTI_DENGAN_RAHASIA dari HP atau laptop
 ```
 
-Halaman itu menampilkan status bot (hidup/mati, pasar, keputusan terakhir), ekuitas,
+Bagian atas halaman adalah panel **Pasar sekarang** yang diperbarui setiap detik: hitung
+mundur, *price to beat*, harga BTC live, rata-rata 60 detik terakhir, harga saham Up/Down
+(beli/jual) dari orderbook, dan peluang Up menurut model bot.
+
+Pasar ini ditentukan oleh feed **Chainlink BTC/USD TWAP 60 detik**: Up menang jika rata-rata
+60 detik di akhir ≥ rata-rata 60 detik saat pasar dibuka. Aturan ini cocok dengan 98,5% hasil
+dari 1.441 pasar, sedangkan aturan "harga akhir vs harga awal" hanya 89,2%. Price to beat
+resmi baru muncul di API ±10 menit setelah pasar mulai, jadi panel memakai perkiraan: rata-rata
+Binance 60 detik sebelum pasar dibuka + selisih Binance↔Chainlink (±$62, dipelajari otomatis
+dari pasar yang sudah selesai). Ketepatannya sekitar ±$3. Harga BTC di panel memakai selisih
+yang sama agar bisa dibandingkan langsung. Di HP, `run_forever.sh` memperbarui panel setiap
+10 detik untuk menghemat data.
+
+Halaman itu juga menampilkan status bot (hidup/mati, pasar, keputusan terakhir), ekuitas,
 PnL, win rate, interval 90%, kurva ekuitas, ringkasan harian, pasar terakhir dan order
-terakhir. Halaman diperbarui otomatis setiap 10 detik. Tanpa `--token`, siapa pun yang
+terakhir. Ringkasan diperbarui setiap 10 detik. Tanpa `--token`, siapa pun yang
 tahu alamatnya bisa melihat. Contoh systemd:
 
 ```ini

@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlparse
 
 from pmtracker.store import Store
 
+from .live import JOURNAL
 from .report import snapshot
 
 log = logging.getLogger("pmbot")
@@ -28,9 +29,33 @@ main{max-width:1100px;margin:0 auto;padding:16px}h1{font-size:20px;margin:0 0 4p
 th,td{padding:6px 8px;text-align:right;border-bottom:1px solid #262a33;white-space:nowrap}th{color:var(--mut);font-weight:500}
 td:first-child,th:first-child,td:nth-child(2),th:nth-child(2){text-align:left}.wrap{overflow-x:auto;background:var(--card);border-radius:10px}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}svg{width:100%;display:block}
+.live{background:var(--card);border-radius:12px;padding:14px;margin-top:12px}
+.lhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.cd{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px}
+.big{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:2px}
+.side{border-radius:10px;padding:10px;background:#11141a}.side .big{font-size:26px}
+.bar{height:8px;border-radius:4px;background:#262a33;overflow:hidden;margin-top:10px}.bar>i{display:block;height:100%;background:var(--acc)}
+.small{font-size:12px;color:var(--mut);margin-top:6px}
 </style></head><body><main>
 <h1>pmbot · BTC Up/Down 5 menit · paper trading</h1>
 <div class="mut" id="sub">memuat…</div>
+<section class="live" id="live">
+  <div class="lhead"><div><div class="k">Pasar sekarang</div><div id="lmarket" class="v">–</div></div>
+  <div style="text-align:right"><div class="k">Sisa waktu</div><div class="cd" id="lcd">–</div></div></div>
+  <div class="bar"><i id="lbar" style="width:0%"></i></div>
+  <div class="lgrid">
+    <div><div class="k">Price to beat (perkiraan)</div><div class="big" id="lptb">–</div></div>
+    <div><div class="k">Harga BTC sekarang</div><div class="big" id="lbtc">–</div><div class="small" id="ldiff"></div></div>
+    <div><div class="k">Rata-rata 60 detik terakhir</div><div class="big" id="lavg">–</div><div class="small" id="lavgnote"></div></div>
+  </div>
+  <div class="lgrid">
+    <div class="side"><div class="k">Saham UP</div><div class="big pos" id="lup">–</div><div class="small" id="lupq"></div></div>
+    <div class="side"><div class="k">Saham DOWN</div><div class="big neg" id="ldown">–</div><div class="small" id="ldownq"></div></div>
+    <div class="side"><div class="k">Model bot: peluang Up</div><div class="big" id="lmodel">–</div><div class="small" id="lreason"></div></div>
+  </div>
+  <div class="small" id="lprev"></div>
+</section>
 <div class="grid" id="kpis"></div>
 <h2>Kurva ekuitas</h2><div class="card"><svg id="chart" height="220"></svg></div>
 <h2>Per hari</h2><div class="wrap"><table id="daily"></table></div>
@@ -81,7 +106,39 @@ async function load() {
     table('orders', [['Waktu (UTC)', 'time'], ['Pasar', 'market'], ['Sisi', 'side'], ['Share', 'shares'], ['Harga', 'avg_price'], ['Biaya', 'cost', usd], ['p_low', 'p_low'], ['Edge ¢', 'edge_cents'], ['Sisa s', 'seconds_left'], ['Status', 'status']], d.orders.slice(-50).reverse());
   } catch (e) { document.getElementById('sub').textContent = 'Gagal memuat data: ' + e; }
 }
+let L = null, Lat = 0;
+const n0 = v => v == null ? '–' : '$' + Number(v).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const cents = v => v == null ? '–' : Math.round(v * 100) + '¢';
+const hm = t => new Date(t * 1000).toISOString().slice(11, 16);
+function setText(id, t, cls) { const e = document.getElementById(id); e.textContent = t; if (cls !== undefined) e.className = e.className.replace(/ ?(pos|neg)/g, '') + (cls ? ' ' + cls : ''); }
+function drawLive() {
+  if (!L) return;
+  const left = Math.max(0, L.end - (L.ts + (Date.now() / 1000 - Lat)));
+  setText('lcd', `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`);
+  document.getElementById('lbar').style.width = (100 * (1 - left / (L.end - L.start))) + '%';
+}
+async function loadLive() {
+  try {
+    const r = await fetch('api/live' + tok); if (!r.ok) return;
+    L = await r.json(); Lat = Date.now() / 1000; if (!L || !L.end) return;
+    setText('lmarket', `BTC Up/Down ${hm(L.start)}–${hm(L.end)} UTC`);
+    setText('lptb', n0(L.price_to_beat));
+    setText('lbtc', n0(L.btc), L.diff == null ? '' : L.diff >= 0 ? 'pos' : 'neg');
+    setText('ldiff', L.diff == null ? 'menunggu data' : `${L.diff >= 0 ? '▲ +' : '▼ -'}${n0(Math.abs(L.diff))} dari price to beat → ${L.lead} unggul`);
+    const inLast = L.settle_average != null;
+    setText('lavg', inLast ? n0(L.settle_average) : '–', inLast ? (L.settle_average >= L.price_to_beat ? 'pos' : 'neg') : '');
+    setText('lavgnote', inLast ? 'penentu hasil: dibandingkan dengan price to beat' : `dihitung mulai ${hm(L.settle_from)} (60 detik terakhir)`);
+    setText('lup', cents(L.up_ask)); setText('lupq', `beli ${cents(L.up_ask)} · jual ${cents(L.up_bid)}`);
+    setText('ldown', cents(L.down_ask)); setText('ldownq', `beli ${cents(L.down_ask)} · jual ${cents(L.down_bid)}`);
+    setText('lmodel', L.model_p_up == null ? '–' : Math.round(L.model_p_up * 100) + '%');
+    setText('lreason', L.reason ? 'keputusan terakhir: ' + L.reason : '');
+    setText('lprev', L.prev_official == null ? 'Price to beat = rata-rata Binance 60 detik sebelum pasar dibuka + selisih Binance↔Chainlink (dipelajari dari pasar sebelumnya).'
+      : `Pasar ${hm(L.prev_start)}: price to beat resmi ${n0(L.prev_official)}, perkiraan bot ${n0(L.prev_estimate)} (selisih ${n0(Math.abs(L.prev_official - L.prev_estimate))}).`);
+    drawLive();
+  } catch (e) {}
+}
 load(); setInterval(load, 10000); addEventListener('resize', load);
+loadLive(); setInterval(loadLive, 1000); setInterval(drawLive, 250);
 </script></body></html>"""
 
 
@@ -117,6 +174,14 @@ def make_server(db_path: str, host: str = "127.0.0.1", port: int = 8787, mode: s
                 return self._send(403, b"token salah", "text/plain; charset=utf-8")
             if url.path in ("/", "/index.html"):
                 return self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+            if url.path == "/api/live":
+                store = Store(db_path)
+                try:
+                    store.db.executescript(JOURNAL)
+                    row = store.db.execute("SELECT data FROM bot_live WHERE mode=?", (mode,)).fetchone()
+                finally:
+                    store.close()
+                return self._send(200, (row[0] if row else "{}").encode(), "application/json")
             if url.path == "/api/data":
                 store = Store(db_path)  # one connection per request: sqlite objects are per thread
                 try:

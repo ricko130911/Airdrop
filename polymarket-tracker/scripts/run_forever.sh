@@ -18,7 +18,8 @@ prev=""
 for a in "$@"; do [ "$prev" = "--port" ] && PORT="$a"; prev="$a"; done
 echo "Bot + website berjalan. Buka http://localhost:$PORT di browser HP. Log: data/paper.log"
 while true; do
-  python3 -u -m pmbot --db data/paper.db serve "$@" >> data/paper.log 2>&1
+  # On a phone: refresh prices every 10 s outside the trading window to save data (override with --idle-refresh 2 --quotes-every 2)
+  python3 -u -m pmbot --db data/paper.db serve --idle-refresh 10 --quotes-every 10 "$@" >> data/paper.log 2>&1
   echo "$(date -u '+%F %T') serve berhenti (kode $?), mulai ulang dalam 10 detik" >> data/paper.log
   sleep 10
 done

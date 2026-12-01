@@ -109,6 +109,12 @@ class PolymarketAPI:
                          {"q": query, "search_profiles": "true", "limit_per_type": limit})
         return body.get("profiles") or []
 
+    def event_by_slug(self, slug: str) -> dict | None:
+        """The event itself (holds eventMetadata, e.g. the official priceToBeat once published)."""
+        body = self._get(self.gamma_api, "/events", {"slug": slug})
+        events = body if isinstance(body, list) else [body]
+        return events[0] if events and isinstance(events[0], dict) else None
+
     def market_by_slug(self, slug: str) -> dict | None:
         body = self._get(self.gamma_api, "/events", {"slug": slug})
         events = body if isinstance(body, list) else [body]

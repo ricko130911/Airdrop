@@ -153,7 +153,8 @@ def cmd_paper(args, store):
         model = LeadModel.load(args.model)
     except FileNotFoundError:
         raise SystemExit(f"Model {args.model} belum ada. Jalankan dulu: python -m pmbot train")
-    bot = LiveBot(store, model, strategy_from(args), risk_from(args), args.asset, args.window)
+    bot = LiveBot(store, model, strategy_from(args), risk_from(args), args.asset, args.window,
+                  idle_refresh=args.idle_refresh, quotes_every=args.quotes_every)
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
@@ -198,7 +199,8 @@ def cmd_serve(args, store):
         bot_store = Store(args.db)
         ensure_schema(bot_store)
         try:
-            LiveBot(bot_store, model, strategy_from(args), risk_from(args), args.asset, args.window).run(stop=stop)
+            LiveBot(bot_store, model, strategy_from(args), risk_from(args), args.asset, args.window,
+                    idle_refresh=args.idle_refresh, quotes_every=args.quotes_every).run(stop=stop)
         finally:
             bot_store.close()
 
@@ -262,6 +264,8 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("paper", help="jalankan bot live dengan uang simulasi")
     p.add_argument("--minutes", type=float, default=None, help="berhenti setelah N menit")
+    p.add_argument("--idle-refresh", type=float, default=10, help="detik antar ambil harga BTC di luar jendela")
+    p.add_argument("--quotes-every", type=float, default=0, help="detik antar ambil harga Up/Down (0 = mati)")
     strategy_args(p)
     p.set_defaults(func=cmd_paper)
 
@@ -269,6 +273,8 @@ def main(argv=None) -> int:
     p.add_argument("--host", default="127.0.0.1", help="0.0.0.0 agar bisa dibuka dari perangkat lain")
     p.add_argument("--port", type=int, default=8787)
     p.add_argument("--token", default=None, help="wajibkan ?token=... di URL (disarankan jika host 0.0.0.0)")
+    p.add_argument("--idle-refresh", type=float, default=2, help="detik antar ambil harga BTC di luar jendela")
+    p.add_argument("--quotes-every", type=float, default=2, help="detik antar ambil harga Up/Down untuk panel live")
     strategy_args(p)
     p.set_defaults(func=cmd_serve)
 

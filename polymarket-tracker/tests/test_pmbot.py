@@ -239,3 +239,51 @@ def test_web_server_token_and_quiet_errors(tmp_path, capsys):
         server.shutdown()
         server.server_close()
     assert "Traceback" not in capsys.readouterr().err
+
+
+def test_price_to_beat_and_live_panel(tmp_path):
+    import json
+    import threading
+    import urllib.request
+
+    from pmbot.ptb import PriceToBeat, mean_close
+    from pmbot.web import make_server
+
+    def binance(url):  # every past window: Binance averages exactly 100 before its start
+        start = int(url.split("startTime=")[1].split("&")[0]) // 1000
+        return [[(start + i) * 1000, "100", "0", "0", "100"] for i in range(60)]
+
+    class Events:
+        def event_by_slug(self, slug):
+            return {"eventMetadata": {"priceToBeat": 40.0}}  # official = Binance - 60
+
+    ptb = PriceToBeat(Events(), binance, "BTCUSDT")
+    ptb.refresh(START + 7200, max_fetch=5)
+    assert ptb.offset() == -60 and len(ptb.samples) == 5
+    assert ptb.latest()[1:] == (40.0, 40.0)
+
+    class Books(FakeClob):
+        def top(self, token):
+            return (0.94, 0.95) if token == "up" else (0.05, 0.06)
+
+    db = str(tmp_path / "paper.db")
+    store = Store(db)
+    prices = flat_then_up_spot(START)
+    bot = LiveBot(store, confident_model(), StrategyConfig(), RiskConfig(), api=FakeGamma(),
+                  spot=FakeSpot(prices), clob=Books(), clock=lambda: START + 250.5, quotes_every=1, ptb=ptb)
+    bot.tick()
+    live = json.loads(store.db.execute("SELECT data FROM bot_live").fetchone()[0])
+    assert live["price_to_beat"] == pytest.approx(mean_close(prices, START - 60, START) - 60)
+    assert live["lead"] == "Up" and live["diff"] > 0
+    assert live["settle_average"] == pytest.approx(mean_close(prices, START + 240, START + 250, 1) - 60)
+    assert (live["up_ask"], live["down_bid"]) == (0.95, 0.05)
+
+    server = make_server(db, "127.0.0.1", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        got = json.load(opener.open(f"http://127.0.0.1:{server.server_address[1]}/api/live", timeout=5))
+        assert got["slug"] == live["slug"] and got["up_ask"] == 0.95
+    finally:
+        server.shutdown()
+        server.server_close()
