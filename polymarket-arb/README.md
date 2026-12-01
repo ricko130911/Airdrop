@@ -86,6 +86,14 @@ Perekam (`--record`) sekaligus menyajikan dashboard web: harga live semua market
 grafik Σ ask dan UP/DOWN, pemenang setiap round, dan hasil backtest (otomatis tiap 30 menit
 plus tombol "Jalankan backtest"). Read-only: tidak ada wallet, tidak ada order.
 
+Cara tercepat di VPS Ubuntu baru (satu skrip: swap, Rust, build, pm2, firewall, password):
+```bash
+apt update && apt install -y git
+git clone -b ccr-ab07a9a8-733hdf https://github.com/ricko130911/airdrop.git ~/airdrop
+bash ~/airdrop/polymarket-arb/scripts/setup-vps.sh
+```
+
+Atau langkah manual:
 ```bash
 # sekali saja: Node.js + pm2
 apt install -y nodejs npm && npm i -g pm2
