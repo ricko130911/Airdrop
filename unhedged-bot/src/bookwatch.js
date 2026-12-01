@@ -1,22 +1,14 @@
 // Pemantau order book Unhedged secara LANGSUNG lewat WebSocket market gateway (hanya membaca, tidak membeli).
-// Dokumentasi: wss://market-gateway.unhedged.gg/ws, JSON-RPC: snapshot, subscribe (best_bid_ask, snapshot_update, trade).
 //
-// Tujuan: melihat apakah ada penjual & transaksi di detik-detik terakhir round. Bila ada transaksi
-// di 0.95-0.99 menjelang tutup tapi bot tidak pernah melihat penjual, berarti penjual ada tetapi
-// diambil pembeli lain yang lebih cepat. Bila tidak ada transaksi sama sekali, pasar memang kosong.
-import { discoverMarkets, durationLabel } from './markets.js';
+// Di 60 detik terakhir setiap round, setiap 5 detik ditampilkan PERBANDINGAN:
+//   gateway (order book asli dari mesin pencocokan)  vs  REST (yang selama ini dibaca bot).
+// Dengan ini terlihat: apakah ada penjual di detik-detik akhir, dan apakah bot (REST) melihatnya.
+import { discoverMarkets, durationLabel, bookTop } from './markets.js';
+import { GATEWAY_URL, MarketBook, parseTrade } from './gateway.js';
 
-export const GATEWAY_URL = 'wss://market-gateway.unhedged.gg/ws';
+export { GATEWAY_URL };
 
-const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
-function pickNum(o, keys) {
-  for (const k of keys) {
-    const v = num(o?.[k]);
-    if (v !== null) return v;
-  }
-  return null;
-}
-/** Gabungkan isi pesan (level atas + params/data/result) agar field mudah dicari apa pun bentuknya. */
+/** Gabungkan isi pesan (level atas + params/data/result). */
 export function flatten(msg) {
   const inner = [msg?.params, msg?.data, msg?.result].filter((x) => x && typeof x === 'object' && !Array.isArray(x));
   return Object.assign({}, ...inner, msg);
@@ -26,11 +18,13 @@ export function eventType(msg) {
   return String(msg?.type ?? msg?.event ?? msg?.method ?? f.msg ?? f.type ?? 'unknown');
 }
 
+const px = (l) => (l ? `${l.price.toFixed(2)}×${Math.round(l.qty)}${l.cross ? ' (silang)' : ''}` : '-');
+
 /**
- * @param {{api:any, cfg:any, seconds?:number, asset?:string|null, out?:(s:string)=>void, WebSocketImpl?:any, url?:string, now?:()=>number}} o
+ * @param {{api:any, cfg:any, seconds?:number, asset?:string|null, out?:(s:string)=>void, WebSocketImpl?:any, url?:string, now?:()=>number, compareEveryMs?:number}} o
  * @returns {Promise<object>} ringkasan per market
  */
-export async function watchOrderBook({ api, cfg, seconds = 330, asset = null, out = console.log, WebSocketImpl = globalThis.WebSocket, url = GATEWAY_URL, now = () => Date.now() }) {
+export async function watchOrderBook({ api, cfg, seconds = 330, asset = null, out = console.log, WebSocketImpl = globalThis.WebSocket, url = GATEWAY_URL, now = () => Date.now(), compareEveryMs = 5000 }) {
   if (!WebSocketImpl) throw new Error('WebSocket tidak tersedia di Node ini (butuh Node 22 atau lebih baru)');
   const { accepted } = await discoverMarkets(api, cfg);
   const markets = accepted
@@ -39,8 +33,11 @@ export async function watchOrderBook({ api, cfg, seconds = 330, asset = null, ou
       id: a.market.id,
       name: `${a.asset} ${durationLabel(a.durationSec)}`,
       endMs: a.window.endMs,
-      outcomes: { [a.sides.up.engineId ?? 'out_0']: 'UP', [a.sides.down.engineId ?? 'out_1']: 'DOWN', Up: 'UP', Down: 'DOWN' },
-      stats: { bba: 0, diffs: 0, trades: [], asksLate: [], snapshot: null },
+      sides: a.sides,
+      upId: a.sides.up.engineId ?? 'out_0',
+      downId: a.sides.down.engineId ?? 'out_1',
+      book: new MarketBook(),
+      stats: { bba: 0, diffs: 0, trades: [], gwLate: { UP: null, DOWN: null }, restLate: { UP: null, DOWN: null } },
     }));
   if (!markets.length) {
     out('Tidak ada market yang cocok untuk dipantau.');
@@ -49,46 +46,89 @@ export async function watchOrderBook({ api, cfg, seconds = 330, asset = null, ou
   const byId = new Map(markets.map((m) => [m.id, m]));
   const left = (m) => Math.round((m.endMs - now()) / 1000);
   const clock = () => new Date(now()).toISOString().slice(11, 19);
-  const rawShown = new Map();
-  const showRaw = (type, msg) => {
-    const n = rawShown.get(type) ?? 0;
-    if (n >= 2) return;
-    rawShown.set(type, n + 1);
-    out(`   [contoh mentah ${type}] ${JSON.stringify(msg).slice(0, 500)}`);
-  };
+  const nameOf = (m, outcome) => (outcome === m.upId ? 'UP' : outcome === m.downId ? 'DOWN' : outcome);
+  const lower = (a, b) => (b === null ? a : a === null ? b : Math.min(a, b));
 
   out(`Memantau ${markets.length} market selama ${seconds} dtk lewat ${url}`);
-  for (const m of markets) out(`- ${m.name} (tutup dalam ${left(m)} dtk) ${m.id}`);
+  for (const m of markets) out(`- ${m.name} (tutup dalam ${left(m)} dtk)`);
+
+  /** Bandingkan gateway vs REST untuk market di 60 detik terakhir. */
+  async function compare() {
+    for (const m of markets) {
+      const sisa = left(m);
+      if (sisa > 60 || sisa < 0) continue;
+      const gUp = m.book.effectiveAsk(m.upId, m.downId);
+      const gDown = m.book.effectiveAsk(m.downId, m.upId);
+      let rest = '-';
+      try {
+        const r = await api.market(m.id);
+        const mk = r?.market ?? r;
+        const top = bookTop(mk, m.sides);
+        rest = `UP ${top.up.bestAsk ?? '-'} · DOWN ${top.down.bestAsk ?? '-'}`;
+        if (sisa <= 45) {
+          m.stats.restLate.UP = lower(m.stats.restLate.UP, top.up.bestAsk);
+          m.stats.restLate.DOWN = lower(m.stats.restLate.DOWN, top.down.bestAsk);
+        }
+      } catch (e) {
+        rest = `gagal (${e.message.slice(0, 40)})`;
+      }
+      if (sisa <= 45) {
+        m.stats.gwLate.UP = lower(m.stats.gwLate.UP, gUp?.price ?? null);
+        m.stats.gwLate.DOWN = lower(m.stats.gwLate.DOWN, gDown?.price ?? null);
+      }
+      out(
+        `${clock()} ${m.name} sisa ${sisa}s | GATEWAY beli UP ${px(gUp)} · DOWN ${px(gDown)}` +
+          ` | ask langsung UP [${m.book.asks(m.upId).map(px).join(' ') || '-'}] DOWN [${m.book.asks(m.downId).map(px).join(' ') || '-'}]` +
+          ` | REST (dibaca bot) ${rest}`,
+      );
+    }
+  }
 
   return new Promise((resolve) => {
     let nextId = 1;
-    const pending = new Map(); // id -> {kind, market}
+    const pending = new Map();
     const ws = new WebSocketImpl(url);
+    let busy = false;
+    const cmpTimer = setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        await compare();
+      } finally {
+        busy = false;
+      }
+    }, compareEveryMs);
+    const statusTimer = setInterval(() => {
+      const t = markets.reduce((s, m) => s + m.stats.trades.length, 0);
+      out(`${clock()} status: ${markets.reduce((s, m) => s + m.stats.diffs, 0)} perubahan book, ${t} transaksi`);
+    }, 30_000);
     const finish = () => {
+      clearInterval(cmpTimer);
+      clearInterval(statusTimer);
       try {
         ws.close();
       } catch {
         /* abaikan */
       }
-      clearInterval(statusTimer);
       out('\n== Ringkasan ==');
       const summary = {};
       for (const m of markets) {
         const late = m.stats.trades.filter((t) => t.left !== null && t.left <= 45 && t.left >= 0);
-        summary[m.name] = { bestBidAsk: m.stats.bba, bookDiffs: m.stats.diffs, trades: m.stats.trades.length, tradesLast45s: late.length, asksSeenLast45s: m.stats.asksLate.length };
+        summary[m.name] = {
+          bookDiffs: m.stats.diffs,
+          trades: m.stats.trades.length,
+          tradesLast45s: late.length,
+          gatewayCheapestLast45s: m.stats.gwLate,
+          restCheapestLast45s: m.stats.restLate,
+        };
         out(
-          `${m.name}: update harga ${m.stats.bba}x · perubahan book ${m.stats.diffs}x · transaksi ${m.stats.trades.length}x` +
-            ` (45 dtk terakhir: ${late.length}x${late.length ? ' @ ' + late.map((t) => `${t.side ?? '?'} ${t.price ?? '?'}×${t.qty ?? '?'}`).join(', ') : ''})` +
-            ` · ask terlihat di 45 dtk terakhir: ${m.stats.asksLate.length ? m.stats.asksLate.slice(0, 5).join(', ') : 'tidak ada'}`,
+          `${m.name}: transaksi ${m.stats.trades.length}x (45 dtk terakhir: ${late.length}x${late.length ? ' → ' + late.map((t) => t.text).join(', ') : ''})` +
+            ` | harga beli termurah 45 dtk terakhir: GATEWAY UP ${m.stats.gwLate.UP ?? '-'} / DOWN ${m.stats.gwLate.DOWN ?? '-'}` +
+            ` · REST UP ${m.stats.restLate.UP ?? '-'} / DOWN ${m.stats.restLate.DOWN ?? '-'}`,
         );
       }
       resolve(summary);
     };
-    const statusTimer = setInterval(() => {
-      const t = markets.reduce((s, m) => s + m.stats.trades.length, 0);
-      const b = markets.reduce((s, m) => s + m.stats.bba, 0);
-      out(`${clock()} status: ${b} update harga, ${t} transaksi tercatat`);
-    }, 30_000);
     setTimeout(finish, seconds * 1000);
 
     ws.onopen = () => {
@@ -101,7 +141,7 @@ export async function watchOrderBook({ api, cfg, seconds = 330, asset = null, ou
           const uid = nextId++;
           pending.set(uid, { kind: 'subscribe', market: m });
           ws.send(JSON.stringify({ id: uid, method: 'subscribe', params: { market_id: m.id, best_bid_ask: true, snapshot_update: true, trade: true } }));
-        }, i * 250); // dijarakkan agar tidak kena batas pesan gateway
+        }, i * 250);
       });
     };
     ws.onerror = (e) => out(`${clock()} error WebSocket: ${e?.message ?? e?.type ?? e}`);
@@ -113,7 +153,6 @@ export async function watchOrderBook({ api, cfg, seconds = 330, asset = null, ou
       } catch {
         return;
       }
-      // Jawaban JSON-RPC
       if (msg.id !== undefined && pending.has(msg.id)) {
         const p = pending.get(msg.id);
         pending.delete(msg.id);
@@ -122,41 +161,32 @@ export async function watchOrderBook({ api, cfg, seconds = 330, asset = null, ou
           return;
         }
         if (p.kind === 'snapshot') {
-          p.market.stats.snapshot = msg.result ?? null;
-          out(`${clock()} snapshot ${p.market.name} (sisa ${left(p.market)} dtk): ${JSON.stringify(msg.result ?? null).slice(0, 700)}`);
-        } else {
-          out(`${clock()} berlangganan ${p.market.name}: ${JSON.stringify(msg.result ?? 'ok').slice(0, 120)}`);
+          const m = p.market;
+          m.book.loadSnapshot(msg.result, now());
+          out(
+            `${clock()} snapshot ${m.name} (sisa ${left(m)}s): ask UP [${m.book.asks(m.upId).map(px).join(' ') || '-'}]` +
+              ` DOWN [${m.book.asks(m.downId).map(px).join(' ') || '-'}] | beli efektif UP ${px(m.book.effectiveAsk(m.upId, m.downId))} DOWN ${px(m.book.effectiveAsk(m.downId, m.upId))}`,
+          );
         }
         return;
       }
-      // Event dari gateway
       const type = eventType(msg);
-      const f = flatten(msg);
-      const m = byId.get(f.market_id ?? f.marketId ?? f.market);
-      showRaw(type, msg);
+      const m = byId.get(msg.market_id);
       if (!m) return;
       const sisa = left(m);
-      const outcome = m.outcomes[f.outcome ?? f.outcome_id ?? f.outcomeId] ?? f.outcome ?? '?';
-      if (/best_bid_ask/.test(type)) {
+      if (type === 'snapshot_update') {
+        if (m.book.applyUpdate(msg, now())) m.stats.diffs++;
+      } else if (type === 'best_bid_ask') {
         m.stats.bba++;
-        const bid = pickNum(f, ['best_bid', 'bid', 'bid_price', 'bestBid']);
-        const ask = pickNum(f, ['best_ask', 'ask', 'ask_price', 'bestAsk']);
-        const askQty = pickNum(f, ['best_ask_qty', 'ask_qty', 'ask_size', 'ask_quantity', 'bestAskQty']);
-        if (ask !== null && sisa <= 45 && sisa >= 0) m.stats.asksLate.push(`${outcome} ${ask}${askQty !== null ? '×' + askQty : ''} (sisa ${sisa}s)`);
-        if (sisa <= 60 && sisa >= -5) out(`${clock()} ${m.name} sisa ${sisa}s | ${outcome} bid ${bid ?? '-'} / ask ${ask ?? '-'}${askQty !== null ? ' ×' + askQty : ''}`);
-      } else if (/snapshot_update|diff|book/.test(type)) {
-        m.stats.diffs++;
-      } else if (/trade/.test(type)) {
-        const t = {
-          left: sisa,
-          side: outcome,
-          price: pickNum(f, ['price', 'px', 'trade_price', 'exec_price']),
-          qty: pickNum(f, ['qty', 'quantity', 'size', 'amount']),
-        };
-        m.stats.trades.push(t);
-        out(`${clock()} TRANSAKSI ${m.name} sisa ${sisa}s | ${t.side} @ ${t.price ?? '?'} × ${t.qty ?? '?'}`);
-      } else if (/finish_market/.test(type)) {
-        out(`${clock()} ${m.name} selesai (finish_market)`);
+      } else if (type === 'trade') {
+        const t = parseTrade(msg);
+        const legs = t.legs.map((l) => `${nameOf(m, l.outcome)} ${l.price ?? '?'}`).join(' + ');
+        const who = t.takerSide === 'ask' ? 'penjual menjual ke order beli' : t.takerSide === 'bid' ? 'pembeli mengambil penjual' : t.takerSide ?? '?';
+        const text = `${legs} × ${t.qty ?? '?'} (${who})`;
+        m.stats.trades.push({ left: sisa, text });
+        out(`${clock()} TRANSAKSI ${m.name} sisa ${sisa}s | ${text}`);
+      } else if (type === 'finish_market') {
+        out(`${clock()} ${m.name} selesai`);
       }
     };
   });
