@@ -201,3 +201,41 @@ def test_heartbeat_export_and_restore(tmp_path):
     again = snapshot(fresh, now=now[0])
     assert again["summary"][0]["equity"] == snap["summary"][0]["equity"]
     assert again["markets"][0]["pnl"] == snap["markets"][0]["pnl"]
+
+
+def test_web_server_token_and_quiet_errors(tmp_path, capsys):
+    import json
+    import socket
+    import struct
+    import threading
+    import time
+    import urllib.error
+    import urllib.request
+
+    from pmbot.web import make_server
+
+    db = str(tmp_path / "paper.db")
+    Store(db).close()
+    server = make_server(db, "127.0.0.1", 0, token="rahasia")
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        body = json.load(opener.open(f"http://127.0.0.1:{port}/api/data?token=rahasia", timeout=5))
+        assert body["summary"][0]["equity"] == 1000.0
+        for bad in ("salah", "%C3%A9"):  # wrong token, non-ASCII token
+            try:
+                opener.open(f"http://127.0.0.1:{port}/?token={bad}", timeout=5)
+                raise AssertionError("expected 403")
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 403
+        # a client that connects and resets must not print a traceback
+        s = socket.create_connection(("127.0.0.1", port))
+        s.sendall(b"GET /api/data?token=rahasia HTTP/1.1\r\nHost: x\r\n")
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        s.close()
+        time.sleep(0.3)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert "Traceback" not in capsys.readouterr().err

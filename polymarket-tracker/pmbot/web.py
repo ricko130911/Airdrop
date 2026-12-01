@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -84,9 +85,24 @@ load(); setInterval(load, 10000); addEventListener('resize', load);
 </script></body></html>"""
 
 
+class QuietServer(ThreadingHTTPServer):
+    """A public port gets dropped connections and scanners all day; don't print tracebacks for them."""
+
+    daemon_threads = True
+    DROPPED = (ConnectionResetError, BrokenPipeError, ConnectionAbortedError, TimeoutError)
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, self.DROPPED):
+            return
+        log.warning("web: %s: %s (dari %s)", type(exc).__name__, exc, client_address[0])
+
+
 def make_server(db_path: str, host: str = "127.0.0.1", port: int = 8787, mode: str = "paper",
                 bankroll: float = 1000.0, token: str | None = None) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30  # close connections that send nothing
+
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
@@ -96,7 +112,8 @@ def make_server(db_path: str, host: str = "127.0.0.1", port: int = 8787, mode: s
 
         def do_GET(self):  # noqa: N802
             url = urlparse(self.path)
-            if token and not secrets.compare_digest(parse_qs(url.query).get("token", [""])[0], token):
+            given = parse_qs(url.query).get("token", [""])[0]
+            if token and not secrets.compare_digest(given.encode(), token.encode()):
                 return self._send(403, b"token salah", "text/plain; charset=utf-8")
             if url.path in ("/", "/index.html"):
                 return self._send(200, PAGE.encode(), "text/html; charset=utf-8")
@@ -112,4 +129,4 @@ def make_server(db_path: str, host: str = "127.0.0.1", port: int = 8787, mode: s
         def log_message(self, *args):  # keep the bot's log readable
             pass
 
-    return ThreadingHTTPServer((host, port), Handler)
+    return QuietServer((host, port), Handler)
