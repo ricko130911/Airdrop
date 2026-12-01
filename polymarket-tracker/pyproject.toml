@@ -1,0 +1,9 @@
+[project]
+name = "pmtracker"
+version = "0.1.0"
+description = "Record Polymarket leaderboard traders and analyze their strategies"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

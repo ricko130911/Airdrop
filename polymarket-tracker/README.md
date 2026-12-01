@@ -1,0 +1,117 @@
+# polymarket-tracker
+
+Perekam leaderboard Polymarket dan pembedah strategi trader. Tool ini
+merekam setiap trade trader yang Anda ikuti (misalnya Bonereaper) secara
+terus-menerus ke database SQLite. Dari data itu, tool menyusun "sidik jari"
+strategi mereka: pasar apa, kapan masuk, di harga berapa, sisi mana, dan
+dari mana sebenarnya profitnya.
+
+Tidak butuh API key. Semua data berasal dari API publik Polymarket
+(Data API v2 dan Gamma API), plus harga BTC per detik dari Binance.
+Hanya memakai library standar Python (3.10+).
+
+## Mulai cepat
+
+```bash
+cd polymarket-tracker
+
+python -m pmtracker leaderboard --period MONTH --category CRYPTO --limit 20
+python -m pmtracker find bonereaper              # cari wallet dari nama
+python -m pmtracker follow Bonereaper            # ikuti (nama atau wallet 0x...)
+python -m pmtracker sync --backfill-hours 24     # ambil 24 jam terakhir + snapshot
+python -m pmtracker analyze Bonereaper           # sidik jari strategi
+python -m pmtracker record Bonereaper            # rekam jejak PnL & rank dari waktu ke waktu
+python -m pmtracker export Bonereaper --out bonereaper.csv
+
+# Rekam terus-menerus: trade setiap 30 detik, leaderboard setiap 15 menit
+python -m pmtracker run
+python -m pmtracker run --follow-top 10 --category CRYPTO --boards DAY,WEEK
+```
+
+Database default ada di `data/pmtracker.db` (bisa diganti dengan `--db`).
+Kalau tracker sempat mati, saat jalan lagi ia otomatis mengisi celah data
+sejak trade terakhir yang tersimpan.
+
+## Yang direkam
+
+| Tabel | Isi |
+|---|---|
+| `activity` | Setiap TRADE, REDEEM, MERGE, SPLIT, REWARD dan REBATE trader yang diikuti |
+| `leaderboard` | Snapshot leaderboard (DAY/WEEK/MONTH/ALL) setiap 15 menit |
+| `trader_stats` | PnL, volume dan rank tiap trader per periode, setiap snapshot |
+| `portfolio` | Nilai portfolio dan jumlah posisi terbuka |
+| `markets` | Cache pemenang tiap pasar |
+| `prices` | Cache harga spot 1 detik dari Binance |
+
+## Agar benar-benar merekam terus
+
+Tracker harus berjalan di mesin yang selalu menyala. Sesi cloud Claude
+bersifat sementara.
+
+- **VPS Linux (disarankan).** Contoh unit systemd di `/etc/systemd/system/pmtracker.service`:
+  ```ini
+  [Unit]
+  Description=Polymarket tracker
+  After=network-online.target
+
+  [Service]
+  WorkingDirectory=/home/USER/Airdrop/polymarket-tracker
+  ExecStart=/usr/bin/python3 -m pmtracker run --follow-top 10 --category CRYPTO
+  Restart=always
+  RestartSec=10
+
+  [Install]
+  WantedBy=multi-user.target
+  ```
+  Aktifkan dengan `sudo systemctl enable --now pmtracker`, lihat log dengan
+  `journalctl -u pmtracker -f`.
+- **Cepat tanpa systemd:** `nohup python3 -m pmtracker run > tracker.log 2>&1 &`, atau di dalam `tmux`.
+- **HP Android:** install Termux, `pkg install python git`, clone repo, lalu jalankan `python -m pmtracker run`.
+
+Volume data: Bonereaper menghasilkan ±15.000 baris per hari (±5 MB/hari di SQLite).
+
+## Membaca hasil `analyze`
+
+- **Fee.** Kolom `usdc_size` dari Polymarket sudah termasuk fee taker. Di pasar
+  crypto Up/Down fee-nya ≈ 5% × harga × (1 − harga) per share, yaitu 1,25¢ di
+  harga 50¢ dan hampir 0 di harga 98¢. Fill tanpa fee berarti fill maker.
+- **Harga pasangan.** Harga rata-rata Up + harga rata-rata Down. Di bawah $1
+  berarti bagian yang ter-hedge memang terkunci untung.
+- **Tabel per rentang harga.** *Menang* = persentase share yang benar-benar
+  menang. *Edge* = Menang − harga yang dibayar. Ini menunjukkan di harga mana
+  trader itu benar-benar punya keunggulan, tanpa asumsi model apa pun.
+- **Unggul / Gerak.** Apakah mereka membeli sisi yang sedang unggul menurut harga
+  spot Binance satu detik sebelumnya, dan seberapa jauh harga spot sudah bergerak
+  dari harga pembuka. Polymarket memakai data Chainlink, jadi angka ini perkiraan.
+
+## Temuan awal: Bonereaper (24 jam, 30 Nov–1 Des 2026)
+
+| | |
+|---|---|
+| Pasar | 99,5% BTC Up/Down 5 menit, hanya BUY, tidak pernah jual |
+| Volume | $666 ribu/hari, 14.362 trade, order ±60 share |
+| Fee | $5.620/hari; 83% fill sebagai taker |
+| Harga pasangan | median $1,126, jadi **bukan** arbitrase (hanya 78/327 pasar di bawah $1) |
+| Sisi dominan | 87% USDC dibeli di sisi yang sedang unggul menurut spot; sisi yang dibeli lebih banyak menang 77% |
+| 58% modal | dipakai membeli di harga ≥95¢ (rata-rata 98,3¢, menang 99,2%): +$3.115 |
+| 30–70¢ | edge +2,6–2,9¢ per share: +$4.779 |
+| <30¢ (sisi murah) | edge −1,3¢: −$2.615 |
+| Hasil | +$5.048 setelah fee (ROI 0,76%), plus taker rebate $2.269 |
+| Leaderboard | Bulan ini +$165.871, **sepanjang masa −$146.485** dari volume $288 juta |
+
+Artinya: strategi mereka adalah membeli sisi yang sedang menang (momentum vs
+harga pembuka), terutama di harga 95–99¢, dengan volume sangat besar.
+Keuntungannya hanya sekitar 1¢ per share, sehingga sangat bergantung pada
+kecepatan, fee, dan rebate. Data API muncul 5–26 detik setelah trade, jadi
+menyalin trade mereka langsung (copy-trade) hampir pasti terlambat. Pendekatan
+yang lebih realistis adalah meniru aturannya: pantau harga spot sendiri, lalu
+masuk saat kondisinya sama. Itu pun perlu diuji dulu dengan data yang direkam.
+
+Ini satu hari data, bukan kesimpulan final. Biarkan tracker merekam beberapa
+minggu sebelum mengambil keputusan.
+
+## Tes
+
+```bash
+python -m pytest -q
+```
