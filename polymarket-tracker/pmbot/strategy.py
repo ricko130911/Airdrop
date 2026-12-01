@@ -15,7 +15,7 @@ class StrategyConfig:
     min_edge: float = 0.004  # required (p_low - price - fee) per share, in dollars
     quantile: float = 0.10  # bootstrap quantile used for p_low
     fee_coef: float = 0.05  # taker fee per share = fee_coef * p * (1 - p)
-    min_price: float = 0.50  # only buy the favourite
+    min_price: float = 0.80  # only buy when the market agrees it is likely (avoids adverse selection)
     max_price: float = 0.995
     kelly_fraction: float = 0.25
     max_stake_per_order: float = 50.0

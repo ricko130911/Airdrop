@@ -31,7 +31,7 @@ def strategy_from(args) -> StrategyConfig:
     return StrategyConfig(min_seconds_left=args.min_left, max_seconds_left=args.max_left, min_move_bps=args.min_move,
                           min_edge=args.min_edge / 100, quantile=args.quantile, kelly_fraction=args.kelly,
                           max_stake_per_order=args.max_order, max_stake_per_market=args.max_market,
-                          max_price=args.max_price / 100)
+                          min_price=args.min_price / 100, max_price=args.max_price / 100)
 
 
 def risk_from(args) -> RiskConfig:
@@ -93,6 +93,9 @@ def cmd_train(args, store):
 
 def cmd_backtest(args, store):
     markets = load_markets(store, args)
+    if args.holdout_days:  # keep the most recent days untouched (final test set)
+        cut = markets[-1]["start"] - int(args.holdout_days * 86400)
+        markets = [m for m in markets if m["start"] < cut]
     split = markets[-1]["start"] - int(args.test_days * 86400)
     train_set = [m for m in markets if m["start"] < split]
     test_set = [m for m in markets if m["start"] >= split]
@@ -199,6 +202,7 @@ def main(argv=None) -> int:
         p.add_argument("--min-edge", type=float, default=0.4, help="edge minimum per share (sen) setelah fee")
         p.add_argument("--quantile", type=float, default=0.10, help="kuantil bootstrap untuk p_low")
         p.add_argument("--kelly", type=float, default=0.25, help="pecahan Kelly")
+        p.add_argument("--min-price", type=float, default=80, help="harga minimum (sen): hanya beli saat pasar juga yakin")
         p.add_argument("--max-price", type=float, default=99.5, help="harga maksimum (sen)")
         p.add_argument("--max-order", type=float, default=50)
         p.add_argument("--max-market", type=float, default=100)
@@ -214,6 +218,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("backtest", help="latih di data lama, uji di data terbaru")
     p.add_argument("--test-days", type=float, default=2)
     p.add_argument("--slippage", type=float, default=1, help="slippage (sen) di atas harga trade historis")
+    p.add_argument("--holdout-days", type=float, default=0,
+                   help="abaikan N hari terbaru (simpan untuk uji akhir; pakai saat memilih parameter)")
     model_args(p)
     strategy_args(p)
     p.set_defaults(func=cmd_backtest)

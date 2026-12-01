@@ -137,8 +137,10 @@ BTC 5 menit, hanya jika peluang menang (versi konservatif) lebih tinggi dari har
    rate nyata di rentang prediksi yang sama, dengan setiap pasar dihitung satu kali.
    Rentang yang datanya kurang dari 30 pasar tidak pernah dipakai.
 4. **Eksekusi.** Baca orderbook CLOB live, ambil level ask selama
-   `p_low − harga − fee ≥ edge minimum` (default 0,4¢/share). Hanya 50% ukuran yang
-   tampil dianggap bisa didapat, karena ada latensi.
+   `p_low − harga − fee ≥ edge minimum` (default 0,4¢/share), dan hanya di harga
+   **≥80¢**, saat pasar juga sudah yakin. Membeli saat pasar jauh lebih murah dari
+   model terbukti rugi (lihat hasil di bawah). Hanya 50% ukuran yang tampil dianggap
+   bisa didapat, karena ada latensi.
 5. **Ukuran posisi.** ¼ Kelly dari `p_low`, maksimal $50 per order dan $100 per pasar.
 6. **Risiko.** Batas rugi harian, batas eksposur terbuka, jeda 1 jam setelah 3 kali kalah
    beruntun, cooldown 5 detik antar entry, serta lewati data spot yang basi (>3 detik).
@@ -162,3 +164,51 @@ Parameter penting (`backtest` dan `paper`): `--min-edge` (sen/share), `--max-lef
 
 Latih ulang model secara berkala (misalnya setiap hari) dengan `collect` + `train`, karena
 kondisi pasar berubah.
+
+### Hasil uji (data 26 Nov – 1 Des 2026, 1.441 pasar BTC 5 menit)
+
+**Model peluangnya akurat.** Model dilatih di 3 hari, lalu diuji di 2 hari yang tidak
+pernah dilihatnya:
+
+| Prediksi | 95–97% | 97–98% | 98–99% | 99–99,5% | 99,5–100% |
+|---|---|---|---|---|---|
+| Nyata | 97,2% | 98,5% | 98,8% | 99,1% | 99,7% |
+
+**Tapi model akurat ≠ untung.** Tanpa filter harga, bot membeli saat pasar jauh lebih
+murah dari perkiraan model (rata-rata 71¢ vs p_low 78%), dan ternyata hanya menang
+70,8%: **−1,1%**. Ketika harga pasar tidak sejalan dengan model, biasanya pasar yang
+benar, karena ada pelaku dengan data Chainlink atau feed yang lebih cepat
+(*adverse selection*).
+
+**Protokol tanpa curang:**
+1. Hari terakhir disimpan dan tidak disentuh.
+2. 20 kombinasi parameter diuji di hari ke-4, dengan model yang dilatih di hari 1–3.
+   Hasilnya berkisar −13,9% sampai +5,9%: sangat berisik.
+3. Pemenangnya (min harga 80¢, maks sisa 120 detik, edge 0,4¢) diuji **sekali** di hari ke-5.
+
+| Uji akhir (hari ke-5) | |
+|---|---|
+| Trade | 184 order di 87 dari 289 pasar, menang 87,0% |
+| PnL | **+$100 (ROI +1,8%)**, drawdown maks $124 |
+| Interval 90% (bootstrap per pasar) | **−$294 sampai +$444**, peluang sebenarnya rugi ±32% |
+
+**Kesimpulan:** belum terbukti punya edge. Untung rata-rata per pasar hanya $1,15,
+sementara satu pasar yang kalah bisa −$100. Hasil sehari belum bisa dibedakan dari
+kebetulan.
+
+**Pengamatan live:** di detik-detik terakhir saat sinyal sangat kuat (p_low ≥ 98%),
+orderbook sisi unggul sering **kosong**, karena tidak ada yang mau menjual. Peluang
+"beli 97¢ yang peluangnya 98%" memang jarang tersedia.
+
+### Sebelum memakai uang sungguhan
+
+1. Jalankan `paper` minimal 2–4 minggu di mesin yang selalu menyala (lihat contoh systemd
+   di atas; ganti perintahnya dengan `python3 -m pmbot paper`).
+2. Setiap hari jalankan `collect --days 1` lalu `train` agar model mengikuti kondisi terbaru.
+3. Anggap strategi layak hanya jika hasil paper positif **dan** interval kepercayaannya di
+   atas nol.
+4. Eksekusi sungguhan belum dibuat. Itu butuh `py-clob-client` dan private key wallet
+   Polymarket Anda (jangan pernah dibagikan). `PaperExecutor` di `pmbot/live.py` adalah
+   titik sambungnya.
+
+Ini bukan nasihat keuangan.

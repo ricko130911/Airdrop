@@ -68,7 +68,8 @@ def test_evaluate_filters():
     assert sig and sig.side == "Up"
     assert evaluate(State(100, 100.1, 1e-4, 200), model, cfg)[0] is None  # too early
     assert evaluate(State(100, 100.01, 1e-4, 30), model, cfg)[0] is None  # 1bp < min move
-    assert evaluate(State(100, 99.9, 1e-4, 30), confident_model(0.9), cfg)[0].side == "Down"
+    assert evaluate(State(100, 99.9, 1e-4, 30), model, cfg)[0].side == "Down"
+    assert evaluate(State(100, 100.1, 1e-4, 30), confident_model(0.8), cfg)[0] is None  # no room above min price
 
 
 def test_plan_order_walks_book_until_edge_runs_out():
