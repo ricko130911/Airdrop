@@ -365,6 +365,25 @@ pm2 start ecosystem.config.cjs && pm2 restart ecosystem.config.cjs --update-env 
   USDT/IDR (real-time), cadangan kurs resmi; isi `USD_IDR=16500` di `.env` utama untuk kurs tetap.
 - Pastikan penggunaan beberapa akun sesuai aturan Unhedged; itu tanggung jawab pemilik akun.
 
+## Perekam pasar (riset, hanya membaca)
+
+`node src/index.js orderbook [detik] [ASET]` menampilkan order book & transaksi langsung dari WebSocket gateway
+Unhedged, dan di 60 detik terakhir tiap round membandingkan isi gateway dengan yang dibaca bot.
+
+`node src/index.js record [jam]` merekam ke `logs-recorder/rekaman.jsonl` (tidak membeli apa pun):
+setiap transaksi (sisa detik, harga, jumlah, siapa yang mengambil inisiatif, antrean order beli) dan, di 3 menit
+terakhir tiap round, harga beli termurah & order beli tertinggi UP/DOWN plus keyakinan model bot.
+
+```bash
+pm2 start src/index.js --name unhedged-recorder --no-autorestart -- record 12   # rekam 12 jam
+node src/index.js record-report                                                # laporan
+pm2 delete unhedged-recorder                                                   # bila ingin berhenti lebih awal
+```
+
+Laporan menghitung: bila bot menembak (syarat sama) di sisa 45-90 atau 90-180 detik, berapa tembakan, menang,
+dan PnL-nya; transaksi di harga >= 0.90 menurut sisa waktu dan sisi menang/kalah; serta perkiraan kasar
+peluang memasang order beli yang menunggu di 0.95-0.97.
+
 ## Pengaturan penting (`.env`)
 
 | Variabel | Default | Arti |

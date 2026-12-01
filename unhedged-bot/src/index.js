@@ -8,6 +8,8 @@ import { LatencyMonitor } from './latency.js';
 import { SummaryWatcher, discoverAccounts } from './summary.js';
 import { UsdIdrRate } from './fx.js';
 import { watchOrderBook } from './bookwatch.js';
+import { MarketRecorder, analyzeRecording, formatReport } from './recorder.js';
+import { forEachRecord, isSettleRecord } from './analytics.js';
 import { Bot } from './bot.js';
 import { startDashboard } from './dashboard/server.js';
 import { Learner, loadRecords, groupSummary, timeBucket, TIME_BUCKETS, priceBucket, PRICE_BUCKETS } from './analytics.js';
@@ -27,6 +29,8 @@ Perintah:
   node src/index.js summary    Ringkasan PnL gabungan semua akun ke Telegram (dijalankan PM2 otomatis bila >= 2 akun)
   node src/index.js orderbook [detik] [ASET]
                                Pantau order book & transaksi LANGSUNG lewat WebSocket gateway (hanya membaca)
+  node src/index.js record [jam]   Rekam transaksi, order book & keyakinan model selama N jam (hanya membaca)
+  node src/index.js record-report  Laporan rekaman: untung/rugi bila menembak lebih awal, transaksi >= 0.90
   node src/index.js status     Tampilkan saldo, equity, order terbuka, dan posisi (butuh API key)
 
 Konfigurasi lewat file .env (salin dari .env.example).`;
@@ -40,7 +44,9 @@ async function main() {
 
   const cfg = loadConfig();
   // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
-  const log = createLogger({ level: cfg.logLevel, dir: cmd === 'summary' ? 'logs-summary' : cfg.logDir });
+  // Proses pendukung memakai folder log sendiri agar tidak bercampur dengan log akun
+  const logDir = { summary: 'logs-summary', record: 'logs-recorder' }[cmd] ?? cfg.logDir;
+  const log = createLogger({ level: cfg.logLevel, dir: logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
 
@@ -49,6 +55,33 @@ async function main() {
   if (cmd === 'analyze') return analyze(cfg);
   if (cmd === 'telegram') return telegramSetup(cfg);
   if (cmd === 'summary') return runSummary(cfg, log);
+  if (cmd === 'record') {
+    // node src/index.js record [jam]  -> rekam transaksi & order book + keyakinan model (hanya membaca)
+    const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 6);
+    const prices = new PriceFeed({ api, logger: log });
+    const bot = new Bot({ cfg: { ...cfg, dryRun: true }, api, prices, log }); // hanya untuk menghitung peluang model
+    bot.loadHistory(); // kalibrasi sama seperti bot asli
+    const file = path.join('logs-recorder', 'rekaman.jsonl');
+    log.info(`Perekam berjalan ${hours} jam → ${file} (hanya membaca, tidak membeli)`);
+    const rec = new MarketRecorder({ api, cfg, bot, prices, log, file });
+    const counts = await rec.run(hours * 3600_000);
+    log.info(`Perekam selesai: ${counts.trades} transaksi, ${counts.samples} sampel. Lihat hasil: node src/index.js record-report`);
+    process.exit(0);
+  }
+  if (cmd === 'record-report') {
+    const file = process.argv[3] ?? path.join('logs-recorder', 'rekaman.jsonl');
+    const rows = loadRecords(file);
+    // Hasil market dari log semua akun
+    const outcomes = new Map();
+    for (const a of discoverAccounts(process.cwd())) {
+      forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
+        if (isSettleRecord(r)) outcomes.set(r.marketId, r.outcomeUp);
+      });
+    }
+    console.log(`Rekaman: ${rows.length} baris dari ${file}`);
+    console.log(formatReport(analyzeRecording(rows, outcomes, cfg)));
+    return;
+  }
   if (cmd === 'orderbook') {
     // node src/index.js orderbook [detik] [ASET]  -> pantau order book langsung (hanya membaca)
     const args = process.argv.slice(3);
