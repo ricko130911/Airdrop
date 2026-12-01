@@ -23,7 +23,6 @@ from pmtracker.store import Store
 
 from .data import parse_market, slug_for
 from .model import LeadModel, SpotSeries, State
-from .ptb import PriceToBeat, mean_close
 from .strategy import OrderPlan, RiskConfig, RiskManager, StrategyConfig, evaluate, plan_order
 
 log = logging.getLogger("pmbot")
@@ -172,7 +171,7 @@ class LiveBot:
     def __init__(self, store: Store, model: LeadModel, strategy: StrategyConfig, risk: RiskConfig,
                  asset: str = "btc", window_min: int = 5, executor=None, api: PolymarketAPI | None = None,
                  spot: LiveSpot | None = None, clob: Clob | None = None, clock=time.time,
-                 idle_refresh: float = 10, quotes_every: float = 0, ptb: PriceToBeat | None = None):
+                 idle_refresh: float = 10, quotes_every: float = 0):
         self.store, self.model, self.strategy = store, model, strategy
         self.asset, self.window_min, self.window = asset, window_min, window_min * 60
         self.executor = executor or PaperExecutor()
@@ -181,14 +180,11 @@ class LiveBot:
         self.clob = clob or Clob()
         self.clock = clock
         # Outside the trading window spot is refreshed every `idle_refresh` s; with quotes_every > 0
-        # the bot also follows both order books and the price to beat for the live dashboard.
+        # the bot also follows both order books for the live dashboard.
         self.idle_refresh, self.quotes_every = idle_refresh, quotes_every
-        self.ptb = ptb or (PriceToBeat(self.api, self.spot.get, SYMBOLS[asset], asset, window_min)
-                           if quotes_every else None)
         self.live: dict = {}
         self._quotes: dict = {}
         self._last_quotes = 0.0
-        self._last_ptb = 0.0
         self._last_reason = ""
         self.risk = RiskManager(risk)
         self.markets: dict[int, dict] = {}
@@ -333,48 +329,31 @@ class LiveBot:
         return "beli"
 
     def _update_live(self, now: float, start: int, end: int) -> None:
-        """Snapshot for the dashboard's live panel: price to beat, BTC, deciding average, Up/Down prices."""
+        """Bot-side part of the dashboard's live panel: Up/Down order books and the model's view.
+        Price to beat and the current TWAP come straight from polymarket.com (see pmprices)."""
         left = end - now
-        if now - self._last_ptb >= 30:
-            self._last_ptb = now
-            self.ptb.refresh(now)
-        prices = self.spot.prices
-        offset = self.ptb.offset()
-        before = mean_close(prices, start - 60, start)
-        spot_raw = prices[self.spot.newest][1] if prices else None
-        settle_from = end - 60
-        running = mean_close(prices, settle_from, min(int(now), end), min_points=1) if now >= settle_from else None
-        adj = (lambda v: v + offset if v is not None and offset is not None else None)
-        ptb_est, spot, run = adj(before), adj(spot_raw), adj(running)
-        ref = run if run is not None else spot
-        lead = None if ptb_est is None or ref is None else ("Up" if ref >= ptb_est else "Down")
-
         quotes_due = self.quotes_every if left <= self.strategy.max_seconds_left + 5 else max(self.quotes_every, 5)
         m = self.market(start)
         if m and m.get("up_token") and now - self._last_quotes >= quotes_due:
             self._last_quotes = now
             up, down = self.clob.top(m["up_token"]), self.clob.top(m["down_token"])
             self._quotes = {"slug": m["slug"], "up_bid": up[0], "up_ask": up[1], "down_bid": down[0], "down_ask": down[1]}
-        quotes = self._quotes if self._quotes.get("slug") == slug_for(self.asset, self.window_min, start) else {}
+        slug = slug_for(self.asset, self.window_min, start)
+        quotes = self._quotes if self._quotes.get("slug") == slug else {}
 
         p_up = None
-        series = SpotSeries(prices) if prices else None
-        if series is not None:
-            ref_open, last, sigma = series.open_at(start), series.close_at(int(now) - 1), series.sigma(int(now) - 1)
+        prices = self.spot.prices
+        if prices:
+            series = SpotSeries(prices)
+            ts = min(int(now) - 1, self.spot.newest)  # outside the window the newest second can lag a little
+            ref_open, last, sigma = series.open_at(start), series.close_at(ts), series.sigma(ts)
             if None not in (ref_open, last, sigma) and last != ref_open:
                 state = State(ref_open, last, sigma, max(left, 0))
                 p_lead = self.model.p(self.model.z(state))
                 p_up = p_lead if state.lead == "Up" else 1 - p_lead
-        prev = self.ptb.latest()
-        self.live = {
-            "ts": now, "slug": slug_for(self.asset, self.window_min, start), "start": start, "end": end,
-            "seconds_left": round(left, 1), "price_to_beat": ptb_est, "offset": offset,
-            "btc": spot, "btc_binance": spot_raw, "settle_average": run, "settle_from": settle_from,
-            "diff": None if ref is None or ptb_est is None else ref - ptb_est,
-            "lead": lead, "model_p_up": p_up, "reason": self._last_reason,
-            "prev_start": prev[0] if prev else None, "prev_official": prev[1] if prev else None,
-            "prev_estimate": prev[2] if prev else None, **{k: v for k, v in quotes.items() if k != "slug"},
-        }
+        self.live = {"ts": now, "slug": slug, "start": start, "end": end, "seconds_left": round(left, 1),
+                     "model_p_up": p_up, "reason": self._last_reason,
+                     **{k: v for k, v in quotes.items() if k != "slug"}}
         with self.store.db:
             self.store.db.execute("INSERT OR REPLACE INTO bot_live VALUES (?,?,?)",
                                   (self.executor.mode, now, json.dumps(self.live)))

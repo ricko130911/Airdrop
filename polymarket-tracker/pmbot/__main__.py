@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import signal
 import statistics as st
 import sys
 import threading
@@ -12,6 +11,7 @@ import time
 from datetime import datetime, timezone
 
 from pmtracker.prices import SYMBOLS
+from pmtracker.signals import stop_on_signals
 from pmtracker.store import Store
 
 from .backtest import BacktestConfig, run as run_backtest
@@ -155,10 +155,8 @@ def cmd_paper(args, store):
         raise SystemExit(f"Model {args.model} belum ada. Jalankan dulu: python -m pmbot train")
     bot = LiveBot(store, model, strategy_from(args), risk_from(args), args.asset, args.window,
                   idle_refresh=args.idle_refresh, quotes_every=args.quotes_every)
-    stop = threading.Event()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_: stop.set())
-    bot.run(minutes=args.minutes, stop=stop)
+    with stop_on_signals():
+        bot.run(minutes=args.minutes)
     cmd_report(args, store)
 
 
@@ -205,12 +203,14 @@ def cmd_serve(args, store):
             bot_store.close()
 
     threading.Thread(target=bot_thread, daemon=True, name="pmbot").start()
-    server = make_server(args.db, args.host, args.port, "paper", args.bankroll, args.token)
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_: (stop.set(), threading.Thread(target=server.shutdown).start()))
+    server = make_server(args.db, args.host, args.port, "paper", args.bankroll, args.token, args.window)
     link = f"http://{'localhost' if args.host in ('127.0.0.1', '0.0.0.0') else args.host}:{args.port}/"
     log.info("Dashboard: %s%s", link, f"?token={args.token}" if args.token else "")
-    server.serve_forever()
+    with stop_on_signals():
+        server.serve_forever()
+    stop.set()  # ordinary code, not a signal handler: no lock can be held twice
+    server.server_close()
+    log.info("Dihentikan.")
 
 
 def main(argv=None) -> int:

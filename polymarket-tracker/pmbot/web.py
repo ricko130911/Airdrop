@@ -6,12 +6,14 @@ import json
 import logging
 import secrets
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from pmtracker.store import Store
 
-from .live import JOURNAL
+from .live import JOURNAL, KeepAlive
+from .pmprices import PolymarketCryptoPrices
 from .report import snapshot
 
 log = logging.getLogger("pmbot")
@@ -45,9 +47,8 @@ td:first-child,th:first-child,td:nth-child(2),th:nth-child(2){text-align:left}.w
   <div style="text-align:right"><div class="k">Sisa waktu</div><div class="cd" id="lcd">–</div></div></div>
   <div class="bar"><i id="lbar" style="width:0%"></i></div>
   <div class="lgrid">
-    <div><div class="k">Price to beat (perkiraan)</div><div class="big" id="lptb">–</div></div>
-    <div><div class="k">Harga BTC sekarang</div><div class="big" id="lbtc">–</div><div class="small" id="ldiff"></div></div>
-    <div><div class="k">Rata-rata 60 detik terakhir</div><div class="big" id="lavg">–</div><div class="small" id="lavgnote"></div></div>
+    <div><div class="k">Price to beat</div><div class="big" id="lptb">–</div></div>
+    <div><div class="k">Harga BTC sekarang (rata-rata 60 dtk)</div><div class="big" id="lbtc">–</div><div class="small" id="ldiff"></div></div>
   </div>
   <div class="lgrid">
     <div class="side"><div class="k">Saham UP</div><div class="big pos" id="lup">–</div><div class="small" id="lupq"></div></div>
@@ -123,17 +124,17 @@ async function loadLive() {
     L = await r.json(); Lat = Date.now() / 1000; if (!L || !L.end) return;
     setText('lmarket', `BTC Up/Down ${hm(L.start)}–${hm(L.end)} UTC`);
     setText('lptb', n0(L.price_to_beat));
-    setText('lbtc', n0(L.btc), L.diff == null ? '' : L.diff >= 0 ? 'pos' : 'neg');
-    setText('ldiff', L.diff == null ? 'menunggu data' : `${L.diff >= 0 ? '▲ +' : '▼ -'}${n0(Math.abs(L.diff))} dari price to beat → ${L.lead} unggul`);
-    const inLast = L.settle_average != null;
-    setText('lavg', inLast ? n0(L.settle_average) : '–', inLast ? (L.settle_average >= L.price_to_beat ? 'pos' : 'neg') : '');
-    setText('lavgnote', inLast ? 'penentu hasil: dibandingkan dengan price to beat' : `dihitung mulai ${hm(L.settle_from)} (60 detik terakhir)`);
+    setText('lbtc', n0(L.price_now), L.diff == null ? '' : L.diff >= 0 ? 'pos' : 'neg');
+    const age = L.price_now_ts == null ? null : Math.max(0, Math.round(Date.now() / 1000 - L.price_now_ts));
+    setText('ldiff', L.diff == null ? 'menunggu data Polymarket' :
+      `${L.diff >= 0 ? '▲ +' : '▼ -'}${n0(Math.abs(L.diff))} dari price to beat → ${L.lead} unggul` + (age == null ? '' : ` · ${age} dtk lalu`));
     setText('lup', cents(L.up_ask)); setText('lupq', `beli ${cents(L.up_ask)} · jual ${cents(L.up_bid)}`);
     setText('ldown', cents(L.down_ask)); setText('ldownq', `beli ${cents(L.down_ask)} · jual ${cents(L.down_bid)}`);
     setText('lmodel', L.model_p_up == null ? '–' : Math.round(L.model_p_up * 100) + '%');
     setText('lreason', L.reason ? 'keputusan terakhir: ' + L.reason : '');
-    setText('lprev', L.prev_official == null ? 'Price to beat = rata-rata Binance 60 detik sebelum pasar dibuka + selisih Binance↔Chainlink (dipelajari dari pasar sebelumnya).'
-      : `Pasar ${hm(L.prev_start)}: price to beat resmi ${n0(L.prev_official)}, perkiraan bot ${n0(L.prev_estimate)} (selisih ${n0(Math.abs(L.prev_official - L.prev_estimate))}).`);
+    setText('lprev', (L.prev_open == null ? '' : `Pasar ${hm(L.prev_start)}–${hm(L.start)}: price to beat ${n0(L.prev_open)} → penutupan ` +
+      (L.prev_close == null ? 'menunggu…' : `${n0(L.prev_close)} → ${L.prev_close >= L.prev_open ? 'UP' : 'DOWN'} menang`) + '. ') +
+      'Price to beat dan harga sekarang diambil langsung dari Polymarket (Chainlink BTC/USD, rata-rata 60 detik), sama dengan polymarket.com.');
     drawLive();
   } catch (e) {}
 }
@@ -155,8 +156,32 @@ class QuietServer(ThreadingHTTPServer):
         log.warning("web: %s: %s (dari %s)", type(exc).__name__, exc, client_address[0])
 
 
+def live_payload(bot_live: dict, prices: PolymarketCryptoPrices | None, now: float) -> dict:
+    """The live panel: Polymarket's price to beat and current TWAP, plus the bot's quotes and model
+    (bot values only if they belong to the window that is running now)."""
+    window = prices.window if prices else 300
+    start = int(now) // window * window
+    data = dict(bot_live) if bot_live.get("start") == start else {}
+    data.update(start=start, end=start + window, seconds_left=round(start + window - now, 1))
+    if prices is not None and prices.supported:
+        ptb = prices.window_prices(start).get("open")
+        point = prices.twap_now(start)
+        data["price_to_beat"] = ptb
+        if point:
+            data["price_now_ts"], data["price_now"] = point
+            if ptb is not None:
+                data["diff"] = point[1] - ptb
+                data["lead"] = "Up" if point[1] >= ptb else "Down"
+        prev = prices.window_prices(start - window)
+        data.update(prev_start=start - window, prev_open=prev.get("open"), prev_close=prev.get("close"))
+    return data
+
+
 def make_server(db_path: str, host: str = "127.0.0.1", port: int = 8787, mode: str = "paper",
-                bankroll: float = 1000.0, token: str | None = None) -> ThreadingHTTPServer:
+                bankroll: float = 1000.0, token: str | None = None, window_min: int = 5,
+                prices: PolymarketCryptoPrices | None = None) -> ThreadingHTTPServer:
+    prices = prices if prices is not None else PolymarketCryptoPrices(KeepAlive().get, window_min=window_min)
+
     class Handler(BaseHTTPRequestHandler):
         timeout = 30  # close connections that send nothing
 
@@ -181,7 +206,8 @@ def make_server(db_path: str, host: str = "127.0.0.1", port: int = 8787, mode: s
                     row = store.db.execute("SELECT data FROM bot_live WHERE mode=?", (mode,)).fetchone()
                 finally:
                     store.close()
-                return self._send(200, (row[0] if row else "{}").encode(), "application/json")
+                body = live_payload(json.loads(row[0]) if row else {}, prices, time.time())
+                return self._send(200, json.dumps(body).encode(), "application/json")
             if url.path == "/api/data":
                 store = Store(db_path)  # one connection per request: sqlite objects are per thread
                 try:

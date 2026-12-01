@@ -241,26 +241,68 @@ def test_web_server_token_and_quiet_errors(tmp_path, capsys):
     assert "Traceback" not in capsys.readouterr().err
 
 
-def test_price_to_beat_and_live_panel(tmp_path):
+class FakePolymarket:
+    """Stands in for polymarket.com/api/crypto: counts calls, answers per window."""
+
+    def __init__(self, now):
+        self.now, self.calls = now, []
+
+    def __call__(self, url):
+        self.calls.append(url)
+        if "fail" in url:
+            raise OSError("down")
+        start = START if "eventStartTime=" + iso_(START) in url else START - 300
+        if "/crypto-price?" in url:
+            if start == START:
+                return {"openPrice": 60732.15, "closePrice": None}
+            return {"openPrice": 60700.0, "closePrice": 60732.15 if self.now[0] >= START else None}
+        return [{"timestamp": (START + 100) * 1000, "value": 60740.0}, {"timestamp": (START + 103) * 1000, "value": 60745.5}]
+
+
+def iso_(t):
+    from pmbot.pmprices import iso
+    return iso(t)
+
+
+def test_polymarket_prices_cache_and_errors():
+    from pmbot.pmprices import PolymarketCryptoPrices
+
+    now = [START + 104.0]
+    fake = FakePolymarket(now)
+    pm = PolymarketCryptoPrices(fake, clock=lambda: now[0])
+    assert pm.window_prices(START) == {"open": 60732.15, "close": None, "checked": START + 104.0}
+    assert "twapEnabled=true&twapLookbackSeconds=60" in fake.calls[0] and "variant=fiveminute" in fake.calls[0]
+    assert pm.twap_now(START) == (START + 103, 60745.5)
+    n = len(fake.calls)
+    now[0] += 1
+    pm.window_prices(START), pm.twap_now(START)
+    assert len(fake.calls) == n  # open price is final; TWAP cached for 3 s
+    now[0] += 3
+    pm.twap_now(START)
+    assert len(fake.calls) == n + 1
+    assert pm.window_prices(START - 300)["close"] == 60732.15
+
+    broken = PolymarketCryptoPrices(lambda url: (_ for _ in ()).throw(OSError("down")), clock=lambda: now[0])
+    assert broken.window_prices(START)["open"] is None and broken.twap_now(START) is None
+    assert not PolymarketCryptoPrices(fake, window_min=15).supported
+
+
+def test_live_payload_and_endpoint(tmp_path):
     import json
     import threading
     import urllib.request
 
-    from pmbot.ptb import PriceToBeat, mean_close
-    from pmbot.web import make_server
+    from pmbot.pmprices import PolymarketCryptoPrices
+    from pmbot.web import live_payload, make_server
 
-    def binance(url):  # every past window: Binance averages exactly 100 before its start
-        start = int(url.split("startTime=")[1].split("&")[0]) // 1000
-        return [[(start + i) * 1000, "100", "0", "0", "100"] for i in range(60)]
-
-    class Events:
-        def event_by_slug(self, slug):
-            return {"eventMetadata": {"priceToBeat": 40.0}}  # official = Binance - 60
-
-    ptb = PriceToBeat(Events(), binance, "BTCUSDT")
-    ptb.refresh(START + 7200, max_fetch=5)
-    assert ptb.offset() == -60 and len(ptb.samples) == 5
-    assert ptb.latest()[1:] == (40.0, 40.0)
+    now = [START + 104.0]
+    pm = PolymarketCryptoPrices(FakePolymarket(now), clock=lambda: now[0])
+    bot = {"start": START, "up_ask": 0.71, "model_p_up": 0.8}
+    d = live_payload(bot, pm, now[0])
+    assert d["price_to_beat"] == 60732.15 and d["price_now"] == 60745.5
+    assert d["diff"] == pytest.approx(13.35) and d["lead"] == "Up" and d["up_ask"] == 0.71
+    assert (d["prev_open"], d["prev_close"]) == (60700.0, 60732.15)
+    assert "up_ask" not in live_payload({"start": START - 300, "up_ask": 0.5}, pm, now[0])  # stale bot data
 
     class Books(FakeClob):
         def top(self, token):
@@ -268,22 +310,56 @@ def test_price_to_beat_and_live_panel(tmp_path):
 
     db = str(tmp_path / "paper.db")
     store = Store(db)
-    prices = flat_then_up_spot(START)
-    bot = LiveBot(store, confident_model(), StrategyConfig(), RiskConfig(), api=FakeGamma(),
-                  spot=FakeSpot(prices), clob=Books(), clock=lambda: START + 250.5, quotes_every=1, ptb=ptb)
-    bot.tick()
+    LiveBot(store, confident_model(), StrategyConfig(), RiskConfig(), api=FakeGamma(),
+            spot=FakeSpot(flat_then_up_spot(START)), clob=Books(), clock=lambda: START + 250.5, quotes_every=1).tick()
     live = json.loads(store.db.execute("SELECT data FROM bot_live").fetchone()[0])
-    assert live["price_to_beat"] == pytest.approx(mean_close(prices, START - 60, START) - 60)
-    assert live["lead"] == "Up" and live["diff"] > 0
-    assert live["settle_average"] == pytest.approx(mean_close(prices, START + 240, START + 250, 1) - 60)
-    assert (live["up_ask"], live["down_bid"]) == (0.95, 0.05)
+    assert (live["start"], live["up_ask"], live["down_bid"]) == (START, 0.95, 0.05) and live["model_p_up"] > 0.5
 
-    server = make_server(db, "127.0.0.1", 0)
+    server = make_server(db, "127.0.0.1", 0, prices=pm)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         got = json.load(opener.open(f"http://127.0.0.1:{server.server_address[1]}/api/live", timeout=5))
-        assert got["slug"] == live["slug"] and got["up_ask"] == 0.95
+        assert set(got) >= {"start", "end", "seconds_left"}  # real clock: other window, still a valid answer
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_two_quick_sigterms_stop_the_server(tmp_path):
+    """Regression: a signal handler that called Event.set deadlocked when two SIGTERMs arrived together."""
+    import os
+    import signal
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    script = tmp_path / "srv.py"
+    script.write_text(
+        "import sys, threading\n"
+        "from pmbot.web import make_server\n"
+        "from pmtracker.signals import stop_on_signals\n"
+        "from pmtracker.store import Store\n"
+        f"Store({str(tmp_path / 'p.db')!r}).close()\n"
+        f"server = make_server({str(tmp_path / 'p.db')!r}, '127.0.0.1', 0)\n"
+        "stop = threading.Event()\n"
+        "print('ready', flush=True)\n"
+        "with stop_on_signals():\n"
+        "    server.serve_forever()\n"
+        "stop.set()\n"
+        "server.server_close()\n"
+        "print('stopped', flush=True)\n")
+    root = Path(__file__).resolve().parents[1]
+    proc = subprocess.Popen([sys.executable, str(script)], cwd=root, stdout=subprocess.PIPE, text=True,
+                            env={**os.environ, "PYTHONPATH": str(root)})
+    assert proc.stdout.readline().strip() == "ready"
+    time.sleep(0.2)
+    proc.send_signal(signal.SIGTERM)
+    proc.send_signal(signal.SIGTERM)
+    try:
+        out, _ = proc.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        raise AssertionError("server did not stop after two SIGTERMs")
+    assert proc.returncode in (0, -signal.SIGTERM)

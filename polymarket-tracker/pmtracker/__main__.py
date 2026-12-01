@@ -6,15 +6,14 @@ import argparse
 import csv
 import logging
 import re
-import signal
 import sys
-import threading
 import time
 
 from .analyze import fingerprint
 from .api import ApiError, PolymarketAPI
 from .prices import BinanceFeed
 from .report import format_fingerprint, format_record, money, short, utc
+from .signals import stop_on_signals
 from .store import ACTIVITY_COLS, Store
 from .tracker import BoardSpec, Tracker, TrackerConfig
 
@@ -96,13 +95,11 @@ def cmd_sync(args, api, store):
 
 def cmd_run(args, api, store):
     tracker = make_tracker(args, api, store)
-    stop = threading.Event()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_: stop.set())
     logging.getLogger("pmtracker").info(
         "Merekam %d trader setiap %ss, snapshot leaderboard setiap %ss. Ctrl+C untuk berhenti.",
         len(store.traders()), args.interval, args.snapshot_every)
-    tracker.run(cycles=args.cycles, stop=stop)
+    with stop_on_signals():
+        tracker.run(cycles=args.cycles)
 
 
 def cmd_analyze(args, api, store):

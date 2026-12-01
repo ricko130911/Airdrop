@@ -224,17 +224,20 @@ python -m pmbot serve --host 0.0.0.0 --port 8787 --token GANTI_DENGAN_RAHASIA
 ```
 
 Bagian atas halaman adalah panel **Pasar sekarang** yang diperbarui setiap detik: hitung
-mundur, *price to beat*, harga BTC live, rata-rata 60 detik terakhir, harga saham Up/Down
-(beli/jual) dari orderbook, dan peluang Up menurut model bot.
+mundur, *price to beat*, harga BTC sekarang, harga saham Up/Down (beli/jual) dari orderbook,
+peluang Up menurut model bot, dan hasil pasar sebelumnya.
 
-Pasar ini ditentukan oleh feed **Chainlink BTC/USD TWAP 60 detik**: Up menang jika rata-rata
-60 detik di akhir ≥ rata-rata 60 detik saat pasar dibuka. Aturan ini cocok dengan 98,5% hasil
-dari 1.441 pasar, sedangkan aturan "harga akhir vs harga awal" hanya 89,2%. Price to beat
-resmi baru muncul di API ±10 menit setelah pasar mulai, jadi panel memakai perkiraan: rata-rata
-Binance 60 detik sebelum pasar dibuka + selisih Binance↔Chainlink (±$62, dipelajari otomatis
-dari pasar yang sudah selesai). Ketepatannya sekitar ±$3. Harga BTC di panel memakai selisih
-yang sama agar bisa dibandingkan langsung. Di HP, `run_forever.sh` memperbarui panel setiap
-10 detik untuk menghemat data.
+Price to beat dan harga sekarang diambil **langsung dari Polymarket**, dari sumber yang sama
+dengan halaman polymarket.com (`/api/crypto/crypto-price` dan `/api/crypto/price-history`,
+TWAP 60 detik). Pasar ini ditentukan oleh feed **Chainlink BTC/USD TWAP 60 detik**: Up menang
+jika nilai penutupan ≥ price to beat. Yang sudah diverifikasi:
+- price to beat = nilai resmi (`eventMetadata.priceToBeat`) di 24 dari 24 pasar;
+- penutupan ≥ price to beat = pemenang sebenarnya di 24 dari 24 pasar;
+- 4 dari 4 hasil pasar yang tampil di halaman polymarket.com identik.
+
+Server hanya meminta data ini ke Polymarket saat dashboard sedang dibuka, paling sering
+setiap 3 detik. Di HP, `run_forever.sh` memperbarui harga Up/Down setiap 10 detik untuk
+menghemat data.
 
 Halaman itu juga menampilkan status bot (hidup/mati, pasar, keputusan terakhir), ekuitas,
 PnL, win rate, interval 90%, kurva ekuitas, ringkasan harian, pasar terakhir dan order
