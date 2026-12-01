@@ -7,6 +7,7 @@ import { Telegram, escapeHtml } from './notify.js';
 import { LatencyMonitor } from './latency.js';
 import { SummaryWatcher, discoverAccounts } from './summary.js';
 import { UsdIdrRate } from './fx.js';
+import { watchOrderBook } from './bookwatch.js';
 import { Bot } from './bot.js';
 import { startDashboard } from './dashboard/server.js';
 import { Learner, loadRecords, groupSummary, timeBucket, TIME_BUCKETS, priceBucket, PRICE_BUCKETS } from './analytics.js';
@@ -24,6 +25,8 @@ Perintah:
   node src/index.js analyze    Analisis hasil: untung/rugi per zona waktu & aset, kalibrasi model
   node src/index.js telegram   Atur & uji notifikasi Telegram (isi TELEGRAM_CHAT_ID)
   node src/index.js summary    Ringkasan PnL gabungan semua akun ke Telegram (dijalankan PM2 otomatis bila >= 2 akun)
+  node src/index.js orderbook [detik] [ASET]
+                               Pantau order book & transaksi LANGSUNG lewat WebSocket gateway (hanya membaca)
   node src/index.js status     Tampilkan saldo, equity, order terbuka, dan posisi (butuh API key)
 
 Konfigurasi lewat file .env (salin dari .env.example).`;
@@ -46,6 +49,14 @@ async function main() {
   if (cmd === 'analyze') return analyze(cfg);
   if (cmd === 'telegram') return telegramSetup(cfg);
   if (cmd === 'summary') return runSummary(cfg, log);
+  if (cmd === 'orderbook') {
+    // node src/index.js orderbook [detik] [ASET]  -> pantau order book langsung (hanya membaca)
+    const args = process.argv.slice(3);
+    const seconds = Number(args.find((a) => /^\d+$/.test(a)) ?? 330);
+    const asset = args.find((a) => /^[a-z]+$/i.test(a))?.toUpperCase() ?? null;
+    await watchOrderBook({ api, cfg, seconds, asset });
+    process.exit(0);
+  }
   if (cmd === 'status') return status(api);
   if (cmd !== 'run') {
     console.log(HELP);
