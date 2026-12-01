@@ -1,0 +1,9 @@
+[project]
+name = "omenx-arb"
+version = "0.1.0"
+description = "Up/Down hedge-arbitrage bot for OmenX-style prediction markets"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
