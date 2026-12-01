@@ -10,7 +10,9 @@
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PORT="$(grep -s '^WEB_PORT=' "$APP_DIR/.env" | cut -d= -f2)"; PORT="${PORT:-${WEB_PORT:-8080}}"
+# (|| true: no WEB_PORT line in .env must not abort the script under set -e/pipefail)
+PORT="$( (grep -s '^WEB_PORT=' "$APP_DIR/.env" || true) | cut -d= -f2 | tr -d '[:space:]')"
+PORT="${PORT:-${WEB_PORT:-8080}}"
 step() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 
 [ "$(id -u)" -eq 0 ] || { echo "Jalankan sebagai root."; exit 1; }
@@ -76,6 +78,8 @@ pm2 startup systemd -u root --hp /root >/dev/null 2>&1 || true
 sleep 3
 pm2 ls
 
-IP="$(curl -4 -s --max-time 5 https://api.ipify.org || hostname -I | awk '{print $1}')"
+IP="$(curl -4 -s --max-time 5 https://api.ipify.org || true)"
+[ -n "$IP" ] || IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+[ -n "$IP" ] || IP="IP-VPS"
 printf '\n\033[1;32mSelesai.\033[0m Buka di browser: \033[1mhttp://%s:%s\033[0m  (login: admin + password dashboard)\n' "$IP" "$PORT"
 echo "Log: pm2 logs poly-lab   |   Monitor: pm2 monit   |   Stop: pm2 stop poly-lab && pm2 save"
