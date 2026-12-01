@@ -17,6 +17,8 @@ from pmtracker.store import Store
 from .backtest import BacktestConfig, run as run_backtest
 from .data import closed_markets, collect, ensure_schema, market_trades
 from .live import LiveBot
+from .report import export, restore, snapshot
+from .web import make_server
 from .model import LeadModel, SpotSeries, build_dataset, train
 from .strategy import RiskConfig, StrategyConfig
 
@@ -160,19 +162,53 @@ def cmd_paper(args, store):
 
 
 def cmd_report(args, store):
-    ensure_schema(store)
-    from .live import JOURNAL
-    store.db.executescript(JOURNAL)
-    fills = store.db.execute("SELECT * FROM bot_fills WHERE mode='paper' ORDER BY ts").fetchall()
-    sets = store.db.execute("SELECT * FROM bot_settlements WHERE mode='paper' ORDER BY ts").fetchall()
-    print(f"\nLaporan paper trading: {len(fills)} order, {len(sets)} pasar selesai")
-    if sets:
-        pnl = sum(s["pnl"] for s in sets)
-        cost = sum(s["cost"] for s in sets)
-        print(f"  Menang {sum(s['pnl'] > 0 for s in sets)}/{len(sets)} pasar | modal ${cost:,.2f} | "
-              f"PnL ${pnl:+,.2f} ({100 * pnl / cost:+.2f}%) | ekuitas akhir ${sets[-1]['equity']:,.2f}")
-        for s in sets[-10:]:
-            print(f"  {day(s['ts'])} {s['slug']}: pemenang {s['winner']}, modal ${s['cost']:.2f}, PnL ${s['pnl']:+.2f}")
+    snap = snapshot(store, "paper", getattr(args, "bankroll", 1000.0))
+    st_, m = snap["status"][0], snap["summary"][0]
+    print(f"\nStatus bot: {st_['state']} (heartbeat {st_['heartbeat_age_sec']} detik lalu: {st_['reason']})")
+    print(f"Paper trading: {m['orders']} order, {m['markets_settled']} pasar selesai, {m['open_positions']} terbuka")
+    if m["markets_settled"]:
+        ci = f", interval 90% ${m['ci90_low']:+,.2f}..${m['ci90_high']:+,.2f}" if m["ci90_low"] is not None else ""
+        print(f"  Menang {m['markets_won']}/{m['markets_settled']} pasar | modal ${m['capital_turned']:,.2f} | "
+              f"PnL ${m['pnl']:+,.2f} ({m['roi_pct']:+.2f}%){ci} | ekuitas ${m['equity']:,.2f}")
+        for r in snap["markets"][-10:]:
+            print(f"  {r['time']} {r['market']}: beli {r['bought']}, pemenang {r['winner']}, "
+                  f"modal ${r['cost']:.2f}, PnL ${r['pnl']:+.2f}")
+
+
+def cmd_export(args, store):
+    counts = export(store, args.out, "paper", args.bankroll)
+    print(f"Diekspor ke {args.out}: {counts}")
+
+
+def cmd_restore(args, store):
+    fills, sets = restore(store, args.dir)
+    print(f"Dipulihkan: {fills} order, {sets} pasar selesai" if fills or sets
+          else "Jurnal tidak kosong atau tidak ada data: tidak ada yang diubah.")
+
+
+def cmd_serve(args, store):
+    """Bot + website in one process: the bot thread owns its own SQLite connection."""
+    try:
+        model = LeadModel.load(args.model)
+    except FileNotFoundError:
+        raise SystemExit(f"Model {args.model} belum ada. Jalankan dulu: python -m pmbot train")
+    stop = threading.Event()
+
+    def bot_thread():
+        bot_store = Store(args.db)
+        ensure_schema(bot_store)
+        try:
+            LiveBot(bot_store, model, strategy_from(args), risk_from(args), args.asset, args.window).run(stop=stop)
+        finally:
+            bot_store.close()
+
+    threading.Thread(target=bot_thread, daemon=True, name="pmbot").start()
+    server = make_server(args.db, args.host, args.port, "paper", args.bankroll, args.token)
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: (stop.set(), threading.Thread(target=server.shutdown).start()))
+    link = f"http://{'localhost' if args.host in ('127.0.0.1', '0.0.0.0') else args.host}:{args.port}/"
+    log.info("Dashboard: %s%s", link, f"?token={args.token}" if args.token else "")
+    server.serve_forever()
 
 
 def main(argv=None) -> int:
@@ -229,7 +265,25 @@ def main(argv=None) -> int:
     strategy_args(p)
     p.set_defaults(func=cmd_paper)
 
-    sub.add_parser("report", help="ringkasan hasil paper trading").set_defaults(func=cmd_report)
+    p = sub.add_parser("serve", help="jalankan bot + website dashboard")
+    p.add_argument("--host", default="127.0.0.1", help="0.0.0.0 agar bisa dibuka dari perangkat lain")
+    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--token", default=None, help="wajibkan ?token=... di URL (disarankan jika host 0.0.0.0)")
+    strategy_args(p)
+    p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("report", help="ringkasan hasil paper trading")
+    p.add_argument("--bankroll", type=float, default=1000)
+    p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("export", help="tulis data dashboard (JSON) ke folder")
+    p.add_argument("--out", default="data/export")
+    p.add_argument("--bankroll", type=float, default=1000)
+    p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("restore", help="isi jurnal kosong dari folder ekspor (setelah mesin di-reset)")
+    p.add_argument("--dir", default="data/export")
+    p.set_defaults(func=cmd_restore)
 
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,

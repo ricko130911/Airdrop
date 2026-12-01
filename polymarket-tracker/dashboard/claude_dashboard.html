@@ -1,0 +1,231 @@
+<meta name='dash-one-writer'>
+<meta name='dash-form' content='dashboard'>
+<style>
+.pm-wrap{display:flex;flex-direction:column;gap:var(--cds-gap-lg);font-family:var(--font-anthropic-sans);color:var(--color-fg)}
+.pm-title{font-family:var(--font-anthropic-serif);font-weight:400;font-size:var(--cds-font-size-title);margin:0}
+.pm-lede{margin:var(--cds-gap-sm) 0 0;font-size:var(--cds-font-size-body)}
+.pm-status{margin:var(--cds-gap-xs) 0 0;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.pm-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--color-fg-muted)}
+.pm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--cds-gap-md)}
+.pm-card{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-pad-lg)}
+.pm-k{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.pm-v{font-family:var(--font-anthropic-serif);font-weight:400;font-size:var(--cds-font-size-title);font-variant-numeric:tabular-nums;margin-top:var(--cds-gap-xs);white-space:nowrap}
+.pm-sub{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);margin-top:var(--cds-gap-xs)}
+.pm-h2{font-size:var(--cds-font-size-heading);font-weight:var(--cds-font-weight-medium);margin:0 0 var(--cds-gap-sm)}
+.pm-chart{position:relative;min-height:240px}
+.pm-tip{position:absolute;pointer-events:none;background:var(--cds-surface-popover);border:1px solid var(--cds-border);box-shadow:var(--cds-shadow-popover);border-radius:var(--cds-radius);padding:var(--cds-pad-xs) var(--cds-pad-sm);font-size:var(--cds-font-size-caption);max-width:100%;box-sizing:border-box}
+.pm-axis text{fill:var(--cds-text-secondary);font-size:var(--cds-font-size-caption)}
+.pm-axis path,.pm-axis line{stroke:var(--cds-chart-axis)}
+.pm-scroll{overflow-x:auto}
+.pm-table{width:100%;border-collapse:collapse;font-size:var(--cds-font-size-caption);font-variant-numeric:tabular-nums}
+.pm-table th,.pm-table td{padding:var(--cds-pad-xs) var(--cds-pad-sm);border-bottom:1px solid var(--color-border-line);text-align:right;white-space:nowrap}
+.pm-table th{color:var(--color-fg-muted);font-weight:var(--cds-font-weight-medium)}
+.pm-table .pm-l{text-align:left}
+.pm-muted{color:var(--color-fg-muted)}
+.pm-good{color:var(--color-ok)}
+.pm-bad{color:var(--color-bad)}
+.pm-notes ul{margin:var(--cds-gap-sm) 0 0;padding-left:1.2em}
+.pm-notes li{margin-bottom:var(--cds-gap-xs)}
+</style>
+<div class='pm-wrap'>
+<header id='judul'>
+<h1 class='pm-title'>pmbot · BTC Up/Down 5 menit</h1>
+<p class='pm-lede'>Ekuitas simulasi <b class='dash-skeleton' data-draw='equity' data-source='summary' data-field='equity' data-row='0'>—</b> dari modal awal <span class='dash-skeleton' data-draw='start' data-source='summary' data-field='start_equity' data-row='0'>—</span>, PnL <b class='dash-skeleton' data-draw='pnl' data-source='summary' data-field='pnl' data-row='0'>—</b> dari <span class='dash-skeleton' data-draw='settled' data-source='summary' data-field='markets_settled' data-row='0'>—</span> pasar yang sudah selesai. Ini uang simulasi (paper trading), bukan uang sungguhan.</p>
+<p class='pm-status' id='status'><span class='pm-dot' data-draw='dot' data-source='status'></span>Bot <b data-draw='state' data-source='status' data-field='state' data-row='0'>—</b> saat ekspor terakhir (<span data-draw='updatedAt' data-source='status' data-field='updated_at' data-row='0'>—</span> UTC) · pasar <span data-draw='market' data-source='status' data-field='market' data-row='0'>—</span> · keputusan terakhir: <span data-draw='reason' data-source='status' data-field='reason' data-row='0'>—</span></p>
+</header>
+<section class='pm-grid' id='angka'>
+<div class='pm-card' id='kartu-ekuitas'><div class='pm-k'>Ekuitas</div><div class='pm-v dash-skeleton' data-draw='kEquity' data-source='summary' data-field='equity' data-row='0'>—</div></div>
+<div class='pm-card' id='kartu-pnl'><div class='pm-k'>PnL (pasar selesai)</div><div class='pm-v dash-skeleton' data-draw='kPnl' data-source='summary' data-field='pnl' data-row='0'>—</div><div class='pm-sub'>ROI per modal <span data-draw='kRoi' data-source='summary' data-field='roi_pct' data-row='0'>—</span></div></div>
+<div class='pm-card' id='kartu-menang'><div class='pm-k'>Pasar menang</div><div class='pm-v'><span class='dash-skeleton' data-draw='kWon' data-source='summary' data-field='markets_won' data-row='0'>—</span> / <span data-draw='kSettled' data-source='summary' data-field='markets_settled' data-row='0'>—</span></div><div class='pm-sub'>win rate <span data-draw='kWinRate' data-source='summary' data-field='win_rate_pct' data-row='0'>—</span></div></div>
+<div class='pm-card' id='kartu-order'><div class='pm-k'>Order</div><div class='pm-v dash-skeleton' data-draw='kOrders' data-source='summary' data-field='orders' data-row='0'>—</div><div class='pm-sub'>posisi terbuka <span data-draw='kOpen' data-source='summary' data-field='open_positions' data-row='0'>—</span> (<span data-draw='kOpenCost' data-source='summary' data-field='open_cost' data-row='0'>—</span>)</div></div>
+<div class='pm-card' id='kartu-interval'><div class='pm-k'>Interval 90% PnL</div><div class='pm-v'><span class='dash-skeleton' data-draw='kCiLow' data-source='summary' data-field='ci90_low' data-row='0'>—</span> … <span data-draw='kCiHigh' data-source='summary' data-field='ci90_high' data-row='0'>—</span></div>
+<div class='pm-sub'><span data-draw='ciVerdict' data-source='summary'></span><span data-verdict='few'>Dihitung setelah minimal 5 pasar selesai.</span><span data-verdict='cross' hidden>Masih melewati nol: untung belum terbukti.</span><span data-verdict='pos' hidden>Seluruhnya di atas nol.</span><span data-verdict='neg' hidden>Seluruhnya di bawah nol: strategi rugi.</span></div></div>
+</section>
+<section class='pm-card' id='kurva'>
+<h2 class='pm-h2'>Kurva ekuitas</h2>
+<div class='pm-chart' data-draw='equityChart' data-source='equity'></div>
+</section>
+<section class='pm-card' id='harian'>
+<h2 class='pm-h2'>Per hari (UTC)</h2>
+<div class='pm-scroll'><table class='pm-table' data-source='daily' data-row-key='day'>
+<thead><tr><th class='pm-l' data-field='day'>Hari</th><th data-field='markets'>Pasar</th><th data-field='won'>Menang</th><th data-field='pnl'>PnL</th><th data-field='roi_pct'>ROI</th></tr></thead>
+<tbody data-draw='dailyRows'></tbody>
+</table></div>
+</section>
+<section class='pm-card' id='pasar'>
+<h2 class='pm-h2'>30 pasar terakhir</h2>
+<div class='pm-scroll'><table class='pm-table' data-source='markets' data-row-key='market'>
+<thead><tr><th class='pm-l' data-field='market'>Pasar (UTC)</th><th class='pm-l' data-field='bought'>Dibeli</th><th class='pm-l' data-field='winner'>Pemenang</th><th data-field='cost'>Modal</th><th data-field='payout'>Kembali</th><th data-field='pnl'>PnL</th></tr></thead>
+<tbody data-draw='marketRows'></tbody>
+</table></div>
+</section>
+<section class='pm-card' id='order'>
+<h2 class='pm-h2'>50 order terakhir</h2>
+<div class='pm-scroll'><table class='pm-table' data-source='orders' data-row-key='ts'>
+<thead><tr><th class='pm-l' data-field='time'>Waktu (UTC)</th><th class='pm-l' data-field='side'>Sisi</th><th data-field='shares'>Share</th><th data-field='avg_price'>Harga</th><th data-field='cost'>Biaya</th><th data-field='p_low'>p_low</th><th data-field='edge_cents'>Edge ¢</th><th data-field='seconds_left'>Sisa detik</th><th class='pm-l' data-field='status'>Status</th></tr></thead>
+<tbody data-draw='orderRows'></tbody>
+</table></div>
+</section>
+<section class='pm-card' id='patokan'>
+<h2 class='pm-h2'>Patokan: uji akhir backtest</h2>
+<p>Di data historis <span data-draw='btPeriode' data-source='backtest' data-field='periode' data-row='0'>—</span>, konfigurasi yang sama menghasilkan PnL <b data-draw='btPnl' data-source='backtest' data-field='pnl' data-row='0'>—</b> (ROI <span data-draw='btRoi' data-source='backtest' data-field='roi_pct' data-row='0'>—</span>) dari <span data-draw='btOrders' data-source='backtest' data-field='order' data-row='0'>—</span> order di <span data-draw='btMarkets' data-source='backtest' data-field='pasar_ditradingkan' data-row='0'>—</span> pasar, dengan <span data-draw='btWin' data-source='backtest' data-field='menang_pct' data-row='0'>—</span> order menang. Interval 90%-nya <span data-draw='btCiLow' data-source='backtest' data-field='ci90_low' data-row='0'>—</span> sampai <span data-draw='btCiHigh' data-source='backtest' data-field='ci90_high' data-row='0'>—</span>, jadi hasil itu belum terbukti dan paper trading ini adalah ujiannya.</p>
+</section>
+<details class='pm-card pm-notes' id='catatan'>
+<summary>Cara membaca halaman ini</summary>
+<ul>
+<li>Bot membeli sisi Up atau Down yang sedang unggul dalam 2 menit terakhir pasar BTC 5 menit Polymarket, hanya di harga 80¢ ke atas, dan hanya jika peluang menang versi konservatif masih lebih besar dari harga + fee + 0,4¢.</li>
+<li><b>p_low</b>: batas bawah peluang menang menurut model, sudah dikurangi ketidakpastian. <b>Edge</b>: p_low dikurangi harga dan fee, dalam sen per share.</li>
+<li><b>Interval 90% PnL</b>: rentang total PnL yang masuk akal jika keberuntungan tiap pasar diundi ulang (bootstrap). Selama interval melewati nol, keuntungan belum terbukti.</li>
+<li>Data diperbarui sekitar setiap jam oleh pemantauan otomatis Claude. Status bot adalah keadaan saat ekspor terakhir, bukan detik ini.</li>
+</ul>
+</details>
+</div>
+<script>
+(() => {
+const F = d3.formatLocale({decimal: '.', thousands: ',', grouping: [3], currency: ['$', ''], minus: '-'}).format;
+const n2 = F(',.2f');
+const usd = (v) => v == null || isNaN(+v) ? '—' : (+v < 0 ? '-$' : '$') + n2(Math.abs(+v));
+const sUsd = (v) => v == null || isNaN(+v) ? '—' : (+v > 0 ? '+$' : +v < 0 ? '-$' : '$') + n2(Math.abs(+v));
+const pct = (v) => v == null || isNaN(+v) ? '—' : (+v > 0 ? '+' : '') + F('.2f')(+v) + '%';
+const pct1 = (v) => v == null || isNaN(+v) ? '—' : F('.1f')(+v) + '%';
+const int = (v) => v == null || isNaN(+v) ? '—' : F(',')(+v);
+const txt = (v) => v == null || v === '' ? '—' : String(v);
+const tone = (el, v) => { el.classList.toggle('pm-good', +v > 0); el.classList.toggle('pm-bad', +v < 0); };
+const parse = d3.utcParse('%Y-%m-%d %H:%M:%S');
+const slot = (slug) => {
+const start = +String(slug).split('-').pop();
+if (!start) return txt(slug);
+const f = d3.utcFormat('%d/%m %H:%M'), g = d3.utcFormat('%H:%M');
+return f(new Date(start * 1000)) + '–' + g(new Date((start + 300) * 1000));
+};
+function cell(name, id, field, fmt, toned) {
+dash.draw(name, (el) => {
+const d = dash.data(id);
+if (d.status === 'loading') return;
+el.classList.remove('dash-skeleton');
+const row = d.status === 'ok' && d.data.length ? d.data[0] : null;
+el.textContent = row ? fmt(row[field]) : '—';
+if (toned) tone(el, row ? row[field] : null);
+});
+}
+cell('equity', 'summary', 'equity', usd);
+cell('start', 'summary', 'start_equity', usd);
+cell('pnl', 'summary', 'pnl', sUsd, true);
+cell('settled', 'summary', 'markets_settled', int);
+cell('state', 'status', 'state', txt);
+cell('updatedAt', 'status', 'updated_at', txt);
+cell('market', 'status', 'market', slot);
+cell('reason', 'status', 'reason', txt);
+cell('kEquity', 'summary', 'equity', usd);
+cell('kPnl', 'summary', 'pnl', sUsd, true);
+cell('kRoi', 'summary', 'roi_pct', pct, true);
+cell('kWon', 'summary', 'markets_won', int);
+cell('kSettled', 'summary', 'markets_settled', int);
+cell('kWinRate', 'summary', 'win_rate_pct', pct1);
+cell('kOrders', 'summary', 'orders', int);
+cell('kOpen', 'summary', 'open_positions', int);
+cell('kOpenCost', 'summary', 'open_cost', usd);
+cell('kCiLow', 'summary', 'ci90_low', sUsd, true);
+cell('kCiHigh', 'summary', 'ci90_high', sUsd, true);
+cell('btPeriode', 'backtest', 'periode', txt);
+cell('btPnl', 'backtest', 'pnl', sUsd, true);
+cell('btRoi', 'backtest', 'roi_pct', pct, true);
+cell('btOrders', 'backtest', 'order', int);
+cell('btMarkets', 'backtest', 'pasar_ditradingkan', int);
+cell('btWin', 'backtest', 'menang_pct', pct1);
+cell('btCiLow', 'backtest', 'ci90_low', sUsd, true);
+cell('btCiHigh', 'backtest', 'ci90_high', sUsd, true);
+dash.draw('dot', (el) => {
+const d = dash.data('status');
+const s = d.status === 'ok' && d.data.length ? d.data[0].state : null;
+el.style.background = s === 'HIDUP' ? 'var(--color-ok)' : s === 'MATI' ? 'var(--color-bad)' : 'var(--color-fg-muted)';
+});
+dash.draw('ciVerdict', (el) => {
+const d = dash.data('summary');
+const r = d.status === 'ok' && d.data.length ? d.data[0] : null;
+let v = 'few';
+if (r && r.ci90_low != null && r.ci90_high != null) v = +r.ci90_low > 0 ? 'pos' : +r.ci90_high < 0 ? 'neg' : 'cross';
+el.parentElement.querySelectorAll('[data-verdict]').forEach((s) => { s.hidden = s.dataset.verdict !== v; });
+});
+dash.draw('equityChart', (el) => {
+const d = dash.data('equity');
+if (d.status === 'loading') return;
+el.replaceChildren();
+if (d.status !== 'ok') {
+const p = document.createElement('p'); p.className = 'pm-muted';
+p.textContent = d.status === 'error' ? 'Data kurva ekuitas gagal dimuat.' : '—';
+el.append(p); return;
+}
+const rows = d.data.map((r) => ({ t: parse(r.time), e: +r.equity, p: +r.pnl, time: r.time })).filter((r) => r.t);
+if (rows.length < 2) {
+const p = document.createElement('p'); p.className = 'pm-muted';
+p.textContent = 'Belum ada pasar yang selesai. Kurva muncul setelah posisi pertama diselesaikan.';
+el.append(p); return;
+}
+const W = Math.max(280, el.clientWidth || 600), H = 240, m = { t: 12, r: 14, b: 26, l: 64 };
+const x = d3.scaleUtc().domain(d3.extent(rows, (r) => r.t)).range([m.l, W - m.r]);
+const y = d3.scaleLinear().domain(d3.extent(rows, (r) => r.e)).nice().range([H - m.b, m.t]);
+const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+.attr('aria-label', `Kurva ekuitas dari ${usd(rows[0].e)} ke ${usd(rows[rows.length - 1].e)} setelah ${rows.length - 1} pasar`);
+svg.append('g').attr('class', 'pm-axis').attr('transform', `translate(0,${H - m.b})`)
+.call(d3.axisBottom(x).ticks(Math.max(2, Math.floor(W / 120))).tickFormat(d3.utcFormat('%d/%m %H:%M')));
+svg.append('g').attr('class', 'pm-axis').attr('transform', `translate(${m.l},0)`)
+.call(d3.axisLeft(y).ticks(5).tickFormat((v) => '$' + F(',')(v)));
+svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(rows[0].e)).attr('y2', y(rows[0].e))
+.style('stroke', 'var(--cds-chart-reference)').style('stroke-dasharray', '3 3');
+svg.append('path').datum(rows).attr('fill', 'none').style('stroke', dash.colors[0]).attr('stroke-width', 2)
+.attr('d', d3.line().x((r) => x(r.t)).y((r) => y(r.e)));
+svg.selectAll('circle').data(rows).join('circle').attr('cx', (r) => x(r.t)).attr('cy', (r) => y(r.e)).attr('r', 3)
+.style('fill', dash.colors[0]);
+const tip = document.createElement('div'); tip.className = 'pm-tip'; tip.hidden = true; el.append(tip);
+const ts = rows.map((r) => +r.t);
+svg.on('pointermove', (ev) => {
+const [px] = d3.pointer(ev);
+const r = rows[d3.bisectCenter(ts, +x.invert(px))];
+tip.hidden = false;
+tip.textContent = `${r.time.slice(5, 16)} UTC · ${usd(r.e)} (${sUsd(r.p)})`;
+const tw = tip.offsetWidth;
+tip.style.left = Math.max(0, Math.min(x(r.t) - tw / 2, W - tw)) + 'px';
+tip.style.top = Math.max(0, y(r.e) - 42) + 'px';
+});
+svg.on('pointerleave', () => { tip.hidden = true; });
+});
+function rowsTable(name, id, cols, pick, keyOf) {
+dash.draw(name, (tbody) => {
+const d = dash.data(id);
+tbody.replaceChildren();
+if (d.status === 'loading') return;
+const note = (text) => {
+const tr = document.createElement('tr'), td = document.createElement('td');
+td.colSpan = cols.length; td.className = 'pm-l pm-muted'; td.textContent = text; tr.append(td); tbody.append(tr);
+};
+if (d.status !== 'ok') { note(d.status === 'error' ? 'Data gagal dimuat.' : '—'); return; }
+const rows = pick(d.data);
+if (!rows.length) { note('Belum ada data.'); return; }
+for (const r of rows) {
+const tr = document.createElement('tr');
+if (keyOf) tr.dataset.key = keyOf(r);
+for (const [field, fmt, left, toned] of cols) {
+const td = document.createElement('td');
+td.textContent = fmt ? fmt(r[field]) : txt(r[field]);
+if (left) td.className = 'pm-l';
+if (toned) tone(td, r[field]);
+tr.append(td);
+}
+tbody.append(tr);
+}
+});
+}
+rowsTable('dailyRows', 'daily',
+[['day', txt, true], ['markets', int], ['won', int], ['pnl', sUsd, false, true], ['roi_pct', pct, false, true]],
+(rows) => rows.slice().reverse());
+rowsTable('marketRows', 'markets',
+[['market', slot, true], ['bought', txt, true], ['winner', txt, true], ['cost', usd], ['payout', usd], ['pnl', sUsd, false, true]],
+(rows) => rows.slice(-30).reverse(), (r) => r.market);
+rowsTable('orderRows', 'orders',
+[['time', txt, true], ['side', txt, true], ['shares', (v) => F(',.1f')(+v)], ['avg_price', (v) => F('.3f')(+v)],
+['cost', usd], ['p_low', (v) => F('.3f')(+v)], ['edge_cents', (v) => F('+.2f')(+v)],
+['seconds_left', (v) => F('.0f')(+v)], ['status', txt, true]],
+(rows) => rows.slice(-50).reverse(), (r) => r.ts);
+})();
+</script>

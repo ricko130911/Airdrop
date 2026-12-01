@@ -172,3 +172,32 @@ def test_live_bot_buys_then_settles():
     bot2 = LiveBot(store, confident_model(), StrategyConfig(), RiskConfig(), api=gamma,
                    spot=FakeSpot({}), clob=FakeClob(), clock=lambda: now[0])
     assert bot2.risk.equity == pytest.approx(bot.risk.equity) and not bot2.positions
+
+
+def test_heartbeat_export_and_restore(tmp_path):
+    from pmbot.report import export, restore, snapshot
+
+    store = Store(":memory:")
+    now = [START + 250.5]
+    gamma = FakeGamma()
+    bot = LiveBot(store, confident_model(), StrategyConfig(), RiskConfig(), api=gamma,
+                  spot=FakeSpot(flat_then_up_spot(START)), clob=FakeClob(), clock=lambda: now[0])
+    bot.tick()
+    now[0] = START + 330
+    gamma.closed = True
+    bot.settle_due(now[0])
+    hb = store.db.execute("SELECT * FROM bot_status").fetchone()
+    assert hb["slug"] == f"btc-updown-5m-{START}" and hb["reason"] == "beli"
+
+    assert snapshot(store, now=START + 260)["status"][0]["state"] == "HIDUP"
+    snap = snapshot(store, now=now[0])
+    assert snap["status"][0]["state"] == "MATI"  # last heartbeat is 80s old
+    assert snap["summary"][0]["markets_settled"] == 1 and snap["summary"][0]["orders"] == 1
+    export(store, tmp_path)
+
+    fresh = Store(":memory:")
+    assert restore(fresh, tmp_path) == (1, 1)
+    assert restore(fresh, tmp_path) == (0, 0)  # never overwrites a journal that has data
+    again = snapshot(fresh, now=now[0])
+    assert again["summary"][0]["equity"] == snap["summary"][0]["equity"]
+    assert again["markets"][0]["pnl"] == snap["markets"][0]["pnl"]

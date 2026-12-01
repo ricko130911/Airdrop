@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS bot_settlements (
     slug TEXT, mode TEXT, ts INTEGER, winner TEXT, cost REAL, payout REAL, pnl REAL, equity REAL,
     PRIMARY KEY (slug, mode)
 );
+CREATE TABLE IF NOT EXISTS bot_status (
+    mode TEXT PRIMARY KEY, ts REAL, slug TEXT, seconds_left REAL, lead TEXT, move_bps REAL, p_low REAL,
+    reason TEXT, equity REAL
+);
 """
 
 
@@ -109,6 +113,8 @@ class LiveBot:
         self.last_entry: dict[str, float] = {}
         self._last_status = 0.0
         self._last_skip = 0.0
+        self._last_hb = 0.0
+        self._hb: dict = {}
         store.db.executescript(JOURNAL)
         self._restore()
 
@@ -170,11 +176,29 @@ class LiveBot:
     # -- main tick -------------------------------------------------------------------
     def tick(self) -> str:
         now = self.clock()
+        self._hb = {"slug": None, "seconds_left": None, "lead": None, "move_bps": None, "p_low": None}
+        reason = self._tick(now)
+        self.heartbeat(now, reason)
+        return reason
+
+    def heartbeat(self, now: float, reason: str) -> None:
+        """Latest state for dashboards ('is the bot alive and what is it seeing?')."""
+        if now - self._last_hb < 5 and reason not in ("beli",):
+            return
+        self._last_hb = now
+        hb = self._hb
+        with self.store.db:
+            self.store.db.execute("INSERT OR REPLACE INTO bot_status VALUES (?,?,?,?,?,?,?,?,?)",
+                                  (self.executor.mode, now, hb["slug"], hb["seconds_left"], hb["lead"],
+                                   hb["move_bps"], hb["p_low"], reason, self.risk.equity))
+
+    def _tick(self, now: float) -> str:
         self.spot.refresh()
         self.settle_due(now)
         start = int(now) // self.window * self.window
         end = start + self.window
         left = end - now
+        self._hb.update(slug=slug_for(self.asset, self.window_min, start), seconds_left=left)
         cfg = self.strategy
         if not cfg.min_seconds_left <= left <= cfg.max_seconds_left:
             return "menunggu jendela"
@@ -189,6 +213,8 @@ class LiveBot:
             return "riwayat spot kurang"
         state = State(ref, price, sigma, left)
         signal, reason = evaluate(state, self.model, cfg)
+        self._hb.update(lead=state.lead, move_bps=state.move_bps,
+                        p_low=self.model.p_low(self.model.z(state), cfg.quantile) if state.lead else None)
         self._status(now, m["slug"], state, signal, reason)
         if signal is None:
             return reason
@@ -252,6 +278,8 @@ class LiveBot:
                 if deadline is not None and self.clock() >= deadline:
                     self.spot.refresh()
                     self.settle_due(self.clock())  # wind down: only settle what is open
+                    self._hb = {"slug": None, "seconds_left": None, "lead": None, "move_bps": None, "p_low": None}
+                    self.heartbeat(self.clock(), "menutup posisi terbuka")
                 else:
                     self.tick()
             except Exception as exc:  # network hiccups must not kill the loop

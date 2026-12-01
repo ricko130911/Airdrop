@@ -200,10 +200,48 @@ kebetulan.
 orderbook sisi unggul sering **kosong**, karena tidak ada yang mau menjual. Peluang
 "beli 97¢ yang peluangnya 98%" memang jarang tersedia.
 
+### Melihat bot di website
+
+**Di server sendiri (paling andal, 24/7).** `serve` menjalankan bot sekaligus website kecil:
+
+```bash
+python -m pmbot serve --host 0.0.0.0 --port 8080 --token GANTI_DENGAN_RAHASIA
+# buka http://IP-SERVER:8080/?token=GANTI_DENGAN_RAHASIA dari HP atau laptop
+```
+
+Halaman itu menampilkan status bot (hidup/mati, pasar, keputusan terakhir), ekuitas,
+PnL, win rate, interval 90%, kurva ekuitas, ringkasan harian, pasar terakhir dan order
+terakhir. Halaman diperbarui otomatis setiap 10 detik. Tanpa `--token`, siapa pun yang
+tahu alamatnya bisa melihat. Contoh systemd:
+
+```ini
+[Unit]
+Description=pmbot paper trading + dashboard
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/USER/Airdrop/polymarket-tracker
+ExecStart=/usr/bin/python3 -m pmbot --db data/paper.db serve --host 0.0.0.0 --port 8080 --token GANTI
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Tanpa systemd, `scripts/ensure_bot.sh` menyalakan bot (`paper`) di latar belakang jika belum
+berjalan. Di mesin baru ia otomatis mengumpulkan data dan melatih model dulu. Cocok
+dipasang di cron setiap 5 menit.
+
+**Dashboard di claude.ai.** `python -m pmbot --db data/paper.db export --out data/export`
+menulis file JSON (status, ringkasan, kurva ekuitas, pasar, order, harian) untuk diunggah
+ke dashboard. Sumber halamannya ada di `dashboard/claude_dashboard.html`. Jika mesin
+di-reset, `python -m pmbot --db data/paper.db restore --dir data/export` mengisi ulang
+jurnal yang kosong dari file ekspor terakhir.
+
 ### Sebelum memakai uang sungguhan
 
-1. Jalankan `paper` minimal 2–4 minggu di mesin yang selalu menyala (lihat contoh systemd
-   di atas; ganti perintahnya dengan `python3 -m pmbot paper`).
+1. Jalankan `paper` (atau `serve`) minimal 2–4 minggu di mesin yang selalu menyala.
 2. Setiap hari jalankan `collect --days 1` lalu `train` agar model mengikuti kondisi terbaru.
 3. Anggap strategi layak hanya jika hasil paper positif **dan** interval kepercayaannya di
    atas nol.
