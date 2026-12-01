@@ -202,7 +202,19 @@ orderbook sisi unggul sering **kosong**, karena tidak ada yang mau menjual. Pelu
 
 ### Melihat bot di website
 
-**Di server sendiri (paling andal, 24/7).** `serve` menjalankan bot sekaligus website kecil:
+**VPS Debian/Ubuntu, otomatis.** Sebagai root, cukup jalankan:
+
+```bash
+bash polymarket-tracker/scripts/install_vps.sh        # port 8080 (atau beri nomor port lain)
+```
+
+Skrip ini memasang Python dan numpy, melatih model (±5 menit), lalu memasang layanan
+systemd `pmbot` (bot + website, restart otomatis, ikut menyala saat VPS reboot) dan timer
+`pmbot-retrain` yang melatih ulang model setiap hari. Di akhir, skrip mencetak link
+dashboard lengkap dengan token. Jika firewall penyedia VPS aktif, buka port 8080 di sana.
+Untuk memperbarui kode: `git pull && systemctl restart pmbot`.
+
+**Di server sendiri (manual).** `serve` menjalankan bot sekaligus website kecil:
 
 ```bash
 python -m pmbot serve --host 0.0.0.0 --port 8080 --token GANTI_DENGAN_RAHASIA
