@@ -91,6 +91,9 @@ pub enum Strategy {
     LegIn { entry_max: f64, pair_target: f64, deadline_s: i64, on_deadline: Deadline },
     /// In the last `last_s` seconds, buy the side priced in [min_px, max_px] (the near-certain one).
     LastCent { min_px: f64, max_px: f64, last_s: i64 },
+    /// Reverse arbitrage: hold pre-split UP+DOWN pairs ($1 each) and sell both to the bids
+    /// when bid_up + bid_down - fees >= min_pair. Unsold pairs are merged back to $1.
+    SplitSell { min_pair: f64 },
 }
 
 impl Strategy {
@@ -99,6 +102,7 @@ impl Strategy {
             Strategy::TakerPair { .. } => "A. Beli UP+DOWN bersamaan (bot lama)",
             Strategy::LegIn { .. } => "B. Dua arah bertahap (leg-in)",
             Strategy::LastCent { .. } => "C. Last cent (sisi hampir pasti)",
+            Strategy::SplitSell { .. } => "D. Split lalu jual (arbitrase terbalik)",
         }
     }
     pub fn describe(&self) -> String {
@@ -115,6 +119,7 @@ impl Strategy {
             Strategy::LastCent { min_px, max_px, last_s } => {
                 format!("{min_px:.2}-{max_px:.2} last {last_s}s")
             }
+            Strategy::SplitSell { min_pair } => format!("bid sum-fee>={min_pair:.3}"),
         }
     }
 }
@@ -296,6 +301,45 @@ pub fn simulate(w: &Window, s: &Strategy, c: &SimCfg) -> Option<Trade> {
             }
             None
         }
+        Strategy::SplitSell { min_pair } => {
+            // Sell at our limit (the bid we saw) if it is still there after the delay.
+            let sell_at = |t: i64, up: bool, limit: f64| -> Option<(i64, f64)> {
+                let te = t + c.latency_ms;
+                if te >= w.end_ms {
+                    return None;
+                }
+                let b = w.at(te)?.bid(up)?;
+                (b.px >= limit - 1e-9 && b.sz >= n).then(|| (te, limit - fee(limit)))
+            };
+            // one token of the pair sold: sell the other back (small loss) or hold it
+            let one_left = |sold_up: bool, tf: i64, got: f64, other_limit: f64| -> Trade {
+                let other = !sold_up;
+                match sell(w, c, tf, other, other_limit - c.unwind_max_loss) {
+                    Some(p) => Trade { pnl: (got + p - 1.0) * n, cost: n, kind: Kind::OneSidedSold },
+                    None => Trade { pnl: (got + w.pays(other) - 1.0) * n, cost: n, kind: Kind::OneSidedHeld },
+                }
+            };
+            let mut next = i64::MIN;
+            for q in &w.quotes {
+                if q.t < next || q.t > w.end_ms - 5_000 {
+                    continue;
+                }
+                let (Some(ub), Some(db)) = (q.up_bid, q.dn_bid) else { continue };
+                if ub.sz < n || db.sz < n || ub.px + db.px - fee(ub.px) - fee(db.px) < min_pair {
+                    continue;
+                }
+                match (sell_at(q.t, true, ub.px), sell_at(q.t, false, db.px)) {
+                    (Some((_, pu)), Some((_, pd))) => {
+                        return Some(Trade { pnl: (pu + pd - 1.0) * n, cost: n, kind: Kind::Locked });
+                    }
+                    (Some((tf, pu)), None) => return Some(one_left(true, tf, pu, db.px)),
+                    (None, Some((tf, pd))) => return Some(one_left(false, tf, pd, ub.px)),
+                    // nothing sold: merge the pair back into $1 and keep watching
+                    (None, None) => next = q.t + c.latency_ms,
+                }
+            }
+            None
+        }
     }
 }
 
@@ -348,6 +392,9 @@ pub fn grid() -> Vec<Strategy> {
                 }
             }
         }
+    }
+    for min_pair in [1.00, 1.005, 1.01, 1.02, 1.03] {
+        g.push(Strategy::SplitSell { min_pair });
     }
     for min_px in [0.90, 0.94, 0.97] {
         for max_px in [0.95, 0.97, 0.98, 0.99] {
@@ -512,10 +559,11 @@ pub struct Report {
     pub any_profitable: bool,
 }
 
-pub const FAMILIES: [&str; 3] = [
+pub const FAMILIES: [&str; 4] = [
     "A. Beli UP+DOWN bersamaan (bot lama)",
     "B. Dua arah bertahap (leg-in)",
     "C. Last cent (sisi hampir pasti)",
+    "D. Split lalu jual (arbitrase terbalik)",
 ];
 
 pub fn default_cfg() -> SimCfg {
@@ -743,6 +791,29 @@ mod tests {
         assert!((won.pnl - 5.0 * 0.02).abs() < 1e-9);
         let lost = simulate(&win(false, qs), &s, &C).unwrap();
         assert!((lost.pnl + 5.0 * 0.98).abs() < 1e-9);
+    }
+
+    #[test]
+    fn split_sell_locks_when_bids_stay() {
+        let w = win(true, vec![q(10.0, 0.52, 0.53, 0.50, 0.51), q(200.0, 0.52, 0.53, 0.50, 0.51)]);
+        let t = simulate(&w, &Strategy::SplitSell { min_pair: 1.01 }, &C).unwrap();
+        assert_eq!(t.kind, Kind::Locked);
+        assert!((t.pnl - 5.0 * 0.02).abs() < 1e-9);
+    }
+
+    #[test]
+    fn split_sell_one_side_then_sells_the_other_at_a_loss() {
+        // at 10.0 bids sum to 1.02, but 0.3s later the DOWN bid fell to 0.45
+        let w = win(true, vec![q(10.0, 0.52, 0.53, 0.50, 0.51), q(10.3, 0.52, 0.53, 0.45, 0.47)]);
+        let t = simulate(&w, &Strategy::SplitSell { min_pair: 1.01 }, &C).unwrap();
+        assert_eq!(t.kind, Kind::OneSidedSold);
+        assert!((t.pnl - 5.0 * (0.52 + 0.45 - 1.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn split_sell_needs_bids_above_one() {
+        let w = win(true, vec![q(10.0, 0.49, 0.51, 0.50, 0.52)]); // bids sum 0.99
+        assert!(simulate(&w, &Strategy::SplitSell { min_pair: 1.00 }, &C).is_none());
     }
 
     #[test]

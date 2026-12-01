@@ -358,9 +358,10 @@ pub async fn demo(dir: PathBuf) -> anyhow::Result<()> {
                     asset: a.into(),
                     label: format!("{a}-5m {hhmm}"),
                     end_ts: w_start + 300,
-                    up_bid: ua.map(|v| v - 0.01),
+                    // real books: bids ~2c under asks, so the bid sum sits near 0.99
+                    up_bid: ua.map(|v| (v - 0.02).max(0.0)),
                     up_ask: ua,
-                    down_bid: da.map(|v| v - 0.01),
+                    down_bid: da.map(|v| (v - 0.02).max(0.0)),
                     down_ask: da,
                     fee_rate: if a == "btc" { 0.05 } else { 0.01 },
                     history: hist[i].iter().copied().collect(),

@@ -193,7 +193,7 @@
     <div class="card">
       <div class="asset" style="margin-bottom:10px">Orderbook sekarang</div>
       <div class="kv" id="d-kv"></div>
-      <div class="sub" style="margin-top:12px">Arbitrase dua arah butuh Σ ask + fee ≤ 0,98. Data ini hanya dipantau,
+      <div class="sub" style="margin-top:12px">Beli dua arah butuh Σ ask + fee ≤ 0,98; split lalu jual butuh Σ bid − fee ≥ 1,00. Data ini hanya dipantau,
         bot <b>tidak</b> mengirim order.</div>
     </div>
   </div>
@@ -348,6 +348,7 @@ function renderLab(L){
     c.querySelector('.legs').innerHTML =
       `<span><span class="sw" style="background:var(--series-up)"></span>UP ${px(m.up_ask)}</span>` +
       `<span><span class="sw" style="background:var(--series-down)"></span>DOWN ${px(m.down_ask)}</span>` +
+      `<span>Σ bid ${sigma(m.up_bid, m.down_bid) == null ? '–' : sigma(m.up_bid, m.down_bid).toFixed(3)}</span>` +
       `<span>fee ${m.fee_rate}</span>`;
     const h = m.history.slice(-300);
     if (h.length > 1) {
@@ -417,10 +418,11 @@ function renderDetail(m){
         trow(css('--series-up'), 'UP ask', px(h[i][1])) + trow(css('--series-down'), 'DOWN ask', px(h[i][2])) +
         trow(null, 'Σ ask', sigma(h[i][1], h[i][2]) == null ? '–' : sigma(h[i][1], h[i][2]).toFixed(3)) });
   }
-  const sg = sigma(m.up_ask, m.down_ask);
+  const sg = sigma(m.up_ask, m.down_ask), sb = sigma(m.up_bid, m.down_bid);
   $('d-kv').innerHTML = [
     ['UP bid / ask', `${px(m.up_bid)} / ${px(m.up_ask)}`], ['DOWN bid / ask', `${px(m.down_bid)} / ${px(m.down_ask)}`],
-    ['Σ ask', sg == null ? '–' : sg.toFixed(3)], ['Edge (1 − Σ)', sg == null ? '–' : (1 - sg >= 0 ? '+' : '−') + Math.abs(1 - sg).toFixed(3)],
+    ['Σ ask', sg == null ? '–' : sg.toFixed(3)], ['Edge beli (1 − Σ ask)', sg == null ? '–' : (1 - sg >= 0 ? '+' : '−') + Math.abs(1 - sg).toFixed(3)],
+    ['Σ bid', sb == null ? '–' : sb.toFixed(3)], ['Edge split (Σ bid − 1)', sb == null ? '–' : (sb - 1 >= 0 ? '+' : '−') + Math.abs(sb - 1).toFixed(3)],
     ['Fee taker', m.fee_rate], ['Selesai', hhmmss(m.end_ts) + ' UTC']]
     .map(([k, v]) => `<span class="k">${k}</span><b>${v}</b>`).join('');
 }
@@ -441,7 +443,7 @@ $('outcomes').addEventListener('pointermove', e => { const c = e.target.closest(
 $('outcomes').addEventListener('pointerleave', hideTip);
 
 /* ---------- backtest ---------- */
-const SHORT = ['A · Beli UP+DOWN bersamaan', 'B · Dua arah bertahap', 'C · Last cent'];
+const SHORT = ['A · Beli UP+DOWN bersamaan', 'B · Dua arah bertahap', 'C · Last cent', 'D · Split lalu jual'];
 function bars(el, fams){
   const items = fams.map((f, i) => ({ name: SHORT[i] || f.name, best: f.top[0], fam: f })).filter(x => x.best);
   const W = el.clientWidth || 600, narrow = W < 560;
