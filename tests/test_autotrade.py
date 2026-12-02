@@ -60,7 +60,8 @@ class FakePrediction:
                         "timeline": [{"marketTopicId": 1000 + k, "startDate": (ROUND + 300 * k) * 1000,
                                       "endDate": (ROUND + 300 * (k + 1)) * 1000} for k in range(-1, 3)]}
             k = tid - 1000
-            return {"marketTopicId": tid, "title": "BTC Up or Down - 5 Minutes",
+            return {"marketTopicId": tid, "title": "BTC Up or Down - 5 Minutes", "feeRateBps": 150,
+                    "slippageBps": 300,
                     "startDate": (ROUND + 300 * k) * 1000, "endDate": (ROUND + 300 * (k + 1)) * 1000,
                     "variantData": {"type": "UP_DOWN", "startPrice": "59938.99",
                                     "priceFeedProvider": "BINANCE", "priceFeedSymbol": "BTCUSDT"},
@@ -82,6 +83,7 @@ class FakePrediction:
             assert query["side"] == "BUY" and query["orderType"] == "MARKET"
             assert query["tokenId"] in ("111", "222") and int(query["slippageBps"]) > 0
             assert query["walletAddress"].startswith("0x")
+            self.last_fee_rate = query.get("feeRateBps")
             amount = Decimal(query["amountIn"])
             out = amount / Decimal(str(self.price))
             return {"quoteId": "q-1", "amountIn": str(amount), "amountOut": str(int(out)),
@@ -540,6 +542,11 @@ def test_run_test_order_places_one_real_order(fake_api):
     assert res["position"] is True and len(fake_api.orders) == 1
     assert "YA" in prompts[0] and "$1" in prompts[0]
     assert any("quote: bayar $1" in line for line in lines)
+    assert fake_api.last_fee_rate == "150"                    # tarif biaya market ikut dikirim
+    assert any("tarif biaya 150 bps" in line for line in lines)
+    # konfirmasi diminta SEBELUM quote (quote+order dikirim seketika sesudahnya)
+    paths = [p.rsplit("/", 1)[-1] for _, p, _ in fake_api.calls]
+    assert paths.index("get-quote") > paths.index("order-book")
 
 
 def test_run_test_order_needs_confirmation(fake_api):
@@ -563,4 +570,4 @@ def test_run_test_order_without_sellers(fake_api):
     res = run_test_order(trader, _rm_for_test(trader), "NAIK", 1.0, confirm=lambda p: True,
                          out=lines.append, sleep=lambda s: None)
     assert res["status"] == "TANPA_PENJUAL" and fake_api.orders == []
-    assert "tidak ada penjual" in lines[0]
+    assert any("tidak ada penjual" in line for line in lines)

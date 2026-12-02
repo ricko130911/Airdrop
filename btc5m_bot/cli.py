@@ -109,6 +109,8 @@ def build_parser() -> argparse.ArgumentParser:
     api.add_argument("--env-file", default=ENV_FILE, help=f"file variabel lingkungan (bawaan {ENV_FILE})")
     api.add_argument("--tes-order", type=float, default=0.0,
                      help="pasang SATU order ASLI sebesar N USDT untuk menguji alur (minta konfirmasi YA)")
+    api.add_argument("--slippage", type=int, default=None,
+                     help="slippage order tes dalam basis poin (bawaan BOT_SLIPPAGE_BPS, mis. 100 = 1%%)")
     api.add_argument("--sisi", choices=("NAIK", "TURUN"), default=None,
                      help="sisi order tes (bawaan: sisi yang sedang unggul)")
     api.add_argument("--book", action="store_true",
@@ -402,7 +404,8 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
         return 1
     print("5) Market ronde berjalan")
     ok(f"topik {rm.topic_id}: {rm.title} | status trading {rm.trading_status or '-'}")
-    ok(f"sumber harga resmi: {rm.price_feed or '-'}")
+    ok(f"sumber harga resmi: {rm.price_feed or '-'} | tarif biaya market {rm.fee_rate_bps} bps | "
+       f"slippage bawaan market {rm.slippage_bps} bps")
     ours = BinanceRest().strike_for_round("BTCUSDT", start)
     if rm.start_price is not None:
         diff = (ours - rm.start_price) if ours is not None else None
@@ -431,7 +434,8 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
             return 1
         try:
             run_test_order(trader, rm, side, args.tes_order,
-                           confirm=lambda prompt: input(prompt).strip().upper() == "YA")
+                           confirm=lambda prompt: input(prompt).strip().upper() == "YA",
+                           slippage_bps=args.slippage)
         except AutoTradeError as exc:
             bad(str(exc))
             return 1

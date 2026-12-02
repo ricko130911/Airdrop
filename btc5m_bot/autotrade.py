@@ -203,11 +203,12 @@ class PredictionAPI:
         return data if isinstance(data, dict) else {}
 
     def quote(self, wallet_address: str, token_id: str, amount_usdt: float, slippage_bps: int,
-              funding_source: str) -> dict:
+              funding_source: str, fee_rate_bps: int | None = None) -> dict:
         data = self.call("POST", f"{self.P}/trade/get-quote", wallet_address=wallet_address,
                          token_id=str(token_id), side="BUY", amount_in=to_wei(amount_usdt),
                          order_type="MARKET", slippage_bps=int(slippage_bps),
-                         funding_source=funding_source)
+                         funding_source=funding_source,
+                         fee_rate_bps=int(fee_rate_bps) if fee_rate_bps else None)
         return data if isinstance(data, dict) else {}
 
     def place(self, wallet_address: str, wallet_id: str, quote_id: str, slippage_bps: int,
@@ -246,6 +247,8 @@ class RoundMarket:
     start_price: float | None = None
     end_price: float | None = None
     price_feed: str = ""
+    fee_rate_bps: int | None = None
+    slippage_bps: int | None = None
     tokens: dict[str, str] = field(default_factory=dict)      # NAIK/TURUN -> tokenId
     outcome_names: dict[str, str] = field(default_factory=dict)
     fetched_at: float = 0.0
@@ -254,7 +257,8 @@ class RoundMarket:
         return {"topic_id": self.topic_id, "start": self.start, "end": self.end, "title": self.title,
                 "market_id": self.market_id, "trading_status": self.trading_status,
                 "start_price": self.start_price, "end_price": self.end_price,
-                "price_feed": self.price_feed,
+                "price_feed": self.price_feed, "fee_rate_bps": self.fee_rate_bps,
+                "slippage_bps": self.slippage_bps,
                 "outcomes": dict(self.outcome_names)}
 
 
@@ -266,6 +270,8 @@ def parse_round_market(detail: dict, topic_id: int) -> RoundMarket:
         end=to_seconds(detail.get("endDate")) or 0.0,
         title=str(detail.get("title") or ""),
         vendor=(str(detail["vendor"]) if detail.get("vendor") else None),
+        fee_rate_bps=int(detail["feeRateBps"]) if str(detail.get("feeRateBps") or "").isdigit() else None,
+        slippage_bps=int(detail["slippageBps"]) if str(detail.get("slippageBps") or "").isdigit() else None,
         start_price=to_float(variant.get("startPrice")),
         end_price=to_float(variant.get("endPrice")),
         price_feed=" ".join(str(variant.get(k) or "") for k in ("priceFeedProvider", "priceFeedSymbol")).strip(),
@@ -543,7 +549,8 @@ class AutoTrader:
             for attempt in [round(a, 2) for a in tries if a >= self.settings.min_order]:
                 try:
                     q = self.api.quote(self.wallet_address or "", token, attempt,
-                                       self.settings.slippage_bps, self.settings.funding_source)
+                                       self.settings.slippage_bps, self.settings.funding_source,
+                                       fee_rate_bps=rm.fee_rate_bps)
                     amount = attempt
                     break
                 except AutoTradeError as exc:
@@ -619,7 +626,7 @@ class AutoTrader:
                 state = "TERISI"
             else:
                 state = "PROSES"
-            return {"state": state, "usdt": usdt, "shares": shares, "raw_status": raw}
+            return {"state": state, "usdt": usdt, "shares": shares, "raw_status": raw, "raw": o}
         return None
 
     def redeem_claimable(self) -> list[str]:
@@ -698,33 +705,45 @@ def is_liquidity_error(exc: Exception) -> bool:
 
 def run_test_order(trader: "AutoTrader", rm: RoundMarket, side: str, amount: float,
                    confirm: Callable[[str], bool], out: Callable[[str], None] = print,
-                   poll_seconds: float = 30.0, sleep: Callable[[float], None] = time.sleep) -> dict:
-    """Satu order ASLI kecil untuk menguji alur quote -> order -> status -> posisi."""
+                   poll_seconds: float = 30.0, sleep: Callable[[float], None] = time.sleep,
+                   slippage_bps: int | None = None) -> dict:
+    """Satu order ASLI kecil untuk menguji alur. Konfirmasi diminta DULU, lalu quote dan order
+    dikirim seketika (seperti auto-tembak) supaya quote tidak kedaluwarsa/harga tidak bergeser."""
     token = rm.tokens[side]
     wallet = trader.wallet_address or ""
     st = trader.settings
+    slip = int(slippage_bps or st.slippage_bps)
+    out(f"  [INFO]  market: tarif biaya {rm.fee_rate_bps if rm.fee_rate_bps is not None else '-'} bps, "
+        f"slippage bawaan market {rm.slippage_bps if rm.slippage_bps is not None else '-'} bps; "
+        f"dipakai slippage {slip} bps, dana {st.funding_source}, akun {st.account_type}")
     book = summarize_book(trader.api.order_book(rm.vendor, rm.market_id, token), 1.0)
     if book["best_ask"] is None:
         out(f"  [GAGAL] tidak ada penjual {side} saat ini. Coba lagi di awal/tengah ronde berikutnya.")
         return {"status": "TANPA_PENJUAL"}
     out(f"  [OK]    order book {side}: harga jual termurah {book['best_ask']:.2%} "
         f"(${book['best_ask_usdt']:,.2f}), total dijual ${book['depth_all']:,.2f}")
-    q = trader.api.quote(wallet, token, amount, st.slippage_bps, st.funding_source)
+    if not confirm(f"\n  >>> Ketik YA untuk MEMBELI {side} ${amount:g} dengan UANG ASLI "
+                   f"(sekitar {book['best_ask']:.0%}): "):
+        out("  Dibatalkan. Tidak ada order.")
+        return {"status": "BATAL"}
+    t0 = time.time()
+    q = trader.api.quote(wallet, token, amount, slip, st.funding_source, fee_rate_bps=rm.fee_rate_bps)
     shares = from_wei(q.get("amountOut"))
     min_shares = from_wei(q.get("minReceive")) or shares
     if not shares or not q.get("quoteId"):
         out(f"  [GAGAL] quote tidak lengkap: {sorted(q.keys())}")
         return {"status": "QUOTE_GAGAL"}
-    fee = from_wei(q.get("feeAmount")) or 0.0
-    out(f"  [OK]    quote: bayar ${amount:g} -> {shares:.4f} lembar (harga {amount / shares:.2%}, "
-        f"terburuk {amount / min_shares:.2%}); biaya {fee:.4f} USDT; jika menang terima ±${shares:,.2f}")
-    if not confirm(f"\n  >>> Ketik YA untuk MEMBELI {side} ${amount:g} dengan UANG ASLI: "):
-        out("  Dibatalkan. Tidak ada order.")
-        return {"status": "BATAL"}
-    order = trader.api.place(wallet, trader.wallet_id or "", str(q["quoteId"]), st.slippage_bps,
+    order = trader.api.place(wallet, trader.wallet_id or "", str(q["quoteId"]), slip,
                              st.account_type, st.funding_source)
+    took = (time.time() - t0) * 1000
+    fee = from_wei(q.get("feeAmount")) or 0.0
+    expire = to_seconds(q.get("expireAt"))
+    left = f"{expire - t0:.1f} dtk" if expire else "-"
+    out(f"  [OK]    quote: bayar ${amount:g} -> {shares:.4f} lembar (harga {amount / shares:.2%}, "
+        f"terburuk {amount / min_shares:.2%}); biaya {fee:.4f} USDT; tarif {q.get('feeRateBps')} bps; "
+        f"masa berlaku quote {left}")
     order_id = order.get("orderId")
-    out(f"  [OK]    order terkirim: orderId {order_id} (balasan API: {sorted(order.keys())})")
+    out(f"  [OK]    order terkirim {took:.0f} ms setelah quote: orderId {order_id}")
     state = None
     waited = 0.0
     while waited < poll_seconds:
@@ -738,6 +757,9 @@ def run_test_order(trader: "AutoTrader", rm: RoundMarket, side: str, amount: flo
                 break
         else:
             out(f"          ({waited:.0f} dtk) order belum muncul di riwayat…")
+    if state and state.get("raw") and state["state"] != "TERISI":
+        raw = {k: v for k, v in state["raw"].items() if v not in (None, "", [])}
+        out(f"  [DIAGNOSA] data order mentah: {json.dumps(raw, ensure_ascii=False)[:900]}")
     try:
         held = [p for p in trader.api.positions(wallet) if str(p.get("tokenId")) == str(token)]
     except AutoTradeError as exc:
