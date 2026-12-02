@@ -431,8 +431,10 @@ function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add
 
 // ---------- data ----------
 async function loadFull() {
-  const r = await fetch("/api/state", { cache: "no-store" });
-  if (!r.ok) return;
+  let r;
+  try { r = await fetch("/api/state", { cache: "no-store" }); }
+  catch (_) { setConn(false, "server tidak terjangkau"); return; }
+  if (!r.ok) { setConn(false, `server error ${r.status}`); return; }
   const d = await r.json();
   S.zone = d.zone_offset_minutes;
   S.series = (d.series || []).map((p) => [p[0], p[1]]);
@@ -463,9 +465,9 @@ function connect() {
     if (d.events && d.events.length) handleEvents(d.events);
   };
 }
-function setConn(ok) {
+function setConn(ok, why) {
   $("connDot").className = "dot " + (ok ? "live" : "warn");
-  $("connTxt").textContent = ok ? "LIVE" : "menyambung ulang…";
+  $("connTxt").textContent = ok ? "LIVE" : (why || "menyambung ulang…");
 }
 function pushPoint(d) {
   if (d.price == null || !d.round) return;
@@ -478,7 +480,13 @@ function pushPoint(d) {
 // ---------- render ----------
 function applyState(d) {
   S.state = d; S.recvAt = performance.now();
-  if (!d.round) return;
+  if (d.account) renderAccount(d.account);
+  if ("auto" in d) renderAuto(d.auto);
+  if (!d.round) {
+    $("stateTitle").textContent = "BOT SEDANG MEMULAI";
+    $("stateReason").textContent = "memuat data awal dari Binance (biasanya 10–40 detik setelah restart)…";
+    return;
+  }
   $("pair").textContent = `${d.symbol} · Naik/Turun 5 menit`;
   $("roundTxt").textContent = `${hms(d.round.start, false)}–${hms(d.round.end, false)}`;
   const p = $("price");
@@ -512,8 +520,6 @@ function applyState(d) {
   renderGuard(d);
   renderSignal(d);
   renderStats(d.stats || {});
-  if (d.account) renderAccount(d.account);
-  if ("auto" in d) renderAuto(d.auto);
 }
 
 function renderGuard(d) {
@@ -938,7 +944,7 @@ function frame() {
   requestAnimationFrame(frame);
 }
 window.addEventListener("resize", draw);
-loadFull().then(connect).catch(() => { setConn(false); setTimeout(() => location.reload(), 5000); });
+loadFull().catch((e) => setConn(false, "error halaman: " + e.message)).finally(connect);
 requestAnimationFrame(frame);
 setInterval(() => fetch("/api/state", { cache: "no-store" }).then((r) => r.json()).then((d) => renderBacktest(d.backtest, d.backtest_status)).catch(() => {}), 60000);
 </script>

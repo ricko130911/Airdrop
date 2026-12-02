@@ -195,9 +195,13 @@ class BotEngine:
             per_min = expected_move_usd(self.vol.last_price, self.vol.sigma(), 60)
             self.emit("info", f"Data awal siap: {len(rows)} detik, gerak wajar ±${per_min:,.2f} per menit.")
 
-        self._load_journal()
-        self._load_recent_rounds(now_s)
-        self._settle_old_bets(now_s)
+        for label, task in (("jurnal", self._load_journal),
+                            ("riwayat ronde", lambda: self._load_recent_rounds(now_s)),
+                            ("taruhan lama", lambda: self._settle_old_bets(now_s))):
+            try:
+                task()
+            except Exception as exc:  # noqa: BLE001
+                self.emit("warning", f"Gagal memuat {label}: {exc.__class__.__name__}: {exc}")
         self.feed.start()
         if self.trader is not None:
             threading.Thread(target=self._trader_loop, name="auto-trader", daemon=True).start()
@@ -440,7 +444,15 @@ class BotEngine:
         self.feed.stop()
 
     def run(self, max_rounds: int | None = None) -> None:
-        self.bootstrap()
+        try:
+            self.bootstrap()
+        except Exception as exc:  # noqa: BLE001 - bot tetap jalan walau data awal gagal sebagian
+            self.emit("warning", f"Sebagian persiapan awal gagal ({exc.__class__.__name__}: {exc}); "
+                                 "bot tetap berjalan.")
+            try:
+                self.feed.start()
+            except Exception:  # noqa: BLE001
+                pass
         while not self._stop.is_set():
             try:
                 self.step()
