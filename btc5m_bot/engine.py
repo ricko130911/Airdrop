@@ -49,22 +49,23 @@ class RoundState:
 
     @property
     def strike(self) -> float | None:
+        """Target dipakai: manual > BID order book live (WebSocket) > perkiraan BID (REST)."""
         if self.strike_manual is not None:
             return self.strike_manual
-        if self.strike_rest is not None:
-            return self.strike_rest
-        return self.strike_ws
+        if self.strike_ws is not None:
+            return self.strike_ws
+        return self.strike_rest
 
     @property
     def strike_source(self) -> str:
         if self.strike_manual is not None:
             return "manual"
         if self.strike_rest is not None and self.strike_ws is not None:
-            return "REST+WebSocket"
-        if self.strike_rest is not None:
-            return "REST"
+            return "BID order book + cek transaksi"
         if self.strike_ws is not None:
-            return "WebSocket"
+            return "BID order book"
+        if self.strike_rest is not None:
+            return "BID dari transaksi"
         return "-"
 
     @property
@@ -230,7 +231,7 @@ class BotEngine:
             self.emit("strike", "Koreksi manual dihapus; target kembali memakai data Binance.",
                       strike=rs.strike)
         else:
-            ref = rs.strike_rest if rs.strike_rest is not None else rs.strike_ws
+            ref = rs.strike_ws if rs.strike_ws is not None else rs.strike_rest
             note = f" (Binance: {ref:,.2f}, selisih {value - ref:+,.2f})" if ref is not None else ""
             self.emit("strike", f"Target diganti manual menjadi {value:,.2f}{note}.", strike=value)
 
@@ -264,6 +265,7 @@ class BotEngine:
         now = self.clock.now()
         start, end = round_bounds(now, cfg.round_seconds)
         left = end - now
+        self.feed.clock_offset = self.clock.offset
         price, source = self.feed.price(max_age=0.5 if left <= cfg.window_start + 5 else 1.5)
         sec = int(now)
         self.vol.update(sec, price)
@@ -339,7 +341,7 @@ class BotEngine:
 
     def _resolve_strike(self, rs: RoundState, now: float) -> None:
         if rs.strike_ws is None and now >= rs.start:
-            rs.strike_ws = self.feed.last_trade_before(rs.start * 1000, self.clock.offset)
+            rs.strike_ws = self.feed.bid_before(rs.start * 1000)
         if rs.strike_rest is None and now >= rs.start + 1.2 and now - rs.last_strike_try >= 1.0:
             rs.last_strike_try = now
             try:
@@ -350,17 +352,21 @@ class BotEngine:
         if strike is not None and strike != rs.announced_strike:
             rs.announced_strike = strike
             if rs.strike_check == "beda":
-                self.emit("warning", f"Target dari REST {rs.strike_rest:,.2f} berbeda dengan WebSocket "
-                                     f"{rs.strike_ws:,.2f}; bot memakai REST (candle resmi Binance).")
+                self.emit("warning", f"BID order book {rs.strike_ws:,.2f} berbeda dengan perkiraan dari "
+                                     f"transaksi {rs.strike_rest:,.2f}; bot memakai BID order book.")
             self.emit("strike", f"Harga yang perlu dikalahkan: {strike:,.2f} "
                                 f"(sumber: {rs.strike_source}, {rs.strike_check}).",
                       strike=strike, source=rs.strike_source, check=rs.strike_check)
             rs.announced_check = rs.strike_check
-        elif rs.announced_check == "satu sumber" and rs.strike_check == "cocok":
-            rs.announced_check = "cocok"
-            self.emit("strike", f"Target terkonfirmasi 2 sumber: REST dan WebSocket sama-sama "
-                                f"{rs.strike_rest:,.2f} ✓", strike=strike, source=rs.strike_source,
-                      check="cocok")
+        elif rs.announced_check == "satu sumber" and rs.strike_check in ("cocok", "beda"):
+            rs.announced_check = rs.strike_check
+            if rs.strike_check == "cocok":
+                self.emit("strike", f"Target terkonfirmasi 2 sumber: BID order book dan data transaksi "
+                                    f"sama-sama {rs.strike_ws:,.2f} ✓", strike=strike,
+                          source=rs.strike_source, check="cocok")
+            else:
+                self.emit("warning", f"BID order book {rs.strike_ws:,.2f} berbeda dengan perkiraan dari "
+                                     f"transaksi {rs.strike_rest:,.2f}; bot memakai BID order book.")
 
     def _handle_signal(self, rs: RoundState, decision: Decision, p_up: float, left: float,
                        price: float, strike: float) -> None:
@@ -391,11 +397,15 @@ class BotEngine:
             if now < rs.end + 2.0 or now - rs.last_settle_try < 1.0:
                 continue
             rs.last_settle_try = now
-            try:
-                final = self.rest.final_for_round(self.cfg.symbol, rs.end)
-            except BinanceError as exc:
-                self.emit("warning", f"Gagal ambil harga akhir: {exc}")
-                final = None
+            final = None
+            nxt = self.current
+            if nxt is not None and nxt.start == rs.end and nxt.strike_ws is not None:
+                final = nxt.strike_ws  # BID order book tepat saat ronde berakhir
+            else:
+                try:
+                    final = self.rest.final_for_round(self.cfg.symbol, rs.end)
+                except BinanceError as exc:
+                    self.emit("warning", f"Gagal ambil harga akhir: {exc}")
             if final is None:
                 if now > rs.end + 120:
                     self.pending.remove(rs)
@@ -405,7 +415,7 @@ class BotEngine:
 
     def _settle(self, rs: RoundState, final: float) -> None:
         self.rounds_settled += 1
-        strike = rs.strike_rest if rs.strike_rest is not None else rs.strike
+        strike = rs.strike
         if strike is None:
             self.emit("settle", "Ronde selesai, harga target tidak diketahui.", start=rs.start)
             return

@@ -32,6 +32,17 @@ class FakeSession:
             raise requests.ConnectionError("blocked")
         if url.endswith("/api/v3/ticker/price"):
             return FakeResponse(200, {"symbol": "BTCUSDT", "price": "60123.45"})
+        if url.endswith("/api/v3/ticker/bookTicker"):
+            return FakeResponse(200, {"bidPrice": "60123.44", "askPrice": "60123.45"})
+        if url.endswith("/api/v3/aggTrades"):
+            # satu transaksi tiap detik, 300 ms sebelum detik berikutnya; genap = jual (BID), ganjil = beli (ASK)
+            s0, s1 = params["startTime"] // 1000, params["endTime"] // 1000
+            rows = []
+            for s in range(s0, s1 + 1):
+                t = s * 1000 + 700
+                if params["startTime"] <= t <= params["endTime"]:
+                    rows.append({"a": s, "T": t, "p": f"{60000 + s % 1000}.00", "q": "0.1", "m": s % 2 == 0})
+            return FakeResponse(200, rows)
         start = params["startTime"] // 1000
         end = (params["endTime"] + 1) // 1000
         rows = []
@@ -62,9 +73,14 @@ def test_klines_pagination_and_strike_definition():
     assert seconds[0] == 1000 and seconds[-1] == 3499
     assert len(seconds) == len(set(seconds))
     assert 1554 not in seconds   # 1554 % 777 == 0 -> hilang
-    # target ronde = close detik sebelum ronde mulai
-    assert rest.strike_for_round("BTCUSDT", 1800) == 60000 + 1799 % 1000
-    assert rest.final_for_round("BTCUSDT", 2100) == 60000 + 2099 % 1000
+    # target = BID sesaat sebelum ronde mulai, diperkirakan dari transaksi terakhir:
+    # detik 1799 ganjil -> beli agresif di ASK -> BID = ASK - 0.01
+    assert rest.strike_for_round("BTCUSDT", 1800) == pytest.approx(60000 + 799 - 0.01)
+    # detik 2099 ganjil juga; detik 2199 -> untuk batas 2200
+    assert rest.final_for_round("BTCUSDT", 2100) == pytest.approx(60000 + 99 - 0.01)
+    # detik 1899 ganjil, 1999 ganjil... pakai batas 2001: transaksi terakhir detik 2000 (genap, jual = BID)
+    assert rest.bid_at_boundary("BTCUSDT", 2001) == pytest.approx(60000.00)
+    assert rest.book_ticker("BTCUSDT") == (60123.44, 60123.45)
 
 
 def test_load_closes_fills_gaps_and_uses_cache(tmp_path):

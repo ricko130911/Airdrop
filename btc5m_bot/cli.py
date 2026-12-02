@@ -179,15 +179,15 @@ def _cek(args: argparse.Namespace, zone) -> int:
                 if boundary > now - 1.5:
                     print(f"  {label:<28}: belum ada (ronde belum sampai di sini)")
                     continue
-                price = rest.close_at(symbol, boundary - 1)
+                price = rest.bid_at_boundary(symbol, boundary)
                 before, after = rest.trades_around(symbol, boundary)
-                print(f"  {label:<28}: {price:,.2f}" if price is not None else f"  {label}: tidak ada data")
-                if before:
-                    print(f"      transaksi terakhir sebelum {fmt_time(boundary, zone)} : "
-                          f"{before[1]:,.2f} pada {fmt_time_ms(before[0], zone)}")
-                if after:
-                    print(f"      transaksi pertama sesudahnya       : "
-                          f"{after[1]:,.2f} pada {fmt_time_ms(after[0], zone)}")
+                print(f"  {label:<28}: {price:,.2f}  (BID)" if price is not None else f"  {label}: tidak ada data")
+                for title, row in ((f"transaksi terakhir sebelum {fmt_time(boundary, zone)}", before),
+                                   ("transaksi pertama sesudahnya", after)):
+                    if row:
+                        side = "jual agresif = BID" if row["m"] else "beli agresif = ASK"
+                        print(f"      {title:<36}: {float(row['p']):,.2f} ({side}) "
+                              f"pada {fmt_time_ms(int(row['T']), zone)}")
             return 0
 
         n = max(1, min(args.jumlah, 288))
@@ -199,7 +199,7 @@ def _cek(args: argparse.Namespace, zone) -> int:
         print(f"Gagal mengambil data Binance: {exc}")
         return 1
 
-    print(f"{n} ronde terakhir {symbol} (spot Binance). Cocokkan dengan tab 'Lampau' di app.")
+    print(f"{n} ronde terakhir {symbol} (BID order book Binance). Cocokkan dengan tab 'Lampau' di app.")
     print(f"{'Ronde':<23}{'Target':>14}{'Akhir':>14}  Hasil")
     for s in starts:
         strike = prices.get(s)

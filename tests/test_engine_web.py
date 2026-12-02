@@ -42,7 +42,7 @@ class FakeFeed:
     def price(self, max_age=1.5):
         return self.path(self.clock.t), "ws"
 
-    def last_trade_before(self, boundary_ms, clock_offset=0.0):
+    def bid_before(self, boundary_ms):
         return None
 
     def start(self):
@@ -178,13 +178,13 @@ def test_strike_confirmed_by_two_sources(tmp_path):
     path = lambda t: 60000 + wiggle(t)  # noqa: E731
     eng, clock = make_engine(path, ROUND - 3, tmp_path)
     # WebSocket langsung tahu transaksi terakhir sebelum batas ronde
-    eng.feed.last_trade_before = lambda ms, off=0.0: path(ms / 1000 - 0.001) if clock.t * 1000 >= ms else None
+    eng.feed.bid_before = lambda ms: path(ms / 1000 - 0.001) if clock.t * 1000 >= ms else None
     events = []
     eng.add_listener(events.append)
     eng.bootstrap()
     run_until(eng, clock, ROUND + 3)
     msgs = [e for e in events if e["type"] == "strike" and e["time"] >= ROUND]
-    assert msgs[0]["check"] == "satu sumber" and msgs[0]["source"] == "WebSocket"
+    assert msgs[0]["check"] == "satu sumber" and msgs[0]["source"] == "BID order book"
     assert msgs[1]["check"] == "cocok" and "terkonfirmasi" in msgs[1]["message"]
     assert eng.snapshot()["strike_check"] == "cocok"
 
@@ -193,14 +193,14 @@ def test_manual_strike_override(tmp_path):
     eng, clock = make_engine(lambda t: 60000 + wiggle(t), ROUND + 5, tmp_path)
     eng.bootstrap()
     eng.step()
-    assert eng.snapshot()["strike_source"] == "REST"
+    assert eng.snapshot()["strike_source"] == "BID dari transaksi"
     eng.set_manual_strike(60100.0)
     eng.step()
     snap = eng.snapshot()
     assert snap["strike"] == 60100.0 and snap["strike_source"] == "manual"
     eng.set_manual_strike(None)
     eng.step()
-    assert eng.snapshot()["strike_source"] == "REST"
+    assert eng.snapshot()["strike_source"] == "BID dari transaksi"
 
 
 def test_journal_survives_restart(tmp_path):
@@ -234,17 +234,47 @@ def test_price_history_max_move():
     assert len(h) == 11
 
 
-def test_pricefeed_last_trade_before_requires_continuous_stream():
+def test_pricefeed_bid_before_requires_continuous_stream(monkeypatch):
+    import btc5m_bot.binance as bmod
+
+    now = {"t": 1_000_000.0}
+    monkeypatch.setattr(bmod.time, "time", lambda: now["t"])
     feed = PriceFeed("BTCUSDT", rest=None, use_ws=False)
-    boundary = 1_000_000_000
-    feed._on_message(None, json.dumps({"p": "1.0", "T": boundary - 500}))
-    assert feed.last_trade_before(boundary) is None   # belum tersambung
+    boundary = 1_000_005_000  # ms
+
+    def quote(bid, ask, at_s):
+        now["t"] = at_s
+        feed._on_message(None, json.dumps({"stream": "btcusdt@bookTicker",
+                                           "data": {"u": 1, "s": "BTCUSDT", "b": str(bid), "a": str(ask)}}))
+
+    quote(1.0, 1.01, 1_000_000.5)
+    assert feed.bid_before(boundary) is None            # belum tersambung
+    feed._on_open()                                     # tersambung pada t = 1_000_000.5
+    quote(59938.99, 59939.00, 1_000_004.2)              # BID sebelum batas
+    assert feed.bid_before(boundary) is None            # belum ada data sesudah batas
+    quote(59939.00, 59939.01, 1_000_005.3)              # BID berubah sesudah batas
+    assert feed.bid_before(boundary) == pytest.approx(59938.99)
+    price, source = feed.price()
+    assert price == pytest.approx(59939.00) and source == "ws"
+
+
+def test_pricefeed_latency_shifts_quote_time(monkeypatch):
+    import btc5m_bot.binance as bmod
+
+    now = {"t": 2_000_000.0}
+    monkeypatch.setattr(bmod.time, "time", lambda: now["t"])
+    feed = PriceFeed("BTCUSDT", rest=None, use_ws=False)
     feed._on_open()
-    feed._connected_since_ms = boundary - 10_000
-    feed._on_message(None, json.dumps({"p": "60055.86", "T": boundary - 1691}))
-    assert feed.last_trade_before(boundary) is None   # belum ada transaksi sesudah batas
-    feed._on_message(None, json.dumps({"p": "60055.87", "T": boundary + 719}))
-    assert feed.last_trade_before(boundary) == pytest.approx(60055.86)
+    # transaksi dengan waktu event 40 ms sebelum diterima -> jeda stream 40 ms
+    now["t"] = 2_000_003.0
+    feed._on_message(None, json.dumps({"data": {"e": "aggTrade", "E": 2_000_002_960, "p": "1", "T": 1}}))
+    assert feed.latency_ms == pytest.approx(40.0)
+    boundary = 2_000_004_000
+    now["t"] = 2_000_004.030      # diterima 30 ms setelah batas, tapi terjadi ~10 ms sebelum batas
+    feed._on_message(None, json.dumps({"data": {"b": "100.00", "a": "100.01"}}))
+    now["t"] = 2_000_004.500
+    feed._on_message(None, json.dumps({"data": {"b": "101.00", "a": "101.01"}}))
+    assert feed.bid_before(boundary) == pytest.approx(100.00)
 
 
 # ------------------------------------------------------------------ web
@@ -301,7 +331,7 @@ def test_web_manual_strike(dashboard):
     assert exc.value.code == 400
     _req(base + "/api/strike", "rahasia", json.dumps({"value": None}).encode())
     eng.step()
-    assert eng.snapshot()["strike_source"] == "REST"
+    assert eng.snapshot()["strike_source"] == "BID dari transaksi"
 
 
 def test_web_stream_sends_snapshot(dashboard):

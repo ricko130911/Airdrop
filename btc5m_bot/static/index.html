@@ -220,7 +220,7 @@
           <div class="center"><div><div class="time num" id="countdown">--:--</div><div class="lbl">hitung mundur</div></div></div>
         </div>
         <div style="min-width:0">
-          <div class="price-label">Harga BTC sekarang <span class="badge" id="srcBadge">–</span></div>
+          <div class="price-label">Referensi BTC sekarang (BID) <span class="badge" id="srcBadge">–</span></div>
           <div class="hero-price" id="price">–</div>
           <div class="kv">
             <div><span>Harga yang perlu dikalahkan</span><b class="num" id="strike">–</b></div>
@@ -265,7 +265,7 @@
 
     <!-- chart -->
     <section class="card span-7" aria-label="Grafik harga ronde ini">
-      <h2>Harga BTC ronde ini <span class="sub">garis target, kerucut gerak wajar, jendela tembak</span></h2>
+      <h2>Harga BTC (BID) ronde ini <span class="sub">garis target, kerucut gerak wajar, jendela tembak</span></h2>
       <div class="chart-box" id="chartBox">
         <canvas id="chart" role="img" aria-label="Grafik harga BTC dalam ronde berjalan"></canvas>
         <div class="tip" id="tip"></div>
@@ -408,7 +408,7 @@ function applyState(d) {
   $("strike").textContent = usd(d.strike);
   $("diff").textContent = signed(d.diff);
   $("move").textContent = d.move == null ? "–" : "±" + usd(d.move, 0);
-  $("strikeSrc").textContent = d.strike_source === "manual" ? "koreksi manual" : `Binance ${d.symbol} spot (${d.strike_source})`;
+  $("strikeSrc").textContent = d.strike_source === "manual" ? "koreksi manual" : `Binance ${d.symbol} · ${d.strike_source}`;
   const chk = $("strikeCheck");
   chk.textContent = d.strike_check;
   chk.className = "badge " + (d.strike_check === "cocok" ? "ok" : d.strike_check === "beda" ? "bad" : "");

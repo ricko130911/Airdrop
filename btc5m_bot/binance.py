@@ -1,8 +1,15 @@
 """Akses data harga publik Binance (tanpa API key).
 
-Target ronde ("Harga yang Perlu Dikalahkan") = harga transaksi terakhir BTCUSDT
-spot sebelum ronde dimulai, yaitu harga close candle 1 detik yang dimulai
-1 detik sebelum awal ronde. Ini sudah dicocokkan dengan angka di aplikasi.
+"Harga yang Perlu Dikalahkan" dan "Referensi" di aplikasi = harga BID terbaik
+(harga beli tertinggi di order book) BTCUSDT spot Binance. Dicocokkan dengan 3
+angka di aplikasi (2 Des 2026):
+  * 12:45:00 WIB  app 60,055.86 = BID (transaksi terakhir: jual di 60,055.86)
+  * 13:45:00 WIB  app 59,938.99 = BID (transaksi terakhir: beli di ASK 59,939.00)
+  * 13:48:10 WIB  app 59,863.01 = BID (transaksi saat itu: beli di ASK 59,863.02)
+
+Saat live, BID dibaca langsung dari stream order book (bookTicker). Untuk data
+masa lalu, BID diperkirakan dari transaksi terakhir: bila transaksi itu jual
+agresif harganya = BID; bila beli agresif harganya = ASK, sehingga BID = ASK - 1 tick.
 """
 
 from __future__ import annotations
@@ -17,8 +24,9 @@ from typing import Callable
 import requests
 
 REST_BASES = ("https://data-api.binance.vision", "https://api.binance.com")
-WS_BASES = ("wss://data-stream.binance.vision/ws", "wss://stream.binance.com:9443/ws")
+WS_BASES = ("wss://data-stream.binance.vision", "wss://stream.binance.com:9443")
 KLINE_LIMIT = 1000
+TICK = 0.01  # tick harga BTCUSDT
 
 
 class BinanceError(RuntimeError):
@@ -32,6 +40,7 @@ class BinanceRest:
         self.timeout = timeout
         self.session = session or requests.Session()
         self._lock = threading.Lock()
+        self._bid_cache: dict[tuple[str, int], float] = {}
 
     def _get(self, path: str, params: dict) -> object:
         errors = []
@@ -54,6 +63,11 @@ class BinanceRest:
         data = self._get("/api/v3/ticker/price", {"symbol": symbol})
         return float(data["price"])  # type: ignore[index]
 
+    def book_ticker(self, symbol: str) -> tuple[float, float]:
+        """(BID, ASK) terbaik saat ini."""
+        data = self._get("/api/v3/ticker/bookTicker", {"symbol": symbol})
+        return float(data["bidPrice"]), float(data["askPrice"])  # type: ignore[index]
+
     def server_time_offset(self, samples: int = 5) -> tuple[float, float]:
         """Selisih jam server Binance - jam komputer (detik), dan waktu tempuh request terbaik.
 
@@ -71,9 +85,9 @@ class BinanceRest:
         assert best is not None
         return best
 
-    def agg_trades(self, symbol: str, start_ms: int, end_ms: int) -> list[tuple[int, float]]:
-        """Semua transaksi (aggTrade) dengan waktu di [start_ms, end_ms]. Hasil: [(waktu_ms, harga)]."""
-        out: list[tuple[int, float]] = []
+    def agg_trades_raw(self, symbol: str, start_ms: int, end_ms: int) -> list[dict]:
+        """Semua aggTrade dengan waktu di [start_ms, end_ms] (dict asli Binance: T, p, q, m, a)."""
+        out: list[dict] = []
         params: dict = {"symbol": symbol, "startTime": start_ms, "endTime": end_ms, "limit": 1000}
         while True:
             data = self._get("/api/v3/aggTrades", params)
@@ -82,19 +96,45 @@ class BinanceRest:
             for row in data:  # type: ignore[union-attr]
                 if int(row["T"]) > end_ms:
                     return out
-                out.append((int(row["T"]), float(row["p"])))
+                out.append(row)
             if len(data) < 1000:  # type: ignore[arg-type]
                 break
             params = {"symbol": symbol, "fromId": int(data[-1]["a"]) + 1, "limit": 1000}  # type: ignore[index]
         return out
 
-    def trades_around(self, symbol: str, boundary_s: int,
-                      window_ms: int = 5000) -> tuple[tuple[int, float] | None, tuple[int, float] | None]:
-        """Transaksi terakhir SEBELUM ``boundary_s`` dan transaksi pertama SESUDAHNYA (ms, harga)."""
+    def agg_trades(self, symbol: str, start_ms: int, end_ms: int) -> list[tuple[int, float]]:
+        """Transaksi di [start_ms, end_ms]. Hasil: [(waktu_ms, harga)]."""
+        return [(int(r["T"]), float(r["p"])) for r in self.agg_trades_raw(symbol, start_ms, end_ms)]
+
+    def last_trade_before(self, symbol: str, boundary_s: int) -> dict | None:
+        """Transaksi terakhir sebelum detik ``boundary_s`` (dict aggTrade), dicari mundur s.d. 2 menit."""
         b = boundary_s * 1000
-        before = self.agg_trades(symbol, b - window_ms, b - 1)
-        after = self.agg_trades(symbol, b, b + window_ms)
-        return (before[-1] if before else None), (after[0] if after else None)
+        for window in (5_000, 120_000):
+            rows = self.agg_trades_raw(symbol, b - window, b - 1)
+            if rows:
+                return rows[-1]
+        return None
+
+    def bid_at_boundary(self, symbol: str, boundary_s: int, tick: float = TICK) -> float | None:
+        """Perkiraan BID tepat sebelum detik ``boundary_s`` dari transaksi terakhir."""
+        key = (symbol, boundary_s)
+        if key in self._bid_cache:
+            return self._bid_cache[key]
+        row = self.last_trade_before(symbol, boundary_s)
+        if row is None:
+            return None
+        price = float(row["p"])
+        bid = price if row["m"] else round(price - tick, 8)
+        if boundary_s < time.time() - 30:
+            self._bid_cache[key] = bid
+        return bid
+
+    def trades_around(self, symbol: str, boundary_s: int,
+                      window_ms: int = 5000) -> tuple[dict | None, dict | None]:
+        """Transaksi terakhir SEBELUM ``boundary_s`` dan transaksi pertama SESUDAHNYA (dict aggTrade)."""
+        b = boundary_s * 1000
+        after = self.agg_trades_raw(symbol, b, b + window_ms)
+        return self.last_trade_before(symbol, boundary_s), (after[0] if after else None)
 
     def klines_1s(self, symbol: str, start_s: int, end_s: int) -> list[tuple[int, float]]:
         """Candle 1 detik untuk detik [start_s, end_s). Hasil: [(detik_buka, harga_close), ...]."""
@@ -126,27 +166,28 @@ class BinanceRest:
         return rows[0][1] if rows else None
 
     def strike_for_round(self, symbol: str, round_start: int) -> float | None:
-        """Harga yang perlu dikalahkan untuk ronde yang dimulai pada ``round_start``."""
-        return self.close_at(symbol, round_start - 1)
+        """Harga yang perlu dikalahkan (BID saat ronde mulai), diperkirakan dari transaksi."""
+        return self.bid_at_boundary(symbol, round_start)
 
     def final_for_round(self, symbol: str, round_end: int) -> float | None:
-        """Harga penutupan ronde yang berakhir pada ``round_end``."""
-        return self.close_at(symbol, round_end - 1)
+        """Harga akhir ronde (BID saat ronde berakhir), diperkirakan dari transaksi."""
+        return self.bid_at_boundary(symbol, round_end)
 
     def boundary_prices(self, symbol: str, boundaries: list[int]) -> dict[int, float]:
-        """Harga transaksi terakhir sebelum setiap detik batas (hemat request untuk banyak ronde)."""
-        if not boundaries:
-            return {}
-        lo, hi = min(boundaries) - 1, max(boundaries)
-        closes = dict(self.klines_1s(symbol, lo, hi))
-        return {b: closes[b - 1] for b in boundaries if (b - 1) in closes}
+        """BID di setiap detik batas ronde."""
+        out: dict[int, float] = {}
+        for b in boundaries:
+            bid = self.bid_at_boundary(symbol, b)
+            if bid is not None:
+                out[b] = bid
+        return out
 
 
 class PriceFeed:
-    """Harga real-time: WebSocket Binance (cepat) dengan cadangan REST (polling).
+    """Harga BID real-time dari WebSocket Binance (order book + transaksi), cadangan REST.
 
-    Feed juga menyimpan transaksi beberapa detik terakhir (waktu server, ms) supaya
-    harga target bisa diambil tepat di batas detik awal ronde.
+    Feed menyimpan perubahan BID beberapa detik terakhir lengkap dengan perkiraan waktu
+    server, supaya BID tepat di detik awal ronde bisa diambil.
     """
 
     def __init__(self, symbol: str, rest: BinanceRest, use_ws: bool = True,
@@ -157,14 +198,17 @@ class PriceFeed:
         self.use_ws = use_ws
         self.ws_bases = ws_bases
         self.log = log
+        self.clock_offset = 0.0          # diisi engine: jam server - jam perangkat (detik)
         self._lock = threading.Lock()
         self._price: float | None = None
+        self._ask: float | None = None
         self._recv_time = 0.0
         self._source = "-"
         self._connected = False
-        self._connected_since_ms = 0
-        self._last_trade_ms = 0
-        self._trades: deque[tuple[int, float]] = deque(maxlen=20000)
+        self._connected_since_ms = 0     # waktu server
+        self._last_quote_ms = 0          # waktu server perkiraan
+        self._latency_ms = 0.0           # perkiraan jeda stream (dari waktu event transaksi)
+        self._quotes: deque[tuple[float, float]] = deque(maxlen=50000)  # (waktu server ms, bid)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -185,10 +229,18 @@ class PriceFeed:
     def connected(self) -> bool:
         return self._connected
 
+    @property
+    def latency_ms(self) -> float:
+        return self._latency_ms
+
+    def _server_ms(self) -> float:
+        return time.time() * 1000.0 + self.clock_offset * 1000.0
+
     def _run_ws(self) -> None:
         import websocket
 
-        stream = f"{self.symbol.lower()}@aggTrade"
+        sym = self.symbol.lower()
+        path = f"/stream?streams={sym}@bookTicker/{sym}@aggTrade"
         failures = 0
         warned = False
         while not self._stop.is_set():
@@ -196,7 +248,7 @@ class PriceFeed:
                 if self._stop.is_set():
                     return
                 app = websocket.WebSocketApp(
-                    f"{base}/{stream}", on_open=self._on_open,
+                    base + path, on_open=self._on_open,
                     on_message=self._on_message, on_close=self._on_close,
                 )
                 try:
@@ -215,59 +267,73 @@ class PriceFeed:
     def _on_open(self, _ws: object = None) -> None:
         with self._lock:
             self._connected = True
-            self._connected_since_ms = int(time.time() * 1000)
-            self._trades.clear()
+            self._connected_since_ms = int(self._server_ms())
+            self._quotes.clear()
 
     def _on_close(self, *_args: object) -> None:
         with self._lock:
             self._connected = False
 
     def _on_message(self, _ws: object, message: str) -> None:
+        recv_ms = self._server_ms()
         try:
             data = json.loads(message)
-            price = float(data["p"])
-            trade_ms = int(data["T"])
-        except (ValueError, KeyError, TypeError):
+            data = data.get("data", data)
+        except (ValueError, AttributeError):
             return
-        with self._lock:
-            self._price = price
-            self._recv_time = time.time()
-            self._source = "ws"
-            self._last_trade_ms = max(self._last_trade_ms, trade_ms)
-            self._trades.append((trade_ms, price))
+        if not isinstance(data, dict):
+            return
+        if data.get("e") == "aggTrade":
+            try:
+                event_ms = float(data["E"])
+            except (KeyError, TypeError, ValueError):
+                return
+            sample = max(0.0, recv_ms - event_ms)
+            with self._lock:
+                self._latency_ms = sample if self._latency_ms == 0.0 else 0.9 * self._latency_ms + 0.1 * sample
+            return
+        if "b" in data and "a" in data:
+            try:
+                bid, ask = float(data["b"]), float(data["a"])
+            except (TypeError, ValueError):
+                return
+            with self._lock:
+                est_ms = recv_ms - self._latency_ms
+                self._price, self._ask = bid, ask
+                self._recv_time = time.time()
+                self._source = "ws"
+                self._last_quote_ms = max(self._last_quote_ms, int(est_ms))
+                if not self._quotes or self._quotes[-1][1] != bid:
+                    self._quotes.append((est_ms, bid))
 
-    def last_trade_before(self, boundary_ms: int, clock_offset: float = 0.0) -> float | None:
-        """Harga transaksi terakhir sebelum ``boundary_ms`` (waktu server) menurut WebSocket.
+    def bid_before(self, boundary_ms: int) -> float | None:
+        """BID terakhir sebelum ``boundary_ms`` (waktu server) menurut order book live.
 
         Hanya dikembalikan bila WebSocket tersambung tanpa putus sejak sebelum batas itu
-        dan sudah menerima transaksi sesudah batas, sehingga tidak ada transaksi yang terlewat.
+        dan sudah menerima data sesudah batas, sehingga tidak ada perubahan yang terlewat.
         """
         with self._lock:
-            since_server_ms = self._connected_since_ms + clock_offset * 1000
-            if not self._connected or since_server_ms > boundary_ms - 2000:
+            if not self._connected or self._connected_since_ms > boundary_ms - 2000:
                 return None
-            if self._last_trade_ms < boundary_ms:
+            if self._last_quote_ms < boundary_ms:
                 return None
-            best = None
-            for trade_ms, price in reversed(self._trades):
-                if trade_ms < boundary_ms:
-                    best = price
-                    break
-            return best
+            for est_ms, bid in reversed(self._quotes):
+                if est_ms < boundary_ms:
+                    return bid
+            return None
 
     # ---- akses harga ----
     def price(self, max_age: float = 1.5) -> tuple[float, str]:
-        """Harga terbaru. Bila WebSocket putus atau datanya basi, ambil lewat REST."""
+        """BID terbaru. Bila WebSocket putus atau datanya basi, ambil lewat REST."""
         with self._lock:
             price, age, source = self._price, time.time() - self._recv_time, self._source
             ws_alive = self._connected and source == "ws"
-        # Saat WebSocket tersambung, detik tanpa transaksi berarti harga memang tidak berubah.
         if price is not None and (age <= max_age or (ws_alive and age <= 10.0)):
             return price, source
-        fresh = self.rest.last_price(self.symbol)
+        bid, ask = self.rest.book_ticker(self.symbol)
         with self._lock:
             if time.time() - self._recv_time > max_age:
-                self._price = fresh
+                self._price, self._ask = bid, ask
                 self._recv_time = time.time()
                 self._source = "rest"
-        return fresh, "rest"
+        return bid, "rest"

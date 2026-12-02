@@ -59,12 +59,22 @@ ikon ▲/▼.
 
 ## Cara kerja
 
-1. **Target = harga spot BTCUSDT Binance, tepat di batas detik.** Target adalah harga transaksi
-   terakhir sebelum detik ronde dimulai. Ini sudah dicocokkan sampai milidetik dengan screenshot
-   app: ronde 12:45 WIB (2 Des 2026) bertarget **$60,055.86**. Transaksi terakhir sebelum 12:45:00
-   adalah 60,055.86 (pukul 12:44:58.309), sedangkan transaksi pertama sesudahnya 60,055.87.
-2. **Target dicek dua sumber.** Bot mengambil target dari WebSocket (transaksi live) dan dari candle
-   resmi Binance (REST). Jika keduanya beda, bot memberi peringatan dan memakai REST.
+1. **Target = harga BID BTCUSDT Binance, tepat di batas detik.** App memakai harga **BID terbaik
+   order book** (harga beli tertinggi), bukan harga transaksi terakhir. Ini dicocokkan dengan tiga angka
+   di app (2 Des 2026):
+
+   | Angka di app | Bukti dari data Binance |
+   |---|---|
+   | Target 12:45 = **60,055.86** | transaksi terakhir: jual agresif di 60,055.86 → BID 60,055.86 |
+   | Target 13:45 = **59,938.99** | transaksi terakhir: beli agresif di ASK 59,939.00 → BID 59,938.99 |
+   | Referensi 13:48:10 = **59,863.01** | transaksi saat itu: beli agresif di ASK 59,863.02 → BID 59,863.01 |
+
+   Saat live, bot membaca BID langsung dari stream order book (`bookTicker`) dan mencatat BID tepat
+   sebelum detik ronde dimulai/berakhir. Waktu tiap data dikoreksi dengan jam server dan jeda stream.
+2. **Target dicek dua sumber.** BID order book live dicek silang dengan perkiraan BID dari transaksi
+   terakhir (jual agresif = BID; beli agresif = ASK, jadi BID = ASK − $0.01). Jika beda, bot memberi
+   peringatan dan memakai BID order book. Riwayat ronde dan perintah `cek` memakai perkiraan dari
+   transaksi karena data order book masa lalu tidak tersedia.
 3. **Jam server Binance.** Batas ronde dan sisa waktu dihitung memakai jam server Binance (disinkronkan
    tiap 10 menit), bukan jam HP/VPS yang bisa meleset.
 4. **Peluang dengan ekor tebal.** Volatilitas per detik diukur dengan rata-rata bergerak cepat dan
@@ -77,7 +87,8 @@ ikon ▲/▼.
 
 ## Hasil riset & backtest (data asli Binance)
 
-Riset memakai data 1 detik BTCUSDT selama **14 hari (4.037 ronde)**. Sinyal diambil saat pertama kali
+Riset memakai data 1 detik BTCUSDT selama **14 hari (4.037 ronde)** (harga transaksi; selisihnya dengan
+BID paling besar 1 sen, jadi tidak mengubah statistik). Sinyal diambil saat pertama kali
 syarat terpenuhi di sisa 20–3 detik:
 
 | Aturan | Sinyal | Kalah | Win rate |
@@ -175,9 +186,9 @@ Opsi khusus `web`: `--host`, `--port`, `--password` (atau variabel `BOT_DASHBOAR
 
 - **Tidak ada order otomatis.** API resmi untuk market prediksi Binance belum bisa dipastikan bisa
   diakses pengguna biasa. Sinyal rata-rata muncul ±14 detik sebelum ronde berakhir.
-- **Aturan harga akhir.** Bot mengasumsikan hasil ditentukan oleh harga spot BTCUSDT terakhir sebelum
-  ronde berakhir. Target sudah terbukti cocok; cocokkan juga harga akhir lewat tab "Lampau" di app.
-  Harga akhir yang sama persis dengan target dihitung sebagai kalah.
+- **Aturan harga akhir.** Bot mengasumsikan harga akhir juga BID saat ronde berakhir (sama seperti
+  target). Cocokkan beberapa ronde lewat tab "Lampau" di app. Harga akhir yang sama persis dengan
+  target dihitung sebagai kalah.
 - **Biaya dan slippage** di app mengurangi hasil; isi `--fee` bila Anda tahu besarnya.
 - Ini bukan nasihat keuangan.
 
