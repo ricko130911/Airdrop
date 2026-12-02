@@ -29,7 +29,7 @@ WEI = Decimal(10) ** 18
 MODES = ("off", "simulasi", "nyata")
 UP_WORDS = ("up", "naik", "higher", "above", "rise")
 DOWN_WORDS = ("down", "turun", "lower", "below", "fall")
-DEFAULT_QUERIES = ("BTC Up or Down 5 minutes", "Bitcoin Up or Down 5 min", "BTC 5 minute", "BTC 5min")
+DEFAULT_QUERIES = ("BTC Up or Down 5 minutes", "Bitcoin Up or Down", "BTC 5 minute", "BTC")
 FAILED_WORDS = ("FAIL", "CANCEL", "EXPIRE", "REJECT")
 FILLED_WORDS = ("FILL", "SUCCESS", "DONE", "COMPLETE", "MATCH")
 
@@ -87,6 +87,33 @@ def looks_like_btc_5m(topic: dict) -> bool:
     has_btc = "btc" in text or "bitcoin" in text
     has_5m = bool(re.search(r"(^|[^0-9])5\s*(-|\s)?(m\b|min|minute|menit)", text)) or "5m" in text
     return has_btc and has_5m
+
+
+def topic_text(topic: dict) -> str:
+    return " ".join(str(topic.get(k) or "") for k in ("title", "slug", "question", "symbol")).lower()
+
+
+def topic_window(topic: dict) -> tuple[float | None, float | None]:
+    return to_seconds(topic.get("startDate")), to_seconds(topic.get("endDate"))
+
+
+def is_btc_topic(topic: dict) -> bool:
+    text = topic_text(topic)
+    return "btc" in text or "bitcoin" in text
+
+
+def is_5m_topic(topic: dict) -> bool:
+    start, end = topic_window(topic)
+    if start is not None and end is not None and 290 <= end - start <= 310:
+        return True
+    return looks_like_btc_5m(topic)
+
+
+def describe_topic(topic: dict) -> str:
+    start, end = topic_window(topic)
+    dur = f"{(end - start) / 60:g} mnt" if start is not None and end is not None else "?"
+    return (f"id {topic.get('marketTopicId')} | {str(topic.get('title') or '')[:60]} | "
+            f"durasi {dur} | status {topic.get('status') or '-'}")
 
 
 # ---------------------------------------------------------------------------------- API
@@ -151,6 +178,19 @@ class PredictionAPI:
                     return data[key]
             return [data] if data.get("marketTopicId") else []
         return list(data or [])
+
+    def list_markets(self, sort_by: str = "END_DATE", order_by: str = "ASC", offset: int = 0,
+                     limit: int = 100, l1_category: str | None = None) -> tuple[list[dict], bool]:
+        data = self.call("GET", f"{self.P}/market/list", sort_by=sort_by, order_by=order_by,
+                         offset=offset, limit=limit, l1_category=l1_category)
+        if isinstance(data, dict):
+            topics = data.get("marketTopics") or data.get("items") or data.get("list") or []
+            return list(topics), bool(data.get("hasMore"))
+        return list(data or []), False
+
+    def categories(self) -> list[dict]:
+        data = self.call("GET", f"{self.P}/category/list")
+        return (data or {}).get("categories") or [] if isinstance(data, dict) else list(data or [])
 
     def detail(self, topic_id: int) -> dict:
         data = self.call("GET", f"{self.P}/market/detail", market_topic_id=int(topic_id))
@@ -280,6 +320,8 @@ class AutoTrader:
         self.last_error = ""
         self.last_result: dict | None = None
         self.ready = False
+        self.diag: list[str] = []
+        self._last_discovery = 0.0
         self._load_state()
 
     # ------------------------------------------------------------------ status
@@ -325,18 +367,53 @@ class AutoTrader:
             raise AutoTradeError("data wallet tidak lengkap dari API")
         self.ready = True
 
-    def discover_topics(self) -> list[dict]:
-        """Kandidat topik BTC 5 menit dari pencarian (untuk diagnosa & pemilihan seri)."""
+    def discover_topics(self, round_start: int | None = None, round_end: int | None = None) -> list[dict]:
+        """Cari topik BTC 5 menit: lewat pencarian kata kunci DAN daftar market yang paling cepat
+        berakhir (tidak bergantung judul). Catatan diagnosa disimpan di ``self.diag``."""
+        self.diag: list[str] = []
         seen: dict[int, dict] = {}
+
+        def add(topics: list[dict]) -> None:
+            for t in topics:
+                tid = t.get("marketTopicId")
+                if tid is not None and int(tid) not in seen:
+                    seen[int(tid)] = t
+
         for q in self.settings.queries:
             try:
-                for t in self.api.search(q, top_k=20):
-                    tid = t.get("marketTopicId")
-                    if tid and tid not in seen:
-                        seen[int(tid)] = t
+                found = self.api.search(q, top_k=20)
+                add(found)
+                self.diag.append(f"cari '{q}': {len(found)} hasil"
+                                 + "".join(f"\n      - {describe_topic(t)}" for t in found[:3]))
             except AutoTradeError as exc:
-                self.last_error = str(exc)
-        return [t for t in seen.values() if looks_like_btc_5m(t)]
+                self.diag.append(f"cari '{q}': error {exc}")
+        for order in ("ASC", "DESC"):
+            offset, pages = 0, 0
+            while pages < 4:
+                try:
+                    topics, more = self.api.list_markets("END_DATE", order, offset=offset, limit=100)
+                except AutoTradeError as exc:
+                    self.diag.append(f"daftar market (END_DATE {order}): error {exc}")
+                    break
+                add(topics)
+                btc = [t for t in topics if is_btc_topic(t)]
+                self.diag.append(f"daftar market END_DATE {order} hal.{pages + 1}: {len(topics)} topik, "
+                                 f"{len(btc)} BTC" + "".join(f"\n      - {describe_topic(t)}" for t in btc[:4]))
+                pages += 1
+                offset += len(topics)
+                if not more or not topics:
+                    break
+        candidates = [t for t in seen.values() if is_btc_topic(t) and is_5m_topic(t)]
+        if round_start is not None and round_end is not None:
+            def score(t: dict) -> float:
+                s0, e0 = topic_window(t)
+                if s0 is None or e0 is None:
+                    return 1e9
+                return abs(s0 - round_start) + abs(e0 - round_end)
+            candidates.sort(key=score)
+        self.diag.append(f"kandidat BTC 5 menit: {len(candidates)}"
+                         + "".join(f"\n      - {describe_topic(t)}" for t in candidates[:5]))
+        return candidates
 
     def market_for_round(self, round_start: int, round_end: int, refresh: bool = False) -> RoundMarket | None:
         """Market untuk ronde [round_start, round_end). Hasil disimpan; target resmi di-refresh."""
@@ -357,21 +434,40 @@ class AutoTrader:
         return rm
 
     def _find_topic(self, round_start: int, round_end: int) -> int | None:
-        seeds = ([self.settings.topic_id] if self.settings.topic_id else []) + self.series_topics
-        if not seeds:
-            seeds = [int(t["marketTopicId"]) for t in self.discover_topics()]
-            self.series_topics = seeds[:5]
-        for seed in seeds:
-            detail = self.api.detail(seed)
-            own_start, own_end = to_seconds(detail.get("startDate")), to_seconds(detail.get("endDate"))
-            if own_start is not None and abs(own_start - round_start) < 2 and own_end is not None \
-                    and abs(own_end - round_end) < 2:
-                return seed
-            for item in detail.get("timeline") or []:
-                s, e = to_seconds(item.get("startDate")), to_seconds(item.get("endDate"))
-                if s is not None and e is not None and abs(s - round_start) < 2 and abs(e - round_end) < 2:
-                    return int(item["marketTopicId"])
-        return None
+        def matches(start: float | None, end: float | None) -> bool:
+            return start is not None and end is not None and abs(start - round_start) < 2 \
+                and abs(end - round_end) < 2
+
+        def from_seeds(seeds: list[int]) -> int | None:
+            for seed in seeds:
+                detail = self.api.detail(seed)
+                hit = None
+                if matches(to_seconds(detail.get("startDate")), to_seconds(detail.get("endDate"))):
+                    hit = seed
+                for item in detail.get("timeline") or []:
+                    if hit is None and matches(to_seconds(item.get("startDate")), to_seconds(item.get("endDate"))):
+                        hit = int(item["marketTopicId"])
+                if hit is not None:
+                    self.series_topics = [seed] + [t for t in self.series_topics if t != seed][:4]
+                    return hit
+            return None
+
+        # 1) murah: topik seri yang sudah dikenal (timeline)
+        known = ([self.settings.topic_id] if self.settings.topic_id else []) + \
+            [t for t in self.series_topics if t != self.settings.topic_id]
+        hit = from_seeds(known[:3])
+        if hit is not None:
+            return hit
+        # 2) mahal: cari ulang (paling sering tiap 15 detik)
+        if time.time() - self._last_discovery < 15:
+            return None
+        self._last_discovery = time.time()
+        candidates = self.discover_topics(round_start, round_end)
+        for t in candidates:
+            if matches(*topic_window(t)):
+                self.series_topics = [int(t["marketTopicId"])] + self.series_topics[:4]
+                return int(t["marketTopicId"])
+        return from_seeds([int(t["marketTopicId"]) for t in candidates[:5]])
 
     # ------------------------------------------------------------------ eksekusi
     def execute(self, side: str, stake: float, max_price: float, round_start: int,

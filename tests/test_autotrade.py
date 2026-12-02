@@ -24,6 +24,7 @@ P = "/sapi/v1/w3w/wallet/prediction"
 class FakePrediction:
     def __init__(self, wrap=False, price=0.98, outcomes=("Up", "Down")):
         self.wrap, self.price, self.outcomes = wrap, price, outcomes
+        self.search_works = True
         self.calls = []
         self.orders = []
 
@@ -34,7 +35,19 @@ class FakePrediction:
                                  "walletId": "w-77"}]}
         if path == f"{P}/balance/payment-options":
             return {"items": [{"accountType": "MPC", "availableBalanceDisplay": "140.52", "enabled": True}]}
+        if path == f"{P}/category/list":
+            return {"categories": [{"id": "crypto", "name": "Crypto", "subcategories": [{"id": "btc", "name": "BTC"}]}]}
+        if path == f"{P}/market/list":
+            # judul tanpa kata "5 menit" (mirip format rentang jam); dicocokkan lewat waktu mulai/selesai
+            topics = [{"marketTopicId": 1000 + k, "title": f"Bitcoin Up or Down - 2:{5 * k:02d}PM ET",
+                       "startDate": (ROUND + 300 * k) * 1000, "endDate": (ROUND + 300 * (k + 1)) * 1000,
+                       "status": "REGISTERED"} for k in range(0, 2)]
+            topics.append({"marketTopicId": 5000, "title": "ETH Up or Down", "startDate": ROUND * 1000,
+                           "endDate": (ROUND + 300) * 1000})
+            return {"marketTopics": topics if query.get("orderBy") == "ASC" else [], "hasMore": False}
         if path == f"{P}/market/search":
+            if not self.search_works:
+                return []
             return [{"marketTopicId": 900, "title": "BTC Up or Down - 5 Minutes", "slug": "btc-updown-5m"},
                     {"marketTopicId": 901, "title": "ETH Up or Down - 5 Minutes", "slug": "eth-updown-5m"}]
         if path == f"{P}/market/detail":
@@ -169,6 +182,20 @@ def test_live_order_signed_and_sent(fake_api, wrap):
     st = trader.order_status("o-1")
     assert st["state"] == "TERISI" and st["shares"] == pytest.approx(20.3)
     assert trader.redeem_claimable() == ["111"]
+
+
+def test_discovery_by_time_window_when_search_fails(fake_api):
+    fake_api.search_works = False
+    trader = make_trader(fake_api, mode="simulasi")
+    res = trader.execute("NAIK", 20, 0.99, ROUND + 300, ROUND + 600)
+    assert res["status"] == "SIMULASI", res["reason"]
+    assert trader.markets[ROUND + 300].topic_id == 1001
+    assert any("kandidat BTC 5 menit" in d for d in trader.diag)
+    # ronde berikutnya: cukup lewat seri yang sudah dikenal (tanpa pencarian ulang)
+    before = len(fake_api.calls)
+    trader.market_for_round(ROUND, ROUND + 300)
+    paths = [p for _, p, _ in fake_api.calls[before:]]
+    assert not any(p.endswith("/market/search") for p in paths)
 
 
 def test_simulation_never_places_order(fake_api):

@@ -360,27 +360,31 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     except AutoTradeError as exc:
         bad(str(exc))
 
-    print("4) Mencari market BTC Naik/Turun 5 menit")
-    candidates = trader.discover_topics()
-    for t in candidates[:8]:
-        print(f"          topik {t.get('marketTopicId')}: {t.get('title')} | slug {t.get('slug')}")
-    if not candidates and not settings.topic_id:
-        bad("tidak ketemu lewat pencarian. Isi BINANCE_PREDICTION_TOPIC_ID dengan ID topik dari app/URL.")
-        return 1
-    trader.series_topics = [int(t["marketTopicId"]) for t in candidates[:5]]
-
     clock = ServerClock(BinanceRest())
     clock.sync()
     start, end = round_bounds(clock.now())
-    print(f"5) Ronde berjalan {fmt_time(start, zone)} - {fmt_time(end, zone)}")
+    print(f"4) Mencari market BTC Naik/Turun 5 menit untuk ronde {fmt_time(start, zone)} - {fmt_time(end, zone)}")
+    try:
+        cats = api.categories()
+        names = []
+        for c in cats:
+            subs = ", ".join(str(x.get("name")) for x in (c.get("subcategories") or [])[:8])
+            names.append(f"{c.get('name')} (id {c.get('id')})" + (f": {subs}" if subs else ""))
+        print("          kategori: " + ("; ".join(names) if names else "-"))
+    except AutoTradeError as exc:
+        print(f"          kategori: error {exc}")
     try:
         rm = trader.market_for_round(start, end)
     except AutoTradeError as exc:
         bad(str(exc))
         return 1
+    for line in trader.diag:
+        print(f"          {line}")
     if rm is None:
-        bad("topik untuk ronde ini tidak ditemukan di timeline. Kirim hasil ini ke pengembang.")
+        bad("market ronde ini tidak ditemukan. Kirim seluruh hasil ini ke pengembang, atau isi "
+            "BINANCE_PREDICTION_TOPIC_ID dengan ID topik (dari link Bagikan di app).")
         return 1
+    print("5) Market ronde berjalan")
     ok(f"topik {rm.topic_id}: {rm.title} | status trading {rm.trading_status or '-'}")
     ok(f"sumber harga resmi: {rm.price_feed or '-'}")
     ours = BinanceRest().strike_for_round("BTCUSDT", start)
