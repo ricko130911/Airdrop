@@ -1,0 +1,466 @@
+"""Mesin bot: memantau ronde, menentukan target, menghitung peluang dan memberi sinyal.
+
+Dipakai bersama oleh mode terminal (``live``) dan dashboard web (``web``).
+"""
+
+from __future__ import annotations
+
+import csv
+import math
+import os
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass
+from typing import Callable
+
+from .binance import BinanceError, BinanceRest, PriceFeed
+from .clock import ServerClock
+from .config import Settings
+from .model import PriceHistory, VolEstimator, expected_move_usd, prob_up
+from .notify import Notifier
+from .rounds import round_bounds
+from .strategy import NAIK, TEMBAK, TURUN, Decision, decide, fmt_prob
+
+JOURNAL_FIELDS = [
+    "ronde_mulai_epoch", "sisi", "peluang_model", "sisa_detik", "harga_saat_sinyal",
+    "target", "harga_akhir", "hasil", "harga_maks_layak", "batal",
+]
+
+Listener = Callable[[dict], None]
+
+
+@dataclass
+class RoundState:
+    start: int
+    end: int
+    strike_rest: float | None = None
+    strike_ws: float | None = None
+    strike_manual: float | None = None
+    signal: Decision | None = None
+    signal_left: float = 0.0
+    signal_price: float = 0.0
+    signal_time: float = 0.0
+    cancelled: bool = False
+    last_strike_try: float = 0.0
+    last_settle_try: float = 0.0
+    announced_strike: float | None = None
+
+    @property
+    def strike(self) -> float | None:
+        if self.strike_manual is not None:
+            return self.strike_manual
+        if self.strike_rest is not None:
+            return self.strike_rest
+        return self.strike_ws
+
+    @property
+    def strike_source(self) -> str:
+        if self.strike_manual is not None:
+            return "manual"
+        if self.strike_rest is not None and self.strike_ws is not None:
+            return "REST+WebSocket"
+        if self.strike_rest is not None:
+            return "REST"
+        if self.strike_ws is not None:
+            return "WebSocket"
+        return "-"
+
+    @property
+    def strike_check(self) -> str:
+        if self.strike_rest is not None and self.strike_ws is not None:
+            return "cocok" if abs(self.strike_rest - self.strike_ws) < 0.005 else "beda"
+        return "satu sumber" if self.strike is not None else "menunggu"
+
+
+class Journal:
+    """Catatan CSV setiap sinyal dan hasilnya (bertahan walau bot di-restart)."""
+
+    def __init__(self, path: str | None) -> None:
+        self.path = path
+        if path:
+            os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+
+    def write(self, row: dict) -> None:
+        if not self.path:
+            return
+        new_file = not os.path.exists(self.path) or os.path.getsize(self.path) == 0
+        with open(self.path, "a", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=JOURNAL_FIELDS, extrasaction="ignore")
+            if new_file:
+                writer.writeheader()
+            writer.writerow(row)
+
+    def read(self) -> list[dict]:
+        if not self.path or not os.path.exists(self.path):
+            return []
+        with open(self.path, newline="", encoding="utf-8") as fh:
+            return [row for row in csv.DictReader(fh) if row.get("ronde_mulai_epoch")]
+
+
+class BotEngine:
+    def __init__(self, cfg: Settings, use_ws: bool = True, journal_path: str | None = None,
+                 rest: BinanceRest | None = None, notifier: Notifier | None = None,
+                 feed: PriceFeed | None = None, clock: ServerClock | None = None) -> None:
+        self.cfg = cfg
+        self.rest = rest or BinanceRest()
+        self.clock = clock or ServerClock(self.rest)
+        self.feed = feed or PriceFeed(cfg.symbol, self.rest, use_ws=use_ws, log=self._info)
+        self.notifier = notifier
+        self.vol = VolEstimator(cfg.half_life_fast, cfg.half_life_slow, cfg.vol_floor)
+        self.hist = PriceHistory(capacity=cfg.guard_lookback + 600)
+        self.journal = Journal(journal_path)
+        self.lock = threading.RLock()
+        self.listeners: list[Listener] = []
+        self.current: RoundState | None = None
+        self.pending: list[RoundState] = []
+        self.history: deque[dict] = deque(maxlen=60)
+        self.events: deque[dict] = deque(maxlen=60)
+        self.series: list[list[float]] = []
+        self.stats = {"rounds": 0, "signals": 0, "wins": 0, "losses": 0, "cancelled": 0}
+        self.state: dict = {}
+        self.started_at = time.time()
+        self.rounds_settled = 0
+        self._journal_signals: dict[int, dict] = {}
+        self._event_seq = 0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # ------------------------------------------------------------------ util
+    def add_listener(self, fn: Listener) -> None:
+        self.listeners.append(fn)
+
+    def emit(self, kind: str, message: str, **data: object) -> None:
+        with self.lock:
+            self._event_seq += 1
+            event = {"id": self._event_seq, "type": kind, "time": self.clock.now(),
+                     "message": message, **data}
+            self.events.append(event)
+        for fn in list(self.listeners):
+            try:
+                fn(event)
+            except Exception:  # pragma: no cover - listener tidak boleh mematikan bot
+                pass
+
+    def _info(self, message: str) -> None:
+        self.emit("info", message.replace("[info] ", ""))
+
+    # ------------------------------------------------------------------ awal
+    def bootstrap(self) -> None:
+        if self.clock.sync():
+            self.emit("info", f"Jam disinkronkan dengan server Binance (selisih {self.clock.offset:+.3f} detik).")
+            if abs(self.clock.offset) >= 1.0:
+                self.emit("warning", f"Jam perangkat meleset {self.clock.offset:+.1f} detik; bot memakai jam server.")
+        else:
+            self.emit("warning", "Gagal sinkron jam server Binance; sementara memakai jam perangkat.")
+
+        now_s = int(self.clock.now())
+        start, _ = round_bounds(now_s, self.cfg.round_seconds)
+        try:
+            rows = self.rest.klines_1s(self.cfg.symbol, now_s - self.cfg.guard_lookback - 300, now_s)
+        except BinanceError as exc:
+            rows = []
+            self.emit("warning", f"Gagal ambil data awal: {exc}")
+        for second, close in rows:
+            self.vol.update(second, close)
+            self.hist.add(second, close)
+            if second >= start:
+                self.series.append([second + 1, close])
+        if self.vol.ready and self.vol.last_price:
+            per_min = expected_move_usd(self.vol.last_price, self.vol.sigma(), 60)
+            self.emit("info", f"Data awal siap: {len(rows)} detik, gerak wajar ±${per_min:,.2f} per menit.")
+
+        self._load_journal()
+        self._load_recent_rounds(now_s)
+        self.feed.start()
+
+    def _load_journal(self) -> None:
+        signals: dict[int, dict] = {}
+        for row in self.journal.read():
+            try:
+                start = int(row["ronde_mulai_epoch"])
+            except (KeyError, ValueError):
+                continue
+            won = row.get("hasil") == "MENANG"
+            self.stats["signals"] += 1
+            self.stats["wins" if won else "losses"] += 1
+            if row.get("batal") == "ya":
+                self.stats["cancelled"] += 1
+            signals[start] = row
+        self._journal_signals = signals
+
+    def _load_recent_rounds(self, now_s: int, count: int = 24) -> None:
+        length = self.cfg.round_seconds
+        current, _ = round_bounds(now_s, length)
+        starts = [current - length * k for k in range(count, 0, -1)]
+        try:
+            prices = self.rest.boundary_prices(self.cfg.symbol, starts + [current])
+        except BinanceError:
+            return
+        for s in starts:
+            strike, final = prices.get(s), prices.get(s + length)
+            if strike is None or final is None:
+                continue
+            row = self._journal_signals.get(s)
+            self.history.append(self._history_row(s, strike, final, row))
+
+    def _history_row(self, start: int, strike: float, final: float, signal_row: dict | None) -> dict:
+        outcome = NAIK if final > strike else TURUN if final < strike else "SERI"
+        row = {"start": start, "end": start + self.cfg.round_seconds, "strike": strike,
+               "final": final, "outcome": outcome, "signal": None}
+        if signal_row:
+            row["signal"] = {
+                "side": signal_row.get("sisi"),
+                "prob": float(signal_row.get("peluang_model") or 0),
+                "left": float(signal_row.get("sisa_detik") or 0),
+                "result": signal_row.get("hasil"),
+                "cancelled": signal_row.get("batal") == "ya",
+            }
+        return row
+
+    # ------------------------------------------------------------------ kontrol
+    def set_manual_strike(self, value: float | None) -> None:
+        with self.lock:
+            if self.current is None:
+                return
+            rs = self.current
+            rs.strike_manual = value
+        if value is None:
+            self.emit("strike", "Koreksi manual dihapus; target kembali memakai data Binance.",
+                      strike=rs.strike)
+        else:
+            ref = rs.strike_rest if rs.strike_rest is not None else rs.strike_ws
+            note = f" (Binance: {ref:,.2f}, selisih {value - ref:+,.2f})" if ref is not None else ""
+            self.emit("strike", f"Target diganti manual menjadi {value:,.2f}{note}.", strike=value)
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self.run, name="bot-engine", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.feed.stop()
+
+    def run(self, max_rounds: int | None = None) -> None:
+        self.bootstrap()
+        while not self._stop.is_set():
+            try:
+                self.step()
+            except BinanceError as exc:
+                self.emit("warning", f"Gangguan data Binance: {exc}")
+                time.sleep(1.0)
+            except Exception as exc:  # pragma: no cover - jaga bot tetap hidup
+                self.emit("warning", f"Kesalahan tak terduga: {exc.__class__.__name__}: {exc}")
+                time.sleep(1.0)
+            if max_rounds is not None and self.rounds_settled >= max_rounds:
+                break
+            time.sleep(0.2)
+
+    # ------------------------------------------------------------------ inti
+    def step(self) -> None:
+        cfg = self.cfg
+        self.clock.maybe_resync()
+        now = self.clock.now()
+        start, end = round_bounds(now, cfg.round_seconds)
+        left = end - now
+        price, source = self.feed.price(max_age=0.5 if left <= cfg.window_start + 5 else 1.5)
+        sec = int(now)
+        self.vol.update(sec, price)
+        self.hist.add(sec, price)
+
+        with self.lock:
+            if self.current is None or self.current.start != start:
+                if self.current is not None:
+                    self.pending.append(self.current)
+                self.current = RoundState(start, end)
+                self.series = [p for p in self.series if p[0] > start]
+                self.stats["rounds"] += 1
+                self.emit("round", "Ronde baru dimulai.", start=start, end=end)
+            rs = self.current
+            if self.series and int(self.series[-1][0]) == sec + 1:
+                self.series[-1][1] = price
+            else:
+                self.series.append([sec + 1, price])
+
+        self._resolve_strike(rs, now)
+
+        strike = rs.strike
+        decision = None
+        p_up = None
+        sigma = self.vol.sigma()
+        guard = None
+        if strike is not None and self.vol.ready:
+            p_up = prob_up(price, strike, left, sigma, cfg.df)
+            distance = abs(math.log(price / strike))
+            biggest = None
+            if left <= max(60.0, cfg.window_start + 5):
+                biggest = self.hist.max_move(left, cfg.guard_lookback)
+            decision = decide(p_up, left, cfg, distance, biggest)
+            guard = {
+                "distance_usd": abs(price - strike),
+                "max_move_usd": price * biggest if biggest is not None else None,
+                "ratio": decision.guard_ratio,
+                "factor": cfg.guard_factor,
+                "lookback": cfg.guard_lookback,
+                "tau": int(math.ceil(max(left, 1))),
+            }
+            self._handle_signal(rs, decision, p_up, left, price, strike)
+
+        with self.lock:
+            self.state = {
+                "t": now,
+                "symbol": cfg.symbol,
+                "price": price,
+                "source": source,
+                "ws": self.feed.connected,
+                "clock_offset": self.clock.offset,
+                "clock_synced": self.clock.synced,
+                "round": {"start": start, "end": end, "left": left},
+                "strike": strike,
+                "strike_source": rs.strike_source,
+                "strike_check": rs.strike_check,
+                "strike_rest": rs.strike_rest,
+                "strike_ws": rs.strike_ws,
+                "strike_manual": rs.strike_manual,
+                "diff": (price - strike) if strike is not None else None,
+                "sigma": sigma,
+                "move": expected_move_usd(price, sigma, left) if self.vol.ready else None,
+                "vol_ready": self.vol.ready,
+                "p_up": p_up,
+                "decision": _decision_dict(decision),
+                "guard": guard,
+                "signal": self._signal_dict(rs),
+                "stats": self._stats_dict(),
+                "uptime": time.time() - self.started_at,
+            }
+
+        self._settle_pending(now)
+
+    def _resolve_strike(self, rs: RoundState, now: float) -> None:
+        if rs.strike_ws is None and now >= rs.start:
+            rs.strike_ws = self.feed.last_trade_before(rs.start * 1000, self.clock.offset)
+        if rs.strike_rest is None and now >= rs.start + 1.2 and now - rs.last_strike_try >= 1.0:
+            rs.last_strike_try = now
+            try:
+                rs.strike_rest = self.rest.strike_for_round(self.cfg.symbol, rs.start)
+            except BinanceError as exc:
+                self.emit("warning", f"Gagal ambil harga target dari REST: {exc}")
+        strike = rs.strike
+        if strike is not None and strike != rs.announced_strike:
+            rs.announced_strike = strike
+            if rs.strike_check == "beda":
+                self.emit("warning", f"Target dari REST {rs.strike_rest:,.2f} berbeda dengan WebSocket "
+                                     f"{rs.strike_ws:,.2f}; bot memakai REST (candle resmi Binance).")
+            self.emit("strike", f"Harga yang perlu dikalahkan: {strike:,.2f} "
+                                f"(sumber: {rs.strike_source}, {rs.strike_check}).",
+                      strike=strike, source=rs.strike_source, check=rs.strike_check)
+
+    def _handle_signal(self, rs: RoundState, decision: Decision, p_up: float, left: float,
+                       price: float, strike: float) -> None:
+        if decision.action == TEMBAK and rs.signal is None:
+            rs.signal, rs.signal_left, rs.signal_price = decision, left, price
+            rs.signal_time = self.clock.now()
+            self.stats["signals"] += 1
+            msg = (f"TEMBAK {decision.side} (sisa {left:.0f} dtk). Peluang model {fmt_prob(decision.prob)}. "
+                   f"BTC {price:,.2f} vs target {strike:,.2f} ({price - strike:+,.2f}). "
+                   f"Beli hanya jika peluang {decision.side} di app <= {decision.max_price:.1%}.")
+            self.emit("signal", msg, side=decision.side, prob=decision.prob, left=left,
+                      price=price, strike=strike, max_price=decision.max_price)
+            if self.notifier:
+                self.notifier.alert(msg)
+        elif rs.signal is not None and not rs.cancelled and left > 0:
+            prob_side = p_up if rs.signal.side == NAIK else 1.0 - p_up
+            if prob_side < self.cfg.cancel_prob:
+                rs.cancelled = True
+                self.stats["cancelled"] += 1
+                msg = (f"BATAL! Peluang {rs.signal.side} turun ke {prob_side:.1%} (sisa {left:.0f} dtk). "
+                       f"Jika belum membeli, JANGAN beli.")
+                self.emit("cancel", msg, side=rs.signal.side, prob=prob_side, left=left)
+                if self.notifier:
+                    self.notifier.alert(msg)
+
+    def _settle_pending(self, now: float) -> None:
+        for rs in list(self.pending):
+            if now < rs.end + 2.0 or now - rs.last_settle_try < 1.0:
+                continue
+            rs.last_settle_try = now
+            try:
+                final = self.rest.final_for_round(self.cfg.symbol, rs.end)
+            except BinanceError as exc:
+                self.emit("warning", f"Gagal ambil harga akhir: {exc}")
+                final = None
+            if final is None:
+                if now > rs.end + 120:
+                    self.pending.remove(rs)
+                continue
+            self.pending.remove(rs)
+            self._settle(rs, final)
+
+    def _settle(self, rs: RoundState, final: float) -> None:
+        self.rounds_settled += 1
+        strike = rs.strike_rest if rs.strike_rest is not None else rs.strike
+        if strike is None:
+            self.emit("settle", "Ronde selesai, harga target tidak diketahui.", start=rs.start)
+            return
+        signal_row = None
+        result = None
+        if rs.signal is not None:
+            outcome_ok = final > strike if rs.signal.side == NAIK else final < strike
+            result = "MENANG" if outcome_ok else "KALAH"
+            self.stats["wins" if outcome_ok else "losses"] += 1
+            signal_row = {
+                "ronde_mulai_epoch": rs.start,
+                "sisi": rs.signal.side,
+                "peluang_model": f"{rs.signal.prob:.5f}",
+                "sisa_detik": f"{rs.signal_left:.1f}",
+                "harga_saat_sinyal": f"{rs.signal_price:.2f}",
+                "target": f"{strike:.2f}",
+                "harga_akhir": f"{final:.2f}",
+                "hasil": result,
+                "harga_maks_layak": f"{rs.signal.max_price:.4f}",
+                "batal": "ya" if rs.cancelled else "tidak",
+            }
+            self.journal.write(signal_row)
+        row = self._history_row(rs.start, strike, final, signal_row)
+        with self.lock:
+            self.history.append(row)
+        msg = f"Ronde selesai: akhir {final:,.2f} vs target {strike:,.2f} -> {row['outcome']}."
+        if result:
+            msg += f" Sinyal {rs.signal.side} -> {result}."  # type: ignore[union-attr]
+        self.emit("settle", msg, row=row)
+
+    # ------------------------------------------------------------------ data untuk UI
+    def _signal_dict(self, rs: RoundState) -> dict | None:
+        if rs.signal is None:
+            return None
+        return {"side": rs.signal.side, "prob": rs.signal.prob, "left": rs.signal_left,
+                "price": rs.signal_price, "max_price": rs.signal.max_price,
+                "time": rs.signal_time, "cancelled": rs.cancelled}
+
+    def _stats_dict(self) -> dict:
+        s = dict(self.stats)
+        done = s["wins"] + s["losses"]
+        s["win_rate"] = s["wins"] / done if done else None
+        return s
+
+    def events_since(self, last_id: int) -> list[dict]:
+        with self.lock:
+            return [e for e in self.events if e["id"] > last_id]
+
+    def snapshot(self, full: bool = False) -> dict:
+        with self.lock:
+            data = dict(self.state)
+            if full:
+                data["series"] = [list(p) for p in self.series]
+                data["history"] = list(self.history)[::-1]
+                data["events"] = list(self.events)[::-1][:30]
+                data["config"] = self.cfg.to_dict()
+        return data
+
+
+def _decision_dict(decision: Decision | None) -> dict | None:
+    if decision is None:
+        return None
+    return {"action": decision.action, "side": decision.side, "prob": decision.prob,
+            "max_price": decision.max_price, "reason": decision.reason,
+            "guard_ratio": decision.guard_ratio}

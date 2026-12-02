@@ -42,11 +42,27 @@ def test_decide_waits_before_window():
 
 
 def test_decide_shoots_inside_window():
-    d = decide(0.01, 10, Settings())
+    d = decide(0.01, 10, Settings(), distance=0.002, max_move=0.001)
     assert d.action == TEMBAK
     assert d.side == TURUN
     assert d.prob == pytest.approx(0.99)
     assert d.max_price == pytest.approx(0.98)
+    assert d.guard_ratio == pytest.approx(2.0)
+
+
+def test_guard_blocks_when_distance_smaller_than_biggest_jump():
+    d = decide(0.995, 10, Settings(), distance=0.0005, max_move=0.001)
+    assert d.action == LEWATI
+    assert "lonjakan" in d.reason
+    assert d.guard_ratio == pytest.approx(0.5)
+
+
+def test_guard_needs_history():
+    assert decide(0.995, 10, Settings()).action == LEWATI
+
+
+def test_guard_can_be_disabled():
+    assert decide(0.995, 10, Settings(guard_factor=0)).action == TEMBAK
 
 
 def test_decide_skips_when_not_confident():

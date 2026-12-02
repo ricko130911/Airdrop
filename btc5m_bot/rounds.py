@@ -41,6 +41,11 @@ def fmt_time(ts: float, zone: timezone | None = None, with_date: bool = False) -
     return dt.strftime("%Y-%m-%d %H:%M:%S" if with_date else "%H:%M:%S")
 
 
+def fmt_time_ms(ts_ms: int, zone: timezone | None = None) -> str:
+    dt = datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc).astimezone(zone)
+    return dt.strftime("%H:%M:%S.") + f"{ts_ms % 1000:03d}"
+
+
 def fmt_countdown(seconds: float) -> str:
     seconds = max(0, int(math.ceil(seconds)))
     return f"{seconds // 60:02d}:{seconds % 60:02d}"

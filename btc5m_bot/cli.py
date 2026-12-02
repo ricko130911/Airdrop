@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-import time
 from datetime import datetime
 
 from .binance import BinanceError, BinanceRest
@@ -46,14 +45,24 @@ def _add_model_args(p: argparse.ArgumentParser) -> None:
                    help="biaya dari kemenangan, mis. 0.02 untuk 2%% (bawaan 0)")
     p.add_argument("--margin", type=float, default=d.margin,
                    help=f"margin keamanan harga maksimal (bawaan {d.margin})")
+    p.add_argument("--penjaga", type=float, default=d.guard_factor,
+                   help=f"penjaga lonjakan: jarak ke target >= N x lonjakan terbesar; 0 = mati (bawaan {d.guard_factor:g})")
+    p.add_argument("--penjaga-menit", type=int, default=d.guard_lookback // 60,
+                   help=f"rentang riwayat lonjakan dalam menit (bawaan {d.guard_lookback // 60})")
+    p.add_argument("--batal", type=_prob, default=d.cancel_prob,
+                   help=f"peringatan BATAL bila peluang sisi sinyal turun di bawah ini (bawaan {d.cancel_prob})")
     p.add_argument("--zona", default=None, help="zona waktu tampilan, mis. +7 untuk WIB (bawaan: zona sistem)")
 
 
 def _settings(args: argparse.Namespace) -> Settings:
     if args.batas_akhir > args.jendela:
         raise SystemExit("--batas-akhir harus lebih kecil dari --jendela")
+    if args.penjaga < 0 or args.penjaga_menit < 1:
+        raise SystemExit("--penjaga harus >= 0 dan --penjaga-menit >= 1")
     return Settings(symbol=args.simbol.upper(), min_prob=args.min_prob, window_start=args.jendela,
-                    window_end=args.batas_akhir, df=args.df, fee=args.fee, margin=args.margin)
+                    window_end=args.batas_akhir, df=args.df, fee=args.fee, margin=args.margin,
+                    guard_factor=args.penjaga, guard_lookback=args.penjaga_menit * 60,
+                    cancel_prob=args.batal)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -73,6 +82,18 @@ def build_parser() -> argparse.ArgumentParser:
                       help="file CSV catatan sinyal & hasil ('' untuk mematikan)")
     live.add_argument("--ronde", type=int, default=None, help="berhenti setelah N ronde selesai")
 
+    web = sub.add_parser("web", help="jalankan bot + dashboard web real-time (untuk VPS)")
+    _add_model_args(web)
+    web.add_argument("--host", default="127.0.0.1", help="alamat server (bawaan 127.0.0.1)")
+    web.add_argument("--port", type=int, default=8080, help="port server (bawaan 8080)")
+    web.add_argument("--password", default=None,
+                     help="password dashboard (bawaan: variabel BOT_DASHBOARD_PASSWORD, atau dibuat acak)")
+    web.add_argument("--jurnal", default="data/jurnal_sinyal.csv", help="file CSV catatan sinyal")
+    web.add_argument("--rest", action="store_true", help="pakai REST polling saja (tanpa WebSocket)")
+    web.add_argument("--telegram", action="store_true", help="kirim sinyal juga ke Telegram")
+    web.add_argument("--backtest-hari", type=float, default=2.0,
+                     help="backtest otomatis di dashboard, N hari (0 = mati; bawaan 2)")
+
     bt = sub.add_parser("backtest", help="uji model & strategi pada data historis Binance")
     _add_model_args(bt)
     bt.add_argument("--hari", type=float, default=3.0, help="lama data yang diuji (bawaan 3 hari)")
@@ -81,11 +102,13 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--cache", default="data/cache", help="folder cache data ('' untuk mematikan)")
     bt.add_argument("--simulasi", action="store_true", help="pakai data tiruan (tanpa internet)")
 
-    cek = sub.add_parser("cek", help="tampilkan harga target & harga akhir sebuah ronde dari Binance")
+    cek = sub.add_parser("cek", help="tampilkan harga target & hasil ronde dari Binance (cocokkan dengan app)")
     cek.add_argument("--simbol", default="BTCUSDT")
     cek.add_argument("--zona", default=None, help="zona waktu, mis. +7 untuk WIB")
+    cek.add_argument("--jumlah", type=int, default=8,
+                     help="tampilkan N ronde terakhir untuk dicocokkan dengan tab 'Lampau' (bawaan 8)")
     cek.add_argument("--mulai", default=None,
-                     help="waktu mulai ronde, format 'YYYY-MM-DD HH:MM' (zona --zona); bawaan ronde sekarang")
+                     help="detail satu ronde: waktu mulai 'YYYY-MM-DD HH:MM' (zona --zona), sampai milidetik")
     return parser
 
 
@@ -103,6 +126,22 @@ def main(argv: list[str] | None = None) -> int:
                  journal_path=args.jurnal or None, max_rounds=args.ronde)
         return 0
 
+    if args.cmd == "web":
+        from .engine import BotEngine
+        from .notify import Notifier
+        from .web import serve
+
+        cfg = _settings(args)
+        offset = None
+        if zone is not None:
+            delta = zone.utcoffset(None)
+            offset = int(delta.total_seconds() // 60) if delta is not None else None
+        engine = BotEngine(cfg, use_ws=not args.rest, journal_path=args.jurnal or None,
+                           notifier=Notifier(bell=False, telegram=args.telegram))
+        serve(engine, host=args.host, port=args.port, password=args.password,
+              backtest_days=args.backtest_hari, zone_offset_minutes=offset)
+        return 0
+
     if args.cmd == "backtest":
         from .backtest import run_backtest
 
@@ -113,30 +152,67 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "cek":
-        if args.mulai:
-            naive = datetime.strptime(args.mulai, "%Y-%m-%d %H:%M")
-            moment = naive.replace(tzinfo=zone) if zone else naive.astimezone()
-            start, end = round_bounds(moment.timestamp())
-        else:
-            start, end = round_bounds(time.time())
-        rest = BinanceRest()
-        symbol = args.simbol.upper()
-        try:
-            strike = rest.strike_for_round(symbol, start)
-            final = rest.final_for_round(symbol, end) if time.time() >= end + 1.5 else None
-        except BinanceError as exc:
-            print(f"Gagal mengambil data Binance: {exc}")
-            return 1
-        print(f"Ronde {fmt_time(start, zone, True)} - {fmt_time(end, zone)}")
-        print(f"  Harga yang perlu dikalahkan : {strike:,.2f}" if strike else "  Harga target: belum ada")
-        if final is not None and strike is not None:
-            outcome = "NAIK" if final > strike else "TURUN" if final < strike else "SERI"
-            print(f"  Harga akhir                 : {final:,.2f}  -> {outcome}")
-        else:
-            print("  Harga akhir                 : ronde belum selesai")
-        return 0
+        return _cek(args, zone)
     return 1
 
 
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(main())
+
+
+def _cek(args: argparse.Namespace, zone) -> int:
+    from .clock import ServerClock
+    from .rounds import ROUND_SECONDS, fmt_time_ms
+
+    rest = BinanceRest(timeout=10.0)
+    symbol = args.simbol.upper()
+    clock = ServerClock(rest)
+    clock.sync()
+    now = clock.now()
+    try:
+        if args.mulai:
+            naive = datetime.strptime(args.mulai, "%Y-%m-%d %H:%M")
+            moment = naive.replace(tzinfo=zone) if zone else naive.astimezone()
+            start, end = round_bounds(moment.timestamp())
+            print(f"Ronde {fmt_time(start, zone, True)} - {fmt_time(end, zone)} ({symbol} spot Binance)")
+            for label, boundary in (("Harga yang perlu dikalahkan", start), ("Harga akhir", end)):
+                if boundary > now - 1.5:
+                    print(f"  {label:<28}: belum ada (ronde belum sampai di sini)")
+                    continue
+                price = rest.close_at(symbol, boundary - 1)
+                before, after = rest.trades_around(symbol, boundary)
+                print(f"  {label:<28}: {price:,.2f}" if price is not None else f"  {label}: tidak ada data")
+                if before:
+                    print(f"      transaksi terakhir sebelum {fmt_time(boundary, zone)} : "
+                          f"{before[1]:,.2f} pada {fmt_time_ms(before[0], zone)}")
+                if after:
+                    print(f"      transaksi pertama sesudahnya       : "
+                          f"{after[1]:,.2f} pada {fmt_time_ms(after[0], zone)}")
+            return 0
+
+        n = max(1, min(args.jumlah, 288))
+        current, _ = round_bounds(now)
+        starts = [current - ROUND_SECONDS * k for k in range(n)]
+        boundaries = sorted({b for s in starts for b in (s, s + ROUND_SECONDS) if b <= now - 1.5})
+        prices = rest.boundary_prices(symbol, boundaries)
+    except BinanceError as exc:
+        print(f"Gagal mengambil data Binance: {exc}")
+        return 1
+
+    print(f"{n} ronde terakhir {symbol} (spot Binance). Cocokkan dengan tab 'Lampau' di app.")
+    print(f"{'Ronde':<23}{'Target':>14}{'Akhir':>14}  Hasil")
+    for s in starts:
+        strike = prices.get(s)
+        final = prices.get(s + ROUND_SECONDS)
+        label = f"{fmt_time(s, zone, True)[5:16]}-{fmt_time(s + ROUND_SECONDS, zone)[:5]}"
+        if strike is None:
+            print(f"{label:<23}{'-':>14}")
+            continue
+        if final is None:
+            print(f"{label:<23}{strike:>14,.2f}{'berjalan':>14}")
+            continue
+        outcome = "NAIK" if final > strike else "TURUN" if final < strike else "SERI"
+        print(f"{label:<23}{strike:>14,.2f}{final:>14,.2f}  {outcome}")
+    if clock.synced and abs(clock.offset) >= 1.0:
+        print(f"\n[peringatan] jam perangkat ini selisih {clock.offset:+.1f} detik dari server Binance.")
+    return 0

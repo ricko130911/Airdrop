@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Installer BTC 5M Sniper (bot + dashboard web) untuk VPS Ubuntu 22.04/24.04.
+#
+# Jalankan sebagai root di VPS:
+#   curl -fsSL https://raw.githubusercontent.com/ricko130911/Airdrop/ccr-17c7616f-3w83ve/deploy/install.sh | bash
+#
+# Jalankan ulang perintah yang sama untuk MEMPERBARUI bot (password & jurnal tetap).
+# Opsi (variabel lingkungan): BRANCH, DOMAIN, ZONA (mis. +7), REPO_URL.
+set -euo pipefail
+
+REPO_URL="${REPO_URL:-https://github.com/ricko130911/Airdrop.git}"
+BRANCH="${BRANCH:-ccr-17c7616f-3w83ve}"
+ZONA="${ZONA:-+7}"
+APP_DIR=/opt/airdrop
+APP_USER=btcbot
+SERVICE=btc5m-bot
+ENV_FILE=/etc/btc5m-bot.env
+PORT=8080
+
+say() { printf '\n\033[1;33m==> %s\033[0m\n' "$*"; }
+die() { printf '\n\033[1;31m[GAGAL] %s\033[0m\n' "$*"; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "Jalankan sebagai root (login root atau pakai sudo)."
+export DEBIAN_FRONTEND=noninteractive
+
+say "[1/7] Memasang paket sistem (python, git, caddy, firewall)..."
+apt-get update -y -q
+apt-get install -y -q python3 python3-venv git curl ufw ca-certificates openssl
+if ! command -v caddy >/dev/null 2>&1; then
+  if ! apt-get install -y -q caddy; then
+    apt-get install -y -q debian-keyring debian-archive-keyring apt-transport-https gnupg
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+      | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
+      > /etc/apt/sources.list.d/caddy-stable.list
+    apt-get update -y -q && apt-get install -y -q caddy
+  fi
+fi
+
+say "[2/7] Mengambil kode bot (branch $BRANCH)..."
+id -u "$APP_USER" >/dev/null 2>&1 || useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin "$APP_USER"
+if [ -d "$APP_DIR/.git" ]; then
+  git -C "$APP_DIR" fetch --depth 1 origin "$BRANCH"
+  git -C "$APP_DIR" reset --hard FETCH_HEAD
+else
+  git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$APP_DIR"
+fi
+mkdir -p "$APP_DIR/data"
+chown -R "$APP_USER:$APP_USER" "$APP_DIR/data"
+
+say "[3/7] Menyiapkan Python virtualenv..."
+python3 -m venv "$APP_DIR/.venv"
+"$APP_DIR/.venv/bin/pip" install -q --upgrade pip
+"$APP_DIR/.venv/bin/pip" install -q -r "$APP_DIR/requirements.txt"
+
+say "[4/7] Password dashboard..."
+if [ -f "$ENV_FILE" ] && grep -q '^BOT_DASHBOARD_PASSWORD=' "$ENV_FILE"; then
+  echo "Password lama dipakai (ada di $ENV_FILE)."
+else
+  PASS="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-16)"
+  umask 077
+  printf 'BOT_DASHBOARD_PASSWORD=%s\n# TELEGRAM_BOT_TOKEN=\n# TELEGRAM_CHAT_ID=\n' "$PASS" > "$ENV_FILE"
+  echo "Password baru dibuat."
+fi
+chmod 600 "$ENV_FILE"
+PASS="$(grep '^BOT_DASHBOARD_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)"
+
+say "[5/7] Memasang layanan systemd ($SERVICE)..."
+EXTRA=""
+if grep -q '^TELEGRAM_BOT_TOKEN=.\+' "$ENV_FILE" && grep -q '^TELEGRAM_CHAT_ID=.\+' "$ENV_FILE"; then
+  EXTRA="--telegram"
+fi
+cat > /etc/systemd/system/$SERVICE.service <<UNIT
+[Unit]
+Description=BTC 5M Sniper (bot sinyal + dashboard web)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$APP_USER
+Group=$APP_USER
+WorkingDirectory=$APP_DIR
+EnvironmentFile=$ENV_FILE
+Environment=PYTHONUNBUFFERED=1
+ExecStart=$APP_DIR/.venv/bin/python -m btc5m_bot web --host 127.0.0.1 --port $PORT --zona $ZONA $EXTRA
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable "$SERVICE" >/dev/null 2>&1
+systemctl restart "$SERVICE"
+
+say "[6/7] Menyiapkan HTTPS (Caddy) dan firewall..."
+if [ -z "${DOMAIN:-}" ]; then
+  PUBLIC_IP="$(curl -4 -fsS --max-time 10 https://api.ipify.org || hostname -I | awk '{print $1}')"
+  [ -n "$PUBLIC_IP" ] || die "Tidak bisa menentukan IP publik. Jalankan ulang dengan DOMAIN=nama.domain"
+  DOMAIN="$(echo "$PUBLIC_IP" | tr '.' '-').sslip.io"
+fi
+cat > /etc/caddy/Caddyfile <<CADDY
+# Dibuat oleh installer BTC 5M Sniper
+$DOMAIN {
+	reverse_proxy 127.0.0.1:$PORT {
+		flush_interval -1
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+	}
+}
+CADDY
+ufw allow OpenSSH >/dev/null
+ufw allow 80/tcp >/dev/null
+ufw allow 443/tcp >/dev/null
+ufw --force enable >/dev/null
+systemctl enable caddy >/dev/null 2>&1
+systemctl restart caddy
+
+say "[7/7] Memeriksa..."
+ok_bot=0
+for _ in $(seq 1 60); do
+  if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then ok_bot=1; break; fi
+  sleep 1
+done
+[ "$ok_bot" -eq 1 ] || { journalctl -u "$SERVICE" -n 40 --no-pager; die "Bot belum hidup. Lihat log di atas."; }
+echo "Bot hidup."
+ok_https=0
+for _ in $(seq 1 45); do
+  if curl -fsS --max-time 4 "https://$DOMAIN/healthz" >/dev/null 2>&1; then ok_https=1; break; fi
+  sleep 2
+done
+if [ "$ok_https" -eq 1 ]; then echo "HTTPS aktif."; else
+  echo "HTTPS belum siap (sertifikat bisa butuh 1-2 menit). Cek: journalctl -u caddy -n 50"
+fi
+
+cat <<DONE
+
+==================================================================
+  BTC 5M Sniper sudah berjalan 24 jam di VPS ini.
+
+  Dashboard : https://$DOMAIN
+  User      : admin
+  Password  : $PASS
+
+  Log bot   : journalctl -u $SERVICE -f
+  Restart   : systemctl restart $SERVICE
+  Update    : jalankan ulang perintah instal yang sama
+  Telegram  : isi token di $ENV_FILE lalu jalankan ulang installer
+
+  PENTING: segera ganti password root VPS dengan perintah:  passwd
+==================================================================
+DONE

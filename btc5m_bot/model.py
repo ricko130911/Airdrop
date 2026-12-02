@@ -13,6 +13,8 @@ Inti idenya:
 from __future__ import annotations
 
 import math
+from collections import deque
+from itertools import islice
 
 from .stats import student_t_cdf
 
@@ -99,3 +101,54 @@ def prob_up(price: float, strike: float, secs_left: float, sigma_per_sec: float,
 def expected_move_usd(price: float, sigma_per_sec: float, secs_left: float) -> float:
     """Gerak harga wajar (1 standar deviasi) dalam USD untuk sisa waktu."""
     return price * sigma_per_sec * math.sqrt(max(secs_left, 0.0))
+
+
+class PriceHistory:
+    """Harga per detik (log) untuk penjaga lonjakan.
+
+    Setiap detik menyimpan harga TERAKHIR pada detik itu (sama seperti close candle 1 detik).
+    Detik yang terlewat diisi harga sebelumnya.
+    """
+
+    def __init__(self, capacity: int = 4000) -> None:
+        self._logp: deque[float] = deque(maxlen=capacity)
+        self.last_ts: int | None = None
+
+    def __len__(self) -> int:
+        return len(self._logp)
+
+    def add(self, ts: int, price: float) -> None:
+        if price <= 0:
+            return
+        value = math.log(price)
+        if self.last_ts is None:
+            self._logp.append(value)
+            self.last_ts = ts
+            return
+        if ts < self.last_ts:
+            return
+        if ts == self.last_ts:
+            self._logp[-1] = value
+            return
+        gap = min(ts - self.last_ts - 1, self._logp.maxlen or 0)
+        last = self._logp[-1]
+        for _ in range(gap):
+            self._logp.append(last)
+        self._logp.append(value)
+        self.last_ts = ts
+
+    def max_move(self, tau: float, lookback: int) -> float | None:
+        """Gerakan log-harga terbesar dalam ``tau`` detik selama ``lookback`` detik terakhir.
+
+        None bila data belum cukup (butuh minimal seperempat lookback).
+        """
+        return max_move(list(islice(self._logp, max(0, len(self._logp) - lookback - 1), None)),
+                        tau, min_points=max(60, lookback // 4))
+
+
+def max_move(logp: list[float], tau: float, min_points: int = 60) -> float | None:
+    """Nilai maksimum |logp[i] - logp[i - tau]| pada daftar ``logp`` (per detik)."""
+    step = max(1, int(math.ceil(tau)))
+    if len(logp) < step + min_points:
+        return None
+    return max(abs(a - b) for a, b in zip(islice(logp, step, None), logp))

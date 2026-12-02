@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0e14">
+<title>BTC 5M Sniper</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='none' stroke='%23f0b90b' stroke-width='6'/%3E%3Ccircle cx='32' cy='32' r='8' fill='%23f0b90b'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0e14;
+    --surface-1: #131823;
+    --surface-2: #1a2030;
+    --surface-3: #232a3b;
+    --hairline: rgba(255,255,255,.07);
+    --grid: #262d3d;
+    --text-primary: #eef1f6;
+    --text-secondary: #9aa3b5;
+    --text-muted: #6b7489;
+    --up: #19a7a0;        /* NAIK  (dipasangkan ikon ▲) */
+    --down: #e5383b;      /* TURUN (dipasangkan ikon ▼) */
+    --series: #338ced;    /* garis harga */
+    --gold: #f0b90b;
+    --good: #0aac23;
+    --warning: #fbb315;
+    --critical: #e5383b;
+    --radius: 18px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text-primary); }
+  body {
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    min-height: 100vh;
+    background:
+      radial-gradient(1100px 500px at 85% -10%, rgba(240,185,11,.10), transparent 60%),
+      radial-gradient(900px 500px at -10% 10%, rgba(51,140,237,.12), transparent 60%),
+      var(--bg);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 14px 14px 40px; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- top bar ---------- */
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .logo { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center;
+          background: linear-gradient(135deg, #f0b90b, #f8d33a); box-shadow: 0 6px 24px rgba(240,185,11,.35); }
+  .brand h1 { font-size: 18px; margin: 0; letter-spacing: .3px; }
+  .brand small { display: block; color: var(--text-secondary); font-size: 12px; font-weight: 500; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
+          background: var(--surface-1); border: 1px solid var(--hairline); color: var(--text-secondary); font-size: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+  .dot.live { background: var(--good); box-shadow: 0 0 0 0 rgba(10,172,35,.6); animation: pulse 1.6s infinite; }
+  .dot.warn { background: var(--warning); }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(10,172,35,.55); } 70% { box-shadow: 0 0 0 8px rgba(10,172,35,0); } 100% { box-shadow: 0 0 0 0 rgba(10,172,35,0); } }
+
+  /* ---------- grid ---------- */
+  .grid { display: grid; gap: 14px; grid-template-columns: 1fr; }
+  @media (min-width: 980px) {
+    .grid { grid-template-columns: repeat(12, 1fr); }
+    .span-12 { grid-column: span 12; } .span-8 { grid-column: span 8; } .span-7 { grid-column: span 7; }
+    .span-5 { grid-column: span 5; } .span-4 { grid-column: span 4; }
+  }
+  .card { background: linear-gradient(180deg, rgba(255,255,255,.025), rgba(255,255,255,0)) , var(--surface-1);
+          border: 1px solid var(--hairline); border-radius: var(--radius); padding: 16px; position: relative; overflow: hidden; }
+  .card h2 { font-size: 13px; font-weight: 600; color: var(--text-secondary); margin: 0 0 12px; letter-spacing: .4px; text-transform: uppercase; }
+  .card h2 .sub { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--text-muted); }
+
+  /* ---------- hero ---------- */
+  .hero { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center; }
+  .ring { position: relative; width: 150px; height: 150px; }
+  .ring svg { transform: rotate(-90deg); }
+  .ring .center { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
+  .ring .time { font-size: 34px; font-weight: 700; letter-spacing: .5px; }
+  .ring .lbl { font-size: 11px; color: var(--text-secondary); margin-top: -4px; }
+  .ring.window .time { color: var(--gold); }
+  .ring.final .time { color: var(--critical); animation: blink .5s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+  .price-label { color: var(--text-secondary); font-size: 12px; }
+  .hero-price { font-size: 48px; font-weight: 700; line-height: 1.05; letter-spacing: -.5px; transition: color .25s; }
+  .hero-price.tick-up { color: #7ee0da; } .hero-price.tick-down { color: #ff8b8d; }
+  .kv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+  .kv div { background: var(--surface-2); border: 1px solid var(--hairline); border-radius: 12px; padding: 8px 10px; min-width: 0; }
+  .kv span { display: block; font-size: 11px; color: var(--text-secondary); }
+  .kv b { font-size: 16px; font-weight: 650; white-space: nowrap; }
+  .badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 8px; border-radius: 999px;
+           background: var(--surface-3); color: var(--text-secondary); margin-left: 6px; vertical-align: middle; }
+  .badge.ok::before { content: "✓"; color: var(--good); font-weight: 700; }
+  .badge.bad::before { content: "!"; color: var(--warning); font-weight: 700; }
+  @media (max-width: 560px) {
+    .hero { grid-template-columns: 1fr; justify-items: center; text-align: center; }
+    .kv { grid-template-columns: repeat(3, minmax(0,1fr)); text-align: left; }
+    .hero-price { font-size: 44px; }
+  }
+
+  /* ---------- signal ---------- */
+  .signal { display: flex; flex-direction: column; gap: 10px; min-height: 100%; }
+  .state { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 14px; background: var(--surface-2);
+           border: 1px solid var(--hairline); transition: background .3s, box-shadow .3s; }
+  .state .icon { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; font-size: 24px; font-weight: 800;
+                 background: var(--surface-3); flex: none; }
+  .state .title { font-size: 22px; font-weight: 800; letter-spacing: .4px; }
+  .state .reason { font-size: 13px; color: var(--text-secondary); }
+  .state.s-up { background: rgba(25,167,160,.16); border-color: rgba(25,167,160,.55); box-shadow: 0 0 40px rgba(25,167,160,.25); }
+  .state.s-up .icon { background: var(--up); color: #04201f; }
+  .state.s-down { background: rgba(229,56,59,.16); border-color: rgba(229,56,59,.55); box-shadow: 0 0 40px rgba(229,56,59,.25); }
+  .state.s-down .icon { background: var(--down); color: #fff; }
+  .state.s-cancel { background: rgba(251,179,21,.14); border-color: rgba(251,179,21,.6); animation: shake .6s 2; }
+  .state.s-cancel .icon { background: var(--warning); color: #241a00; }
+  .state.s-ready { border-color: rgba(240,185,11,.45); }
+  .state.s-ready .icon { color: var(--gold); }
+  .state.flash { animation: glow 1s ease-in-out 4; }
+  @keyframes glow { 50% { filter: brightness(1.35); transform: scale(1.01); } }
+  @keyframes shake { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+  .advice { font-size: 14px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); border: 1px dashed var(--grid); }
+  .advice b { color: var(--text-primary); }
+  .btn { appearance: none; border: 1px solid var(--hairline); background: var(--surface-3); color: var(--text-primary);
+         padding: 9px 12px; border-radius: 10px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .btn:hover { filter: brightness(1.15); }
+  .btn.primary { background: linear-gradient(135deg, #f0b90b, #f8d33a); color: #1d1600; border: 0; }
+  .btn.on { background: rgba(10,172,35,.18); border-color: rgba(10,172,35,.5); color: #b9f0c4; }
+
+  /* ---------- probability ---------- */
+  .seg { display: flex; height: 28px; border-radius: 4px; overflow: hidden; gap: 2px; background: var(--surface-1); }
+  .seg div { display: flex; align-items: center; padding: 0 8px; font-size: 12px; font-weight: 700; white-space: nowrap;
+             transition: flex-basis .4s ease; min-width: 0; border-radius: 4px; }
+  .seg .up { background: var(--up); color: #04201f; }
+  .seg .down { background: var(--down); color: #fff; justify-content: flex-end; }
+  .seg-legend { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
+  .key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+
+  /* ---------- guard meter ---------- */
+  .meter { position: relative; height: 10px; border-radius: 999px; background: var(--surface-3); margin: 10px 0 6px; }
+  .meter .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--warning); transition: width .3s, background .3s; }
+  .meter .fill.ok { background: var(--up); }
+  .meter .mark { position: absolute; top: -5px; bottom: -5px; width: 2px; background: var(--text-primary); border-radius: 2px; }
+  .meter-legend { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); }
+  .small { font-size: 13px; color: var(--text-secondary); }
+  .small b { color: var(--text-primary); }
+
+  /* ---------- chart ---------- */
+  .chart-box { position: relative; height: 320px; }
+  @media (max-width: 560px) { .chart-box { height: 260px; } }
+  canvas { display: block; width: 100%; height: 100%; }
+  .tip { position: absolute; pointer-events: none; background: rgba(19,24,35,.96); border: 1px solid var(--grid);
+         border-radius: 10px; padding: 8px 10px; font-size: 12px; min-width: 150px; display: none; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+  .tip .v { font-size: 15px; font-weight: 700; }
+  .tip .row { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+  .tip .lk { width: 12px; height: 2px; border-radius: 2px; display: inline-block; }
+
+  /* ---------- stats ---------- */
+  .tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 560px) { .tiles { grid-template-columns: repeat(3, minmax(0,1fr)); } }
+  .tile { background: var(--surface-2); border: 1px solid var(--hairline); border-radius: 14px; padding: 10px 12px; }
+  .tile span { font-size: 11px; color: var(--text-secondary); display: block; }
+  .tile b { font-size: 22px; font-weight: 650; }
+  .bt { margin-top: 12px; font-size: 13px; color: var(--text-secondary); background: var(--surface-2); border-radius: 12px; padding: 10px 12px; border: 1px solid var(--hairline); }
+  .bt b { color: var(--text-primary); }
+
+  /* ---------- table ---------- */
+  .table-wrap { overflow-x: auto; max-height: 420px; overflow-y: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--text-secondary); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .4px;
+       padding: 8px; border-bottom: 1px solid var(--grid); position: sticky; top: 0; background: var(--surface-1); }
+  td { padding: 8px; border-bottom: 1px solid var(--hairline); white-space: nowrap; }
+  td.r, th.r { text-align: right; }
+  .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--surface-3); }
+  .pill .k { width: 8px; height: 8px; border-radius: 2px; }
+  .res-win { color: #b9f0c4; } .res-loss { color: #ffb4b5; }
+  .date { color: var(--text-muted); }
+  @media (max-width: 560px) { .date { display: none; } td, th { padding: 8px 6px; } table { font-size: 12.5px; } }
+
+  /* ---------- events ---------- */
+  .feed { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; }
+  .feed li { display: grid; grid-template-columns: 64px 22px 1fr; gap: 6px; padding: 8px 2px; border-bottom: 1px solid var(--hairline); font-size: 13px; }
+  .feed time { color: var(--text-muted); font-size: 12px; }
+  .feed .ic { text-align: center; }
+  .form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .form input { flex: 1 1 160px; background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--grid);
+                border-radius: 10px; padding: 9px 12px; font: inherit; font-variant-numeric: tabular-nums; }
+  .cfg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  footer { margin-top: 18px; text-align: center; color: var(--text-muted); font-size: 12px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--surface-3); border: 1px solid var(--grid);
+           padding: 10px 14px; border-radius: 12px; font-size: 13px; opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 10; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1d1600" stroke-width="2.4" stroke-linecap="round">
+          <circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="#1d1600"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/>
+        </svg>
+      </div>
+      <div><h1>BTC 5M Sniper</h1><small id="pair">BTCUSDT · Naik/Turun 5 menit</small></div>
+    </div>
+    <div class="chips">
+      <span class="chip"><span id="connDot" class="dot"></span><span id="connTxt">menyambung…</span></span>
+      <span class="chip" title="Selisih jam server Binance">⏱ <span id="clockTxt" class="num">–</span></span>
+      <span class="chip num" id="nowTxt">–</span>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- hero -->
+    <section class="card span-7" aria-label="Ronde berjalan">
+      <h2>Ronde berjalan <span class="sub" id="roundTxt"></span></h2>
+      <div class="hero">
+        <div class="ring" id="ring">
+          <svg width="150" height="150" viewBox="0 0 150 150" aria-hidden="true">
+            <circle cx="75" cy="75" r="64" fill="none" stroke="#232a3b" stroke-width="10"/>
+            <circle id="ringArc" cx="75" cy="75" r="64" fill="none" stroke="#338ced" stroke-width="10" stroke-linecap="round"
+                    stroke-dasharray="402.1" stroke-dashoffset="0"/>
+          </svg>
+          <div class="center"><div><div class="time num" id="countdown">--:--</div><div class="lbl">hitung mundur</div></div></div>
+        </div>
+        <div style="min-width:0">
+          <div class="price-label">Harga BTC sekarang <span class="badge" id="srcBadge">–</span></div>
+          <div class="hero-price" id="price">–</div>
+          <div class="kv">
+            <div><span>Harga yang perlu dikalahkan</span><b class="num" id="strike">–</b></div>
+            <div><span>Selisih</span><b class="num" id="diff">–</b></div>
+            <div><span>Gerak wajar sisa waktu</span><b class="num" id="move">–</b></div>
+          </div>
+          <div class="small" style="margin-top:8px">Target: <span id="strikeSrc">–</span> <span class="badge" id="strikeCheck">–</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- signal -->
+    <section class="card span-5" aria-label="Sinyal" aria-live="polite">
+      <h2>Sinyal tembakan</h2>
+      <div class="signal">
+        <div class="state" id="state">
+          <div class="icon" id="stateIcon">…</div>
+          <div><div class="title" id="stateTitle">MEMUAT</div><div class="reason" id="stateReason">menunggu data</div></div>
+        </div>
+        <div class="advice" id="advice">Bot menghitung peluang setiap saat dan hanya menembak di 20–3 detik terakhir saat peluang sangat tinggi dan jarak ke target lebih besar dari lonjakan terbesar 30 menit terakhir.</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap">
+          <button class="btn primary" id="alertBtn">🔔 Aktifkan suara &amp; notifikasi</button>
+          <button class="btn" id="testBtn">Tes bunyi</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- probability + guard -->
+    <section class="card span-5" aria-label="Peluang">
+      <h2>Peluang akhir ronde <span class="sub">model ekor tebal</span></h2>
+      <div class="seg" id="seg" role="img" aria-label="Peluang naik dan turun">
+        <div class="up" id="segUp" style="flex-basis:50%">▲ 50%</div>
+        <div class="down" id="segDown" style="flex-basis:50%">50% ▼</div>
+      </div>
+      <div class="seg-legend"><span><span class="key" style="background:var(--up)"></span>▲ NAIK</span><span>TURUN ▼<span class="key" style="background:var(--down); margin:0 0 0 6px"></span></span></div>
+
+      <h2 style="margin-top:18px">Penjaga lonjakan</h2>
+      <div class="small" id="guardTxt">Aktif di 60 detik terakhir.</div>
+      <div class="meter" aria-hidden="true"><div class="fill" id="guardFill" style="width:0%"></div><div class="mark" id="guardMark" style="left:50%"></div></div>
+      <div class="meter-legend"><span>0%</span><span id="guardMarkTxt">batas aman 100%</span><span>200%+</span></div>
+    </section>
+
+    <!-- chart -->
+    <section class="card span-7" aria-label="Grafik harga ronde ini">
+      <h2>Harga BTC ronde ini <span class="sub">garis target, kerucut gerak wajar, jendela tembak</span></h2>
+      <div class="chart-box" id="chartBox">
+        <canvas id="chart" role="img" aria-label="Grafik harga BTC dalam ronde berjalan"></canvas>
+        <div class="tip" id="tip"></div>
+      </div>
+    </section>
+
+    <!-- stats -->
+    <section class="card span-12" aria-label="Statistik">
+      <h2>Statistik sinyal <span class="sub">dari jurnal bot (bertahan walau restart)</span></h2>
+      <div class="tiles">
+        <div class="tile"><span>Sinyal</span><b class="num" id="stSignals">0</b></div>
+        <div class="tile"><span>Menang</span><b class="num" id="stWins">0</b></div>
+        <div class="tile"><span>Kalah</span><b class="num" id="stLosses">0</b></div>
+        <div class="tile"><span>Win rate</span><b class="num" id="stRate">–</b></div>
+        <div class="tile"><span>Dibatalkan</span><b class="num" id="stCancel">0</b></div>
+      </div>
+      <div class="bt" id="btTxt">Backtest otomatis sedang disiapkan…</div>
+    </section>
+
+    <!-- history -->
+    <section class="card span-7" aria-label="Riwayat ronde">
+      <h2>Riwayat ronde <span class="sub">cocokkan dengan tab "Lampau" di app</span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Ronde</th><th>Hasil</th><th class="r">Target</th><th class="r">Akhir</th><th>Sinyal bot</th></tr></thead>
+          <tbody id="histBody"></tbody>
+        </table>
+      </div>
+      <div style="margin-top:10px"><a class="btn" href="/api/journal.csv" download>⬇ Unduh jurnal CSV</a></div>
+    </section>
+
+    <!-- events + manual -->
+    <section class="card span-5" aria-label="Aktivitas">
+      <h2>Aktivitas bot</h2>
+      <ul class="feed" id="feed"></ul>
+      <h2 style="margin-top:16px">Koreksi target manual</h2>
+      <div class="small">Pakai hanya jika angka "Harga yang Perlu Dikalahkan" di app berbeda dari bot. Berlaku untuk ronde ini saja.</div>
+      <form class="form" id="strikeForm">
+        <input id="strikeInput" inputmode="decimal" placeholder="mis. 60055.86" aria-label="Target dari app">
+        <button class="btn primary" type="submit">Pakai</button>
+        <button class="btn" type="button" id="strikeReset">Reset</button>
+      </form>
+      <div class="cfg" id="cfg"></div>
+    </section>
+  </main>
+  <footer>Bot memberi sinyal, bukan jaminan. Eksekusi tetap manual di aplikasi. Pakai modal yang siap hilang.</footer>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const S = { state: null, series: [], history: [], zone: null, offset: 0, recvAt: 0, signalKey: null,
+            cancelKey: null, audio: null, alerts: false, lastPrice: null, hover: null, btDays: 2 };
+
+// ---------- format ----------
+const usd = (v, d = 2) => v == null ? "–" : "$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+const signed = (v) => v == null ? "–" : (v >= 0 ? "+" : "−") + usd(Math.abs(v));
+const pct = (v, d = 1) => v == null ? "–" : (v >= 1 - 0.5 * Math.pow(10, -2 - d) && v < 1 ? ">" + (100 - Math.pow(10, -d)).toFixed(d) + "%" : (v * 100).toFixed(d) + "%");
+function zoned(ts) {
+  if (S.zone == null) return new Date(ts * 1000);
+  return new Date((ts + S.zone * 60) * 1000);
+}
+function hms(ts, withSec = true) {
+  const d = zoned(ts);
+  const f = (n) => String(n).padStart(2, "0");
+  const h = S.zone == null ? d.getHours() : d.getUTCHours();
+  const m = S.zone == null ? d.getMinutes() : d.getUTCMinutes();
+  const s = S.zone == null ? d.getSeconds() : d.getUTCSeconds();
+  return withSec ? `${f(h)}:${f(m)}:${f(s)}` : `${f(h)}:${f(m)}`;
+}
+function dmy(ts) {
+  const d = zoned(ts);
+  const f = (n) => String(n).padStart(2, "0");
+  return S.zone == null ? `${f(d.getDate())}/${f(d.getMonth() + 1)}` : `${f(d.getUTCDate())}/${f(d.getUTCMonth() + 1)}`;
+}
+function countdown(left) {
+  left = Math.max(0, Math.ceil(left));
+  return String(Math.floor(left / 60)).padStart(2, "0") + ":" + String(left % 60).padStart(2, "0");
+}
+function serverNow() { return S.state ? S.state.t + (performance.now() - S.recvAt) / 1000 : Date.now() / 1000; }
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 3500); }
+
+// ---------- data ----------
+async function loadFull() {
+  const r = await fetch("/api/state", { cache: "no-store" });
+  if (!r.ok) return;
+  const d = await r.json();
+  S.zone = d.zone_offset_minutes;
+  S.series = (d.series || []).map((p) => [p[0], p[1]]);
+  S.history = d.history || [];
+  applyState(d);
+  renderHistory();
+  renderFeed(d.events || [], true);
+  renderConfig(d.config || {});
+  renderBacktest(d.backtest, d.backtest_status);
+}
+
+function connect() {
+  const es = new EventSource("/api/stream");
+  es.onopen = () => setConn(true);
+  es.onerror = () => setConn(false);
+  es.onmessage = (m) => {
+    const d = JSON.parse(m.data);
+    if (d.new_round) { loadFull(); }
+    pushPoint(d);
+    applyState(d);
+    if (d.events && d.events.length) handleEvents(d.events);
+  };
+}
+function setConn(ok) {
+  $("connDot").className = "dot " + (ok ? "live" : "warn");
+  $("connTxt").textContent = ok ? "LIVE" : "menyambung ulang…";
+}
+function pushPoint(d) {
+  if (d.price == null || !d.round) return;
+  const t = Math.floor(d.t) + 1;
+  if (S.series.length && S.series[0][0] <= d.round.start - 1) S.series = S.series.filter((p) => p[0] > d.round.start);
+  const last = S.series[S.series.length - 1];
+  if (last && last[0] === t) last[1] = d.price; else S.series.push([t, d.price]);
+}
+
+// ---------- render ----------
+function applyState(d) {
+  S.state = d; S.recvAt = performance.now();
+  if (!d.round) return;
+  $("pair").textContent = `${d.symbol} · Naik/Turun 5 menit`;
+  $("roundTxt").textContent = `${hms(d.round.start, false)}–${hms(d.round.end, false)}`;
+  const p = $("price");
+  if (S.lastPrice != null && d.price !== S.lastPrice) {
+    p.classList.remove("tick-up", "tick-down");
+    void p.offsetWidth;
+    p.classList.add(d.price > S.lastPrice ? "tick-up" : "tick-down");
+    clearTimeout(applyState.tick); applyState.tick = setTimeout(() => p.classList.remove("tick-up", "tick-down"), 700);
+  }
+  S.lastPrice = d.price;
+  p.textContent = usd(d.price);
+  $("srcBadge").textContent = d.source === "ws" ? "WebSocket" : "REST";
+  $("strike").textContent = usd(d.strike);
+  $("diff").textContent = signed(d.diff);
+  $("move").textContent = d.move == null ? "–" : "±" + usd(d.move, 0);
+  $("strikeSrc").textContent = d.strike_source === "manual" ? "koreksi manual" : `Binance ${d.symbol} spot (${d.strike_source})`;
+  const chk = $("strikeCheck");
+  chk.textContent = d.strike_check;
+  chk.className = "badge " + (d.strike_check === "cocok" ? "ok" : d.strike_check === "beda" ? "bad" : "");
+  $("clockTxt").textContent = d.clock_synced ? `${d.clock_offset >= 0 ? "+" : "−"}${Math.abs(d.clock_offset).toFixed(3)} dtk` : "belum sinkron";
+
+  // peluang
+  if (d.p_up != null) {
+    const up = d.p_up, dn = 1 - d.p_up;
+    const su = $("segUp"), sd = $("segDown");
+    su.style.flexBasis = (up * 100) + "%"; sd.style.flexBasis = (dn * 100) + "%";
+    su.textContent = up >= 0.12 ? "▲ " + pct(up) : "";
+    sd.textContent = dn >= 0.12 ? pct(dn) + " ▼" : "";
+    $("seg").setAttribute("aria-label", `Peluang naik ${pct(up)}, turun ${pct(dn)}`);
+  }
+  renderGuard(d);
+  renderSignal(d);
+  renderStats(d.stats || {});
+}
+
+function renderGuard(d) {
+  const g = d.guard, cfgF = (g && g.factor) || 1;
+  const box = $("guardTxt"), fill = $("guardFill");
+  const scaleMax = Math.max(2, cfgF * 2);
+  $("guardMark").style.left = (cfgF / scaleMax * 100) + "%";
+  $("guardMarkTxt").textContent = `batas aman ${Math.round(cfgF * 100)}%`;
+  if (!g || g.max_move_usd == null) {
+    box.textContent = d.round && d.round.left > 60 ? "Aktif di 60 detik terakhir ronde." : "Mengumpulkan data lonjakan…";
+    fill.style.width = "0%"; return;
+  }
+  const ratio = g.ratio == null ? 0 : g.ratio;
+  fill.style.width = Math.min(100, ratio / scaleMax * 100) + "%";
+  fill.className = "fill" + (ratio >= cfgF ? " ok" : "");
+  box.replaceChildren(
+    document.createTextNode("Jarak ke target "), el("b", "num", usd(g.distance_usd)),
+    document.createTextNode(` vs lonjakan ${g.tau} dtk terbesar (${Math.round(g.lookback / 60)} mnt) `),
+    el("b", "num", usd(g.max_move_usd)), document.createTextNode(" → "), el("b", "num", pct(ratio, 0)),
+    document.createTextNode(ratio >= cfgF ? " ✓ aman" : " ✗ belum aman"));
+}
+
+function renderSignal(d) {
+  const st = $("state"), dec = d.decision, sig = d.signal, left = d.round ? d.round.left : 999;
+  let cls = "", icon = "…", title = "MENUNGGU", reason = "", advice = null;
+  if (sig && sig.cancelled) {
+    cls = "s-cancel"; icon = "!"; title = "BATAL";
+    reason = `Sinyal ${sig.side} dibatalkan: peluang turun di bawah batas.`;
+    advice = "Jika belum membeli, JANGAN beli ronde ini.";
+  } else if (sig) {
+    const up = sig.side === "NAIK";
+    cls = up ? "s-up" : "s-down"; icon = up ? "▲" : "▼"; title = `TEMBAK ${sig.side}`;
+    reason = `Peluang model ${pct(sig.prob, 2)} · ditembak sisa ${Math.round(sig.left)} dtk di ${usd(sig.price)}`;
+    advice = `Beli ${sig.side} hanya jika peluangnya di app ≤ ${pct(sig.max_price)}. Lebih tinggi dari itu → lewati.`;
+  } else if (!d.strike) {
+    title = "MENUNGGU TARGET"; reason = "mengambil harga yang perlu dikalahkan…";
+  } else if (!dec) {
+    title = "MENYIAPKAN"; reason = "mengumpulkan data volatilitas…";
+  } else if (dec.action === "TUNGGU") {
+    title = "MENUNGGU"; icon = "⏳";
+    reason = `Jendela tembak buka di sisa ${Math.round((S.cfg && S.cfg.window_start) || 20)} dtk. Sisi unggul: ${dec.side === "NAIK" ? "▲" : "▼"} ${dec.side} ${pct(dec.prob)}`;
+  } else if (left > 0) {
+    cls = "s-ready"; icon = "◎"; title = "SIAGA · LEWATI"; reason = dec.reason;
+  } else {
+    title = "RONDE SELESAI"; reason = "menunggu hasil…";
+  }
+  st.className = "state " + cls + (st.classList.contains("flash") ? " flash" : "");
+  $("stateIcon").textContent = icon; $("stateTitle").textContent = title; $("stateReason").textContent = reason;
+  const adv = $("advice");
+  if (advice) { adv.replaceChildren(el("b", null, advice)); } else if (adv.dataset.default) { adv.textContent = adv.dataset.default; }
+}
+
+function renderStats(s) {
+  $("stSignals").textContent = s.signals ?? 0; $("stWins").textContent = s.wins ?? 0;
+  $("stLosses").textContent = s.losses ?? 0; $("stCancel").textContent = s.cancelled ?? 0;
+  $("stRate").textContent = s.win_rate == null ? "–" : pct(s.win_rate, 1);
+}
+
+function renderBacktest(bt, status) {
+  const box = $("btTxt");
+  if (!bt) { box.textContent = `Backtest otomatis: ${status || "menunggu"}…`; return; }
+  box.replaceChildren(
+    document.createTextNode(`Backtest ${bt.days} hari terakhir (aturan yang sama): `),
+    el("b", "num", `${bt.signals} sinyal`), document.createTextNode(" dari "), el("b", "num", `${bt.rounds} ronde`),
+    document.createTextNode(" · "), el("b", "num", `${bt.wins} menang / ${bt.losses} kalah`),
+    document.createTextNode(" · impas konservatif "), el("b", "num", pct(bt.safe_breakeven, 2)),
+    document.createTextNode(" (peluang di app harus di bawah angka ini). Rata-rata tembak di sisa "),
+    el("b", "num", `${bt.avg_left.toFixed(1)} dtk`), document.createTextNode("."));
+}
+
+function renderHistory() {
+  const body = $("histBody"); body.replaceChildren();
+  for (const h of S.history.slice(0, 40)) {
+    const tr = document.createElement("tr");
+    const rc = el("td", "num", `${hms(h.start, false)}–${hms(h.end, false)}`);
+    rc.title = dmy(h.start); rc.prepend(el("span", "date", dmy(h.start) + " "));
+    tr.append(rc);
+    const res = el("td"); const pill = el("span", "pill");
+    const k = el("span", "k"); k.style.background = h.outcome === "NAIK" ? "var(--up)" : h.outcome === "TURUN" ? "var(--down)" : "var(--text-muted)";
+    pill.append(k, document.createTextNode((h.outcome === "NAIK" ? "▲ " : h.outcome === "TURUN" ? "▼ " : "") + h.outcome));
+    res.append(pill); tr.append(res);
+    tr.append(el("td", "r num", usd(h.strike)));
+    tr.append(el("td", "r num", usd(h.final)));
+    const sg = el("td");
+    if (h.signal) {
+      const win = h.signal.result === "MENANG";
+      sg.append(el("span", win ? "res-win" : "res-loss",
+        `${h.signal.side === "NAIK" ? "▲" : "▼"} ${h.signal.side} ${pct(h.signal.prob)} → ${win ? "✓ MENANG" : "✗ KALAH"}${h.signal.cancelled ? " (batal)" : ""}`));
+    } else { sg.append(el("span", null, "–")); sg.style.color = "var(--text-muted)"; }
+    tr.append(sg); body.append(tr);
+  }
+}
+
+const ICONS = { signal: "🎯", cancel: "⚠️", settle: "🏁", strike: "📌", round: "⏱", warning: "⚠", info: "ℹ" };
+function renderFeed(events, reset) {
+  const feed = $("feed");
+  if (reset) feed.replaceChildren();
+  for (const e of (reset ? events.slice().reverse() : events)) {
+    if (e.type === "round") continue;
+    const li = el("li");
+    li.append(el("time", "num", hms(e.time)), el("span", "ic", ICONS[e.type] || "•"), el("span", null, e.message));
+    feed.prepend(li);
+  }
+  while (feed.children.length > 40) feed.lastChild.remove();
+}
+
+function renderConfig(c) {
+  S.cfg = c;
+  const box = $("cfg"); box.replaceChildren();
+  const items = [`min peluang ${pct(c.min_prob, 0)}`, `jendela ${c.window_start}–${c.window_end} dtk`,
+                 c.guard_factor > 0 ? `penjaga ${c.guard_factor}× / ${Math.round(c.guard_lookback / 60)} mnt` : "penjaga mati",
+                 `batal < ${pct(c.cancel_prob, 0)}`, `df ${c.df}`];
+  for (const t of items) box.append(el("span", "chip", t));
+  $("advice").dataset.default = $("advice").textContent;
+}
+
+function handleEvents(events) {
+  renderFeed(events, false);
+  for (const e of events) {
+    if (e.type === "signal") { flash(); alarm("signal", e); }
+    else if (e.type === "cancel") { alarm("cancel", e); }
+    else if (e.type === "settle" && e.row) {
+      S.history = [e.row].concat(S.history.filter((h) => h.start !== e.row.start)).slice(0, 60);
+      renderHistory();
+    }
+  }
+}
+function flash() { const st = $("state"); st.classList.remove("flash"); void st.offsetWidth; st.classList.add("flash"); setTimeout(() => st.classList.remove("flash"), 4200); }
+
+// ---------- suara & notifikasi ----------
+function beep(freqs, dur = 0.16, gap = 0.06, type = "sine") {
+  if (!S.audio) return;
+  let t = S.audio.currentTime + 0.02;
+  for (const f of freqs) {
+    const o = S.audio.createOscillator(), g = S.audio.createGain();
+    o.type = type; o.frequency.value = f; o.connect(g); g.connect(S.audio.destination);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.start(t); o.stop(t + dur + 0.02); t += dur + gap;
+  }
+}
+function alarm(kind, e) {
+  if (kind === "signal") { beep([880, 1175, 1568, 1568], 0.18, 0.05, "triangle"); navigator.vibrate && navigator.vibrate([250, 80, 250, 80, 500]); }
+  else { beep([440, 330, 220], 0.25, 0.08, "sawtooth"); navigator.vibrate && navigator.vibrate([600, 200, 600]); }
+  toast(e.message);
+  if (S.alerts && "Notification" in window && Notification.permission === "granted") {
+    try { new Notification(kind === "signal" ? `🎯 TEMBAK ${e.side}` : "⚠️ BATAL", { body: e.message, tag: "btc5m", renotify: true }); } catch (_) {}
+  }
+}
+$("alertBtn").onclick = async () => {
+  try { S.audio = S.audio || new (window.AudioContext || window.webkitAudioContext)(); await S.audio.resume(); } catch (_) {}
+  if ("Notification" in window && Notification.permission === "default") { try { await Notification.requestPermission(); } catch (_) {} }
+  S.alerts = true; $("alertBtn").classList.add("on"); $("alertBtn").textContent = "🔔 Suara & notifikasi aktif";
+  beep([660, 990], 0.12); toast("Suara aktif. Biarkan halaman ini terbuka.");
+};
+$("testBtn").onclick = () => { if (!S.audio) { toast("Tekan 'Aktifkan suara' dulu."); return; } alarm("signal", { message: "Tes bunyi sinyal TEMBAK", side: "NAIK" }); };
+
+// ---------- koreksi target ----------
+async function postStrike(value) {
+  const r = await fetch("/api/strike", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }) });
+  toast(r.ok ? (value == null ? "Target kembali memakai data Binance." : "Target manual dipakai untuk ronde ini.") : "Angka tidak valid.");
+}
+$("strikeForm").onsubmit = (ev) => {
+  ev.preventDefault();
+  const v = parseFloat($("strikeInput").value.replace(/[$,\s]/g, ""));
+  if (!isFinite(v) || v <= 0) { toast("Ketik angka target, mis. 60055.86"); return; }
+  postStrike(v); $("strikeInput").value = "";
+};
+$("strikeReset").onclick = () => postStrike(null);
+
+// ---------- grafik ----------
+const cv = $("chart"), ctx = cv.getContext("2d");
+function niceStep(range, target) {
+  const raw = range / target, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const n = raw / mag; return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * mag;
+}
+function draw() {
+  const box = $("chartBox"), dpr = window.devicePixelRatio || 1;
+  const W = box.clientWidth, H = box.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const d = S.state; if (!d || !d.round) return;
+  const css = getComputedStyle(document.documentElement);
+  const C = (n) => css.getPropertyValue(n).trim();
+  const x0 = d.round.start, x1 = d.round.end, now = Math.min(serverNow(), x1);
+  const pts = S.series.filter((p) => p[0] >= x0 && p[0] <= x1 + 1);
+  const strike = d.strike, price = d.price;
+  const sigma = d.sigma || 0, leftNow = Math.max(0, x1 - now);
+  const cone = price * sigma * Math.sqrt(leftNow);
+  let lo = Infinity, hi = -Infinity;
+  for (const p of pts) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }
+  if (strike) { lo = Math.min(lo, strike); hi = Math.max(hi, strike); }
+  if (price) { lo = Math.min(lo, price - 2 * cone); hi = Math.max(hi, price + 2 * cone); }
+  if (!isFinite(lo)) return;
+  const padY = Math.max((hi - lo) * 0.08, 2); lo -= padY; hi += padY;
+  const L = 8, R = 64, T = 10, B = 24, pw = W - L - R, ph = H - T - B;
+  const X = (t) => L + (t - x0) / (x1 - x0) * pw, Y = (v) => T + (hi - v) / (hi - lo) * ph;
+
+  // zona naik/turun
+  if (strike) {
+    const ys = Math.max(T, Math.min(T + ph, Y(strike)));
+    ctx.fillStyle = "rgba(25,167,160,.07)"; ctx.fillRect(L, T, pw, ys - T);
+    ctx.fillStyle = "rgba(229,56,59,.07)"; ctx.fillRect(L, ys, pw, T + ph - ys);
+    ctx.font = "600 11px system-ui, sans-serif"; ctx.fillStyle = C("--text-secondary");
+    if (ys - T > 18) ctx.fillText("▲ zona NAIK", L + 6, T + 14);
+    if (T + ph - ys > 18) ctx.fillText("▼ zona TURUN", L + 6, T + ph - 6);
+  }
+  // jendela tembak
+  const cfg = S.cfg || { window_start: 20, window_end: 3 };
+  ctx.fillStyle = "rgba(240,185,11,.08)";
+  ctx.fillRect(X(x1 - cfg.window_start), T, X(x1 - cfg.window_end) - X(x1 - cfg.window_start), ph);
+  // grid
+  ctx.strokeStyle = C("--grid"); ctx.lineWidth = 1; ctx.fillStyle = C("--text-secondary");
+  ctx.font = "11px system-ui, sans-serif"; ctx.textBaseline = "middle";
+  const step = niceStep(hi - lo, 5);
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+    const y = Math.round(Y(v)) + .5; ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + pw, y); ctx.stroke();
+    ctx.fillText(v.toLocaleString("en-US", { maximumFractionDigits: step < 1 ? 2 : 0 }), L + pw + 6, y);
+  }
+  ctx.textBaseline = "alphabetic"; ctx.textAlign = "center";
+  for (let t = x0; t <= x1; t += 60) ctx.fillText(hms(t, false), Math.min(Math.max(X(t), L + 16), L + pw - 16), H - 6);
+  ctx.textAlign = "left";
+  // kerucut gerak wajar
+  if (price && cone > 0 && now < x1) {
+    for (const [k, a] of [[2, .06], [1, .12]]) {
+      ctx.fillStyle = `rgba(51,140,237,${a})`; ctx.beginPath();
+      ctx.moveTo(X(now), Y(price)); ctx.lineTo(X(x1), Y(price + k * cone)); ctx.lineTo(X(x1), Y(price - k * cone)); ctx.closePath(); ctx.fill();
+    }
+  }
+  // garis target
+  if (strike) {
+    const y = Math.round(Y(strike)) + .5;
+    ctx.strokeStyle = C("--text-secondary"); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + pw, y); ctx.stroke();
+    const label = "Target " + strike.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    ctx.font = "600 11px system-ui, sans-serif"; const tw = ctx.measureText(label).width;
+    ctx.fillStyle = C("--surface-3"); ctx.fillRect(L + pw - tw - 12, y - 18, tw + 10, 16);
+    ctx.fillStyle = C("--text-primary"); ctx.fillText(label, L + pw - tw - 7, y - 6);
+  }
+  // garis harga
+  if (pts.length > 1) {
+    ctx.strokeStyle = C("--series"); ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1])))); ctx.stroke();
+  }
+  // sinyal
+  if (d.signal) {
+    const sx = X(Math.min(d.signal.time, x1)), sy = Y(d.signal.price);
+    ctx.strokeStyle = d.signal.side === "NAIK" ? C("--up") : C("--down"); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(sx + .5, T); ctx.lineTo(sx + .5, T + ph); ctx.stroke();
+    ctx.fillStyle = C("--surface-1"); ctx.beginPath(); ctx.arc(sx, sy, 7, 0, 7); ctx.fill();
+    ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.arc(sx, sy, 5, 0, 7); ctx.fill();
+    ctx.fillStyle = C("--text-primary"); ctx.font = "700 11px system-ui, sans-serif";
+    const sl = (d.signal.side === "NAIK" ? "▲ " : "▼ ") + "TEMBAK", sw = ctx.measureText(sl).width;
+    const ly = d.signal.side === "NAIK" ? Math.min(T + ph - 6, sy + 20) : Math.max(T + 12, sy - 12);
+    ctx.fillText(sl, Math.max(L + 2, sx - sw - 10), ly);
+  }
+  // titik akhir
+  if (price && pts.length) {
+    const lx = X(pts[pts.length - 1][0]), ly = Y(price);
+    ctx.fillStyle = C("--surface-1"); ctx.beginPath(); ctx.arc(lx, ly, 6, 0, 7); ctx.fill();
+    ctx.fillStyle = C("--series"); ctx.beginPath(); ctx.arc(lx, ly, 4, 0, 7); ctx.fill();
+  }
+  // crosshair
+  if (S.hover != null && pts.length) {
+    const t = x0 + (S.hover - L) / pw * (x1 - x0);
+    let best = pts[0]; for (const p of pts) if (Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
+    const hx = X(best[0]);
+    ctx.strokeStyle = C("--text-muted"); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hx + .5, T); ctx.lineTo(hx + .5, T + ph); ctx.stroke();
+    ctx.fillStyle = C("--surface-1"); ctx.beginPath(); ctx.arc(hx, Y(best[1]), 6, 0, 7); ctx.fill();
+    ctx.fillStyle = C("--series"); ctx.beginPath(); ctx.arc(hx, Y(best[1]), 4, 0, 7); ctx.fill();
+    const tip = $("tip"); tip.style.display = "block";
+    tip.replaceChildren(el("div", "v num", usd(best[1])));
+    const r1 = el("div", "row"); const lk = el("span", "lk"); lk.style.background = C("--series");
+    r1.append(lk, document.createTextNode(`Harga BTC · ${hms(best[0])}`)); tip.append(r1);
+    if (strike) tip.append(el("div", "row num", `Selisih ke target ${signed(best[1] - strike)}`));
+    const tx = hx + 14 + 170 > W ? hx - 184 : hx + 14; tip.style.left = tx + "px"; tip.style.top = (T + 8) + "px";
+  } else { $("tip").style.display = "none"; }
+}
+cv.addEventListener("pointermove", (e) => { const r = cv.getBoundingClientRect(); S.hover = e.clientX - r.left; });
+cv.addEventListener("pointerleave", () => { S.hover = null; });
+
+// ---------- animasi ----------
+const ARC = 2 * Math.PI * 64;
+function frame() {
+  const d = S.state;
+  if (d && d.round) {
+    const now = serverNow(), left = Math.max(0, d.round.end - now), total = d.round.end - d.round.start;
+    $("countdown").textContent = countdown(left);
+    const arc = $("ringArc"); arc.setAttribute("stroke-dashoffset", String(ARC * (1 - left / total)));
+    const cfg = S.cfg || { window_start: 20, window_end: 3 };
+    const ring = $("ring");
+    ring.className = "ring" + (left <= cfg.window_end ? " final" : left <= cfg.window_start ? " window" : "");
+    arc.setAttribute("stroke", left <= cfg.window_end ? "#e5383b" : left <= cfg.window_start ? "#f0b90b" : "#338ced");
+    $("nowTxt").textContent = hms(now) + (S.zone != null ? ` UTC${S.zone >= 0 ? "+" : "−"}${Math.abs(S.zone / 60)}` : "");
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+window.addEventListener("resize", draw);
+loadFull().then(connect).catch(() => { setConn(false); setTimeout(() => location.reload(), 5000); });
+requestAnimationFrame(frame);
+setInterval(() => fetch("/api/state", { cache: "no-store" }).then((r) => r.json()).then((d) => renderBacktest(d.backtest, d.backtest_status)).catch(() => {}), 60000);
+</script>
+</body>
+</html>

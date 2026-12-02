@@ -22,7 +22,7 @@ from typing import Callable
 
 from .binance import BinanceRest
 from .config import Settings
-from .model import VolEstimator, prob_up
+from .model import VolEstimator, max_move, prob_up
 from .rounds import fmt_time
 from .strategy import NAIK, TEMBAK, decide
 
@@ -138,6 +138,7 @@ def simulate(closes: list[float], t0: int, cfg: Settings,
         vol.update(t0 + i, close)
         sigmas.append(vol.sigma())
 
+    logp = [math.log(c) for c in closes]
     result = BacktestResult(t0=t0, seconds=len(closes), calib={tau: [] for tau in taus})
     first = math.ceil((t0 + WARMUP_SECONDS) / length) * length
     t_end = t0 + len(closes)
@@ -168,7 +169,13 @@ def simulate(closes: list[float], t0: int, cfg: Settings,
         while left >= cfg.window_end:
             price, sigma = at(end - left)
             p_up = prob_up(price, strike, left, sigma, cfg.df)
-            decision = decide(p_up, left, cfg)
+            distance = abs(math.log(price / strike))
+            biggest = None
+            if cfg.guard_factor > 0 and max(p_up, 1 - p_up) >= cfg.min_prob:
+                idx = end - left - 1 - t0
+                biggest = max_move(logp[max(0, idx - cfg.guard_lookback):idx + 1], left,
+                                   min_points=max(60, cfg.guard_lookback // 4))
+            decision = decide(p_up, left, cfg, distance, biggest)
             if decision.action == TEMBAK:
                 won = final > strike if decision.side == NAIK else final < strike
                 result.signals.append(SignalRecord(start, decision.side, decision.prob, left,
@@ -179,6 +186,42 @@ def simulate(closes: list[float], t0: int, cfg: Settings,
 
 
 # ---------------------------------------------------------------- laporan
+def wilson_upper(losses: int, n: int, z: float = 1.96) -> float:
+    """Batas atas (95%) peluang kalah sebenarnya, dari ``losses`` kalah dalam ``n`` sinyal."""
+    if n <= 0:
+        return 1.0
+    p = losses / n
+    denom = 1 + z * z / n
+    centre = p + z * z / (2 * n)
+    spread = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return min(1.0, (centre + spread) / denom)
+
+
+def summarize(res: BacktestResult, cfg: Settings) -> dict:
+    """Ringkasan untuk dashboard."""
+    n = len(res.signals)
+    win_rate = res.wins / n if n else 0.0
+    loss_upper = wilson_upper(res.losses, n) if n else 1.0
+    return {
+        "rounds": res.rounds,
+        "signals": n,
+        "wins": res.wins,
+        "losses": res.losses,
+        "win_rate": win_rate,
+        "breakeven": win_rate * (1.0 - cfg.fee),
+        "safe_breakeven": (1.0 - loss_upper) * (1.0 - cfg.fee),
+        "avg_left": sum(s.left for s in res.signals) / n if n else 0.0,
+        "avg_prob": sum(s.prob for s in res.signals) / n if n else 0.0,
+        "start": res.t0,
+        "end": res.t0 + res.seconds,
+        "loss_list": [
+            {"start": s.start, "side": s.side, "prob": s.prob, "left": s.left,
+             "price": s.price, "strike": s.strike, "final": s.final}
+            for s in res.signals if not s.won
+        ][:20],
+    }
+
+
 def _pct(x: float, digits: int = 1) -> str:
     return f"{x * 100:.{digits}f}%"
 
@@ -217,6 +260,11 @@ def format_report(res: BacktestResult, cfg: Settings, zone: timezone | None = No
     add("")
     add(f"[2] SIMULASI STRATEGI: tembak saat pertama kali peluang >= {_pct(cfg.min_prob)}"
         f" dalam sisa {cfg.window_start:g}..{cfg.window_end:g} detik")
+    if cfg.guard_factor > 0:
+        add(f"    + penjaga lonjakan: jarak ke target >= {cfg.guard_factor:g} x lonjakan terbesar"
+            f" ({cfg.guard_lookback // 60} menit terakhir)")
+    else:
+        add("    (penjaga lonjakan dimatikan)")
     n = len(res.signals)
     if n == 0:
         add("    Tidak ada sinyal.")
@@ -228,7 +276,11 @@ def format_report(res: BacktestResult, cfg: Settings, zone: timezone | None = No
         add(f"    Menang / Kalah   : {res.wins} / {res.losses}  -> win rate {_pct(win_rate, 2)}")
         add(f"    Rata-rata        : sisa {avg_left:.1f} detik, peluang model {_pct(avg_prob, 2)}")
         breakeven = win_rate * (1.0 - cfg.fee)
+        loss_upper = wilson_upper(res.losses, n)
+        safe_breakeven = (1.0 - loss_upper) * (1.0 - cfg.fee)
         add(f"    HARGA IMPAS      : {_pct(breakeven, 2)}  <- peluang di app HARUS di bawah ini")
+        add(f"    Impas konservatif: {_pct(safe_breakeven, 2)}  (kemungkinan kalah sebenarnya bisa sampai"
+            f" {_pct(loss_upper, 2)}; data terbatas)")
         add("    Untung/rugi per $1 modal bila peluang (harga) di app sebesar:")
         cells = [f"{_pct(q, 0)} -> {(win_rate * (1.0 - cfg.fee) / q - 1.0) * 100:+.2f}%"
                  for q in PRICE_LEVELS]
