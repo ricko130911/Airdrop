@@ -101,9 +101,46 @@ Tetap realistis:
 - Peluang yang ditawarkan app di masa lalu tidak tersedia publik, jadi profit nyata hanya bisa diukur
   dari jurnal live.
 
+## Pakai dari HP Android (Termux)
+
+Pasang Termux dari **F-Droid** (versi Play Store sudah lama tidak diperbarui).
+
+### Cara A: Termux untuk memasang bot di VPS (disarankan, bot jalan 24 jam)
+
+```bash
+pkg update -y && pkg install -y openssh
+ssh root@45.63.124.219
+```
+
+Saat pertama kali tersambung, ketik `yes` lalu masukkan password root VPS. Password tidak terlihat
+saat diketik, itu normal. Setelah masuk ke VPS, tempel perintah instal di bagian
+[Pasang di VPS](#pasang-di-vps-dashboard-web-24-jam). Untuk menempel di Termux: tekan lama layar,
+lalu pilih **Paste**. Setelah selesai, ketik `passwd` untuk mengganti password root, lalu `exit`.
+Dashboard dibuka di Chrome HP.
+
+### Cara B: bot jalan langsung di HP
+
+```bash
+pkg update -y && pkg upgrade -y
+pkg install -y python git
+git clone -b ccr-17c7616f-3w83ve https://github.com/ricko130911/Airdrop.git
+cd Airdrop
+pip install -r requirements.txt
+termux-wake-lock
+python -m btc5m_bot web --zona +7 --password GANTI_PASSWORDMU
+```
+
+Buka Chrome di HP ke `http://127.0.0.1:8080`, login `admin` dengan password tadi. Atau pakai mode
+terminal saja: `python -m btc5m_bot live --zona +7` (HP bergetar saat sinyal).
+
+Catatan Cara B: bot hanya jalan selama Termux terbuka. `termux-wake-lock` dan mematikan optimasi
+baterai untuk Termux (Pengaturan → Aplikasi → Termux → Baterai → Tidak dibatasi) mencegah Android
+mematikannya. Untuk menjalankan lagi besok: `cd Airdrop && git pull && python -m btc5m_bot web --zona +7 --password GANTI_PASSWORDMU`.
+
 ## Pemakaian lewat terminal (PC / Termux)
 
 ```bash
+git clone -b ccr-17c7616f-3w83ve https://github.com/ricko130911/Airdrop.git && cd Airdrop
 pip install -r requirements.txt
 python -m btc5m_bot web --zona +7 --port 8080          # dashboard di http://127.0.0.1:8080
 python -m btc5m_bot live --zona +7                     # sinyal di terminal
