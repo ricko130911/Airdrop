@@ -174,6 +174,21 @@ def test_engine_cancel_and_loss_recorded(tmp_path):
     assert stats["losses"] == 1 and stats["cancelled"] == 1
 
 
+def test_strike_confirmed_by_two_sources(tmp_path):
+    path = lambda t: 60000 + wiggle(t)  # noqa: E731
+    eng, clock = make_engine(path, ROUND - 3, tmp_path)
+    # WebSocket langsung tahu transaksi terakhir sebelum batas ronde
+    eng.feed.last_trade_before = lambda ms, off=0.0: path(ms / 1000 - 0.001) if clock.t * 1000 >= ms else None
+    events = []
+    eng.add_listener(events.append)
+    eng.bootstrap()
+    run_until(eng, clock, ROUND + 3)
+    msgs = [e for e in events if e["type"] == "strike" and e["time"] >= ROUND]
+    assert msgs[0]["check"] == "satu sumber" and msgs[0]["source"] == "WebSocket"
+    assert msgs[1]["check"] == "cocok" and "terkonfirmasi" in msgs[1]["message"]
+    assert eng.snapshot()["strike_check"] == "cocok"
+
+
 def test_manual_strike_override(tmp_path):
     eng, clock = make_engine(lambda t: 60000 + wiggle(t), ROUND + 5, tmp_path)
     eng.bootstrap()

@@ -45,6 +45,7 @@ class RoundState:
     last_strike_try: float = 0.0
     last_settle_try: float = 0.0
     announced_strike: float | None = None
+    announced_check: str = ""
 
     @property
     def strike(self) -> float | None:
@@ -354,6 +355,12 @@ class BotEngine:
             self.emit("strike", f"Harga yang perlu dikalahkan: {strike:,.2f} "
                                 f"(sumber: {rs.strike_source}, {rs.strike_check}).",
                       strike=strike, source=rs.strike_source, check=rs.strike_check)
+            rs.announced_check = rs.strike_check
+        elif rs.announced_check == "satu sumber" and rs.strike_check == "cocok":
+            rs.announced_check = "cocok"
+            self.emit("strike", f"Target terkonfirmasi 2 sumber: REST dan WebSocket sama-sama "
+                                f"{rs.strike_rest:,.2f} ✓", strike=strike, source=rs.strike_source,
+                      check="cocok")
 
     def _handle_signal(self, rs: RoundState, decision: Decision, p_up: float, left: float,
                        price: float, strike: float) -> None:
