@@ -155,4 +155,8 @@ def kelly_stake(p: float, price: float, bankroll: float, s: EdgeSettings, stake_
     stake = math.floor(stake * 100) / 100
     if stake < 1.0:
         return 0.0, "batas rugi harian/saldo/likuiditas tidak cukup untuk taruhan"
+    if stake < stake_min:
+        # Taruhan minimal dipegang ketat: lebih baik lewati daripada membeli di bawah minimal.
+        return 0.0, (f"hanya ${stake:,.2f} yang bisa dibeli (saldo/batas rugi harian/likuiditas), "
+                     f"di bawah taruhan minimal ${stake_min:,.2f}")
     return stake, f"1/4 Kelly ${raw:,.2f} -> taruhan ${stake:,.2f}"

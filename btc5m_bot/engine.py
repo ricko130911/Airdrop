@@ -520,7 +520,8 @@ class BotEngine:
             status["reason"] = why
             self.edge_status = status
             return
-        result = trader.execute(view.side, stake, verdict.limit_price, rs.start, rs.end, mode=mode)
+        result = trader.execute(view.side, stake, verdict.limit_price, rs.start, rs.end, mode=mode,
+                                min_stake=st.taruhan_min)
         stake = float(result.get("stake") or stake)
         head = (f"EDGE {self.asset} {view.side}: app {ask:.0%} vs model {view.p_side:.1%} (stres {view.p_stress:.1%}), "
                 f"selisih {verdict.edge * 100:+.1f} poin, sisa {left:.0f} dtk, {why}.")

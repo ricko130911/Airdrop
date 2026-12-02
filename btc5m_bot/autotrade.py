@@ -528,8 +528,11 @@ class AutoTrader:
 
     # ------------------------------------------------------------------ eksekusi
     def execute(self, side: str, stake: float, max_price: float, round_start: int,
-                round_end: int, mode: str | None = None) -> dict:
-        """Coba beli. Selalu mengembalikan dict hasil (tidak melempar error)."""
+                round_end: int, mode: str | None = None, min_stake: float | None = None) -> dict:
+        """Coba beli. Selalu mengembalikan dict hasil (tidak melempar error).
+
+        ``min_stake``: jangan pernah membeli di bawah jumlah ini (likuiditas tipis -> dilewati)."""
+        floor = max(self.settings.min_order, min_stake or 0.0)
         result = {"side": side, "stake": stake, "max_price": max_price, "round_start": round_start,
                   "status": "DILEWATI", "reason": "", "price": None, "worst_price": None,
                   "shares": None, "order_id": None, "time": time.time(),
@@ -568,7 +571,7 @@ class AutoTrader:
             if liquidity is not None:
                 result["liquidity"] = liquidity
                 amount = min(stake, int(liquidity * self.settings.liquidity_share * 100) / 100)
-                if amount < self.settings.min_order:
+                if amount < floor:
                     book = result["book"]
                     if not book["levels"]:
                         result["reason"] = f"tidak ada penjual {side} di order book saat ini"
@@ -579,11 +582,12 @@ class AutoTrader:
                                             f"${book['depth_all']:,.2f}")
                     else:
                         result["reason"] = (f"likuiditas tipis: hanya ${liquidity:,.2f} tersedia di harga "
-                                            f"<= {max_price:.2%}")
+                                            f"<= {max_price:.2%}"
+                                            + (f" (minimal ${floor:,.2f})" if floor > self.settings.min_order else ""))
                     return self._finish(result)
             q = None
             tries = [amount, amount / 2, amount / 4]
-            for attempt in [round(a, 2) for a in tries if a >= self.settings.min_order]:
+            for attempt in [round(a, 2) for a in tries if round(a, 2) >= floor]:
                 try:
                     q = self.api.quote(self.wallet_address or "", token, attempt,
                                        self.settings.slippage_bps, self.settings.funding_source,
@@ -594,7 +598,7 @@ class AutoTrader:
                     if not is_liquidity_error(exc):
                         raise
             if q is None:
-                result["reason"] = (f"likuiditas tidak cukup, bahkan untuk ${max(tries[-1], self.settings.min_order):,.2f}"
+                result["reason"] = (f"likuiditas tidak cukup, bahkan untuk ${max(min(tries[-1], amount), floor):,.2f}"
                                     + (f" (tersedia ${liquidity:,.2f} di <= {max_price:.2%})" if liquidity else ""))
                 return self._finish(result)
             result["stake"] = stake = amount

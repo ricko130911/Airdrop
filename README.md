@@ -148,8 +148,10 @@ Jadi tembak detik akhir hampir tidak pernah bisa terisi. Edge scan mencari pelua
 - **Beli hanya jika:** peluang model ≥ 80%, harga jual termurah di app ≤ peluang − 3 poin (tetapi selisih
   > 25 poin dianggap data salah), **uji stres** (volatilitas ×1,5) masih ≥ harga, BTC tidak sedang
   bergerak cepat ke arah target, target resmi API tersedia, dan harga live dari WebSocket.
-- **Ukuran taruhan:** ¼ Kelly dari saldo, dibatasi taruhan min/maks ($20–$40), sisa batas rugi harian,
-  saldo dan likuiditas order book. Keunggulan yang terlalu kecil dilewati.
+- **Ukuran taruhan:** ¼ Kelly dari saldo, dibatasi taruhan min/maks (atur di dashboard, mis. $10–$20),
+  sisa batas rugi harian, saldo dan likuiditas order book. Keunggulan yang terlalu kecil dilewati.
+  **Taruhan minimal dipegang ketat:** jika likuiditas, saldo atau sisa batas rugi harian hanya cukup untuk
+  kurang dari minimal, tembakan dilewati (bot tidak membeli lebih kecil).
 - **Disiplin:** maksimal 1 tembakan per ronde, jeda 30 menit setelah kalah, batas rugi harian.
 - **Simulasi dulu:** bawaannya simulasi dengan pembukuan terpisah (`data/simulasi`), terlihat di kartu
   **Edge scan** di dashboard. Uang asli hanya jika `BOT_EDGE_NYATA=ya` **dan** `BOT_AUTO_MODE=nyata`.

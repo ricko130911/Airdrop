@@ -199,3 +199,16 @@ def test_cli_parse_assets():
     assert parse_assets(None, fallback="ETH") == ["ETH"]
     with pytest.raises(SystemExit):
         parse_assets("XRP")
+
+
+def test_execute_never_buys_below_minimum(fake_api):
+    from test_autotrade import make_trader
+
+    trader = make_trader(fake_api)
+    trader.setup()
+    fake_api.price, fake_api.liquidity = 0.80, 8.0                     # hanya ±$8 dijual
+    res = trader.execute("NAIK", 15, 0.85, ROUND, ROUND + 300, min_stake=10)
+    assert res["status"] == "DILEWATI" and "minimal $10" in res["reason"] and fake_api.orders == []
+    fake_api.liquidity = 40.0
+    res = trader.execute("NAIK", 15, 0.85, ROUND, ROUND + 300, min_stake=10)
+    assert res["status"] == "TERKIRIM" and res["stake"] == 15

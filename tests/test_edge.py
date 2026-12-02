@@ -49,8 +49,12 @@ def test_kelly_sizing():
     assert stake == 40                                       # dibatasi maksimal
     stake, why = kelly_stake(0.83, 0.80, 100, S, 20, 40, loss_room=40)
     assert stake == 0 and "terlalu kecil" in why             # keunggulan kecil -> lewati
-    assert kelly_stake(0.99, 0.80, 100, S, 20, 40, loss_room=15)[0] == 15
-    assert kelly_stake(0.99, 0.80, 100, S, 20, 40, loss_room=40, liquidity=10)[0] == 9
+    # taruhan minimal dipegang ketat: batas rugi/likuiditas di bawah minimal -> lewati
+    stake, why = kelly_stake(0.99, 0.80, 100, S, 20, 40, loss_room=15)
+    assert stake == 0 and "di bawah taruhan minimal $20" in why
+    assert kelly_stake(0.99, 0.80, 100, S, 20, 40, loss_room=40, liquidity=10)[0] == 0
+    assert kelly_stake(0.99, 0.80, 100, S, 10, 20, loss_room=15)[0] == 15
+    assert kelly_stake(0.99, 0.80, 100, S, 10, 20, loss_room=40, liquidity=20)[0] == 18
     assert kelly_stake(0.99, 0.80, 100, S, 20, 40, loss_room=0)[0] == 0
 
 
