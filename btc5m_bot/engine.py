@@ -48,6 +48,7 @@ class RoundState:
     strike_api: float | None = None
     final_api: float | None = None
     edge_done: bool = False
+    basis_recorded: bool = False
     signal: Decision | None = None
     signal_left: float = 0.0
     signal_price: float = 0.0
@@ -84,10 +85,11 @@ class RoundState:
     @property
     def strike_check(self) -> str:
         if self.strike_manual is None and self.strike_api is not None:
-            # Target resmi dari platform (Chainlink). Perkiraan bot boleh selisih beberapa sen;
-            # hanya selisih besar (> $5, mis. salah market) yang dianggap "beda".
+            # Target resmi dari platform (Chainlink). Chainlink bisa selisih beberapa dolar dari
+            # Binance saat harga bergerak cepat; hanya selisih janggal (> $50, mis. salah market)
+            # yang dianggap "beda".
             ours = self.strike_ws if self.strike_ws is not None else self.strike_rest
-            return "beda" if ours is not None and abs(ours - self.strike_api) > 5 else "resmi"
+            return "beda" if ours is not None and abs(ours - self.strike_api) > 50 else "resmi"
         if self.strike_rest is not None and self.strike_ws is not None:
             return "cocok" if abs(self.strike_rest - self.strike_ws) < 0.005 else "beda"
         return "satu sumber" if self.strike is not None else "menunggu"
@@ -145,6 +147,8 @@ class BotEngine:
         self.edge_view: EdgeView | None = None
         self.edge_status: dict = {}
         self.last_loss = {"nyata": 0.0, "simulasi": 0.0}
+        # Selisih harga resmi (Chainlink) - BID Binance di awal ronde, 2 jam terakhir.
+        self.basis: deque[tuple[int, float]] = deque(maxlen=24)
         self.lock = threading.RLock()
         self.listeners: list[Listener] = []
         self.current: RoundState | None = None
@@ -404,6 +408,16 @@ class BotEngine:
                 self.emit("warning", f"Auto-tembak: {exc}")
                 time.sleep(1.0)
 
+    def basis_buffer(self) -> float:
+        """Selisih |Chainlink - Binance| terbesar 2 jam terakhir (minimal $1) untuk uji stres."""
+        if not self.basis:
+            return 5.0          # belum ada data: asumsi hati-hati $5
+        return max(1.0, max(abs(g) for _, g in self.basis))
+
+    def basis_info(self) -> dict:
+        last = self.basis[-1][1] if self.basis else None
+        return {"last": last, "buffer": self.basis_buffer(), "count": len(self.basis)}
+
     def edge_mode(self) -> str:
         """'nyata' hanya bila BOT_EDGE_NYATA=ya DAN BOT_AUTO_MODE=nyata; selain itu simulasi."""
         trader = self.trader
@@ -470,8 +484,7 @@ class BotEngine:
                 f"selisih {verdict.edge * 100:+.1f} poin, sisa {left:.0f} dtk, {why}.")
         label = {"TERKIRIM": "🤖 ORDER DIKIRIM", "SIMULASI": "🧪 SIMULASI", "DILEWATI": "⏭ DILEWATI",
                  "GAGAL": "❌ GAGAL"}.get(result["status"], result["status"])
-        price = f" harga terburuk {result['worst_price']:.2%}" if result.get("worst_price") else ""
-        self.emit("auto", f"{label} {head}{price} {result['reason']}.", result=result, edge=status)
+        self.emit("auto", f"{label} {head} {result['reason']}.", result=result, edge=status)
         if result["status"] in ("TERKIRIM", "SIMULASI") and result.get("shares"):
             rs.edge_done = True
             if result["status"] == "SIMULASI":
@@ -638,7 +651,9 @@ class BotEngine:
             self._handle_signal(rs, decision, p_up, left, price, strike)
             side = NAIK if p_up >= 0.5 else TURUN
             p_side = p_up if side == NAIK else 1.0 - p_up
-            p_stress_up = prob_up(price, strike, left, sigma * self.edge.stress, cfg.df)
+            buffer = self.basis_buffer()
+            worst_price = price - buffer if side == NAIK else price + buffer
+            p_stress_up = prob_up(max(worst_price, 1e-9), strike, left, sigma * self.edge.stress, cfg.df)
             p_stress = p_stress_up if side == NAIK else 1.0 - p_stress_up
             change = self.hist.change(5)
             z = 0.0
@@ -689,6 +704,9 @@ class BotEngine:
                 rs.strike_rest = self.rest.strike_for_round(self.cfg.symbol, rs.start)
             except BinanceError as exc:
                 self.emit("warning", f"Gagal ambil harga target dari REST: {exc}")
+        if rs.strike_api is not None and rs.strike_ws is not None and not rs.basis_recorded:
+            rs.basis_recorded = True
+            self.basis.append((rs.start, rs.strike_api - rs.strike_ws))
         strike = rs.strike
         if strike is not None and strike != rs.announced_strike:
             rs.announced_strike = strike
@@ -848,7 +866,7 @@ class BotEngine:
             sim.pop("recent", None)
         else:
             sim["recent"] = sim["recent"][:10]
-        data["edge"] = {"enabled": self.edge.enabled, "mode": self.edge_mode(),
+        data["edge"] = {"enabled": self.edge.enabled, "mode": self.edge_mode(), "basis": self.basis_info(),
                         "settings": self.edge.to_dict(), "status": dict(self.edge_status), "sim": sim}
         ping = dict(self.ping)
         if self.feed.connected and self.feed.latency_ms:

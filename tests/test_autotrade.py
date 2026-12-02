@@ -499,3 +499,24 @@ def test_snipe_not_executed_when_edge_enabled(fake_api, tmp_path):
     eng.step()
     assert eng.current.signal is not None                         # sinyal tetap tampil
     assert eng._jobs.empty()                                      # tapi tidak dieksekusi
+
+
+
+def test_chainlink_basis_tracked_and_used_in_stress(fake_api, tmp_path):
+    from btc5m_bot.engine import RoundState
+
+    rs = RoundState(ROUND, ROUND + 300, strike_ws=59709.50, strike_api=59715.90)
+    assert rs.strike_check == "resmi"                         # selisih $6,40 = wajar (Chainlink)
+    rs.strike_api = 59800.0
+    assert rs.strike_check == "beda"                          # > $50 = janggal
+
+    eng, clock = _edge_engine(fake_api, tmp_path)
+    assert eng.basis_buffer() == 5.0                          # belum ada data: asumsi $5
+    p_before = eng.edge_view.p_stress
+    eng.basis.append((ROUND, -60.0))                          # Chainlink $60 di bawah Binance
+    clock.t += 1
+    eng.step()
+    assert eng.basis_buffer() == 60.0
+    assert eng.edge_view.p_stress < p_before                  # uji stres lebih ketat
+    snap = eng.snapshot()
+    assert snap["edge"]["basis"]["buffer"] == 60.0

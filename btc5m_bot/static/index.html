@@ -751,8 +751,12 @@ function renderEdge(e) {
   const tt = $("simTotal"); tt.textContent = smoney(sim.pnl_total); tt.className = "num " + (sim.pnl_total > 0 ? "pos" : sim.pnl_total < 0 ? "neg" : "");
   $("simCount").textContent = `${sim.bets_total ?? 0} (${sim.wins ?? 0}/${sim.losses ?? 0})`;
   $("simRoi").textContent = sim.roi == null ? "–" : (sim.roi >= 0 ? "+" : "") + (sim.roi * 100).toFixed(2) + "%";
+  const bs = e.basis || {};
+  const basisTxt = bs.last == null ? "belum terukur (asumsi $5)"
+    : `terakhir ${bs.last >= 0 ? "+" : "−"}$${Math.abs(bs.last).toFixed(2)}, terbesar 2 jam $${Number(bs.buffer).toFixed(2)}`;
   $("simRules").textContent = `Aturan: pindai sisa ${cfg.start_left}–${cfg.end_left} dtk · peluang ≥ ${pct(cfg.min_prob, 0)} · `
-    + `selisih ${Math.round(cfg.min_edge * 100)}–${Math.round(cfg.max_edge * 100)} poin · uji stres ×${cfg.stress} · `
+    + `selisih ${Math.round(cfg.min_edge * 100)}–${Math.round(cfg.max_edge * 100)} poin · uji stres ×${cfg.stress} `
+    + `+ geser harga sebesar selisih Chainlink−Binance (${basisTxt}) · `
     + `¼ Kelly · jeda ${Math.round(cfg.cooldown_after_loss / 60)} mnt setelah kalah · maks 1 tembakan/ronde.`;
   if (sim.recent) {
     const body = $("simBody"); body.replaceChildren();
