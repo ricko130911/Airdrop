@@ -155,6 +155,13 @@ class Ledger:
                     return dict(bet)
         return None
 
+    def get(self, bet_id: int) -> dict | None:
+        with self.lock:
+            for bet in self.bets:
+                if bet["id"] == bet_id:
+                    return dict(bet)
+        return None
+
     def delete_bet(self, bet_id: int) -> bool:
         with self.lock:
             before = len(self.bets)

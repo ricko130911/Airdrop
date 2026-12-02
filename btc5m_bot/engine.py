@@ -127,6 +127,7 @@ class BotEngine:
                  ledger: Ledger | None = None, trader: "AutoTrader | None" = None) -> None:
         self.cfg = cfg
         self.trader = trader
+        self.telegram = None             # btc5m_bot.telegram.Telegram (diisi oleh perintah web)
         self._jobs: "queue.Queue[tuple]" = queue.Queue()
         self.zone_offset_minutes: int | None = None
         self.rest = rest or BinanceRest()
@@ -291,6 +292,12 @@ class BotEngine:
                     self.last_loss[kind] = time.time()
                 self.emit("bet", f"{label} {bet['sisi']} ${bet['jumlah']:,.2f} -> {bet['status']} "
                                  f"({sign}${abs(bet['pnl']):,.2f}).", bet=bet, ledger=kind)
+                tg = self.telegram
+                if tg is not None and (kind == "nyata" or tg.send_sim):
+                    summary = ledger.summary(self.zone_offset_minutes, now=self.clock.now())
+                    cooldown = self.edge.cooldown_after_loss / 60 if self.edge.enabled else None
+                    tg.send(tg.fmt_result(bet, summary, simulated=kind == "simulasi",
+                                          cooldown_minutes=cooldown))
 
     def account(self, with_recent: bool = False) -> dict:
         data = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
@@ -365,6 +372,13 @@ class BotEngine:
             self.emit("info", f"API prediksi tersambung. Wallet {trader.status()['wallet']}, "
                               f"mode {trader.settings.mode}, auto-tembak "
                               f"{'ON' if trader.enabled else 'OFF'}.")
+            if self.telegram is not None:
+                mode = self.edge_mode() if self.edge.enabled else trader.settings.mode
+                if not trader.enabled:
+                    mode = "off"
+                strategy = "Edge scan" if self.edge.enabled else "Tembak detik akhir"
+                bal = self.ledger.summary(self.zone_offset_minutes)["balance"]
+                self.telegram.send(self.telegram.fmt_start(mode, strategy, trader.status()["wallet"], bal))
         except Exception as exc:  # noqa: BLE001
             trader.last_error = str(exc)
             self.emit("warning", f"API prediksi belum siap: {exc}")
@@ -490,15 +504,25 @@ class BotEngine:
             if result["status"] == "SIMULASI":
                 self.sim_ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
                                         source="simulasi-edge")
+                tg = self.telegram
+                if tg is not None and tg.send_sim:
+                    acc = self.sim_ledger.summary(self.zone_offset_minutes, now=self.clock.now())
+                    tg.send(tg.fmt_buy(view.side, rs.start, rs.end, stake, result["shares"], view.p_side,
+                                       verdict.edge, left, view.price, view.strike, simulated=True,
+                                       balance=acc["balance"], today=acc["pnl_today"]))
             else:
                 bet = self.ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
                                           source="edge", order_id=str(result.get("order_id") or ""))
                 now = time.time()
-                checks.append([bet["id"], result.get("order_id"), now + 90, now + 2])
+                info = {"side": view.side, "start": rs.start, "end": rs.end, "p": view.p_side,
+                        "edge": verdict.edge, "left": left, "price": view.price, "strike": view.strike}
+                checks.append([bet["id"], result.get("order_id"), now + 90, now + 2, info])
             self.emit("bet", f"{'🧪 Simulasi' if result['status'] == 'SIMULASI' else 'Taruhan'} dicatat: "
                              f"{view.side} ${stake:,.2f} -> menang jadi ${result['shares']:,.2f}.")
         elif result["status"] == "GAGAL":
             rs.edge_done = True   # jangan ulangi order gagal terus-menerus di ronde yang sama
+            if self.telegram is not None and mode == "nyata":
+                self.telegram.send(self.telegram.fmt_fail(view.side, rs.start, stake, result["reason"]))
 
     def _auto_execute(self, rs: RoundState, side: str, stake: float, max_price: float,
                       checks: list) -> None:
@@ -525,26 +549,45 @@ class BotEngine:
             bet = self.ledger.add_bet(rs.start, side, stake, result["shares"], now=self.clock.now(),
                                       source="otomatis", order_id=str(result.get("order_id") or ""))
             now = time.time()
-            checks.append([bet["id"], result.get("order_id"), now + 90, now + 2])
+            info = {"side": side, "start": rs.start, "end": rs.end,
+                    "p": rs.signal.prob if rs.signal else None, "edge": None,
+                    "left": rs.end - self.clock.now(), "price": rs.signal_price, "strike": rs.strike}
+            checks.append([bet["id"], result.get("order_id"), now + 90, now + 2, info])
             self.emit("bet", f"Taruhan otomatis dicatat: {side} ${stake:,.2f} -> menang jadi "
                              f"${result['shares']:,.2f}.", bet=bet)
 
     def _check_order(self, item: list, checks: list) -> None:
-        bet_id, order_id, deadline, _ = item
+        bet_id, order_id, deadline = item[0], item[1], item[2]
+        info = item[4] if len(item) > 4 else {}
         trader = self.trader
+        tg = self.telegram
+        bet = self.ledger.get(bet_id)
         status = trader.order_status(str(order_id)) if (trader and order_id) else None
         if status and status["state"] == "TERISI":
             checks.remove(item)
             if status.get("usdt") or status.get("shares"):
-                self.ledger.update_bet(bet_id, status.get("usdt"), status.get("shares"))
+                bet = self.ledger.update_bet(bet_id, status.get("usdt"), status.get("shares")) or bet
             self.emit("bet", f"Order #{bet_id} TERISI ({status['raw_status']}).")
+            if tg is not None and bet:
+                acc = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
+                tg.send(tg.fmt_buy(bet["sisi"], int(info.get("start") or bet["ronde_mulai_epoch"]),
+                                   int(info.get("end") or bet["ronde_mulai_epoch"] + 300), bet["jumlah"],
+                                   bet["untuk_dimenangkan"], info.get("p"), info.get("edge"), info.get("left"),
+                                   info.get("price"), info.get("strike"), balance=acc["balance"],
+                                   today=acc["pnl_today"]))
         elif status and status["state"] == "GAGAL":
             checks.remove(item)
             self.ledger.delete_bet(bet_id)
             self.emit("warning", f"Order otomatis tidak terisi ({status['raw_status']}); catatan taruhan dihapus.")
+            if tg is not None and bet:
+                tg.send(tg.fmt_fail(bet["sisi"], bet["ronde_mulai_epoch"], bet["jumlah"],
+                                    f"Binance menolak order (status {status['raw_status']}). Uang tidak terpakai."))
         elif time.time() > deadline:
             checks.remove(item)
             self.emit("warning", f"Status order #{bet_id} belum jelas setelah 90 detik; cek riwayat order di app.")
+            if tg is not None and bet:
+                tg.send(tg.fmt_fail(bet["sisi"], bet["ronde_mulai_epoch"], bet["jumlah"],
+                                    "Status order belum jelas setelah 90 detik; cek riwayat order di app."))
         else:
             item[3] = time.time() + 3
 
@@ -755,7 +798,7 @@ class BotEngine:
             self.emit("signal", msg.strip(), side=decision.side, prob=decision.prob, left=left,
                       price=price, strike=strike, max_price=decision.max_price,
                       stake=rs.signal_stake, min_payout=min_payout)
-            if self.notifier:
+            if self.notifier and not self.edge.enabled:
                 self.notifier.alert(msg)
             if self.trader is not None and self.trader.enabled and self.trader.settings.mode != "off" \
                     and not self.edge.enabled:
@@ -768,7 +811,7 @@ class BotEngine:
                 msg = (f"BATAL! Peluang {rs.signal.side} turun ke {prob_side:.1%} (sisa {left:.0f} dtk). "
                        f"Jika belum membeli, JANGAN beli.")
                 self.emit("cancel", msg, side=rs.signal.side, prob=prob_side, left=left)
-                if self.notifier:
+                if self.notifier and not self.edge.enabled:
                     self.notifier.alert(msg)
 
     def _settle_pending(self, now: float) -> None:

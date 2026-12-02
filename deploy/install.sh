@@ -130,6 +130,12 @@ cat > /usr/local/bin/btc5m-api-cek <<CEK
 cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot api-cek --zona "$ZONA" --env-file "$ENV_FILE" "\$@"
 CEK
 chmod 755 /usr/local/bin/btc5m-api-cek
+cat > /usr/local/bin/btc5m-telegram-tes <<TGT
+#!/usr/bin/env bash
+# Kirim pesan contoh ke Telegram (cek TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID di $ENV_FILE).
+cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot telegram-tes --zona "$ZONA" --env-file "$ENV_FILE"
+TGT
+chmod 755 /usr/local/bin/btc5m-telegram-tes
 
 say "[6/7] Menyiapkan HTTPS (Caddy) dan firewall..."
 if [ -z "${DOMAIN:-}" ]; then
@@ -184,7 +190,7 @@ cat <<DONE
   Log bot   : journalctl -u $SERVICE -f
   Restart   : systemctl restart $SERVICE
   Update    : jalankan ulang perintah instal yang sama
-  Telegram  : isi token di $ENV_FILE lalu jalankan ulang installer
+  Telegram  : isi token di $ENV_FILE, tes dengan: btc5m-telegram-tes
   Auto-tembak: isi API key di $ENV_FILE, cek dengan: btc5m-api-cek
 
   PENTING: segera ganti password root VPS dengan perintah:  passwd

@@ -116,6 +116,10 @@ def build_parser() -> argparse.ArgumentParser:
     api.add_argument("--book", action="store_true",
                      help="tampilkan order book NAIK & TURUN ronde berjalan (data mentah) lalu selesai")
 
+    tg = sub.add_parser("telegram-tes", help="kirim pesan contoh ke Telegram untuk menguji token & chat id")
+    tg.add_argument("--zona", default="+7", help="zona waktu, mis. +7 untuk WIB")
+    tg.add_argument("--env-file", default=ENV_FILE, help=f"file variabel lingkungan (bawaan {ENV_FILE})")
+
     cek = sub.add_parser("cek", help="tampilkan harga target & hasil ronde dari Binance (cocokkan dengan app)")
     cek.add_argument("--simbol", default="BTCUSDT")
     cek.add_argument("--zona", default=None, help="zona waktu, mis. +7 untuk WIB")
@@ -230,6 +234,10 @@ def main(argv: list[str] | None = None) -> int:
         data_dir = os.path.dirname(os.path.abspath(args.jurnal)) if args.jurnal else "data"
         engine.trader = build_from_env(os.path.join(data_dir, "auto.json"),
                                        log=lambda kind, msg: engine.emit(kind, msg))
+        from .telegram import Telegram
+
+        engine.telegram = Telegram.from_env(offset, on_error=lambda msg: engine.emit("warning", msg))
+        print("Telegram: " + ("aktif" if engine.telegram else "tidak aktif (TELEGRAM_BOT_TOKEN/CHAT_ID kosong)"))
         if engine.trader is not None:
             print(f"Auto-tembak: mode {engine.trader.settings.mode}, "
                   f"{'ON' if engine.trader.enabled else 'OFF'} (ubah ON/OFF di dashboard).")
@@ -248,6 +256,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "cek":
         return _cek(args, zone)
+
+    if args.cmd == "telegram-tes":
+        load_env_file(args.env_file)
+        return _telegram_tes(args, zone)
 
     if args.cmd == "api-cek":
         load_env_file(args.env_file)
@@ -485,3 +497,38 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
             bad(str(exc))
     print("\nSelesai. Tidak ada order yang dipasang.")
     return 0
+
+
+def _telegram_tes(args: argparse.Namespace, zone) -> int:
+    import time as _time
+
+    from .telegram import Telegram
+
+    offset = None
+    if zone is not None:
+        delta = zone.utcoffset(None)
+        offset = int(delta.total_seconds() // 60) if delta is not None else None
+    tg = Telegram.from_env(offset)
+    if tg is None:
+        print("[GAGAL] TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID belum terbaca.")
+        for note in diagnose_env_file(args.env_file, ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")):
+            print(f"        - {note}")
+        print(f"        Perbaiki dengan: nano {args.env_file}")
+        return 1
+    now = int(_time.time()) // 300 * 300
+    samples = [
+        tg.fmt_start("nyata", "Edge scan", "0x765b…7609", 105.68),
+        tg.fmt_buy("NAIK", now, now + 300, 19.49, 25.17, 0.883, 0.093, 58, 60044.33, 60007.68,
+                   balance=105.68, today=5.68),
+        tg.fmt_result({"status": "MENANG", "sisi": "NAIK", "ronde_mulai_epoch": now, "jumlah": 19.49,
+                       "untuk_dimenangkan": 25.17, "pnl": 5.68, "target": 60007.68, "harga_akhir": 60054.69},
+                      {"balance": 111.36, "pnl_today": 11.36, "wins": 2, "losses": 0, "roi": 0.291}),
+    ]
+    ok_all = True
+    for i, text in enumerate(samples, 1):
+        ok, err = tg.send_sync("🧪 <b>TES</b> (contoh tampilan)\n" + text)
+        print(f"  pesan {i}: " + ("[OK] terkirim" if ok else f"[GAGAL] {err}"))
+        ok_all &= ok
+    if not ok_all:
+        print("  Cek: token benar? Sudah menekan Start di bot Telegram Anda? chat id benar (angka)?")
+    return 0 if ok_all else 1

@@ -571,3 +571,59 @@ def test_run_test_order_without_sellers(fake_api):
                          out=lines.append, sleep=lambda s: None)
     assert res["status"] == "TANPA_PENJUAL" and fake_api.orders == []
     assert any("tidak ada penjual" in line for line in lines)
+
+
+# ------------------------------------------------------------------ Telegram dari engine
+class CaptureTelegram:
+    def __init__(self, send_sim=False):
+        from btc5m_bot.telegram import Telegram
+        self._t = Telegram("1:x", "5", zone_offset_minutes=420, send_sim=send_sim)
+        self.send_sim = send_sim
+        self.msgs = []
+
+    def send(self, text):
+        self.msgs.append(text)
+
+    def __getattr__(self, name):
+        return getattr(self._t, name)
+
+
+def test_telegram_buy_and_win_for_real_order(fake_api, tmp_path):
+    eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
+    eng.telegram = CaptureTelegram()
+    checks = []
+    eng._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 1 and len(checks) == 1
+    checks[0][3] = 0
+    eng._check_order(checks[0], checks)                       # order TERISI -> pesan BELI
+    buys = [m for m in eng.telegram.msgs if "<b>BELI</b>" in m]
+    assert buys and "▲ <b>NAIK</b>" in buys[0] and "model " in buys[0] and "Saldo" in buys[0]
+    clock.t = ROUND + 303
+    eng.step()
+    eng.pending[0].final_api = 60100.0
+    clock.t = ROUND + 305
+    eng.step()                                                # ronde selesai -> pesan MENANG
+    wins = [m for m in eng.telegram.msgs if "MENANG!" in m]
+    assert wins and "Saldo" in wins[0]
+
+
+def test_telegram_simulation_only_when_enabled(fake_api, tmp_path):
+    eng, _ = _edge_engine(fake_api, tmp_path)
+    eng.telegram = CaptureTelegram(send_sim=False)
+    eng._edge_scan(checks=[])
+    assert eng.telegram.msgs == []
+    eng2, _ = _edge_engine(fake_api, tmp_path / "b")
+    eng2.telegram = CaptureTelegram(send_sim=True)
+    eng2._edge_scan(checks=[])
+    assert eng2.telegram.msgs and "SIMULASI BELI" in eng2.telegram.msgs[0]
+
+
+def test_telegram_failed_order(fake_api, tmp_path):
+    eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
+    eng.telegram = CaptureTelegram()
+    bet = eng.ledger.add_bet(ROUND, "NAIK", 10, 12, now=clock.t, source="edge", order_id="o-x")
+    item = [bet["id"], "o-1", 0, 0, {"side": "NAIK", "start": ROUND, "end": ROUND + 300}]
+    eng.trader.order_status = lambda oid: {"state": "GAGAL", "raw_status": "FAILED", "usdt": 0, "shares": 0}
+    eng._check_order(item, [item])
+    assert eng.telegram.msgs and "Order gagal" in eng.telegram.msgs[0] and "FAILED" in eng.telegram.msgs[0]
+    assert eng.ledger.get(bet["id"]) is None
