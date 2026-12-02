@@ -607,15 +607,18 @@ def test_telegram_buy_and_win_for_real_order(fake_api, tmp_path):
     assert wins and "Saldo" in wins[0]
 
 
-def test_telegram_simulation_only_when_enabled(fake_api, tmp_path):
-    eng, _ = _edge_engine(fake_api, tmp_path)
-    eng.telegram = CaptureTelegram(send_sim=False)
+def test_telegram_never_sends_simulation(fake_api, tmp_path):
+    eng, clock = _edge_engine(fake_api, tmp_path)            # mode simulasi
+    eng.telegram = CaptureTelegram()
     eng._edge_scan(checks=[])
-    assert eng.telegram.msgs == []
-    eng2, _ = _edge_engine(fake_api, tmp_path / "b")
-    eng2.telegram = CaptureTelegram(send_sim=True)
-    eng2._edge_scan(checks=[])
-    assert eng2.telegram.msgs and "SIMULASI BELI" in eng2.telegram.msgs[0]
+    assert eng.sim_ledger.summary(420)["recent"]              # tembakan simulasi tercatat...
+    clock.t = ROUND + 303
+    eng.step()
+    eng.pending[0].final_api = 60100.0
+    clock.t = ROUND + 305
+    eng.step()
+    assert eng.sim_ledger.summary(420, now=clock.t)["wins"] == 1
+    assert eng.telegram.msgs == []                            # ...tapi tidak ada pesan Telegram
 
 
 def test_telegram_failed_order(fake_api, tmp_path):

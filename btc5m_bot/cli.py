@@ -229,15 +229,17 @@ def main(argv: list[str] | None = None) -> int:
 
         from .autotrade import build_from_env
 
+        # Telegram ditangani modul telegram.py (hanya order uang asli), bukan notifikasi sinyal.
         engine = BotEngine(cfg, use_ws=not args.rest, journal_path=args.jurnal or None,
-                           notifier=Notifier(bell=False, telegram=args.telegram))
+                           notifier=Notifier(bell=False, telegram=False))
         data_dir = os.path.dirname(os.path.abspath(args.jurnal)) if args.jurnal else "data"
         engine.trader = build_from_env(os.path.join(data_dir, "auto.json"),
                                        log=lambda kind, msg: engine.emit(kind, msg))
         from .telegram import Telegram
 
         engine.telegram = Telegram.from_env(offset, on_error=lambda msg: engine.emit("warning", msg))
-        print("Telegram: " + ("aktif" if engine.telegram else "tidak aktif (TELEGRAM_BOT_TOKEN/CHAT_ID kosong)"))
+        print("Telegram: " + ("aktif (hanya order uang asli)" if engine.telegram
+                               else "tidak aktif (TELEGRAM_BOT_TOKEN/CHAT_ID kosong)"))
         if engine.trader is not None:
             print(f"Auto-tembak: mode {engine.trader.settings.mode}, "
                   f"{'ON' if engine.trader.enabled else 'OFF'} (ubah ON/OFF di dashboard).")
@@ -517,12 +519,15 @@ def _telegram_tes(args: argparse.Namespace, zone) -> int:
         return 1
     now = int(_time.time()) // 300 * 300
     samples = [
-        tg.fmt_start("nyata", "Edge scan", "0x765b…7609", 105.68),
         tg.fmt_buy("NAIK", now, now + 300, 19.49, 25.17, 0.883, 0.093, 58, 60044.33, 60007.68,
                    balance=105.68, today=5.68),
         tg.fmt_result({"status": "MENANG", "sisi": "NAIK", "ronde_mulai_epoch": now, "jumlah": 19.49,
                        "untuk_dimenangkan": 25.17, "pnl": 5.68, "target": 60007.68, "harga_akhir": 60054.69},
                       {"balance": 111.36, "pnl_today": 11.36, "wins": 2, "losses": 0, "roi": 0.291}),
+        tg.fmt_result({"status": "KALAH", "sisi": "TURUN", "ronde_mulai_epoch": now, "jumlah": 20.0,
+                       "untuk_dimenangkan": 26.0, "pnl": -20.0, "target": 60007.68, "harga_akhir": 60012.10},
+                      {"balance": 91.36, "pnl_today": -8.64, "wins": 2, "losses": 1, "roi": -0.15},
+                      cooldown_minutes=30),
     ]
     ok_all = True
     for i, text in enumerate(samples, 1):

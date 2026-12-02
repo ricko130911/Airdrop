@@ -74,9 +74,8 @@ def test_from_env(monkeypatch):
     assert Telegram.from_env() is None
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1:x")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "5")
-    monkeypatch.setenv("BOT_TELEGRAM_SIMULASI", "ya")
     t = Telegram.from_env(420)
-    assert t is not None and t.send_sim
+    assert t is not None and not t.send_sim
 
 
 def test_start_message_with_today_recap_and_status():

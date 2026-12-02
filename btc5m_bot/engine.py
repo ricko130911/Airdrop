@@ -293,11 +293,10 @@ class BotEngine:
                 self.emit("bet", f"{label} {bet['sisi']} ${bet['jumlah']:,.2f} -> {bet['status']} "
                                  f"({sign}${abs(bet['pnl']):,.2f}).", bet=bet, ledger=kind)
                 tg = self.telegram
-                if tg is not None and (kind == "nyata" or tg.send_sim):
+                if tg is not None and kind == "nyata":      # Telegram: hanya taruhan uang asli
                     summary = ledger.summary(self.zone_offset_minutes, now=self.clock.now())
                     cooldown = self.edge.cooldown_after_loss / 60 if self.edge.enabled else None
-                    tg.send(tg.fmt_result(bet, summary, simulated=kind == "simulasi",
-                                          cooldown_minutes=cooldown))
+                    tg.send(tg.fmt_result(bet, summary, cooldown_minutes=cooldown))
 
     def account(self, with_recent: bool = False) -> dict:
         data = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
@@ -372,15 +371,6 @@ class BotEngine:
             self.emit("info", f"API prediksi tersambung. Wallet {trader.status()['wallet']}, "
                               f"mode {trader.settings.mode}, auto-tembak "
                               f"{'ON' if trader.enabled else 'OFF'}.")
-            if self.telegram is not None:
-                mode = self.edge_mode() if self.edge.enabled else trader.settings.mode
-                if not trader.enabled:
-                    mode = "off"
-                strategy = "Edge scan" if self.edge.enabled else "Tembak detik akhir"
-                summ = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
-                today = [b for b in summ["recent"] if b.get("waktu", 0) >= self._day_start()]
-                self.telegram.send(self.telegram.fmt_start(mode, strategy, trader.status()["wallet"],
-                                                           summ["balance"], summ, today))
         except Exception as exc:  # noqa: BLE001
             trader.last_error = str(exc)
             self.emit("warning", f"API prediksi belum siap: {exc}")
@@ -511,12 +501,6 @@ class BotEngine:
             if result["status"] == "SIMULASI":
                 self.sim_ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
                                         source="simulasi-edge")
-                tg = self.telegram
-                if tg is not None and tg.send_sim:
-                    acc = self.sim_ledger.summary(self.zone_offset_minutes, now=self.clock.now())
-                    tg.send(tg.fmt_buy(view.side, rs.start, rs.end, stake, result["shares"], view.p_side,
-                                       verdict.edge, left, view.price, view.strike, simulated=True,
-                                       balance=acc["balance"], today=acc["pnl_today"]))
             else:
                 bet = self.ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
                                           source="edge", order_id=str(result.get("order_id") or ""))

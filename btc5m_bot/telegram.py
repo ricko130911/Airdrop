@@ -1,7 +1,7 @@
-"""Notifikasi Telegram: beli, menang, kalah, order gagal, bot menyala.
+"""Notifikasi Telegram KHUSUS order live uang asli: beli (terisi), menang/kalah, order gagal.
 
 Aktif otomatis bila TELEGRAM_BOT_TOKEN dan TELEGRAM_CHAT_ID terisi (di VPS: /etc/btc5m-bot.env).
-Tembakan simulasi ikut dikirim hanya bila BOT_TELEGRAM_SIMULASI=ya.
+Simulasi, sinyal, dan pesan "bot aktif" tidak dikirim.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from typing import Callable
 import requests
 
 LINE = "━━━━━━━━━━━━━━━━━━"
-TRUE_WORDS = ("1", "ya", "yes", "true", "on")
 
 
 def _e(value: object) -> str:
@@ -58,8 +57,7 @@ class Telegram:
         chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
         if not token or not chat:
             return None
-        sim = (os.environ.get("BOT_TELEGRAM_SIMULASI", "") or "").strip().lower() in TRUE_WORDS
-        return cls(token, chat, zone_offset_minutes, sim, on_error=on_error)
+        return cls(token, chat, zone_offset_minutes, on_error=on_error)
 
     # ------------------------------------------------------------------ kirim
     def send_sync(self, text: str) -> tuple[bool, str]:

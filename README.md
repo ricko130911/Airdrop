@@ -36,7 +36,7 @@ Di akhir, layar menampilkan alamat dashboard, user `admin`, dan password-nya.
 | Restart bot | `systemctl restart btc5m-bot` |
 | Update ke versi terbaru | jalankan ulang perintah instal (password & jurnal tetap) |
 | Lihat password dashboard | `cat /etc/btc5m-bot.env` |
-| Notifikasi Telegram | isi `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID` di `/etc/btc5m-bot.env`, lalu jalankan ulang installer |
+| Notifikasi Telegram | isi `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID` (tanpa `#`) di `/etc/btc5m-bot.env`, tes dengan `btc5m-telegram-tes`, lalu `systemctl restart btc5m-bot`. Hanya order live uang asli yang dikirim: beli (terisi), menang/kalah, order gagal |
 
 **Keamanan:** setelah instal, segera ganti password root VPS dengan `passwd`, apalagi jika password
 lama pernah terlihat di screenshot. Lebih aman lagi pakai SSH key.
