@@ -233,6 +233,7 @@
       <span class="chip" title="Selisih jam server Binance">⏱ <span id="clockTxt" class="num">–</span></span>
       <span class="chip" id="pingChip" title="Ping VPS ke Binance: Data (harga), API order, Stream (WebSocket)">
         <span id="pingDot" class="dot"></span>📶 <span id="pingTxt" class="num">ping –</span></span>
+      <span class="chip" id="tgChip" title="Notifikasi Telegram"><span id="tgDot" class="dot"></span>✈️ <span id="tgTxt">Telegram –</span></span>
       <span class="chip num" id="nowTxt">–</span>
     </div>
   </header>
@@ -510,6 +511,7 @@ function applyState(d) {
   if (d.account) renderAccount(d.account);
   if ("auto" in d) renderAuto(d.auto);
   if (d.ping) renderPing(d.ping);
+  if (d.telegram) renderTelegram(d.telegram);
   if ("edge" in d) renderEdge(d.edge);
   if (!d.round) {
     $("stateTitle").textContent = "BOT SEDANG MEMULAI";
@@ -549,6 +551,20 @@ function applyState(d) {
   renderGuard(d);
   renderSignal(d);
   renderStats(d.stats || {});
+}
+
+function renderTelegram(t) {
+  if (!t) return;
+  const txt = $("tgTxt"), dot = $("tgDot"), chip = $("tgChip");
+  if (!t.enabled) {
+    txt.textContent = "Telegram tidak aktif"; dot.className = "dot warn";
+    chip.title = "TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID belum terbaca saat bot dinyalakan. Perbaiki file env, lalu: systemctl restart btc5m-bot";
+    return;
+  }
+  const bad = t.failed > 0 && t.last_error;
+  txt.textContent = `Telegram aktif · ${t.sent} terkirim` + (t.failed ? ` · ${t.failed} gagal` : "");
+  dot.className = "dot " + (bad ? "warn" : "live");
+  chip.title = bad ? `Error terakhir: ${t.last_error}` : "Notifikasi beli, menang, kalah, order gagal";
 }
 
 function renderPing(p) {

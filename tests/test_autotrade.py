@@ -627,3 +627,11 @@ def test_telegram_failed_order(fake_api, tmp_path):
     eng._check_order(item, [item])
     assert eng.telegram.msgs and "Order gagal" in eng.telegram.msgs[0] and "FAILED" in eng.telegram.msgs[0]
     assert eng.ledger.get(bet["id"]) is None
+
+
+def test_snapshot_reports_telegram_status(fake_api, tmp_path):
+    eng, _ = _edge_engine(fake_api, tmp_path)
+    assert eng.snapshot()["telegram"] == {"enabled": False}
+    from btc5m_bot.telegram import Telegram
+    eng.telegram = Telegram("1:x", "5", zone_offset_minutes=420)
+    assert eng.snapshot()["telegram"]["enabled"] is True

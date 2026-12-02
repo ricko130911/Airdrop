@@ -47,6 +47,9 @@ class Telegram:
         self.session = session or requests.Session()
         self.on_error = on_error
         self.sent = 0
+        self.failed = 0
+        self.last_error = ""
+        self.last_sent = 0.0
 
     @classmethod
     def from_env(cls, zone_offset_minutes: int | None = None,
@@ -70,10 +73,18 @@ class Telegram:
             data = resp.json() if resp.headers.get("Content-Type", "").startswith("application/json") else {}
             if resp.status_code == 200 and data.get("ok", True):
                 self.sent += 1
+                self.last_sent = time.time()
                 return True, ""
-            return False, f"HTTP {resp.status_code}: {data.get('description') or resp.text[:120]}"
+            err = f"HTTP {resp.status_code}: {data.get('description') or resp.text[:120]}"
         except requests.RequestException as exc:
-            return False, f"{exc.__class__.__name__}"
+            err = f"{exc.__class__.__name__}"
+        self.failed += 1
+        self.last_error = err
+        return False, err
+
+    def status(self) -> dict:
+        return {"enabled": True, "sent": self.sent, "failed": self.failed, "last_error": self.last_error,
+                "last_sent": self.last_sent, "send_sim": self.send_sim}
 
     def send(self, text: str) -> None:
         """Kirim di thread terpisah (tidak menghambat bot); coba ulang sekali bila gagal."""
@@ -163,11 +174,23 @@ class Telegram:
                           f"💵 Taruhan <code>{money(amount)}</code> (tidak terpakai)",
                           f"📝 {_e(reason)[:300]}"])
 
-    def fmt_start(self, mode: str, strategy: str, wallet: str, balance: float | None) -> str:
+    def fmt_start(self, mode: str, strategy: str, wallet: str, balance: float | None,
+                  summary: dict | None = None, today_bets: list[dict] | None = None) -> str:
         label = {"nyata": "💰 UANG ASLI", "simulasi": "🧪 SIMULASI", "off": "⏹ MATI"}.get(mode, mode)
-        return "\n".join(["🤖 <b>BTC 5M Sniper aktif</b>", LINE,
-                          f"⚙️ Strategi <b>{_e(strategy)}</b> · mode <b>{label}</b>",
-                          f"👛 Wallet <code>{_e(wallet or '-')}</code>",
-                          f"💼 Saldo catatan {money(balance)}",
-                          f"🕐 {self._time(time.time(), True)}",
-                          "Notifikasi: beli · menang · kalah · order gagal"])
+        lines = ["🤖 <b>BTC 5M Sniper aktif</b>", LINE,
+                 f"⚙️ Strategi <b>{_e(strategy)}</b> · mode <b>{label}</b>",
+                 f"👛 Wallet <code>{_e(wallet or '-')}</code>",
+                 f"💼 Saldo catatan <b>{money(balance)}</b>",
+                 f"🕐 {self._time(time.time(), True)}"]
+        if summary is not None:
+            lines += [LINE, f"📊 <b>Rekap hari ini</b>: {summary.get('wins', 0)} menang / "
+                            f"{summary.get('losses', 0)} kalah · <b>{money(summary.get('pnl_today'), True)}</b>"]
+            for b in (today_bets or [])[:8]:
+                icon = {"MENANG": "✅", "KALAH": "❌"}.get(b.get("status"), "⏳")
+                pnl = b.get("pnl")
+                lines.append(f"{icon} {self._time(float(b.get('ronde_mulai_epoch') or 0))} "
+                             f"{self._arrow(str(b.get('sisi')))} {_e(b.get('sisi'))} "
+                             f"<code>{money(float(b.get('jumlah') or 0))}</code>"
+                             + (f" → <b>{money(pnl, True)}</b>" if pnl is not None else " (terbuka)"))
+        lines += [LINE, "Notifikasi: beli · menang · kalah · order gagal"]
+        return "\n".join(lines)

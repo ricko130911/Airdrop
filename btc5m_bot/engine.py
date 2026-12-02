@@ -377,8 +377,10 @@ class BotEngine:
                 if not trader.enabled:
                     mode = "off"
                 strategy = "Edge scan" if self.edge.enabled else "Tembak detik akhir"
-                bal = self.ledger.summary(self.zone_offset_minutes)["balance"]
-                self.telegram.send(self.telegram.fmt_start(mode, strategy, trader.status()["wallet"], bal))
+                summ = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
+                today = [b for b in summ["recent"] if b.get("waktu", 0) >= self._day_start()]
+                self.telegram.send(self.telegram.fmt_start(mode, strategy, trader.status()["wallet"],
+                                                           summ["balance"], summ, today))
         except Exception as exc:  # noqa: BLE001
             trader.last_error = str(exc)
             self.emit("warning", f"API prediksi belum siap: {exc}")
@@ -421,6 +423,11 @@ class BotEngine:
                 trader.last_error = str(exc)
                 self.emit("warning", f"Auto-tembak: {exc}")
                 time.sleep(1.0)
+
+    def _day_start(self) -> float:
+        offset = (self.zone_offset_minutes or 0) * 60
+        now = self.clock.now()
+        return (now + offset) // 86400 * 86400 - offset
 
     def basis_buffer(self) -> float:
         """Selisih |Chainlink - Binance| terbesar 2 jam terakhir (minimal $1) untuk uji stres."""
@@ -911,6 +918,7 @@ class BotEngine:
             sim["recent"] = sim["recent"][:10]
         data["edge"] = {"enabled": self.edge.enabled, "mode": self.edge_mode(), "basis": self.basis_info(),
                         "settings": self.edge.to_dict(), "status": dict(self.edge_status), "sim": sim}
+        data["telegram"] = self.telegram.status() if self.telegram is not None else {"enabled": False}
         ping = dict(self.ping)
         if self.feed.connected and self.feed.latency_ms:
             ping["stream"] = self.feed.latency_ms

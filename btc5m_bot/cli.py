@@ -531,4 +531,6 @@ def _telegram_tes(args: argparse.Namespace, zone) -> int:
         ok_all &= ok
     if not ok_all:
         print("  Cek: token benar? Sudah menekan Start di bot Telegram Anda? chat id benar (angka)?")
+    else:
+        print("\n  Berhasil. PENTING: restart bot supaya notifikasi aktif:  systemctl restart btc5m-bot")
     return 0 if ok_all else 1

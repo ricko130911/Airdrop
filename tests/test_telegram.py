@@ -77,3 +77,18 @@ def test_from_env(monkeypatch):
     monkeypatch.setenv("BOT_TELEGRAM_SIMULASI", "ya")
     t = Telegram.from_env(420)
     assert t is not None and t.send_sim
+
+
+def test_start_message_with_today_recap_and_status():
+    t = tg()
+    bets = [{"status": "MENANG", "sisi": "TURUN", "ronde_mulai_epoch": ROUND, "jumlah": 20, "pnl": 5.82},
+            {"status": "TERBUKA", "sisi": "NAIK", "ronde_mulai_epoch": ROUND + 300, "jumlah": 19.49, "pnl": None}]
+    text = t.fmt_start("nyata", "Edge scan", "0x765b…7609", 121.06,
+                       {"wins": 4, "losses": 0, "pnl_today": 21.06}, bets)
+    assert "💰 UANG ASLI" in text and "Rekap hari ini" in text and "4 menang / 0 kalah" in text
+    assert "+$21.06" in text and "✅" in text and "+$5.82" in text and "(terbuka)" in text
+    st = t.status()
+    assert st["enabled"] and st["sent"] == 0
+    bad = tg(code=401, ok=False)
+    bad.send_sync("x")
+    assert bad.status()["failed"] == 1 and "401" in bad.status()["last_error"]
