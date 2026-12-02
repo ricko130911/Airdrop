@@ -1,0 +1,148 @@
+"""Strategi "Edge scan": beli hanya saat harga jual di app lebih murah dari peluang model.
+
+Di detik-detik terakhir, sisi yang hampir pasti menang sudah dibeli bot lain di 99¢ dan tidak ada
+penjual. Peluang nyata justru muncul lebih awal, saat harga di app tertinggal dari pergerakan BTC.
+Setiap detik dalam jendela pindai (bawaan 180 → 10 detik sebelum ronde berakhir) bot:
+
+  1. menghitung peluang sisi unggul (model ekor tebal) dan peluang "uji stres" (volatilitas x1.5);
+  2. membaca harga jual termurah sisi itu di order book;
+  3. membeli HANYA jika:
+       * peluang model >= min_prob (bawaan 80%) — hindari ronde untung-untungan;
+       * selisih peluang - harga >= min_edge (bawaan 3 poin) dan <= max_edge (selisih yang
+         terlalu besar dianggap data salah/tertinggal);
+       * peluang uji stres masih >= harga + 0,5 poin (tetap untung walau pasar lebih liar);
+       * harga BTC tidak sedang bergerak cepat ke arah target (momentum 5 detik);
+       * target resmi API tersedia dan harga live dari WebSocket;
+       * belum menembak di ronde ini dan tidak dalam jeda setelah kalah;
+  4. ukuran taruhan = 1/4 Kelly dari modal, dibatasi taruhan min/maks, batas rugi harian,
+     saldo dan likuiditas; harga terburuk (termasuk biaya & slippage) tetap dicek dari quote.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import asdict, dataclass
+
+TRUE_WORDS = ("1", "ya", "yes", "true", "on", "nyata")
+
+
+@dataclass
+class EdgeSettings:
+    enabled: bool = True
+    live: bool = False                 # uang asli hanya bila BOT_EDGE_NYATA=ya
+    start_left: float = 180.0          # mulai pindai saat sisa waktu <= ini (detik)
+    end_left: float = 10.0             # berhenti saat sisa waktu < ini
+    min_prob: float = 0.80
+    min_edge: float = 0.03
+    max_edge: float = 0.25
+    stress: float = 1.5
+    stress_buffer: float = 0.005
+    kelly_fraction: float = 0.25
+    max_adverse_z: float = 2.0
+    cooldown_after_loss: float = 1800.0
+    scan_every: float = 1.0
+
+    @classmethod
+    def from_env(cls) -> "EdgeSettings":
+        def num(name: str, default: float) -> float:
+            try:
+                return float(os.environ.get(name, "") or default)
+            except ValueError:
+                return default
+
+        strategy = (os.environ.get("BOT_STRATEGY", "edge") or "edge").strip().lower()
+        d = cls()
+        return cls(
+            enabled=strategy == "edge",
+            live=(os.environ.get("BOT_EDGE_NYATA", "") or "").strip().lower() in TRUE_WORDS,
+            start_left=num("BOT_EDGE_START", d.start_left),
+            end_left=num("BOT_EDGE_END", d.end_left),
+            min_prob=num("BOT_EDGE_MIN_PROB", d.min_prob),
+            min_edge=num("BOT_EDGE_MIN_EDGE", d.min_edge),
+            max_edge=num("BOT_EDGE_MAX_EDGE", d.max_edge),
+            stress=num("BOT_EDGE_STRESS", d.stress),
+            kelly_fraction=num("BOT_EDGE_KELLY", d.kelly_fraction),
+            max_adverse_z=num("BOT_EDGE_MAX_ADVERSE_Z", d.max_adverse_z),
+            cooldown_after_loss=num("BOT_EDGE_COOLDOWN", d.cooldown_after_loss),
+        )
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class EdgeView:
+    """Keadaan pasar yang dihitung engine setiap langkah (untuk dibaca thread auto-tembak)."""
+    round_start: int
+    round_end: int
+    left: float
+    side: str
+    p_side: float
+    p_stress: float
+    momentum_z: float
+    price: float
+    strike: float
+    official_strike: bool
+    live_price: bool
+
+
+@dataclass
+class Assessment:
+    ok: bool
+    reason: str
+    edge: float | None = None
+    limit_price: float | None = None
+
+
+def assess(view: EdgeView, ask: float | None, s: EdgeSettings) -> Assessment:
+    """Apakah layak membeli sisi ``view.side`` di harga jual ``ask`` (0..1)?"""
+    if view.left > s.start_left or view.left < s.end_left:
+        return Assessment(False, f"di luar jendela pindai ({s.end_left:.0f}-{s.start_left:.0f} dtk)")
+    if not view.official_strike:
+        return Assessment(False, "menunggu target resmi dari API")
+    if not view.live_price:
+        return Assessment(False, "harga live WebSocket tidak tersedia")
+    if view.p_side < s.min_prob:
+        return Assessment(False, f"peluang model {view.p_side:.1%} < {s.min_prob:.0%}")
+    if ask is None:
+        return Assessment(False, f"tidak ada penjual {view.side}")
+    edge = view.p_side - ask
+    if edge > s.max_edge:
+        return Assessment(False, f"selisih {edge * 100:+.1f} poin tidak wajar (> {s.max_edge * 100:.0f}); "
+                                 "kemungkinan data tertinggal", edge)
+    if edge < s.min_edge:
+        return Assessment(False, f"selisih {edge * 100:+.1f} poin < {s.min_edge * 100:.0f} poin", edge)
+    if view.p_stress < ask + s.stress_buffer:
+        return Assessment(False, f"gagal uji stres: peluang saat pasar {s.stress:g}x lebih liar "
+                                 f"{view.p_stress:.1%} < harga {ask:.0%}", edge)
+    if view.momentum_z < -s.max_adverse_z:
+        return Assessment(False, f"BTC sedang bergerak cepat ke arah target (z {view.momentum_z:.1f}); tunggu",
+                          edge)
+    limit = min(view.p_side - s.min_edge, view.p_stress - s.stress_buffer)
+    return Assessment(True, f"selisih {edge * 100:+.1f} poin", edge, limit)
+
+
+def kelly_fraction_binary(p: float, price: float) -> float:
+    """Porsi modal optimal (Kelly penuh) untuk membeli lembar seharga ``price`` yang bernilai 1 bila menang."""
+    if not 0 < price < 1:
+        return 0.0
+    return max(0.0, (p - price) / (1.0 - price))
+
+
+def kelly_stake(p: float, price: float, bankroll: float, s: EdgeSettings, stake_min: float,
+                stake_max: float, loss_room: float | None, liquidity: float | None = None) -> tuple[float, str]:
+    """Ukuran taruhan: 1/4 Kelly, dibatasi min/maks, sisa batas rugi harian, saldo dan likuiditas."""
+    raw = bankroll * kelly_fraction_binary(p, price) * s.kelly_fraction
+    if raw < stake_min * 0.5:
+        return 0.0, (f"keunggulan terlalu kecil: Kelly menyarankan ${raw:,.2f} "
+                     f"(< setengah taruhan minimal ${stake_min:,.0f})")
+    stake = min(max(raw, stake_min), stake_max, max(bankroll, 0.0))
+    if loss_room is not None:
+        stake = min(stake, max(loss_room, 0.0))
+    if liquidity is not None:
+        stake = min(stake, liquidity * 0.9)
+    stake = math.floor(stake * 100) / 100
+    if stake < 1.0:
+        return 0.0, "batas rugi harian/saldo/likuiditas tidak cukup untuk taruhan"
+    return stake, f"1/4 Kelly ${raw:,.2f} -> taruhan ${stake:,.2f}"

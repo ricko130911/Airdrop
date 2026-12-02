@@ -14,7 +14,7 @@ pytest.importorskip("binance_sdk_w3w_prediction")
 from btc5m_bot.autotrade import (AutoSettings, AutoTrader, PredictionAPI, looks_like_btc_5m,  # noqa: E402
                                  outcome_side, to_wei)
 
-from test_engine_web import ROUND, make_engine, wiggle  # noqa: E402
+from test_engine_web import ROUND, make_engine, run_until, wiggle  # noqa: E402
 
 KEY, SECRET = "kunci-uji", "rahasia-uji"
 WEI = Decimal(10) ** 18
@@ -404,3 +404,98 @@ def test_skip_reason_shows_best_ask(fake_api):
     assert res["status"] == "DILEWATI"
     assert "harga jual termurah NAIK di app 99.60%" in res["reason"]
     assert fake_api.orders == []
+
+
+# ------------------------------------------------------------------ Edge scan (engine + API tiruan)
+def _edge_engine(fake_api, tmp_path, mode="simulasi", live=False):
+    from btc5m_bot.edge import EdgeSettings
+
+    strike = 59938.99
+
+    def path(t):
+        if t < ROUND:
+            return strike + wiggle(t)
+        return strike + min(150.0, (t - ROUND) * 5.0) + wiggle(t) * 0.3
+
+    eng, clock = make_engine(path, ROUND - 10, tmp_path)
+    eng.bootstrap()                      # trader dipasang sesudah bootstrap: tanpa thread latar
+    eng.trader = make_trader(fake_api, mode=mode)
+    eng.trader.setup()
+    eng.edge = EdgeSettings(live=live)
+    fake_api.price = 0.90                # app menjual NAIK di 90¢
+    fake_api.liquidity = 500.0
+    clock.t = ROUND + 1
+    eng.step()
+    eng.current.strike_api = strike      # di VPS diisi thread auto-tembak
+    run_until(eng, clock, ROUND + 150, dt=1.0)   # sisa 150 detik: di dalam jendela pindai
+    return eng, clock
+
+
+def test_edge_scan_simulates_and_settles(fake_api, tmp_path):
+    eng, clock = _edge_engine(fake_api, tmp_path)
+    assert eng.edge_mode() == "simulasi"
+    events = []
+    eng.add_listener(events.append)
+    eng._edge_scan(checks=[])
+    autos = [e for e in events if e["type"] == "auto"]
+    assert autos and "🧪 SIMULASI" in autos[0]["message"] and "app 90%" in autos[0]["message"]
+    assert fake_api.orders == []                                  # simulasi: tidak ada order
+    sim = eng.sim_ledger.summary(420, now=clock.t)["recent"]
+    assert sim[0]["sumber"] == "simulasi-edge" and sim[0]["sisi"] == "NAIK"
+    stake = sim[0]["jumlah"]
+    assert 20 <= stake <= 25                                     # 1/4 Kelly dari $100 (p ~99,8%)
+    assert eng.ledger.summary(420, now=clock.t)["recent"] == []   # saldo asli tidak tersentuh
+    assert eng.current.edge_done
+    eng._edge_scan(checks=[])
+    assert eng.edge_status["reason"] == "sudah menembak di ronde ini"
+    # ronde selesai: hasil simulasi dihitung dari harga akhir
+    clock.t = ROUND + 303
+    eng.step()
+    eng.pending[0].final_api = 60088.99
+    clock.t = ROUND + 305
+    eng.step()
+    done = eng.sim_ledger.summary(420, now=clock.t)
+    assert done["wins"] == 1 and done["pnl_total"] == pytest.approx(stake / 0.90 - stake, abs=0.02)
+    snap = eng.snapshot(full=True)
+    assert snap["edge"]["mode"] == "simulasi" and snap["edge"]["sim"]["wins"] == 1
+
+
+def test_edge_scan_live_only_when_explicitly_allowed(fake_api, tmp_path):
+    eng, _ = _edge_engine(fake_api, tmp_path, mode="nyata", live=False)
+    assert eng.edge_mode() == "simulasi"                          # BOT_EDGE_NYATA belum "ya"
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == []
+
+    eng2, clock2 = _edge_engine(fake_api, tmp_path / "live", mode="nyata", live=True)
+    assert eng2.edge_mode() == "nyata"
+    checks = []
+    eng2._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 1 and len(checks) == 1
+    bet = eng2.ledger.summary(420, now=clock2.t)["recent"][0]
+    assert bet["sumber"] == "edge" and bet["order_id"] == "o-1"
+
+
+def test_edge_skips_when_market_fair(fake_api, tmp_path):
+    eng, _ = _edge_engine(fake_api, tmp_path)
+    fake_api.price = 0.99                                         # app sudah 99¢: tidak ada selisih
+    eng._edge_scan(checks=[])
+    assert not eng.current.edge_done
+    assert "poin" in eng.edge_status["reason"] and eng.edge_status["ok"] is False
+    assert eng.sim_ledger.summary(420)["recent"] == []
+
+
+def test_edge_cooldown_after_loss(fake_api, tmp_path):
+    import time as _time
+    eng, _ = _edge_engine(fake_api, tmp_path)
+    eng.last_loss["simulasi"] = _time.time()
+    eng._edge_scan(checks=[])
+    assert "jeda setelah kalah" in eng.edge_status["reason"]
+    assert eng.sim_ledger.summary(420)["recent"] == []
+
+
+def test_snipe_not_executed_when_edge_enabled(fake_api, tmp_path):
+    eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata")
+    clock.t = ROUND + 285                                         # jendela tembak detik akhir
+    eng.step()
+    assert eng.current.signal is not None                         # sinyal tetap tampil
+    assert eng._jobs.empty()                                      # tapi tidak dieksekusi

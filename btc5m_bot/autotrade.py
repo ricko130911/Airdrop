@@ -485,13 +485,15 @@ class AutoTrader:
 
     # ------------------------------------------------------------------ eksekusi
     def execute(self, side: str, stake: float, max_price: float, round_start: int,
-                round_end: int) -> dict:
+                round_end: int, mode: str | None = None) -> dict:
         """Coba beli. Selalu mengembalikan dict hasil (tidak melempar error)."""
         result = {"side": side, "stake": stake, "max_price": max_price, "round_start": round_start,
                   "status": "DILEWATI", "reason": "", "price": None, "worst_price": None,
-                  "shares": None, "order_id": None, "time": time.time(), "mode": self.settings.mode}
+                  "shares": None, "order_id": None, "time": time.time(),
+                  "mode": mode or self.settings.mode}
+        mode = mode or self.settings.mode
         try:
-            if self.settings.mode == "off" or not self.enabled:
+            if mode == "off" or not self.enabled:
                 result["reason"] = "auto-tembak mati"
                 return self._finish(result)
             if stake <= 0:
@@ -564,7 +566,7 @@ class AutoTrader:
                 result["reason"] = (f"harga terburuk {result['worst_price']:.2%} > batas {max_price:.2%} "
                                     f"(termasuk biaya & slippage)")
                 return self._finish(result)
-            if self.settings.mode != "nyata":
+            if mode != "nyata":
                 result["status"] = "SIMULASI"
                 result["reason"] = f"layak di {result['price']:.2%}; mode simulasi, order tidak dikirim"
                 return self._finish(result)

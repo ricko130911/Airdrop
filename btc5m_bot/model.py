@@ -137,6 +137,12 @@ class PriceHistory:
         self._logp.append(value)
         self.last_ts = ts
 
+    def change(self, seconds: int) -> float | None:
+        """Perubahan log-harga selama ``seconds`` detik terakhir."""
+        if len(self._logp) <= seconds:
+            return None
+        return self._logp[-1] - self._logp[-1 - seconds]
+
     def max_move(self, tau: float, lookback: int) -> float | None:
         """Gerakan log-harga terbesar dalam ``tau`` detik selama ``lookback`` detik terakhir.
 

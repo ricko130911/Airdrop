@@ -18,6 +18,7 @@ from typing import Callable
 from .binance import BinanceError, BinanceRest, PriceFeed
 from .clock import ServerClock
 from .config import Settings
+from .edge import EdgeSettings, EdgeView, assess, kelly_stake
 from .ledger import Ledger, suggest_stake
 
 try:  # hanya untuk anotasi tipe
@@ -46,6 +47,7 @@ class RoundState:
     strike_manual: float | None = None
     strike_api: float | None = None
     final_api: float | None = None
+    edge_done: bool = False
     signal: Decision | None = None
     signal_left: float = 0.0
     signal_price: float = 0.0
@@ -132,9 +134,17 @@ class BotEngine:
         self.vol = VolEstimator(cfg.half_life_fast, cfg.half_life_slow, cfg.vol_floor)
         self.hist = PriceHistory(capacity=cfg.guard_lookback + 600)
         self.journal = Journal(journal_path)
+        data_dir = os.path.dirname(os.path.abspath(journal_path)) if journal_path else None
         if ledger is None:
-            ledger = Ledger(os.path.dirname(os.path.abspath(journal_path)) if journal_path else None)
+            ledger = Ledger(data_dir)
         self.ledger = ledger
+        # Pembukuan terpisah untuk simulasi Edge scan (tidak menyentuh saldo asli).
+        self.sim_ledger = Ledger(os.path.join(data_dir, "simulasi") if data_dir else None)
+        self.sim_ledger.settings = self.ledger.settings
+        self.edge = EdgeSettings.from_env()
+        self.edge_view: EdgeView | None = None
+        self.edge_status: dict = {}
+        self.last_loss = {"nyata": 0.0, "simulasi": 0.0}
         self.lock = threading.RLock()
         self.listeners: list[Listener] = []
         self.current: RoundState | None = None
@@ -256,7 +266,7 @@ class BotEngine:
     def _settle_old_bets(self, now_s: int) -> None:
         """Taruhan yang rondenya selesai saat bot mati diselesaikan dari data Binance."""
         length = self.cfg.round_seconds
-        starts = sorted({b["ronde_mulai_epoch"] for b in self.ledger.bets
+        starts = sorted({b["ronde_mulai_epoch"] for b in self.ledger.bets + self.sim_ledger.bets
                          if b["status"] == "TERBUKA" and b["ronde_mulai_epoch"] + length <= now_s - 2})
         for start in starts:
             row = next((h for h in self.history if h["start"] == start), None)
@@ -269,10 +279,14 @@ class BotEngine:
                 self._settle_bets(start, strike, final)
 
     def _settle_bets(self, start: int, strike: float, final: float) -> None:
-        for bet in self.ledger.settle_round(start, strike, final):
-            sign = "+" if bet["pnl"] >= 0 else "-"
-            self.emit("bet", f"Taruhan {bet['sisi']} ${bet['jumlah']:,.2f} -> {bet['status']} "
-                             f"({sign}${abs(bet['pnl']):,.2f}).", bet=bet)
+        for kind, ledger in (("nyata", self.ledger), ("simulasi", self.sim_ledger)):
+            for bet in ledger.settle_round(start, strike, final):
+                sign = "+" if bet["pnl"] >= 0 else "-"
+                label = "🧪 Hasil simulasi" if kind == "simulasi" else "Taruhan"
+                if bet["status"] == "KALAH":
+                    self.last_loss[kind] = time.time()
+                self.emit("bet", f"{label} {bet['sisi']} ${bet['jumlah']:,.2f} -> {bet['status']} "
+                                 f"({sign}${abs(bet['pnl']):,.2f}).", bet=bet, ledger=kind)
 
     def account(self, with_recent: bool = False) -> dict:
         data = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
@@ -317,6 +331,7 @@ class BotEngine:
 
     def update_account(self, **values: float) -> dict:
         settings = self.ledger.update_settings(**values)
+        self.sim_ledger.settings = settings
         self.emit("info", f"Pengaturan uang asli disimpan: modal ${settings.modal_awal:,.2f}, taruhan "
                           f"${settings.taruhan_min:,.0f}-${settings.taruhan_maks:,.0f}, batas rugi harian "
                           f"${settings.batas_rugi_harian:,.0f}.")
@@ -352,9 +367,10 @@ class BotEngine:
         checks: list[list] = []          # [bet_id, order_id, deadline, next_check]
         last_redeem = 0.0
         last_market_try = 0.0
+        last_scan = 0.0
         while not self._stop.is_set():
             try:
-                job = self._jobs.get(timeout=0.5)
+                job = self._jobs.get(timeout=0.25)
             except queue.Empty:
                 job = None
             try:
@@ -372,6 +388,9 @@ class BotEngine:
                     if prs.final_api is None and prs.start in trader.markets \
                             and self.clock.now() >= prs.end + 1:
                         prs.final_api = trader.official_end_price(prs.start)
+                if self.edge.enabled and now - last_scan >= self.edge.scan_every:
+                    last_scan = now
+                    self._edge_scan(checks)
                 for item in list(checks):
                     if now >= item[3]:
                         self._check_order(item, checks)
@@ -384,6 +403,89 @@ class BotEngine:
                 trader.last_error = str(exc)
                 self.emit("warning", f"Auto-tembak: {exc}")
                 time.sleep(1.0)
+
+    def edge_mode(self) -> str:
+        """'nyata' hanya bila BOT_EDGE_NYATA=ya DAN BOT_AUTO_MODE=nyata; selain itu simulasi."""
+        trader = self.trader
+        if trader is None or trader.settings.mode == "off":
+            return "off"
+        return "nyata" if (self.edge.live and trader.settings.mode == "nyata") else "simulasi"
+
+    def _edge_scan(self, checks: list) -> None:
+        """Satu putaran pindai Edge scan (dipanggil di thread auto-tembak)."""
+        from .autotrade import summarize_book
+
+        trader, rs, view = self.trader, self.current, self.edge_view
+        mode = self.edge_mode()
+        status = {"time": time.time(), "mode": mode}
+        if trader is None or mode == "off" or not trader.enabled or not trader.ready:
+            status["reason"] = "auto-tembak OFF" if trader is not None and not trader.enabled else "tidak aktif"
+            self.edge_status = status
+            return
+        if rs is None or view is None or view.round_start != rs.start:
+            return
+        if rs.edge_done:
+            status["reason"] = "sudah menembak di ronde ini"
+            self.edge_status = status
+            return
+        ledger = self.ledger if mode == "nyata" else self.sim_ledger
+        cool = self.last_loss[mode] + self.edge.cooldown_after_loss - time.time()
+        if cool > 0:
+            status["reason"] = f"jeda setelah kalah, {cool / 60:.0f} menit lagi"
+            self.edge_status = status
+            return
+        left = rs.end - self.clock.now()
+        status.update({"side": view.side, "p": view.p_side, "p_stress": view.p_stress, "left": left})
+        if left > self.edge.start_left or left < self.edge.end_left:
+            status["reason"] = f"menunggu jendela pindai (sisa <= {self.edge.start_left:.0f} dtk)"
+            self.edge_status = status
+            return
+        rm = trader.market_for_round(rs.start, rs.end)
+        token = rm.tokens.get(view.side) if rm is not None else None
+        if rm is None or token is None:
+            status["reason"] = "market/token ronde ini belum ditemukan"
+            self.edge_status = status
+            return
+        raw_book = trader.api.order_book(rm.vendor, rm.market_id, token)
+        book = summarize_book(raw_book, 1.0)
+        ask = book["best_ask"]
+        verdict = assess(view, ask, self.edge)
+        status.update({"ask": ask, "edge": verdict.edge, "reason": verdict.reason, "ok": verdict.ok})
+        self.edge_status = status
+        if not verdict.ok or verdict.limit_price is None:
+            return
+        acc = ledger.summary(self.zone_offset_minutes, now=self.clock.now())
+        st = ledger.settings
+        liquidity = summarize_book(raw_book, verdict.limit_price)["depth_le"]
+        stake, why = kelly_stake(view.p_side, ask, acc["available"], self.edge, st.taruhan_min,
+                                 st.taruhan_maks,
+                                 acc["loss_room_today"] if st.batas_rugi_harian > 0 else None, liquidity)
+        if stake <= 0:
+            status["reason"] = why
+            self.edge_status = status
+            return
+        result = trader.execute(view.side, stake, verdict.limit_price, rs.start, rs.end, mode=mode)
+        stake = float(result.get("stake") or stake)
+        head = (f"EDGE {view.side}: app {ask:.0%} vs model {view.p_side:.1%} (stres {view.p_stress:.1%}), "
+                f"selisih {verdict.edge * 100:+.1f} poin, sisa {left:.0f} dtk, {why}.")
+        label = {"TERKIRIM": "🤖 ORDER DIKIRIM", "SIMULASI": "🧪 SIMULASI", "DILEWATI": "⏭ DILEWATI",
+                 "GAGAL": "❌ GAGAL"}.get(result["status"], result["status"])
+        price = f" harga terburuk {result['worst_price']:.2%}" if result.get("worst_price") else ""
+        self.emit("auto", f"{label} {head}{price} {result['reason']}.", result=result, edge=status)
+        if result["status"] in ("TERKIRIM", "SIMULASI") and result.get("shares"):
+            rs.edge_done = True
+            if result["status"] == "SIMULASI":
+                self.sim_ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
+                                        source="simulasi-edge")
+            else:
+                bet = self.ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
+                                          source="edge", order_id=str(result.get("order_id") or ""))
+                now = time.time()
+                checks.append([bet["id"], result.get("order_id"), now + 90, now + 2])
+            self.emit("bet", f"{'🧪 Simulasi' if result['status'] == 'SIMULASI' else 'Taruhan'} dicatat: "
+                             f"{view.side} ${stake:,.2f} -> menang jadi ${result['shares']:,.2f}.")
+        elif result["status"] == "GAGAL":
+            rs.edge_done = True   # jangan ulangi order gagal terus-menerus di ronde yang sama
 
     def _auto_execute(self, rs: RoundState, side: str, stake: float, max_price: float,
                       checks: list) -> None:
@@ -534,6 +636,19 @@ class BotEngine:
                 "tau": int(math.ceil(max(left, 1))),
             }
             self._handle_signal(rs, decision, p_up, left, price, strike)
+            side = NAIK if p_up >= 0.5 else TURUN
+            p_side = p_up if side == NAIK else 1.0 - p_up
+            p_stress_up = prob_up(price, strike, left, sigma * self.edge.stress, cfg.df)
+            p_stress = p_stress_up if side == NAIK else 1.0 - p_stress_up
+            change = self.hist.change(5)
+            z = 0.0
+            if change is not None and sigma > 0:
+                z = (change if side == NAIK else -change) / (sigma * math.sqrt(5))
+            self.edge_view = EdgeView(round_start=start, round_end=end, left=left, side=side,
+                                      p_side=p_side, p_stress=p_stress, momentum_z=z, price=price,
+                                      strike=strike, official_strike=rs.strike_api is not None
+                                      and rs.strike_manual is None,
+                                      live_price=source == "ws")
 
         with self.lock:
             self.state = {
@@ -624,7 +739,8 @@ class BotEngine:
                       stake=rs.signal_stake, min_payout=min_payout)
             if self.notifier:
                 self.notifier.alert(msg)
-            if self.trader is not None and self.trader.enabled and self.trader.settings.mode != "off":
+            if self.trader is not None and self.trader.enabled and self.trader.settings.mode != "off" \
+                    and not self.edge.enabled:
                 self._jobs.put(("execute", rs, decision.side, rs.signal_stake, decision.max_price))
         elif rs.signal is not None and not rs.cancelled and left > 0:
             prob_side = p_up if rs.signal.side == NAIK else 1.0 - p_up
@@ -727,6 +843,13 @@ class BotEngine:
                 data["config"] = self.cfg.to_dict()
         data["account"] = self.account(with_recent=full)
         data["auto"] = self.trader.status() if self.trader is not None else None
+        sim = self.sim_ledger.summary(self.zone_offset_minutes, now=self.clock.now())
+        if not full:
+            sim.pop("recent", None)
+        else:
+            sim["recent"] = sim["recent"][:10]
+        data["edge"] = {"enabled": self.edge.enabled, "mode": self.edge_mode(),
+                        "settings": self.edge.to_dict(), "status": dict(self.edge_status), "sim": sim}
         ping = dict(self.ping)
         if self.feed.connected and self.feed.latency_ms:
             ping["stream"] = self.feed.latency_ms
