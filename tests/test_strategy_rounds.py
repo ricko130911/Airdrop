@@ -82,3 +82,24 @@ def test_fair_price_and_profit():
     assert expected_profit(0.99, 0.99) == pytest.approx(0.0)
     with pytest.raises(ValueError):
         expected_profit(0.9, 0)
+
+
+
+def test_env_file_parsing_and_diagnosis(tmp_path, monkeypatch):
+    from btc5m_bot.cli import diagnose_env_file, load_env_file
+
+    f = tmp_path / "bot.env"
+    f.write_text("BOT_DASHBOARD_PASSWORD=x\n# BINANCE_API_KEY=abcd1234\nBINANCE_API_SECRET = 'sec ret'\n")
+    monkeypatch.delenv("BINANCE_API_KEY", raising=False)
+    monkeypatch.setenv("BINANCE_API_SECRET", "")          # kosong di lingkungan -> tetap dimuat dari file
+    notes = diagnose_env_file(str(f))
+    assert any("masih diawali '#'" in n for n in notes)
+    assert any("spasi di tengah" in n for n in notes)
+    assert not any("abcd1234" in n or "sec ret" in n for n in notes)   # isi kunci tidak pernah ditampilkan
+    f.write_text("export BINANCE_API_KEY=abcd1234\nBINANCE_API_SECRET=\"s3cr3t\"\n")
+    load_env_file(str(f))
+    import os
+    assert os.environ["BINANCE_API_KEY"] == "abcd1234" and os.environ["BINANCE_API_SECRET"] == "s3cr3t"
+    assert all("✓" in n for n in diagnose_env_file(str(f)))
+    monkeypatch.delenv("BINANCE_API_KEY", raising=False)
+    assert diagnose_env_file(str(tmp_path / "tidak-ada.env"))[0].startswith("file")

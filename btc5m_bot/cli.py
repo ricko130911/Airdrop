@@ -121,8 +121,23 @@ def build_parser() -> argparse.ArgumentParser:
 ENV_FILE = "/etc/btc5m-bot.env"
 
 
+def _parse_env_line(line: str) -> tuple[str, str] | None:
+    """KEY=VALUE (boleh diawali 'export', spasi di sekitar '=', nilai dalam tanda kutip)."""
+    line = line.strip().lstrip("\ufeff")
+    if not line or line.startswith("#") or "=" not in line:
+        return None
+    key, _, value = line.partition("=")
+    key = key.strip()
+    if key.lower().startswith("export "):
+        key = key[7:].strip()
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    return (key, value) if key else None
+
+
 def load_env_file(path: str) -> None:
-    """Muat KEY=VALUE dari file env (mis. /etc/btc5m-bot.env) tanpa menimpa variabel yang sudah ada."""
+    """Muat KEY=VALUE dari file env (mis. /etc/btc5m-bot.env). Variabel yang sudah terisi tidak ditimpa."""
     import os
 
     try:
@@ -131,13 +146,47 @@ def load_env_file(path: str) -> None:
     except OSError:
         return
     for line in lines:
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        key, value = key.strip(), value.strip().strip('"').strip("'")
-        if key and key not in os.environ:
-            os.environ[key] = value
+        parsed = _parse_env_line(line)
+        if parsed and not os.environ.get(parsed[0]):
+            os.environ[parsed[0]] = parsed[1]
+
+
+def diagnose_env_file(path: str, names: tuple[str, ...] = ("BINANCE_API_KEY", "BINANCE_API_SECRET")) -> list[str]:
+    """Jelaskan kenapa variabel kunci tidak terbaca, tanpa menampilkan isi kuncinya."""
+    import os
+
+    if not os.path.exists(path):
+        return [f"file {path} tidak ada"]
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError as exc:
+        return [f"file {path} tidak bisa dibaca ({exc.__class__.__name__}); jalankan sebagai root"]
+    notes = []
+    for name in names:
+        found = False
+        for no, raw in enumerate(lines, 1):
+            if name not in raw:
+                continue
+            found = True
+            line = raw.strip()
+            parsed = _parse_env_line(line)
+            if line.startswith("#"):
+                notes.append(f"baris {no}: {name} masih diawali '#' (dianggap catatan). Hapus tanda '#'.")
+            elif parsed is None:
+                notes.append(f"baris {no}: {name} formatnya salah. Tulis persis {name}=nilai (pakai '=').")
+            elif parsed[0] != name:
+                notes.append(f"baris {no}: nama '{parsed[0]}' tidak persis {name} (cek huruf/spasi).")
+            elif not parsed[1]:
+                notes.append(f"baris {no}: {name} kosong, nilai belum ditempel setelah '='.")
+            elif " " in parsed[1]:
+                notes.append(f"baris {no}: {name} berisi spasi di tengah ({len(parsed[1])} karakter); "
+                             "tempel ulang tanpa spasi.")
+            else:
+                notes.append(f"baris {no}: {name} terisi ({len(parsed[1])} karakter) ✓")
+        if not found:
+            notes.append(f"{name} tidak ditemukan sama sekali di {path}.")
+    return notes
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -278,7 +327,10 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     settings = AutoSettings.from_env()
     print("1) Kunci API")
     if not key or not secret:
-        bad(f"BINANCE_API_KEY / BINANCE_API_SECRET belum diisi (file {args.env_file}).")
+        bad(f"BINANCE_API_KEY / BINANCE_API_SECRET belum terbaca dari {args.env_file}.")
+        for note in diagnose_env_file(args.env_file):
+            print(f"          - {note}")
+        print(f"          Perbaiki dengan: nano {args.env_file}  (lalu jalankan btc5m-api-cek lagi)")
         return 1
     ok(f"API key terbaca ({mask(key)}), secret terbaca (disembunyikan). Mode auto: {settings.mode}")
     try:
