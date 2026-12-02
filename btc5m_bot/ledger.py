@@ -17,7 +17,7 @@ import time
 from dataclasses import asdict, dataclass
 
 FIELDS = ["id", "waktu", "ronde_mulai_epoch", "sisi", "jumlah", "untuk_dimenangkan",
-          "status", "pnl", "target", "harga_akhir", "sumber", "order_id"]
+          "status", "pnl", "target", "harga_akhir", "sumber", "order_id", "aset"]
 OPEN, WIN, LOSS = "TERBUKA", "MENANG", "KALAH"
 
 
@@ -66,6 +66,10 @@ class Ledger:
         self.lock = threading.Lock()
         self.bets: list[dict] = []
         self.settings = AccountSettings()
+        self.last_loss = 0.0          # waktu kekalahan terakhir (jeda bersama semua aset)
+        # Dipegang selama cek batas per ronde -> kirim order -> catat, supaya dua aset tidak
+        # menembak bersamaan melewati batas.
+        self.shot_lock = threading.Lock()
         if data_dir:
             os.makedirs(data_dir, exist_ok=True)
         self._load()
@@ -113,7 +117,8 @@ class Ledger:
 
     # ------------------------------------------------------------------ taruhan
     def add_bet(self, round_start: int, side: str, amount: float, payout: float,
-                now: float | None = None, source: str = "manual", order_id: str | None = None) -> dict:
+                now: float | None = None, source: str = "manual", order_id: str | None = None,
+                asset: str = "BTC") -> dict:
         side = side.upper()
         if side not in ("NAIK", "TURUN"):
             raise ValueError("sisi harus NAIK atau TURUN")
@@ -137,6 +142,7 @@ class Ledger:
                 "harga_akhir": None,
                 "sumber": source,
                 "order_id": order_id,
+                "aset": asset.upper(),
             }
             self.bets.append(bet)
             self._save()
@@ -155,6 +161,11 @@ class Ledger:
                     return dict(bet)
         return None
 
+    def bets_in_round(self, round_start: int) -> list[dict]:
+        """Taruhan (semua aset, semua status) di ronde ini — untuk batas korelasi per ronde."""
+        with self.lock:
+            return [dict(b) for b in self.bets if b["ronde_mulai_epoch"] == round_start]
+
     def get(self, bet_id: int) -> dict | None:
         with self.lock:
             for bet in self.bets:
@@ -171,17 +182,23 @@ class Ledger:
                 return True
             return False
 
-    def settle_round(self, round_start: int, strike: float, final: float) -> list[dict]:
-        """Selesaikan semua taruhan terbuka di ronde ini. Harga akhir = target dihitung kalah."""
+    def settle_round(self, round_start: int, strike: float, final: float,
+                     asset: str | None = None) -> list[dict]:
+        """Selesaikan taruhan terbuka ronde ini (untuk satu aset bila ``asset`` diisi).
+        Harga akhir = target dihitung kalah."""
         settled = []
         with self.lock:
             for bet in self.bets:
                 if bet["status"] != OPEN or bet["ronde_mulai_epoch"] != round_start:
                     continue
+                if asset is not None and bet.get("aset", "BTC") != asset.upper():
+                    continue
                 won = final > strike if bet["sisi"] == "NAIK" else final < strike
                 bet["status"] = WIN if won else LOSS
                 bet["pnl"] = round(bet["untuk_dimenangkan"] - bet["jumlah"], 2) if won else -bet["jumlah"]
                 bet["target"], bet["harga_akhir"] = strike, final
+                if not won:
+                    self.last_loss = time.time()
                 settled.append(dict(bet))
             if settled:
                 self._save()
@@ -236,4 +253,5 @@ def _parse_row(row: dict) -> dict:
         "harga_akhir": float(row["harga_akhir"]) if row.get("harga_akhir") else None,
         "sumber": row.get("sumber") or "manual",
         "order_id": row.get("order_id") or None,
+        "aset": (row.get("aset") or "BTC").upper(),
     }

@@ -104,8 +104,8 @@ class FakePrediction:
         return None
 
 
-@pytest.fixture()
-def fake_api():
+def fake_api_server():
+    """Server prediksi tiruan (generator); fixture ``fake_api`` ada di conftest.py."""
     fake = FakePrediction()
 
     class Handler(BaseHTTPRequestHandler):
@@ -489,7 +489,7 @@ def test_edge_skips_when_market_fair(fake_api, tmp_path):
 def test_edge_cooldown_after_loss(fake_api, tmp_path):
     import time as _time
     eng, _ = _edge_engine(fake_api, tmp_path)
-    eng.last_loss["simulasi"] = _time.time()
+    eng.sim_ledger.last_loss = _time.time()
     eng._edge_scan(checks=[])
     assert "jeda setelah kalah" in eng.edge_status["reason"]
     assert eng.sim_ledger.summary(420)["recent"] == []
@@ -510,10 +510,11 @@ def test_chainlink_basis_tracked_and_used_in_stress(fake_api, tmp_path):
     rs = RoundState(ROUND, ROUND + 300, strike_ws=59709.50, strike_api=59715.90)
     assert rs.strike_check == "resmi"                         # selisih $6,40 = wajar (Chainlink)
     rs.strike_api = 59800.0
-    assert rs.strike_check == "beda"                          # > $50 = janggal
+    assert rs.strike_check == "beda"                          # > 0,05% harga = janggal
 
     eng, clock = _edge_engine(fake_api, tmp_path)
-    assert eng.basis_buffer() == 5.0                          # belum ada data: asumsi $5
+    # belum ada data: asumsi 0,005% harga (BTC ~60rb -> ~$3)
+    assert eng.basis_buffer() == pytest.approx(eng.vol.last_price * 5e-5)
     p_before = eng.edge_view.p_stress
     eng.basis.append((ROUND, -60.0))                          # Chainlink $60 di bawah Binance
     clock.t += 1

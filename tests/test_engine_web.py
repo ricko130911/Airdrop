@@ -313,7 +313,7 @@ def test_web_requires_password(dashboard):
 def test_web_serves_page_and_state(dashboard):
     base, _ = dashboard
     page = _req(base + "/", "rahasia").read().decode()
-    assert "BTC 5M Sniper" in page and "/api/stream" in page
+    assert "5M Sniper" in page and "/api/stream" in page and "assetTabs" in page
     state = json.loads(_req(base + "/api/state", "rahasia").read())
     assert state["strike"] is not None
     assert state["zone_offset_minutes"] == 420

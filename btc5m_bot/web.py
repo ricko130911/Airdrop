@@ -13,6 +13,9 @@ Rute:
   GET  /api/journal.csv  unduh jurnal sinyal
   GET  /healthz          cek hidup (tanpa password)
 
+Multi-aset: tambahkan ?aset=ETH (atau BNB/BTC) untuk memilih aset; bawaan aset pertama.
+Catatan taruhan uang asli, pengaturan modal dan tombol auto-tembak dipakai bersama semua aset.
+
 Semua rute kecuali /healthz dilindungi password (HTTP Basic, user "admin").
 """
 
@@ -28,6 +31,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
+from urllib.parse import parse_qs
 
 from .backtest import load_closes, simulate, summarize
 from .binance import BinanceRest
@@ -84,13 +88,60 @@ class BacktestWorker:
 
 
 class Dashboard:
-    def __init__(self, engine: BotEngine, password: str, backtest: BacktestWorker | None = None,
+    def __init__(self, engines: "BotEngine | dict[str, BotEngine]", password: str,
+                 backtest: "BacktestWorker | dict[str, BacktestWorker] | None" = None,
                  zone_offset_minutes: int | None = None) -> None:
-        self.engine = engine
+        if isinstance(engines, BotEngine):
+            engines = {engines.asset: engines}
+        if not engines:
+            raise ValueError("minimal satu engine")
+        self.engines: dict[str, BotEngine] = dict(engines)
+        self.engine = next(iter(self.engines.values()))      # engine utama (aset pertama)
         self.password = password
-        self.backtest = backtest
+        if isinstance(backtest, BacktestWorker):
+            backtest = {self.engine.asset: backtest}
+        self.backtests: dict[str, BacktestWorker] = dict(backtest or {})
         self.zone_offset_minutes = zone_offset_minutes
         self._page: bytes | None = None
+
+    @property
+    def backtest(self) -> BacktestWorker | None:
+        return self.backtests.get(self.engine.asset)
+
+    def pick(self, path: str, payload: dict | None = None) -> BotEngine:
+        """Engine untuk aset di ?aset=... (atau kolom "aset" di body); bawaan engine utama."""
+        query = parse_qs(path.split("?", 1)[1]) if "?" in path else {}
+        name = ((query.get("aset") or [""])[0] or str((payload or {}).get("aset") or "")).strip().upper()
+        if not name:
+            return self.engine
+        if name not in self.engines:
+            raise ValueError(f"aset {name} tidak aktif (aktif: {', '.join(self.engines)})")
+        return self.engines[name]
+
+    def assets(self) -> list[dict]:
+        """Ringkasan singkat semua aset untuk tab di dashboard."""
+        out = []
+        for name, eng in self.engines.items():
+            st = eng.state
+            dec = st.get("decision") or {}
+            edge = dict(eng.edge_status)
+            out.append({
+                "asset": name,
+                "price": st.get("price"),
+                "strike": st.get("strike"),
+                "p_up": st.get("p_up"),
+                "side": dec.get("side"),
+                "mode": eng.edge_mode(),
+                "edge_reason": edge.get("reason"),
+                "edge_ok": edge.get("ok"),
+                "ready": bool(st),
+            })
+        return out
+
+    def sync_account_settings(self) -> None:
+        """Pengaturan modal dipakai bersama; salin ke pembukuan simulasi tiap aset."""
+        for eng in self.engines.values():
+            eng.sim_ledger.settings = eng.ledger.settings
 
     def page(self) -> bytes:
         if self._page is None or os.environ.get("BOT_DASHBOARD_DEV"):
@@ -106,11 +157,14 @@ class Dashboard:
             return False
         return hmac.compare_digest(user, USERNAME) & hmac.compare_digest(pwd, self.password)
 
-    def full_state(self) -> dict:
-        data = self.engine.snapshot(full=True)
-        data["backtest"] = self.backtest.summary if self.backtest else None
-        data["backtest_status"] = self.backtest.status if self.backtest else "mati"
+    def full_state(self, engine: BotEngine | None = None) -> dict:
+        engine = engine or self.engine
+        data = engine.snapshot(full=True)
+        worker = self.backtests.get(engine.asset)
+        data["backtest"] = worker.summary if worker else None
+        data["backtest_status"] = worker.status if worker else "mati"
         data["zone_offset_minutes"] = self.zone_offset_minutes
+        data["assets"] = self.assets()
         return data
 
     def make_handler(self) -> type[BaseHTTPRequestHandler]:
@@ -141,7 +195,7 @@ class Dashboard:
                 if app.check_auth(self.headers.get("Authorization")):
                     return True
                 self._send(401, "Butuh login".encode(), "text/plain; charset=utf-8",
-                           {"WWW-Authenticate": 'Basic realm="BTC 5M Sniper", charset="UTF-8"'})
+                           {"WWW-Authenticate": 'Basic realm="5M Sniper", charset="UTF-8"'})
                 return False
 
             def do_HEAD(self) -> None:
@@ -154,22 +208,28 @@ class Dashboard:
                     return
                 if not self._authorized():
                     return
+                try:
+                    engine = app.pick(self.path)
+                except ValueError as exc:
+                    self._send(404, str(exc).encode(), "text/plain; charset=utf-8")
+                    return
                 if path in ("/", "/index.html"):
                     self._send(200, app.page(), "text/html; charset=utf-8")
                 elif path == "/api/state":
-                    self._send(200, _dumps(app.full_state()), "application/json")
+                    self._send(200, _dumps(app.full_state(engine)), "application/json")
                 elif path == "/api/stream":
-                    self._stream()
+                    self._stream(engine)
                 elif path == "/api/taruhan.csv":
                     lp = app.engine.ledger.path
                     body = open(lp, "rb").read() if lp and os.path.exists(lp) else b""
                     self._send(200, body, "text/csv; charset=utf-8",
                                {"Content-Disposition": 'attachment; filename="taruhan.csv"'})
                 elif path == "/api/journal.csv":
-                    jp = app.engine.journal.path
+                    jp = engine.journal.path
                     body = open(jp, "rb").read() if jp and os.path.exists(jp) else b""
+                    name = f"jurnal_sinyal_{engine.asset.lower()}.csv"
                     self._send(200, body, "text/csv; charset=utf-8",
-                               {"Content-Disposition": 'attachment; filename="jurnal_sinyal.csv"'})
+                               {"Content-Disposition": f'attachment; filename="{name}"'})
                 else:
                     self._send(404, b"tidak ditemukan", "text/plain")
 
@@ -193,18 +253,19 @@ class Dashboard:
                     self._fail("data tidak valid")
                     return
                 try:
+                    engine = app.pick(self.path, payload)
                     if path == "/api/strike":
                         value = payload.get("value")
                         value = None if value in (None, "") else float(value)
                         if value is not None and not (0 < value < 10_000_000):
                             raise ValueError("angka di luar jangkauan")
-                        app.engine.set_manual_strike(value)
+                        engine.set_manual_strike(value)
                         result: dict = {"ok": True}
                     elif path == "/api/bet":
                         side = payload.get("sisi") or None
                         ronde = payload.get("ronde")
-                        bet = app.engine.add_bet(float(payload["jumlah"]), float(payload["untuk_dimenangkan"]),
-                                                 side=side, round_start=int(ronde) if ronde else None)
+                        bet = engine.add_bet(float(payload["jumlah"]), float(payload["untuk_dimenangkan"]),
+                                             side=side, round_start=int(ronde) if ronde else None)
                         result = {"ok": True, "bet": bet}
                     elif path == "/api/bet/delete":
                         result = {"ok": app.engine.delete_bet(int(payload["id"]))}
@@ -213,7 +274,9 @@ class Dashboard:
                     elif path == "/api/akun":
                         fields = ("modal_awal", "taruhan_min", "taruhan_maks", "batas_rugi_harian")
                         values = {k: float(payload[k]) for k in fields if payload.get(k) not in (None, "")}
-                        result = {"ok": True, "account": app.engine.update_account(**values)}
+                        account = app.engine.update_account(**values)
+                        app.sync_account_settings()
+                        result = {"ok": True, "account": account}
                     else:
                         self._send(404, b"tidak ditemukan", "text/plain")
                         return
@@ -225,7 +288,7 @@ class Dashboard:
                     return
                 self._send(200, _dumps(result), "application/json")
 
-            def _stream(self) -> None:
+            def _stream(self, engine: BotEngine) -> None:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-store")
@@ -234,13 +297,14 @@ class Dashboard:
                 self.end_headers()
                 self.close_connection = True
                 last_id = int(self.headers.get("Last-Event-ID") or 0) or max(
-                    (e["id"] for e in app.engine.events_since(0)), default=0)
+                    (e["id"] for e in engine.events_since(0)), default=0)
                 last_round = None
                 try:
                     self.wfile.write(b"retry: 2000\n\n")
                     while True:
-                        snap = app.engine.snapshot()
-                        events = app.engine.events_since(last_id)
+                        snap = engine.snapshot()
+                        snap["assets"] = app.assets()
+                        events = engine.events_since(last_id)
                         if events:
                             last_id = events[-1]["id"]
                         snap["events"] = events
@@ -258,16 +322,22 @@ class Dashboard:
         return Handler
 
 
-def serve(engine: BotEngine, host: str = "127.0.0.1", port: int = 8080, password: str | None = None,
-          backtest_days: float = 2.0, zone_offset_minutes: int | None = None) -> None:
+def serve(engines: "BotEngine | dict[str, BotEngine]", host: str = "127.0.0.1", port: int = 8080,
+          password: str | None = None, backtest_days: float = 2.0,
+          zone_offset_minutes: int | None = None) -> None:
     password = password or os.environ.get("BOT_DASHBOARD_PASSWORD", "").strip()
     generated = False
     if not password:
         password = secrets.token_urlsafe(12)
         generated = True
-    worker = BacktestWorker(engine.cfg, days=backtest_days) if backtest_days > 0 else None
-    engine.zone_offset_minutes = zone_offset_minutes
-    dash = Dashboard(engine, password, worker, zone_offset_minutes)
+    if isinstance(engines, BotEngine):
+        engines = {engines.asset: engines}
+    workers: dict[str, BacktestWorker] = {}
+    for i, (name, eng) in enumerate(engines.items()):
+        eng.zone_offset_minutes = zone_offset_minutes
+        if backtest_days > 0:   # backtest tiap aset bergantian supaya tidak membebani VPS bersamaan
+            workers[name] = BacktestWorker(eng.cfg, days=backtest_days, delay=20.0 + 180.0 * i)
+    dash = Dashboard(engines, password, workers, zone_offset_minutes)
     server = ThreadingHTTPServer((host, port), dash.make_handler())
     server.daemon_threads = True
 
@@ -275,15 +345,17 @@ def serve(engine: BotEngine, host: str = "127.0.0.1", port: int = 8080, password
     if generated:
         print(f"Password dibuat otomatis (simpan!): {password}")
         print("Atur sendiri lewat variabel BOT_DASHBOARD_PASSWORD atau opsi --password.")
-    engine.add_listener(lambda e: print(f"[{e['type']}] {e['message']}", flush=True)
-                        if e["type"] in ("signal", "cancel", "warning", "settle", "strike") else None)
-    engine.start()
-    if worker:
+    for name, eng in engines.items():
+        eng.add_listener(lambda e, name=name: print(f"[{name} {e['type']}] {e['message']}", flush=True)
+                         if e["type"] in ("signal", "cancel", "warning", "settle", "strike") else None)
+        eng.start()
+    for worker in workers.values():
         worker.start()
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
         print("\nDashboard dihentikan.")
     finally:
-        engine.stop()
+        for eng in engines.values():
+            eng.stop()
         server.server_close()

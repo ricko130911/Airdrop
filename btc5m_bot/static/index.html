@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b0e14">
-<title>BTC 5M Sniper</title>
+<title>5M Sniper</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='none' stroke='%23f0b90b' stroke-width='6'/%3E%3Ccircle cx='32' cy='32' r='8' fill='%23f0b90b'/%3E%3C/svg%3E">
 <style>
   :root {
@@ -215,6 +215,23 @@
   .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--surface-3); border: 1px solid var(--grid);
            padding: 10px 14px; border-radius: 12px; font-size: 13px; opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 10; }
   .toast.show { opacity: 1; }
+  .tabs { display: flex; gap: 8px; margin: 0 0 14px; overflow-x: auto; scrollbar-width: none; }
+  .tab { flex: 1 1 0; min-width: 118px; display: flex; flex-direction: column; gap: 3px; padding: 10px 12px;
+         border-radius: 14px; background: var(--surface-2); border: 1px solid var(--hairline); color: var(--text-secondary);
+         cursor: pointer; text-align: left; font: inherit; }
+  .tab:hover { border-color: var(--grid); }
+  .tab[aria-selected="true"] { border-color: #f0b90b; color: var(--text-primary); background: var(--surface-3);
+         box-shadow: 0 0 0 1px #f0b90b inset; }
+  .tab .t-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-weight: 700; font-size: 14px; }
+  .tab .t-price { font-size: 15px; color: var(--text-primary); }
+  .tab .t-sub { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tab .t-up { color: #19a7a0; } .tab .t-down { color: #e5383b; }
+  @media (max-width: 480px) {
+    .tabs { gap: 6px; }
+    .tab { min-width: 0; padding: 8px 9px; }
+    .tab .t-head { font-size: 13px; } .tab .t-price { font-size: 13px; }
+    .tab .t-mode { font-size: 10px; padding: 1px 6px; }
+  }
 </style>
 </head>
 <body>
@@ -226,7 +243,7 @@
           <circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="#1d1600"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/>
         </svg>
       </div>
-      <div><h1>BTC 5M Sniper</h1><small id="pair">BTCUSDT · Naik/Turun 5 menit</small></div>
+      <div><h1><span class="assetName">BTC</span> 5M Sniper</h1><small id="pair">BTCUSDT · Naik/Turun 5 menit</small></div>
     </div>
     <div class="chips">
       <span class="chip"><span id="connDot" class="dot"></span><span id="connTxt">menyambung…</span></span>
@@ -237,6 +254,7 @@
       <span class="chip num" id="nowTxt">–</span>
     </div>
   </header>
+  <nav class="tabs" id="assetTabs" role="tablist" aria-label="Pilih aset" hidden></nav>
 
   <main class="grid">
     <!-- hero -->
@@ -252,7 +270,7 @@
           <div class="center"><div><div class="time num" id="countdown">--:--</div><div class="lbl">hitung mundur</div></div></div>
         </div>
         <div style="min-width:0">
-          <div class="price-label">Referensi BTC sekarang (BID) <span class="badge" id="srcBadge">–</span></div>
+          <div class="price-label">Referensi <span class="assetName">BTC</span> sekarang (BID) <span class="badge" id="srcBadge">–</span></div>
           <div class="hero-price" id="price">–</div>
           <div class="kv">
             <div><span>Harga yang perlu dikalahkan</span><b class="num" id="strike">–</b></div>
@@ -309,9 +327,9 @@
 
     <!-- chart -->
     <section class="card span-7" aria-label="Grafik harga ronde ini">
-      <h2>Harga BTC (BID) ronde ini <span class="sub">garis target, kerucut gerak wajar, jendela tembak</span></h2>
+      <h2>Harga <span class="assetName">BTC</span> (BID) ronde ini <span class="sub">garis target, kerucut gerak wajar, jendela tembak</span></h2>
       <div class="chart-box" id="chartBox">
-        <canvas id="chart" role="img" aria-label="Grafik harga BTC dalam ronde berjalan"></canvas>
+        <canvas id="chart" role="img" aria-label="Grafik harga dalam ronde berjalan"></canvas>
         <div class="tip" id="tip"></div>
       </div>
     </section>
@@ -332,7 +350,7 @@
     <!-- uang asli -->
     <section class="card span-12" aria-label="Uang asli">
       <div class="money-head">
-        <h2 style="margin:0">Uang asli <span class="sub">catat taruhan Anda di app, bot menghitung untung/rugi</span></h2>
+        <h2 style="margin:0">Uang asli <span class="sub">satu saldo untuk semua aset · catat taruhan Anda di app, bot menghitung untung/rugi</span></h2>
         <a class="btn" href="/api/taruhan.csv" download>⬇ CSV taruhan</a>
       </div>
       <div class="stop" id="stopBanner" role="alert"></div>
@@ -353,7 +371,7 @@
       <div class="preview" id="betPreview">Isi dua angka dari app: "Jumlah USDT" dan "Untuk Dimenangkan".</div>
       <div class="table-wrap" style="margin-top:10px; max-height:300px">
         <table>
-          <thead><tr><th>#</th><th>Ronde</th><th>Sisi</th><th class="r">Jumlah</th><th class="r">Menang jadi</th><th class="r">Harga</th><th>Status</th><th class="r">Untung/rugi</th><th></th></tr></thead>
+          <thead><tr><th>#</th><th>Aset</th><th>Ronde</th><th>Sisi</th><th class="r">Jumlah</th><th class="r">Menang jadi</th><th class="r">Harga</th><th>Status</th><th class="r">Untung/rugi</th><th></th></tr></thead>
           <tbody id="betBody"></tbody>
         </table>
       </div>
@@ -375,7 +393,7 @@
 
     <!-- simulasi edge -->
     <section class="card span-12" aria-label="Simulasi Edge scan" id="simCard" hidden>
-      <h2>Edge scan <span class="sub" id="simSub">simulasi — uang tiruan, saldo asli tidak tersentuh</span></h2>
+      <h2>Edge scan <span class="assetName">BTC</span> <span class="sub" id="simSub">simulasi — uang tiruan, saldo asli tidak tersentuh</span></h2>
       <div class="tiles">
         <div class="tile"><span>Saldo simulasi</span><b class="num" id="simBalance">–</b></div>
         <div class="tile"><span>Hari ini</span><b class="num" id="simToday">–</b></div>
@@ -401,7 +419,7 @@
           <tbody id="histBody"></tbody>
         </table>
       </div>
-      <div style="margin-top:10px"><a class="btn" href="/api/journal.csv" download>⬇ Unduh jurnal CSV</a></div>
+      <div style="margin-top:10px"><a class="btn" id="journalLink" href="/api/journal.csv" download>⬇ Unduh jurnal CSV</a></div>
     </section>
 
     <!-- events + manual -->
@@ -426,7 +444,10 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const S = { state: null, series: [], history: [], zone: null, offset: 0, recvAt: 0, signalKey: null,
-            cancelKey: null, audio: null, alerts: false, lastPrice: null, hover: null, btDays: 2 };
+            cancelKey: null, audio: null, alerts: false, lastPrice: null, hover: null, btDays: 2,
+            asset: (new URLSearchParams(location.search).get("aset") || localStorage.getItem("aset") || "").toUpperCase(),
+            assets: [], es: null, assetShown: null };
+const api = (p) => S.asset ? `${p}${p.includes("?") ? "&" : "?"}aset=${encodeURIComponent(S.asset)}` : p;
 
 // ---------- format ----------
 const usd = (v, d = 2) => v == null ? "–" : "$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -460,10 +481,13 @@ function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add
 // ---------- data ----------
 async function loadFull() {
   let r;
-  try { r = await fetch("/api/state", { cache: "no-store" }); }
+  try { r = await fetch(api("/api/state"), { cache: "no-store" }); }
   catch (_) { setConn(false, "server tidak terjangkau"); return; }
+  if (r.status === 404 && S.asset) { S.asset = ""; localStorage.removeItem("aset"); return loadFull(); }
   if (!r.ok) { setConn(false, `server error ${r.status}`); return; }
   const d = await r.json();
+  if (!S.asset && d.asset) S.asset = d.asset;
+  renderTabs(d.assets);
   S.zone = d.zone_offset_minutes;
   S.series = (d.series || []).map((p) => [p[0], p[1]]);
   S.history = d.history || [];
@@ -481,11 +505,15 @@ async function loadFull() {
 }
 
 function connect() {
-  const es = new EventSource("/api/stream");
+  if (S.es) S.es.close();
+  const es = new EventSource(api("/api/stream"));
+  S.es = es;
   es.onopen = () => setConn(true);
   es.onerror = () => setConn(false);
   es.onmessage = (m) => {
     const d = JSON.parse(m.data);
+    if (es !== S.es) return;
+    if (d.assets) renderTabs(d.assets);
     if (d.new_round) { loadFull(); }
     else if (d.round && (!S.state || !S.state.round || S.state.round.start !== d.round.start)) { S.state = d; fillRounds(false); }
     pushPoint(d);
@@ -505,9 +533,66 @@ function pushPoint(d) {
   if (last && last[0] === t) last[1] = d.price; else S.series.push([t, d.price]);
 }
 
+// ---------- aset ----------
+function renderTabs(list) {
+  if (!list) return;
+  S.assets = list;
+  const nav = $("assetTabs");
+  if (list.length < 2) { nav.hidden = true; return; }
+  nav.hidden = false;
+  const keys = list.map((a) => a.asset).join(",");
+  if (nav.dataset.keys !== keys) {
+    nav.replaceChildren();
+    for (const a of list) {
+      const b = el("button", "tab"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.asset = a.asset;
+      const head = el("span", "t-head"); head.append(el("span", null, a.asset), el("span", "badge t-mode", "–"));
+      b.append(head, el("span", "t-price num", "–"), el("span", "t-sub", "memulai…"));
+      b.onclick = () => switchAsset(a.asset);
+      nav.append(b);
+    }
+    nav.dataset.keys = keys;
+  }
+  for (const a of list) {
+    const b = nav.querySelector(`[data-asset="${a.asset}"]`); if (!b) continue;
+    b.setAttribute("aria-selected", String(a.asset === S.asset));
+    const mode = b.querySelector(".t-mode");
+    mode.textContent = a.mode === "nyata" ? "💰 ASLI" : a.mode === "simulasi" ? "🧪 SIM" : "OFF";
+    mode.className = "badge t-mode " + (a.mode === "nyata" ? "ok" : "");
+    b.querySelector(".t-price").textContent = a.price == null ? "–" : usd(a.price);
+    const sub = b.querySelector(".t-sub");
+    if (a.p_up == null) { sub.textContent = a.ready ? "menunggu data" : "memulai…"; sub.className = "t-sub"; }
+    else {
+      const up = a.p_up >= 0.5;
+      sub.textContent = `${up ? "▲ NAIK" : "▼ TURUN"} ${pct(up ? a.p_up : 1 - a.p_up, 0)}`;
+      sub.className = "t-sub " + (up ? "t-up" : "t-down");
+    }
+    b.title = a.edge_reason ? `Edge scan: ${a.edge_reason}` : a.asset;
+  }
+}
+function switchAsset(name) {
+  if (!name || name === S.asset) return;
+  S.asset = name; localStorage.setItem("aset", name);
+  const u = new URL(location.href); u.searchParams.set("aset", name); history.replaceState(null, "", u);
+  if (S.es) { S.es.close(); S.es = null; }
+  Object.assign(S, { state: null, series: [], history: [], lastPrice: null, signalKey: null, cancelKey: null, hover: null });
+  $("feed").replaceChildren();
+  renderTabs(S.assets);
+  setConn(false, `memuat ${name}…`);
+  loadFull().catch((e) => setConn(false, "error halaman: " + e.message)).finally(connect);
+}
+function showAsset(a) {
+  if (!a || a === S.assetShown) return;
+  S.assetShown = a;
+  document.querySelectorAll(".assetName").forEach((e) => { e.textContent = a; });
+  document.title = `${a} 5M Sniper`;
+  $("chart").setAttribute("aria-label", `Grafik harga ${a} dalam ronde berjalan`);
+  $("journalLink").href = `/api/journal.csv?aset=${encodeURIComponent(a)}`;
+}
+
 // ---------- render ----------
 function applyState(d) {
   S.state = d; S.recvAt = performance.now();
+  showAsset(d.asset);
   if (d.account) renderAccount(d.account);
   if ("auto" in d) renderAuto(d.auto);
   if (d.ping) renderPing(d.ping);
@@ -532,7 +617,7 @@ function applyState(d) {
   $("srcBadge").textContent = d.source === "ws" ? "WebSocket" : "REST";
   $("strike").textContent = usd(d.strike);
   $("diff").textContent = signed(d.diff);
-  $("move").textContent = d.move == null ? "–" : "±" + usd(d.move, 0);
+  $("move").textContent = d.move == null ? "–" : "±" + usd(d.move, d.price != null && d.price < 10000 ? 2 : 0);
   $("strikeSrc").textContent = d.strike_source === "manual" ? "koreksi manual" : `Binance ${d.symbol} · ${d.strike_source}`;
   const chk = $("strikeCheck");
   chk.textContent = d.strike_check;
@@ -818,7 +903,7 @@ function renderBets(bets) {
   const body = $("betBody"); body.replaceChildren();
   for (const b of bets) {
     const tr = document.createElement("tr");
-    tr.append(el("td", "num", "#" + b.id), el("td", "num", hms(b.ronde_mulai_epoch, false)),
+    tr.append(el("td", "num", "#" + b.id), el("td", null, b.aset || "BTC"), el("td", "num", hms(b.ronde_mulai_epoch, false)),
       el("td", null, (b.sisi === "NAIK" ? "▲ " : "▼ ") + b.sisi), el("td", "r num", money(b.jumlah)),
       el("td", "r num", money(b.untuk_dimenangkan)), el("td", "r num", pct(b.jumlah / b.untuk_dimenangkan)));
     const stc = el("td", b.status === "MENANG" ? "res-win" : b.status === "KALAH" ? "res-loss" : null,
@@ -828,7 +913,7 @@ function renderBets(bets) {
     x.onclick = async () => { if (!confirm(`Hapus catatan taruhan #${b.id}?`)) return; await post("/api/bet/delete", { id: b.id }); refreshAccount(); };
     del.append(x); tr.append(del); body.append(tr);
   }
-  if (!bets.length) { const tr = document.createElement("tr"); const td = el("td", null, "Belum ada taruhan tercatat."); td.colSpan = 9; td.style.color = "var(--text-muted)"; tr.append(td); body.append(tr); }
+  if (!bets.length) { const tr = document.createElement("tr"); const td = el("td", null, "Belum ada taruhan tercatat."); td.colSpan = 10; td.style.color = "var(--text-muted)"; tr.append(td); body.append(tr); }
 }
 async function post(url, data) {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
@@ -837,7 +922,7 @@ async function post(url, data) {
   return j;
 }
 async function refreshAccount() {
-  try { const r = await fetch("/api/state", { cache: "no-store" }); const d = await r.json(); renderAccount(d.account); renderEdge(d.edge); } catch (_) {}
+  try { const r = await fetch(api("/api/state"), { cache: "no-store" }); const d = await r.json(); renderAccount(d.account); renderEdge(d.edge); } catch (_) {}
 }
 function fillRounds(preferPrev) {
   const d = S.state; if (!d || !d.round) return;
@@ -872,7 +957,7 @@ $("betForm").onsubmit = async (ev) => {
   const body = { jumlah: parseFloat($("betAmount").value), untuk_dimenangkan: parseFloat($("betPayout").value),
                  sisi: $("betSide").value, ronde: parseInt($("betRound").value, 10) };
   if (!(body.jumlah > 0) || !(body.untuk_dimenangkan > 0)) { toast("Isi Jumlah USDT dan Untuk Dimenangkan."); return; }
-  try { await post("/api/bet", body); toast("Taruhan dicatat ✓"); $("betPayout").value = ""; updatePreview(); refreshAccount(); }
+  try { await post(api("/api/bet"), body); toast("Taruhan dicatat ✓"); $("betPayout").value = ""; updatePreview(); refreshAccount(); }
   catch (e) { toast("Gagal: " + e.message); }
 };
 $("acForm").onsubmit = async (ev) => {
@@ -918,7 +1003,7 @@ $("testBtn").onclick = () => { if (!S.audio) { toast("Tekan 'Aktifkan suara' dul
 
 // ---------- koreksi target ----------
 async function postStrike(value) {
-  const r = await fetch("/api/strike", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }) });
+  const r = await fetch(api("/api/strike"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }) });
   toast(r.ok ? (value == null ? "Target kembali memakai data Binance." : "Target manual dipakai untuk ronde ini.") : "Angka tidak valid.");
 }
 $("strikeForm").onsubmit = (ev) => {
@@ -1031,7 +1116,7 @@ function draw() {
     const tip = $("tip"); tip.style.display = "block";
     tip.replaceChildren(el("div", "v num", usd(best[1])));
     const r1 = el("div", "row"); const lk = el("span", "lk"); lk.style.background = C("--series");
-    r1.append(lk, document.createTextNode(`Harga BTC · ${hms(best[0])}`)); tip.append(r1);
+    r1.append(lk, document.createTextNode(`Harga ${S.asset || "BTC"} · ${hms(best[0])}`)); tip.append(r1);
     if (strike) tip.append(el("div", "row num", `Selisih ke target ${signed(best[1] - strike)}`));
     const tx = hx + 14 + 170 > W ? hx - 184 : hx + 14; tip.style.left = tx + "px"; tip.style.top = (T + 8) + "px";
   } else { $("tip").style.display = "none"; }
@@ -1059,7 +1144,7 @@ function frame() {
 window.addEventListener("resize", draw);
 loadFull().catch((e) => setConn(false, "error halaman: " + e.message)).finally(connect);
 requestAnimationFrame(frame);
-setInterval(() => fetch("/api/state", { cache: "no-store" }).then((r) => r.json()).then((d) => renderBacktest(d.backtest, d.backtest_status)).catch(() => {}), 60000);
+setInterval(() => fetch(api("/api/state"), { cache: "no-store" }).then((r) => r.json()).then((d) => renderBacktest(d.backtest, d.backtest_status)).catch(() => {}), 60000);
 </script>
 </body>
 </html>

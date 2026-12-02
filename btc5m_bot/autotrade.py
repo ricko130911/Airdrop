@@ -31,6 +31,8 @@ UP_WORDS = ("up", "naik", "higher", "above", "rise")
 DOWN_WORDS = ("down", "turun", "lower", "below", "fall")
 # Tanpa spasi: SDK meng-encode spasi sebagai '+' dan server menolak tanda tangannya (-1022).
 DEFAULT_QUERIES = ("BTC", "Bitcoin")
+ASSET_WORDS = {"BTC": ("btc", "bitcoin"), "ETH": ("eth", "ethereum", "ether"), "BNB": ("bnb",)}
+ASSET_QUERIES = {"BTC": ("BTC", "Bitcoin"), "ETH": ("ETH", "Ethereum"), "BNB": ("BNB",)}
 FAILED_WORDS = ("FAIL", "CANCEL", "EXPIRE", "REJECT")
 FILLED_WORDS = ("FILL", "SUCCESS", "DONE", "COMPLETE", "MATCH")
 
@@ -83,11 +85,19 @@ def outcome_side(name: str) -> str | None:
     return None
 
 
-def looks_like_btc_5m(topic: dict) -> bool:
+def looks_like_5m(topic: dict) -> bool:
     text = " ".join(str(topic.get(k) or "") for k in ("title", "slug", "question", "symbol")).lower()
-    has_btc = "btc" in text or "bitcoin" in text
-    has_5m = bool(re.search(r"(^|[^0-9])5\s*(-|\s)?(m\b|min|minute|menit)", text)) or "5m" in text
-    return has_btc and has_5m
+    return bool(re.search(r"(^|[^0-9])5\s*(-|\s)?(m\b|min|minute|menit)", text)) or "5m" in text
+
+
+def is_asset_topic(topic: dict, asset: str) -> bool:
+    """Topik menyebut aset ini (kata utuh), mis. 'eth' tidak cocok dengan 'ethena'."""
+    text = " ".join(str(topic.get(k) or "") for k in ("title", "slug", "question", "symbol")).lower()
+    return any(re.search(rf"(^|[^a-z]){w}([^a-z]|$)", text) for w in ASSET_WORDS.get(asset.upper(), (asset.lower(),)))
+
+
+def looks_like_btc_5m(topic: dict) -> bool:
+    return is_asset_topic(topic, "BTC") and looks_like_5m(topic)
 
 
 def topic_text(topic: dict) -> str:
@@ -99,15 +109,14 @@ def topic_window(topic: dict) -> tuple[float | None, float | None]:
 
 
 def is_btc_topic(topic: dict) -> bool:
-    text = topic_text(topic)
-    return "btc" in text or "bitcoin" in text
+    return is_asset_topic(topic, "BTC")
 
 
 def is_5m_topic(topic: dict) -> bool:
     start, end = topic_window(topic)
-    if start is not None and end is not None and 290 <= end - start <= 310:
-        return True
-    return looks_like_btc_5m(topic)
+    if start is not None and end is not None:
+        return 290 <= end - start <= 310
+    return looks_like_5m(topic)
 
 
 def describe_topic(topic: dict) -> str:
@@ -297,20 +306,23 @@ class AutoSettings:
     slippage_bps: int = 100        # toleransi slippage 1%
     funding_source: str = "MPC"    # MPC (dompet Binance Wallet) | CEX (saldo exchange)
     account_type: str = "SPOT"     # SPOT | FUNDING
-    topic_id: int | None = None    # paksa topik (salah satu ronde dalam seri BTC 5 menit)
+    topic_id: int | None = None    # paksa topik (salah satu ronde dalam seri 5 menit aset ini)
     queries: tuple[str, ...] = DEFAULT_QUERIES
+    asset: str = "BTC"
     auto_redeem: bool = True
     min_order: float = 1.0         # order lebih kecil dari ini tidak dikirim
     liquidity_share: float = 0.9   # pakai maks 90% likuiditas yang tersedia di <= batas harga
 
     @classmethod
-    def from_env(cls) -> "AutoSettings":
+    def from_env(cls, asset: str = "BTC") -> "AutoSettings":
+        asset = asset.upper()
+        suffix = "" if asset == "BTC" else f"_{asset}"
         mode = os.environ.get("BOT_AUTO_MODE", "off").strip().lower() or "off"
         if mode not in MODES:
             mode = "off"
-        topic = os.environ.get("BINANCE_PREDICTION_TOPIC_ID", "").strip()
-        queries = tuple(q.strip() for q in os.environ.get("BINANCE_PREDICTION_QUERY", "").split("|")
-                        if q.strip()) or DEFAULT_QUERIES
+        topic = os.environ.get(f"BINANCE_PREDICTION_TOPIC_ID{suffix}", "").strip()
+        queries = tuple(q.strip() for q in os.environ.get(f"BINANCE_PREDICTION_QUERY{suffix}", "").split("|")
+                        if q.strip()) or ASSET_QUERIES.get(asset, (asset,))
         return cls(
             mode=mode,
             slippage_bps=int(os.environ.get("BOT_SLIPPAGE_BPS", "100") or 100),
@@ -318,21 +330,45 @@ class AutoSettings:
             account_type=(os.environ.get("BINANCE_ACCOUNT_TYPE", "SPOT").strip().upper() or "SPOT"),
             topic_id=int(topic) if topic.isdigit() else None,
             queries=queries,
+            asset=asset,
             min_order=float(os.environ.get("BOT_MIN_ORDER", "1") or 1),
         )
+
+
+class AutoSwitch:
+    """Tombol ON/OFF auto-tembak, dipakai bersama oleh semua aset (disimpan di data/auto.json)."""
+
+    def __init__(self, path: str | None = None) -> None:
+        self.path = path
+        self.enabled = False
+        self.load()
+
+    def load(self) -> None:
+        if self.path and os.path.exists(self.path):
+            try:
+                with open(self.path, encoding="utf-8") as fh:
+                    self.enabled = bool(json.load(fh).get("enabled", False))
+            except (ValueError, OSError):
+                self.enabled = False
+
+    def set(self, value: bool) -> None:
+        self.enabled = bool(value)
+        if self.path:
+            with open(self.path, "w", encoding="utf-8") as fh:
+                json.dump({"enabled": self.enabled}, fh)
 
 
 class AutoTrader:
     """Menjalankan order otomatis. Semua keputusan beli/tidak dicatat sebagai event."""
 
     def __init__(self, api: PredictionAPI, settings: AutoSettings, state_path: str | None = None,
-                 log: Callable[[str, str], None] | None = None) -> None:
+                 log: Callable[[str, str], None] | None = None, switch: AutoSwitch | None = None) -> None:
         self.api = api
         self.settings = settings
         self.state_path = state_path
         self.log = log or (lambda kind, msg: None)
         self.lock = threading.Lock()
-        self.enabled = False                 # tombol ON/OFF di dashboard (default OFF)
+        self.switch = switch or AutoSwitch(state_path)   # tombol ON/OFF di dashboard (default OFF)
         self.wallet_address: str | None = None
         self.wallet_id: str | None = None
         self.series_topics: list[int] = []
@@ -342,24 +378,23 @@ class AutoTrader:
         self.ready = False
         self.diag: list[str] = []
         self._last_discovery = 0.0
-        self._load_state()
 
     # ------------------------------------------------------------------ status
+    @property
+    def enabled(self) -> bool:
+        return self.switch.enabled
+
+    @enabled.setter
+    def enabled(self, value: bool) -> None:
+        self.switch.enabled = bool(value)
+
     def _load_state(self) -> None:
-        if self.state_path and os.path.exists(self.state_path):
-            try:
-                with open(self.state_path, encoding="utf-8") as fh:
-                    self.enabled = bool(json.load(fh).get("enabled", False))
-            except (ValueError, OSError):
-                self.enabled = False
+        self.switch.load()
 
     def set_enabled(self, value: bool) -> None:
-        self.enabled = bool(value)
-        if self.state_path:
-            with open(self.state_path, "w", encoding="utf-8") as fh:
-                json.dump({"enabled": self.enabled}, fh)
+        self.switch.set(value)
         self.log("info", f"Auto-tembak {'DINYALAKAN' if self.enabled else 'DIMATIKAN'} "
-                         f"(mode {self.settings.mode}).")
+                         f"(mode {self.settings.mode}, semua aset).")
 
     def status(self) -> dict:
         return {
@@ -371,6 +406,7 @@ class AutoTrader:
             "last_result": self.last_result,
             "slippage_bps": self.settings.slippage_bps,
             "funding_source": self.settings.funding_source,
+            "asset": self.settings.asset,
         }
 
     # ------------------------------------------------------------------ persiapan
@@ -388,7 +424,7 @@ class AutoTrader:
         self.ready = True
 
     def discover_topics(self, round_start: int | None = None, round_end: int | None = None) -> list[dict]:
-        """Cari topik BTC 5 menit: lewat pencarian kata kunci DAN daftar market yang paling cepat
+        """Cari topik 5 menit aset ini: lewat pencarian kata kunci DAN daftar market yang paling cepat
         berakhir (tidak bergantung judul). Catatan diagnosa disimpan di ``self.diag``."""
         self.diag: list[str] = []
         seen: dict[int, dict] = {}
@@ -416,14 +452,15 @@ class AutoTrader:
                     self.diag.append(f"daftar market (END_DATE {order}): error {exc}")
                     break
                 add(topics)
-                btc = [t for t in topics if is_btc_topic(t)]
+                asset = self.settings.asset
+                mine = [t for t in topics if is_asset_topic(t, asset)]
                 self.diag.append(f"daftar market END_DATE {order} hal.{pages + 1}: {len(topics)} topik, "
-                                 f"{len(btc)} BTC" + "".join(f"\n      - {describe_topic(t)}" for t in btc[:4]))
+                                 f"{len(mine)} {asset}" + "".join(f"\n      - {describe_topic(t)}" for t in mine[:4]))
                 pages += 1
                 offset += len(topics)
                 if not more or not topics:
                     break
-        candidates = [t for t in seen.values() if is_btc_topic(t) and is_5m_topic(t)]
+        candidates = [t for t in seen.values() if is_asset_topic(t, self.settings.asset) and is_5m_topic(t)]
         if round_start is not None and round_end is not None:
             def score(t: dict) -> float:
                 s0, e0 = topic_window(t)
@@ -431,7 +468,7 @@ class AutoTrader:
                     return 1e9
                 return abs(s0 - round_start) + abs(e0 - round_end)
             candidates.sort(key=score)
-        self.diag.append(f"kandidat BTC 5 menit: {len(candidates)}"
+        self.diag.append(f"kandidat {self.settings.asset} 5 menit: {len(candidates)}"
                          + "".join(f"\n      - {describe_topic(t)}" for t in candidates[:5]))
         return candidates
 
@@ -780,9 +817,10 @@ def mask(text: str | None) -> str:
     return text if len(text) <= 10 else f"{text[:6]}…{text[-4:]}"
 
 
-def build_from_env(state_path: str | None, log: Callable[[str, str], None]) -> AutoTrader | None:
-    """AutoTrader dari variabel lingkungan; None bila auto-tembak tidak dikonfigurasi."""
-    settings = AutoSettings.from_env()
+def build_from_env(state_path: str | None, log: Callable[[str, str], None], asset: str = "BTC",
+                   switch: AutoSwitch | None = None) -> AutoTrader | None:
+    """AutoTrader untuk satu aset dari variabel lingkungan; None bila auto-tembak tidak dikonfigurasi."""
+    settings = AutoSettings.from_env(asset)
     key = os.environ.get("BINANCE_API_KEY", "").strip()
     secret = os.environ.get("BINANCE_API_SECRET", "").strip()
     if settings.mode == "off" and not (key and secret):
@@ -792,4 +830,4 @@ def build_from_env(state_path: str | None, log: Callable[[str, str], None]) -> A
     except AutoTradeError as exc:
         log("warning", f"Auto-tembak tidak aktif: {exc}")
         return None
-    return AutoTrader(api, settings, state_path=state_path, log=log)
+    return AutoTrader(api, settings, state_path=state_path, log=log, switch=switch)

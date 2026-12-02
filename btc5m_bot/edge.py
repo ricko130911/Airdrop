@@ -42,6 +42,10 @@ class EdgeSettings:
     max_adverse_z: float = 2.0
     cooldown_after_loss: float = 1800.0
     scan_every: float = 1.0
+    # Aset yang boleh memakai uang asli (selain itu simulasi). Bawaan hanya BTC.
+    live_assets: tuple[str, ...] = ("BTC",)
+    # Maksimal taruhan uang asli per ronde, gabungan semua aset (BTC/ETH/BNB bergerak searah).
+    max_bets_per_round: int = 1
 
     @classmethod
     def from_env(cls) -> "EdgeSettings":
@@ -65,10 +69,16 @@ class EdgeSettings:
             kelly_fraction=num("BOT_EDGE_KELLY", d.kelly_fraction),
             max_adverse_z=num("BOT_EDGE_MAX_ADVERSE_Z", d.max_adverse_z),
             cooldown_after_loss=num("BOT_EDGE_COOLDOWN", d.cooldown_after_loss),
+            live_assets=tuple(a.strip().upper() for a in
+                              (os.environ.get("BOT_EDGE_NYATA_ASET", "") or "BTC").replace(" ", ",").split(",")
+                              if a.strip()),
+            max_bets_per_round=max(1, int(num("BOT_MAX_TARUHAN_PER_RONDE", d.max_bets_per_round))),
         )
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        data = asdict(self)
+        data["live_assets"] = list(self.live_assets)
+        return data
 
 
 @dataclass

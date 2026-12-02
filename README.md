@@ -1,6 +1,7 @@
 # Airdrop: BTC 5M Sniper
 
-Bot sinyal + dashboard web untuk market prediksi **"BTC Naik atau Turun dalam 5 menit"** (Binance).
+Bot sinyal + dashboard web untuk market prediksi **"BTC Naik atau Turun dalam 5 menit"** (Binance),
+juga market 5 menit **ETH** dan **BNB** (lihat [Multi-aset](#multi-aset-btc-eth-bnb)).
 Di detik-detik terakhir setiap ronde, bot menghitung peluang harga akhir BTC berada di atas atau di
 bawah **"Harga yang Perlu Dikalahkan"**. Bot memberi sinyal **TEMBAK NAIK / TEMBAK TURUN** hanya
 jika peluangnya sangat tinggi **dan** jarak harga ke target lebih besar dari lonjakan terbesar yang
@@ -164,6 +165,42 @@ Kembali ke simulasi: ganti `ya` menjadi `tidak`. Opsi lanjutan: `BOT_EDGE_MIN_ED
 Ini belum terbukti menguntungkan. Model bisa salah, dan pemain lain di market ini juga cepat.
 Selisih harga yang muncul bisa berarti pasar tahu sesuatu yang tidak dilihat model. Itulah alasan
 simulasi dijalankan dulu.
+
+## Multi-aset: BTC, ETH, BNB
+
+Bot memantau market 5 menit **BTC, ETH dan BNB** bersamaan. Setiap aset punya engine sendiri: harga
+live, target, model peluang, Edge scan dan simulasi masing-masing. Dashboard menampilkan **tab**
+BTC / ETH / BNB di atas. Setiap tab menunjukkan harga, sisi unggul, dan mode (💰 ASLI / 🧪 SIM).
+
+Aturan pengaman karena BTC, ETH dan BNB biasanya bergerak searah:
+
+- **Satu saldo uang asli** untuk semua aset. Batas rugi harian dan taruhan min/maks juga dipakai bersama.
+  Kolom **Aset** ada di tabel taruhan, dan Telegram menyebut asetnya (mis. "ETH 5 Menit").
+- **Maksimal 1 taruhan uang asli per ronde, gabungan semua aset.** Aset yang menemukan peluang
+  duluan yang menembak.
+- **Jeda 30 menit setelah kalah berlaku untuk semua aset** (uang asli).
+- **Uang asli per aset:** bawaannya hanya BTC. ETH dan BNB berjalan di **simulasi** dengan pembukuan
+  sendiri (`data/simulasi-eth`, `data/simulasi-bnb`; BTC tetap `data/simulasi`). Simulasi tidak
+  dibatasi oleh aset lain, supaya hasil tiap aset bisa dinilai jujur.
+
+Pengaturan di `/etc/btc5m-bot.env` (installer menambahkannya otomatis):
+
+```bash
+BOT_ASSETS=BTC,ETH,BNB            # aset yang dipantau
+BOT_EDGE_NYATA_ASET=BTC           # aset yang boleh uang asli, mis. BTC,ETH
+BOT_MAX_TARUHAN_PER_RONDE=1       # batas taruhan uang asli per ronde (gabungan)
+```
+
+Cek market ETH/BNB (tanpa order): `btc5m-api-cek --aset ETH` dan `btc5m-api-cek --aset BNB`.
+Jika market tidak ditemukan, isi ID topik dari link Bagikan di app:
+`BINANCE_PREDICTION_TOPIC_ID_ETH=...` atau `BINANCE_PREDICTION_TOPIC_ID_BNB=...`.
+
+Menambah ETH ke uang asli setelah simulasinya meyakinkan:
+```bash
+sed -i 's/^BOT_EDGE_NYATA_ASET=.*/BOT_EDGE_NYATA_ASET=BTC,ETH/' /etc/btc5m-bot.env && systemctl restart btc5m-bot
+```
+Backtest dan riset di README ini dibuat untuk BTC. Perilaku ETH/BNB (volatilitas, likuiditas order
+book, pemain lain) bisa berbeda, jadi nilai dari simulasinya dulu.
 
 ## Cara kerja
 

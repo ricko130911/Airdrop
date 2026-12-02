@@ -117,9 +117,10 @@ class Telegram:
     def fmt_buy(self, side: str, round_start: int, round_end: int, amount: float, payout: float,
                 p_model: float | None = None, edge: float | None = None, left: float | None = None,
                 price: float | None = None, strike: float | None = None, simulated: bool = False,
-                balance: float | None = None, today: float | None = None) -> str:
+                balance: float | None = None, today: float | None = None, asset: str = "BTC") -> str:
         head = "🧪 <b>SIMULASI BELI</b>" if simulated else "🟢 <b>BELI</b>"
-        lines = [f"{head} {self._arrow(side)} <b>{_e(side)}</b> · BTC 5 Menit", LINE,
+        asset = _e(asset.upper())
+        lines = [f"{head} {self._arrow(side)} <b>{_e(side)}</b> · {asset} 5 Menit", LINE,
                  f"🕐 Ronde <b>{self._round(round_start, round_end)}</b>"
                  + (f" · sisa {left:.0f} dtk" if left is not None else ""),
                  f"💵 Taruhan    <code>{money(amount)}</code>",
@@ -129,7 +130,7 @@ class Telegram:
             lines.append(f"📈 Selisih    <code>{edge * 100:+.1f} poin</code>")
         lines.append(f"🏆 Jika menang <code>{money(payout)}</code>  (<b>{money(payout - amount, True)}</b>)")
         if price is not None and strike is not None:
-            lines.append(f"📍 BTC <code>{price:,.2f}</code> vs target <code>{strike:,.2f}</code> "
+            lines.append(f"📍 {asset} <code>{price:,.2f}</code> vs target <code>{strike:,.2f}</code> "
                          f"({price - strike:+,.2f})")
         if balance is not None:
             lines += [LINE, f"💼 Saldo {money(balance)}" + (f" · Hari ini {money(today, True)}" if today is not None else "")]
@@ -144,7 +145,8 @@ class Telegram:
         amount = float(bet.get("jumlah") or 0.0)
         tag = "🧪 SIMULASI · " if simulated else ""
         head = f"🏆 <b>{tag}MENANG!</b>" if won else f"🔴 <b>{tag}KALAH</b>"
-        lines = [f"{head} {self._arrow(side)} {_e(side)} · BTC 5 Menit", LINE,
+        asset = _e(str(bet.get("aset") or "BTC").upper())
+        lines = [f"{head} {self._arrow(side)} {_e(side)} · {asset} 5 Menit", LINE,
                  f"🕐 Ronde <b>{self._round(start, start + 300)}</b>"]
         final, strike = bet.get("harga_akhir"), bet.get("target")
         if final is not None and strike is not None:
@@ -166,8 +168,9 @@ class Telegram:
             lines.append(f"⏸ Jeda {cooldown_minutes:.0f} menit sebelum menembak lagi.")
         return "\n".join(line for line in lines if line)
 
-    def fmt_fail(self, side: str, round_start: int, amount: float, reason: str) -> str:
-        return "\n".join([f"⚠️ <b>Order gagal</b> {self._arrow(side)} {_e(side)} · BTC 5 Menit", LINE,
+    def fmt_fail(self, side: str, round_start: int, amount: float, reason: str, asset: str = "BTC") -> str:
+        return "\n".join([f"⚠️ <b>Order gagal</b> {self._arrow(side)} {_e(side)} · {_e(asset.upper())} 5 Menit",
+                          LINE,
                           f"🕐 Ronde <b>{self._round(round_start, round_start + 300)}</b>",
                           f"💵 Taruhan <code>{money(amount)}</code> (tidak terpakai)",
                           f"📝 {_e(reason)[:300]}"])
@@ -175,7 +178,7 @@ class Telegram:
     def fmt_start(self, mode: str, strategy: str, wallet: str, balance: float | None,
                   summary: dict | None = None, today_bets: list[dict] | None = None) -> str:
         label = {"nyata": "💰 UANG ASLI", "simulasi": "🧪 SIMULASI", "off": "⏹ MATI"}.get(mode, mode)
-        lines = ["🤖 <b>BTC 5M Sniper aktif</b>", LINE,
+        lines = ["🤖 <b>5M Sniper aktif</b>", LINE,
                  f"⚙️ Strategi <b>{_e(strategy)}</b> · mode <b>{label}</b>",
                  f"👛 Wallet <code>{_e(wallet or '-')}</code>",
                  f"💼 Saldo catatan <b>{money(balance)}</b>",

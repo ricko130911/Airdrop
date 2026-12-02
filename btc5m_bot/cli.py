@@ -30,6 +30,23 @@ def _prob(text: str) -> float:
     return value
 
 
+SUPPORTED_ASSETS = ("BTC", "ETH", "BNB")
+
+
+def parse_assets(text: str | None, fallback: str = "BTC") -> list[str]:
+    """'btc, eth,BNB' -> ['BTC', 'ETH', 'BNB'] (urutan dipertahankan, tanpa duplikat)."""
+    out: list[str] = []
+    for part in (text or "").replace(" ", ",").split(","):
+        name = part.strip().upper()
+        if not name:
+            continue
+        if name not in SUPPORTED_ASSETS:
+            raise SystemExit(f"aset {name} belum didukung (pilihan: {', '.join(SUPPORTED_ASSETS)})")
+        if name not in out:
+            out.append(name)
+    return out or [fallback]
+
+
 def _add_model_args(p: argparse.ArgumentParser) -> None:
     d = Settings()
     p.add_argument("--simbol", default=d.symbol, help="pasangan Binance (bawaan BTCUSDT)")
@@ -68,7 +85,7 @@ def _settings(args: argparse.Namespace) -> Settings:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m btc5m_bot",
-        description="Bot sinyal market prediksi BTC Naik/Turun 5 menit (harga spot Binance).",
+        description="Bot market prediksi BTC/ETH/BNB Naik/Turun 5 menit (harga spot Binance).",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -93,6 +110,9 @@ def build_parser() -> argparse.ArgumentParser:
     web.add_argument("--telegram", action="store_true", help="kirim sinyal juga ke Telegram")
     web.add_argument("--backtest-hari", type=float, default=2.0,
                      help="backtest otomatis di dashboard, N hari (0 = mati; bawaan 2)")
+    web.add_argument("--aset", default=None,
+                     help="aset yang dijalankan, mis. BTC,ETH,BNB (bawaan: variabel BOT_ASSETS, atau "
+                          "aset dari --simbol)")
 
     bt = sub.add_parser("backtest", help="uji model & strategi pada data historis Binance")
     _add_model_args(bt)
@@ -104,6 +124,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     api = sub.add_parser("api-cek", help="cek API key prediksi Binance, wallet, saldo dan market (tanpa order)")
     api.add_argument("--zona", default=None, help="zona waktu, mis. +7 untuk WIB")
+    api.add_argument("--aset", default="BTC", type=str.upper, choices=SUPPORTED_ASSETS,
+                     help="aset market 5 menit yang dicek (bawaan BTC)")
     api.add_argument("--quote", type=float, default=1.0,
                      help="minta quote (tanpa order) sebesar N USDT untuk sisi unggul; 0 = lewati (bawaan 1)")
     api.add_argument("--env-file", default=ENV_FILE, help=f"file variabel lingkungan (bawaan {ENV_FILE})")
@@ -227,23 +249,45 @@ def main(argv: list[str] | None = None) -> int:
             offset = int(delta.total_seconds() // 60) if delta is not None else None
         import os
 
-        from .autotrade import build_from_env
+        from dataclasses import replace
 
-        # Telegram ditangani modul telegram.py (hanya order uang asli), bukan notifikasi sinyal.
-        engine = BotEngine(cfg, use_ws=not args.rest, journal_path=args.jurnal or None,
-                           notifier=Notifier(bell=False, telegram=False))
-        data_dir = os.path.dirname(os.path.abspath(args.jurnal)) if args.jurnal else "data"
-        engine.trader = build_from_env(os.path.join(data_dir, "auto.json"),
-                                       log=lambda kind, msg: engine.emit(kind, msg))
+        from .autotrade import AutoSwitch, build_from_env
+        from .engine import asset_of
+        from .ledger import Ledger
         from .telegram import Telegram
 
-        engine.telegram = Telegram.from_env(offset, on_error=lambda msg: engine.emit("warning", msg))
-        print("Telegram: " + ("aktif (hanya order uang asli)" if engine.telegram
+        assets = parse_assets(args.aset or os.environ.get("BOT_ASSETS"), fallback=asset_of(cfg.symbol))
+        data_dir = os.path.dirname(os.path.abspath(args.jurnal)) if args.jurnal else os.path.abspath("data")
+        # Dipakai bersama semua aset: satu saldo uang asli, satu tombol ON/OFF, satu bot Telegram.
+        ledger = Ledger(data_dir)
+        switch = AutoSwitch(os.path.join(data_dir, "auto.json"))
+        telegram = Telegram.from_env(offset, on_error=None)
+        engines: dict[str, BotEngine] = {}
+        for asset in assets:
+            journal = args.jurnal or None
+            if journal and asset != "BTC":          # BTC tetap memakai file lama
+                root, ext = os.path.splitext(journal)
+                journal = f"{root}_{asset.lower()}{ext or '.csv'}"
+            # Telegram ditangani modul telegram.py (hanya order uang asli), bukan notifikasi sinyal.
+            eng = BotEngine(replace(cfg, symbol=f"{asset}USDT"), use_ws=not args.rest, journal_path=journal,
+                            notifier=Notifier(bell=False, telegram=False), ledger=ledger)
+            eng.trader = build_from_env(os.path.join(data_dir, "auto.json"),
+                                        log=lambda kind, msg, eng=eng: eng.emit(kind, msg),
+                                        asset=asset, switch=switch)
+            eng.telegram = telegram
+            eng.primary = not engines
+            eng.primary_engine = next(iter(engines.values()), None)
+            engines[asset] = eng
+        primary = next(iter(engines.values()))
+        if telegram is not None:
+            telegram.on_error = lambda msg: primary.emit("warning", msg)
+        print("Aset: " + ", ".join(f"{a} ({e.edge_mode()})" for a, e in engines.items()))
+        print("Telegram: " + ("aktif (hanya order uang asli)" if telegram
                                else "tidak aktif (TELEGRAM_BOT_TOKEN/CHAT_ID kosong)"))
-        if engine.trader is not None:
-            print(f"Auto-tembak: mode {engine.trader.settings.mode}, "
-                  f"{'ON' if engine.trader.enabled else 'OFF'} (ubah ON/OFF di dashboard).")
-        serve(engine, host=args.host, port=args.port, password=args.password,
+        if primary.trader is not None:
+            print(f"Auto-tembak: mode {primary.trader.settings.mode}, "
+                  f"{'ON' if switch.enabled else 'OFF'} (ubah ON/OFF di dashboard, berlaku semua aset).")
+        serve(engines, host=args.host, port=args.port, password=args.password,
               backtest_days=args.backtest_hari, zone_offset_minutes=offset)
         return 0
 
@@ -356,7 +400,9 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
 
     key = os.environ.get("BINANCE_API_KEY", "").strip()
     secret = os.environ.get("BINANCE_API_SECRET", "").strip()
-    settings = AutoSettings.from_env()
+    asset = getattr(args, "aset", "BTC") or "BTC"
+    symbol = f"{asset}USDT"
+    settings = AutoSettings.from_env(asset)
     print("1) Kunci API")
     if not key or not secret:
         bad(f"BINANCE_API_KEY / BINANCE_API_SECRET belum terbaca dari {args.env_file}.")
@@ -395,7 +441,8 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     clock = ServerClock(BinanceRest())
     clock.sync()
     start, end = round_bounds(clock.now())
-    print(f"4) Mencari market BTC Naik/Turun 5 menit untuk ronde {fmt_time(start, zone)} - {fmt_time(end, zone)}")
+    print(f"4) Mencari market {asset} Naik/Turun 5 menit untuk ronde {fmt_time(start, zone)} - "
+          f"{fmt_time(end, zone)}")
     try:
         cats = api.categories()
         names = []
@@ -413,17 +460,18 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     for line in trader.diag:
         print(f"          {line}")
     if rm is None:
-        bad("market ronde ini tidak ditemukan. Kirim seluruh hasil ini ke pengembang, atau isi "
-            "BINANCE_PREDICTION_TOPIC_ID dengan ID topik (dari link Bagikan di app).")
+        var = "BINANCE_PREDICTION_TOPIC_ID" + ("" if asset == "BTC" else f"_{asset}")
+        bad(f"market {asset} 5 menit ronde ini tidak ditemukan. Kirim seluruh hasil ini ke pengembang, "
+            f"atau isi {var} dengan ID topik (dari link Bagikan di app).")
         return 1
     print("5) Market ronde berjalan")
     ok(f"topik {rm.topic_id}: {rm.title} | status trading {rm.trading_status or '-'}")
     ok(f"sumber harga resmi: {rm.price_feed or '-'} | tarif biaya market {rm.fee_rate_bps} bps | "
        f"slippage bawaan market {rm.slippage_bps} bps")
-    ours = BinanceRest().strike_for_round("BTCUSDT", start)
+    ours = BinanceRest().strike_for_round(symbol, start)
     if rm.start_price is not None:
         diff = (ours - rm.start_price) if ours is not None else None
-        status = "OK" if diff is None or abs(diff) <= 5 else "BEDA"
+        status = "OK" if diff is None or abs(diff) <= abs(rm.start_price) * 5e-5 else "BEDA"
         print(f"  [{status}]    target resmi API {rm.start_price:,.2f} (dipakai bot)"
               + (f" | perkiraan BID {ours:,.2f}, selisih {diff:+,.2f}" if diff is not None else ""))
     else:
@@ -438,10 +486,10 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
         from .autotrade import run_test_order
 
         left = end - clock.now()
-        last = BinanceRest().book_ticker("BTCUSDT")[0]
+        last = BinanceRest().book_ticker(symbol)[0]
         ref = rm.start_price or ours or last
         side = args.sisi or ("NAIK" if last >= ref else "TURUN")
-        print(f"6) TES ORDER ASLI ${args.tes_order:g} {side} | BTC {last:,.2f} vs target {ref:,.2f} | "
+        print(f"6) TES ORDER ASLI ${args.tes_order:g} {side} | {asset} {last:,.2f} vs target {ref:,.2f} | "
               f"sisa {left:.0f} dtk")
         if left < 25:
             bad("ronde hampir habis (< 25 detik). Jalankan lagi di awal ronde berikutnya.")
@@ -483,7 +531,7 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
 
     if args.quote > 0:
         print(f"6) Quote ${args.quote:g} (TANPA order)")
-        last = BinanceRest().book_ticker("BTCUSDT")[0]
+        last = BinanceRest().book_ticker(symbol)[0]
         side = "NAIK" if (rm.start_price or ours or last) <= last else "TURUN"
         try:
             q = api.quote(trader.wallet_address or "", rm.tokens[side], args.quote,

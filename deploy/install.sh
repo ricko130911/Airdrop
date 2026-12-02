@@ -88,6 +88,18 @@ BOT_STRATEGY=edge
 BOT_EDGE_NYATA=tidak
 ENVEDGE
 fi
+if ! grep -q 'BOT_ASSETS' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVASSET'
+
+# --- Multi-aset (market 5 menit) ---
+# Aset yang dipantau bersamaan; tiap aset punya tab sendiri di dashboard.
+BOT_ASSETS=BTC,ETH,BNB
+# Aset yang BOLEH memakai uang asli (lainnya simulasi). Tambah ETH/BNB setelah simulasinya terbukti.
+BOT_EDGE_NYATA_ASET=BTC
+# Maksimal taruhan uang asli per ronde, gabungan semua aset (BTC/ETH/BNB biasanya bergerak searah).
+BOT_MAX_TARUHAN_PER_RONDE=1
+ENVASSET
+fi
 chmod 600 "$ENV_FILE"
 PASS="$(grep '^BOT_DASHBOARD_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)"
 
