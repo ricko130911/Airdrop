@@ -471,7 +471,8 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     ours = BinanceRest().strike_for_round(symbol, start)
     if rm.start_price is not None:
         diff = (ours - rm.start_price) if ours is not None else None
-        status = "OK" if diff is None or abs(diff) <= abs(rm.start_price) * 5e-5 else "BEDA"
+        # Chainlink wajar selisih sedikit dari BID Binance; "BEDA" hanya bila > 0,05% (sama dengan bot).
+        status = "OK" if diff is None or abs(diff) <= abs(rm.start_price) * 0.0005 else "BEDA"
         print(f"  [{status}]    target resmi API {rm.start_price:,.2f} (dipakai bot)"
               + (f" | perkiraan BID {ours:,.2f}, selisih {diff:+,.2f}" if diff is not None else ""))
     else:
