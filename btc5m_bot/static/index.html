@@ -737,8 +737,9 @@ function renderEdge(e) {
     const parts = [document.createTextNode(`${st.side === "NAIK" ? "▲" : "▼"} ${st.side}: app `),
       el("b", "num", pct(st.ask, 0)), document.createTextNode(" vs model "), el("b", "num", pct(st.p, 1)),
       document.createTextNode(` (stres ${pct(st.p_stress, 1)})`)];
-    if (st.edge != null) parts.push(document.createTextNode(" · selisih "), el("b", "num", `${(st.edge * 100).toFixed(1)} poin`));
-    parts.push(document.createTextNode(" · "), st.ok ? el("span", "edge-ok", "✓ layak") : document.createTextNode(st.reason || ""));
+    const reason = st.reason || "";
+    if (st.edge != null && !reason.startsWith("selisih")) parts.push(document.createTextNode(" · selisih "), el("b", "num", `${(st.edge * 100).toFixed(1)} poin`));
+    parts.push(document.createTextNode(" · "), st.ok ? el("span", "edge-ok", "✓ layak") : document.createTextNode(reason));
     box.replaceChildren(...parts);
   } else {
     box.textContent = st.reason || "menunggu data…";
