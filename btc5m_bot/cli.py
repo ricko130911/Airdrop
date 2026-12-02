@@ -389,9 +389,10 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     ok(f"sumber harga resmi: {rm.price_feed or '-'}")
     ours = BinanceRest().strike_for_round("BTCUSDT", start)
     if rm.start_price is not None:
-        same = ours is not None and abs(ours - rm.start_price) < 0.005
-        print(f"  [{'OK' if same else 'BEDA'}]  target resmi API {rm.start_price:,.2f} | "
-              f"bot (BID) {ours:,.2f}" if ours else f"  [OK]    target resmi API {rm.start_price:,.2f}")
+        diff = (ours - rm.start_price) if ours is not None else None
+        status = "OK" if diff is None or abs(diff) <= 5 else "BEDA"
+        print(f"  [{status}]    target resmi API {rm.start_price:,.2f} (dipakai bot)"
+              + (f" | perkiraan BID {ours:,.2f}, selisih {diff:+,.2f}" if diff is not None else ""))
     else:
         print("  [INFO]  target resmi (startPrice) belum tersedia dari API untuk ronde ini.")
     if set(rm.tokens) == {"NAIK", "TURUN"}:

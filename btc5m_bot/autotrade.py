@@ -29,7 +29,8 @@ WEI = Decimal(10) ** 18
 MODES = ("off", "simulasi", "nyata")
 UP_WORDS = ("up", "naik", "higher", "above", "rise")
 DOWN_WORDS = ("down", "turun", "lower", "below", "fall")
-DEFAULT_QUERIES = ("BTC Up or Down 5 minutes", "Bitcoin Up or Down", "BTC 5 minute", "BTC")
+# Tanpa spasi: SDK meng-encode spasi sebagai '+' dan server menolak tanda tangannya (-1022).
+DEFAULT_QUERIES = ("BTC", "Bitcoin")
 FAILED_WORDS = ("FAIL", "CANCEL", "EXPIRE", "REJECT")
 FILLED_WORDS = ("FILL", "SUCCESS", "DONE", "COMPLETE", "MATCH")
 
@@ -237,6 +238,7 @@ class RoundMarket:
     market_id: int | None = None
     trading_status: str = ""
     start_price: float | None = None
+    end_price: float | None = None
     price_feed: str = ""
     tokens: dict[str, str] = field(default_factory=dict)      # NAIK/TURUN -> tokenId
     outcome_names: dict[str, str] = field(default_factory=dict)
@@ -245,7 +247,8 @@ class RoundMarket:
     def as_dict(self) -> dict:
         return {"topic_id": self.topic_id, "start": self.start, "end": self.end, "title": self.title,
                 "market_id": self.market_id, "trading_status": self.trading_status,
-                "start_price": self.start_price, "price_feed": self.price_feed,
+                "start_price": self.start_price, "end_price": self.end_price,
+                "price_feed": self.price_feed,
                 "outcomes": dict(self.outcome_names)}
 
 
@@ -257,6 +260,7 @@ def parse_round_market(detail: dict, topic_id: int) -> RoundMarket:
         end=to_seconds(detail.get("endDate")) or 0.0,
         title=str(detail.get("title") or ""),
         start_price=to_float(variant.get("startPrice")),
+        end_price=to_float(variant.get("endPrice")),
         price_feed=" ".join(str(variant.get(k) or "") for k in ("priceFeedProvider", "priceFeedSymbol")).strip(),
         fetched_at=time.time(),
     )
@@ -532,6 +536,17 @@ class AutoTrader:
     def _finish(self, result: dict) -> dict:
         self.last_result = result
         return result
+
+    def official_end_price(self, round_start: int) -> float | None:
+        """Harga akhir resmi (variantData.endPrice) ronde yang sudah selesai, bila sudah tersedia."""
+        rm = self.markets.get(round_start)
+        if rm is None:
+            return None
+        if rm.end_price is None and time.time() - rm.fetched_at >= 3:
+            fresh = parse_round_market(self.api.detail(rm.topic_id), rm.topic_id)
+            fresh.tokens = fresh.tokens or rm.tokens
+            self.markets[round_start] = rm = fresh
+        return rm.end_price
 
     def order_status(self, order_id: str) -> dict | None:
         """Cari order di riwayat. Hasil: {'state': TERISI|GAGAL|PROSES, 'usdt', 'shares', 'raw_status'}."""

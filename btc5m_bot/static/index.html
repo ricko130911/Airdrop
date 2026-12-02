@@ -497,7 +497,7 @@ function applyState(d) {
   $("strikeSrc").textContent = d.strike_source === "manual" ? "koreksi manual" : `Binance ${d.symbol} · ${d.strike_source}`;
   const chk = $("strikeCheck");
   chk.textContent = d.strike_check;
-  chk.className = "badge " + (d.strike_check === "cocok" ? "ok" : d.strike_check === "beda" ? "bad" : "");
+  chk.className = "badge " + (["cocok", "resmi"].includes(d.strike_check) ? "ok" : d.strike_check === "beda" ? "bad" : "");
   $("clockTxt").textContent = d.clock_synced ? `${d.clock_offset >= 0 ? "+" : "−"}${Math.abs(d.clock_offset).toFixed(3)} dtk` : "belum sinkron";
 
   // peluang

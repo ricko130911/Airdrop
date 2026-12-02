@@ -280,3 +280,34 @@ def test_engine_auto_execute_records_bet_and_official_strike(fake_api, tmp_path)
     assert checks == []
     assert eng.account(with_recent=True)["recent"][0]["untuk_dimenangkan"] == pytest.approx(20.3)
     assert eng.snapshot()["auto"]["mode"] == "nyata"
+
+
+def test_official_strike_and_final_price_used(fake_api, tmp_path):
+    from btc5m_bot.engine import RoundState
+
+    rs = RoundState(ROUND, ROUND + 300, strike_ws=59860.24, strike_api=59860.25)
+    assert rs.strike == pytest.approx(59860.25) and rs.strike_check == "resmi"
+    rs.strike_api = 59800.0
+    assert rs.strike_check == "beda"                  # selisih besar = salah market/sumber
+
+    def path(t):
+        return 59938.99 + wiggle(t) if t < ROUND else 59938.99 - min(150.0, t - ROUND)
+
+    eng, clock = make_engine(path, ROUND + 2, tmp_path)
+    eng.trader = make_trader(fake_api, mode="simulasi")
+    eng.bootstrap()
+    eng.step()
+    eng.trader.market_for_round(ROUND, ROUND + 300)
+    eng.current.strike_api = 59938.99                  # diisi thread auto-tembak di VPS
+    eng.step()
+    assert eng.snapshot()["strike_check"] == "resmi"
+    eng.ledger.add_bet(ROUND, "TURUN", 20, 20.4, now=ROUND + 280)
+    clock.t = ROUND + 303
+    eng.step()                                         # ronde selesai -> menunggu harga akhir resmi
+    assert eng.pending and eng.account(with_recent=True)["recent"][0]["status"] == "TERBUKA"
+    eng.pending[0].final_api = 59900.0                 # harga akhir resmi (endPrice) dari API
+    clock.t = ROUND + 305
+    eng.step()
+    bet = eng.account(with_recent=True)["recent"][0]
+    assert bet["status"] == "MENANG" and bet["harga_akhir"] == pytest.approx(59900.0)
+    assert bet["target"] == pytest.approx(59938.99)

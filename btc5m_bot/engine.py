@@ -45,6 +45,7 @@ class RoundState:
     strike_ws: float | None = None
     strike_manual: float | None = None
     strike_api: float | None = None
+    final_api: float | None = None
     signal: Decision | None = None
     signal_left: float = 0.0
     signal_price: float = 0.0
@@ -80,11 +81,13 @@ class RoundState:
 
     @property
     def strike_check(self) -> str:
-        ours = self.strike_ws if self.strike_ws is not None else self.strike_rest
-        other = self.strike_api if self.strike_api is not None else (
-            self.strike_rest if self.strike_ws is not None else None)
-        if ours is not None and other is not None:
-            return "cocok" if abs(ours - other) < 0.005 else "beda"
+        if self.strike_manual is None and self.strike_api is not None:
+            # Target resmi dari platform (Chainlink). Perkiraan bot boleh selisih beberapa sen;
+            # hanya selisih besar (> $5, mis. salah market) yang dianggap "beda".
+            ours = self.strike_ws if self.strike_ws is not None else self.strike_rest
+            return "beda" if ours is not None and abs(ours - self.strike_api) > 5 else "resmi"
+        if self.strike_rest is not None and self.strike_ws is not None:
+            return "cocok" if abs(self.strike_rest - self.strike_ws) < 0.005 else "beda"
         return "satu sumber" if self.strike is not None else "menunggu"
 
 
@@ -345,6 +348,10 @@ class BotEngine:
                     rm = trader.market_for_round(rs.start, rs.end)
                     if rm is not None and rm.start_price is not None and rs is self.current:
                         rs.strike_api = rm.start_price
+                for prs in list(self.pending):
+                    if prs.final_api is None and prs.start in trader.markets \
+                            and self.clock.now() >= prs.end + 1:
+                        prs.final_api = trader.official_end_price(prs.start)
                 for item in list(checks):
                     if now >= item[3]:
                         self._check_order(item, checks)
@@ -546,9 +553,12 @@ class BotEngine:
                                 f"(sumber: {rs.strike_source}, {rs.strike_check}).",
                       strike=strike, source=rs.strike_source, check=rs.strike_check)
             rs.announced_check = rs.strike_check
-        elif rs.strike_check != rs.announced_check and rs.strike_check in ("cocok", "beda"):
+        elif rs.strike_check != rs.announced_check and rs.strike_check in ("cocok", "beda", "resmi"):
             rs.announced_check = rs.strike_check
-            if rs.strike_check == "cocok":
+            if rs.strike_check == "resmi":
+                self.emit("strike", f"Target resmi dari API Binance: {strike:,.2f} ✓", strike=strike,
+                          source=rs.strike_source, check="resmi")
+            elif rs.strike_check == "cocok":
                 self.emit("strike", f"Target terkonfirmasi 2 sumber ({rs.strike_source}): "
                                     f"{strike:,.2f} ✓", strike=strike, source=rs.strike_source,
                           check="cocok")
@@ -603,6 +613,12 @@ class BotEngine:
                 continue
             rs.last_settle_try = now
             final = None
+            if rs.final_api is not None:
+                self.pending.remove(rs)
+                self._settle(rs, rs.final_api)
+                continue
+            if self.trader is not None and rs.start in self.trader.markets and now < rs.end + 90:
+                continue  # tunggu harga akhir resmi dari API (diambil di thread auto-tembak)
             nxt = self.current
             if nxt is not None and nxt.start == rs.end and nxt.strike_ws is not None:
                 final = nxt.strike_ws  # BID order book tepat saat ronde berakhir
