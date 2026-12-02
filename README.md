@@ -82,6 +82,61 @@ Saran taruhan: minimal saat jarak ke target 1–1,5× lonjakan terbesar, tengah 
 (aturan kehati-hatian, bukan jaminan). Satu kekalahan $40 menghapus untung ±40–100 kemenangan
 kecil, jadi patuhi batas harga dan batas rugi.
 
+## Auto-tembak penuh lewat API Binance (opsional)
+
+Bot bisa memasang order sendiri lewat **Binance Wallet Prediction Markets API** resmi, memakai
+SDK resmi Binance (`binance-sdk-w3w-prediction`). Setiap sinyal TEMBAK:
+
+1. Bot mencari market ronde berjalan dan membaca **target resmi** (`startPrice`) dari API.
+   Target ini dipakai sebagai sumber utama, jadi pasti sama dengan app.
+2. Bot meminta quote MARKET BUY sebesar saran taruhan ($20/$30/$40).
+3. Bot menghitung **harga terburuk** (sudah termasuk biaya dan slippage). Order dikirim hanya jika harga
+   itu ≤ batas layak. Jika tidak, ronde dilewati.
+4. Order dikirim sebagai **MARKET FOK** (terisi penuh seketika atau batal). Status dicek di riwayat
+   order, lalu taruhan otomatis tercatat di kartu **Uang asli**.
+5. Kemenangan yang sudah bisa diklaim **diklaim otomatis** (redeem) tiap menit.
+
+Pengaman: bawaan mode `off`. Mode `simulasi` melakukan semua langkah kecuali mengirim order. Tombol
+**ON/OFF** di dashboard bawaannya OFF. Order tidak dikirim jika batas rugi harian tercapai, sinyal sudah
+BATAL, sisa waktu < 1 detik, atau sisi Naik/Turun tidak dikenali dengan pasti. API key tidak pernah
+ditampilkan di log atau dashboard.
+
+### Langkah aktivasi
+
+1. **Di app Binance:** selesaikan verifikasi identitas, buat **Prediction Account**, dan selesaikan
+   **Prediction SAS authorization**.
+2. **Buat API key** di Binance → Akun → API Management:
+   - aktifkan izin **Prediction Trading** (dan Read);
+   - **batasi IP** ke IP VPS (`45.63.124.219`);
+   - **jangan** aktifkan izin withdrawal.
+3. **Simpan kunci di VPS, bukan di chat.** Login VPS dari Termux, lalu:
+   ```bash
+   nano /etc/btc5m-bot.env
+   ```
+   Hapus tanda `#` dan isi:
+   ```
+   BINANCE_API_KEY=isi_api_key_anda
+   BINANCE_API_SECRET=isi_secret_anda
+   BOT_AUTO_MODE=simulasi
+   ```
+   Simpan dengan Ctrl+O, Enter, lalu Ctrl+X.
+4. **Cek koneksi (tanpa order):** `btc5m-api-cek`. Hasilnya menampilkan wallet, saldo, market BTC
+   5 menit, target resmi vs target bot, dan contoh quote $1. Jika ada `[GAGAL]`, ikuti petunjuknya.
+5. Jalankan `systemctl restart btc5m-bot`, lalu nyalakan tombol **🤖 Auto-tembak** di dashboard.
+   Biarkan mode **simulasi** berjalan beberapa jam dan periksa log "🧪 SIMULASI" di Aktivitas bot.
+6. Jika hasil simulasi sesuai, ubah `BOT_AUTO_MODE=nyata` di file yang sama, jalankan
+   `systemctl restart btc5m-bot`, lalu nyalakan tombolnya (ada konfirmasi).
+
+Untuk mematikan seketika: matikan tombol di dashboard, atau ubah ke `BOT_AUTO_MODE=off` lalu restart.
+
+Catatan:
+- Jika `btc5m-api-cek` menyebut **lokasi diblokir (451)**, server VPS berada di negara yang tidak
+  dilayani API Binance. Pindahkan VPS ke lokasi yang dilayani.
+- Market dicari otomatis lewat pencarian. Jika tidak ketemu, isi `BINANCE_PREDICTION_TOPIC_ID`
+  dengan ID topik market BTC 5 menit.
+- Opsi lain: `BOT_SLIPPAGE_BPS` (bawaan 100 = 1%), `BINANCE_FUNDING_SOURCE` (`MPC` = Binance Wallet,
+  `CEX` = saldo exchange), `BINANCE_ACCOUNT_TYPE` (`SPOT`/`FUNDING`).
+
 ## Cara kerja
 
 1. **Target = harga BID BTCUSDT Binance, tepat di batas detik.** App memakai harga **BID terbaik
@@ -209,8 +264,10 @@ Opsi khusus `web`: `--host`, `--port`, `--password` (atau variabel `BOT_DASHBOAR
 
 ## Batasan
 
-- **Tidak ada order otomatis.** API resmi untuk market prediksi Binance belum bisa dipastikan bisa
-  diakses pengguna biasa. Sinyal rata-rata muncul ±14 detik sebelum ronde berakhir.
+- **Order otomatis butuh API key dengan izin Prediction Trading** (lihat bagian Auto-tembak). Tanpa itu
+  eksekusi manual di app. Sinyal rata-rata muncul ±14 detik sebelum ronde berakhir.
+- **Auto-tembak dibangun dari spesifikasi SDK resmi dan diuji dengan server tiruan**, belum dengan
+  akun asli. Jalankan `btc5m-api-cek` dan mode simulasi dulu sebelum uang asli.
 - **Aturan harga akhir.** Bot mengasumsikan harga akhir juga BID saat ronde berakhir (sama seperti
   target). Cocokkan beberapa ronde lewat tab "Lampau" di app. Harga akhir yang sama persis dengan
   target dihitung sebagai kalah.
@@ -230,5 +287,6 @@ python -m pytest -q
 - `btc5m_bot/binance.py`, `clock.py`: data Binance & jam server
 - `btc5m_bot/web.py`, `static/index.html`: dashboard
 - `btc5m_bot/ledger.py`: catatan taruhan uang asli, saldo, saran taruhan
+- `btc5m_bot/autotrade.py`: auto-tembak lewat API prediksi resmi (SDK Binance)
 - `btc5m_bot/backtest.py`: backtest
 - `deploy/install.sh`: installer VPS

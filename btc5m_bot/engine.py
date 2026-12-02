@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import math
 import os
+import queue
 import threading
 import time
 from collections import deque
@@ -18,6 +19,11 @@ from .binance import BinanceError, BinanceRest, PriceFeed
 from .clock import ServerClock
 from .config import Settings
 from .ledger import Ledger, suggest_stake
+
+try:  # hanya untuk anotasi tipe
+    from .autotrade import AutoTrader
+except Exception:  # pragma: no cover
+    AutoTrader = None  # type: ignore[assignment,misc]
 from .model import PriceHistory, VolEstimator, expected_move_usd, prob_up
 from .notify import Notifier
 from .rounds import round_bounds
@@ -38,6 +44,7 @@ class RoundState:
     strike_rest: float | None = None
     strike_ws: float | None = None
     strike_manual: float | None = None
+    strike_api: float | None = None
     signal: Decision | None = None
     signal_left: float = 0.0
     signal_price: float = 0.0
@@ -51,17 +58,18 @@ class RoundState:
 
     @property
     def strike(self) -> float | None:
-        """Target dipakai: manual > BID order book live (WebSocket) > perkiraan BID (REST)."""
-        if self.strike_manual is not None:
-            return self.strike_manual
-        if self.strike_ws is not None:
-            return self.strike_ws
-        return self.strike_rest
+        """Target dipakai: manual > resmi API > BID order book live > perkiraan BID (REST)."""
+        for value in (self.strike_manual, self.strike_api, self.strike_ws, self.strike_rest):
+            if value is not None:
+                return value
+        return None
 
     @property
     def strike_source(self) -> str:
         if self.strike_manual is not None:
             return "manual"
+        if self.strike_api is not None:
+            return "resmi API Binance"
         if self.strike_rest is not None and self.strike_ws is not None:
             return "BID order book + cek transaksi"
         if self.strike_ws is not None:
@@ -72,8 +80,11 @@ class RoundState:
 
     @property
     def strike_check(self) -> str:
-        if self.strike_rest is not None and self.strike_ws is not None:
-            return "cocok" if abs(self.strike_rest - self.strike_ws) < 0.005 else "beda"
+        ours = self.strike_ws if self.strike_ws is not None else self.strike_rest
+        other = self.strike_api if self.strike_api is not None else (
+            self.strike_rest if self.strike_ws is not None else None)
+        if ours is not None and other is not None:
+            return "cocok" if abs(ours - other) < 0.005 else "beda"
         return "satu sumber" if self.strike is not None else "menunggu"
 
 
@@ -106,8 +117,10 @@ class BotEngine:
     def __init__(self, cfg: Settings, use_ws: bool = True, journal_path: str | None = None,
                  rest: BinanceRest | None = None, notifier: Notifier | None = None,
                  feed: PriceFeed | None = None, clock: ServerClock | None = None,
-                 ledger: Ledger | None = None) -> None:
+                 ledger: Ledger | None = None, trader: "AutoTrader | None" = None) -> None:
         self.cfg = cfg
+        self.trader = trader
+        self._jobs: "queue.Queue[tuple]" = queue.Queue()
         self.zone_offset_minutes: int | None = None
         self.rest = rest or BinanceRest()
         self.clock = clock or ServerClock(self.rest)
@@ -183,6 +196,8 @@ class BotEngine:
         self._load_recent_rounds(now_s)
         self._settle_old_bets(now_s)
         self.feed.start()
+        if self.trader is not None:
+            threading.Thread(target=self._trader_loop, name="auto-trader", daemon=True).start()
 
     def _load_journal(self) -> None:
         signals: dict[int, dict] = {}
@@ -297,6 +312,103 @@ class BotEngine:
                           f"${settings.taruhan_min:,.0f}-${settings.taruhan_maks:,.0f}, batas rugi harian "
                           f"${settings.batas_rugi_harian:,.0f}.")
         return self.account()
+
+    # ------------------------------------------------------------------ auto-tembak
+    def _trader_loop(self) -> None:
+        """Thread terpisah: semua panggilan API prediksi (supaya loop utama tidak tersendat)."""
+        trader = self.trader
+        assert trader is not None
+        try:
+            trader.setup()
+            self.emit("info", f"API prediksi tersambung. Wallet {trader.status()['wallet']}, "
+                              f"mode {trader.settings.mode}, auto-tembak "
+                              f"{'ON' if trader.enabled else 'OFF'}.")
+        except Exception as exc:  # noqa: BLE001
+            trader.last_error = str(exc)
+            self.emit("warning", f"API prediksi belum siap: {exc}")
+        checks: list[list] = []          # [bet_id, order_id, deadline, next_check]
+        last_redeem = 0.0
+        last_market_try = 0.0
+        while not self._stop.is_set():
+            try:
+                job = self._jobs.get(timeout=0.5)
+            except queue.Empty:
+                job = None
+            try:
+                if job and job[0] == "execute":
+                    self._auto_execute(*job[1:], checks=checks)
+                now = time.time()
+                rs = self.current
+                if rs is not None and rs.strike_api is None and trader.ready \
+                        and self.clock.now() >= rs.start + 0.5 and now - last_market_try >= 2.0:
+                    last_market_try = now
+                    rm = trader.market_for_round(rs.start, rs.end)
+                    if rm is not None and rm.start_price is not None and rs is self.current:
+                        rs.strike_api = rm.start_price
+                for item in list(checks):
+                    if now >= item[3]:
+                        self._check_order(item, checks)
+                if now - last_redeem >= 60:
+                    last_redeem = now
+                    claimed = trader.redeem_claimable()
+                    if claimed:
+                        self.emit("bet", f"Klaim kemenangan otomatis: {len(claimed)} posisi.")
+            except Exception as exc:  # noqa: BLE001 - jangan matikan thread
+                trader.last_error = str(exc)
+                self.emit("warning", f"Auto-tembak: {exc}")
+                time.sleep(1.0)
+
+    def _auto_execute(self, rs: RoundState, side: str, stake: float, max_price: float,
+                      checks: list) -> None:
+        trader = self.trader
+        assert trader is not None
+        if rs.cancelled:
+            self.emit("auto", "Auto-tembak dibatalkan: sinyal sudah BATAL.", result=None)
+            return
+        if self.clock.now() > rs.end - 1.0:
+            self.emit("auto", "Auto-tembak dilewati: waktu ronde habis.", result=None)
+            return
+        if rs.strike_api is None and rs.strike_check == "beda":
+            self.emit("auto", "Auto-tembak dilewati: sumber harga target berbeda dan target resmi "
+                              "API belum tersedia.", result=None)
+            return
+        result = trader.execute(side, stake, max_price, rs.start, rs.end)
+        label = {"TERKIRIM": "🤖 ORDER DIKIRIM", "SIMULASI": "🧪 SIMULASI", "DILEWATI": "⏭ DILEWATI",
+                 "GAGAL": "❌ GAGAL"}.get(result["status"], result["status"])
+        price = f" harga ±{result['price']:.2%}" if result.get("price") else ""
+        self.emit("auto", f"{label}: {side} ${stake:,.0f}{price}. {result['reason']}", result=result)
+        if result["status"] == "TERKIRIM" and result.get("shares"):
+            bet = self.ledger.add_bet(rs.start, side, stake, result["shares"], now=self.clock.now(),
+                                      source="otomatis", order_id=str(result.get("order_id") or ""))
+            now = time.time()
+            checks.append([bet["id"], result.get("order_id"), now + 90, now + 2])
+            self.emit("bet", f"Taruhan otomatis dicatat: {side} ${stake:,.2f} -> menang jadi "
+                             f"${result['shares']:,.2f}.", bet=bet)
+
+    def _check_order(self, item: list, checks: list) -> None:
+        bet_id, order_id, deadline, _ = item
+        trader = self.trader
+        status = trader.order_status(str(order_id)) if (trader and order_id) else None
+        if status and status["state"] == "TERISI":
+            checks.remove(item)
+            if status.get("usdt") or status.get("shares"):
+                self.ledger.update_bet(bet_id, status.get("usdt"), status.get("shares"))
+            self.emit("bet", f"Order #{bet_id} TERISI ({status['raw_status']}).")
+        elif status and status["state"] == "GAGAL":
+            checks.remove(item)
+            self.ledger.delete_bet(bet_id)
+            self.emit("warning", f"Order otomatis tidak terisi ({status['raw_status']}); catatan taruhan dihapus.")
+        elif time.time() > deadline:
+            checks.remove(item)
+            self.emit("warning", f"Status order #{bet_id} belum jelas setelah 90 detik; cek riwayat order di app.")
+        else:
+            item[3] = time.time() + 3
+
+    def set_auto_enabled(self, value: bool) -> dict:
+        if self.trader is None:
+            raise ValueError("auto-tembak belum dikonfigurasi (API key / BOT_AUTO_MODE)")
+        self.trader.set_enabled(value)
+        return self.trader.status()
 
     def set_manual_strike(self, value: float | None) -> None:
         with self.lock:
@@ -429,21 +541,28 @@ class BotEngine:
         if strike is not None and strike != rs.announced_strike:
             rs.announced_strike = strike
             if rs.strike_check == "beda":
-                self.emit("warning", f"BID order book {rs.strike_ws:,.2f} berbeda dengan perkiraan dari "
-                                     f"transaksi {rs.strike_rest:,.2f}; bot memakai BID order book.")
+                self.emit("warning", self._strike_diff_text(rs))
             self.emit("strike", f"Harga yang perlu dikalahkan: {strike:,.2f} "
                                 f"(sumber: {rs.strike_source}, {rs.strike_check}).",
                       strike=strike, source=rs.strike_source, check=rs.strike_check)
             rs.announced_check = rs.strike_check
-        elif rs.announced_check == "satu sumber" and rs.strike_check in ("cocok", "beda"):
+        elif rs.strike_check != rs.announced_check and rs.strike_check in ("cocok", "beda"):
             rs.announced_check = rs.strike_check
             if rs.strike_check == "cocok":
-                self.emit("strike", f"Target terkonfirmasi 2 sumber: BID order book dan data transaksi "
-                                    f"sama-sama {rs.strike_ws:,.2f} ✓", strike=strike,
-                          source=rs.strike_source, check="cocok")
+                self.emit("strike", f"Target terkonfirmasi 2 sumber ({rs.strike_source}): "
+                                    f"{strike:,.2f} ✓", strike=strike, source=rs.strike_source,
+                          check="cocok")
             else:
-                self.emit("warning", f"BID order book {rs.strike_ws:,.2f} berbeda dengan perkiraan dari "
-                                     f"transaksi {rs.strike_rest:,.2f}; bot memakai BID order book.")
+                self.emit("warning", self._strike_diff_text(rs))
+
+    @staticmethod
+    def _strike_diff_text(rs: RoundState) -> str:
+        parts = []
+        for label, value in (("resmi API", rs.strike_api), ("BID order book", rs.strike_ws),
+                             ("perkiraan dari transaksi", rs.strike_rest)):
+            if value is not None:
+                parts.append(f"{label} {value:,.2f}")
+        return f"Sumber target berbeda ({'; '.join(parts)}). Bot memakai: {rs.strike_source}."
 
     def _handle_signal(self, rs: RoundState, decision: Decision, p_up: float, left: float,
                        price: float, strike: float) -> None:
@@ -465,6 +584,8 @@ class BotEngine:
                       stake=rs.signal_stake, min_payout=min_payout)
             if self.notifier:
                 self.notifier.alert(msg)
+            if self.trader is not None and self.trader.enabled and self.trader.settings.mode != "off":
+                self._jobs.put(("execute", rs, decision.side, rs.signal_stake, decision.max_price))
         elif rs.signal is not None and not rs.cancelled and left > 0:
             prob_side = p_up if rs.signal.side == NAIK else 1.0 - p_up
             if prob_side < self.cfg.cancel_prob:
@@ -559,6 +680,7 @@ class BotEngine:
                 data["events"] = list(self.events)[::-1][:30]
                 data["config"] = self.cfg.to_dict()
         data["account"] = self.account(with_recent=full)
+        data["auto"] = self.trader.status() if self.trader is not None else None
         return data
 
 

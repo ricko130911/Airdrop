@@ -1,0 +1,507 @@
+"""Auto-tembak lewat API resmi Binance Wallet Prediction (SDK `binance-sdk-w3w-prediction`).
+
+Alur setiap sinyal TEMBAK:
+  1. cari market ronde berjalan (BTC Naik/Turun 5 menit) dan token sisi NAIK/TURUN;
+  2. minta quote MARKET BUY sebesar taruhan;
+  3. hitung harga efektif terburuk = jumlah / minimal lembar yang diterima (sudah termasuk
+     biaya & slippage). Beli HANYA jika harga itu <= harga maksimal yang layak dari bot;
+  4. mode "simulasi": berhenti di sini dan catat hasilnya. Mode "nyata": pasang order
+     MARKET FOK (terisi penuh seketika atau batal), lalu cek statusnya di riwayat order.
+
+Selain itu modul ini membaca `variantData.startPrice` dari API = harga target resmi platform.
+
+API key & secret dibaca dari variabel lingkungan BINANCE_API_KEY / BINANCE_API_SECRET
+(di VPS: /etc/btc5m-bot.env). Kunci tidak pernah ditulis ke log, jurnal, atau dashboard.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from typing import Any, Callable
+
+WEI = Decimal(10) ** 18
+MODES = ("off", "simulasi", "nyata")
+UP_WORDS = ("up", "naik", "higher", "above", "rise")
+DOWN_WORDS = ("down", "turun", "lower", "below", "fall")
+DEFAULT_QUERIES = ("BTC Up or Down 5 minutes", "Bitcoin Up or Down 5 min", "BTC 5 minute", "BTC 5min")
+FAILED_WORDS = ("FAIL", "CANCEL", "EXPIRE", "REJECT")
+FILLED_WORDS = ("FILL", "SUCCESS", "DONE", "COMPLETE", "MATCH")
+
+
+class AutoTradeError(RuntimeError):
+    pass
+
+
+def to_wei(usdt: float) -> str:
+    return str(int((Decimal(str(usdt)) * WEI).to_integral_value(rounding=ROUND_DOWN)))
+
+
+def from_wei(value: Any) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        return float(Decimal(str(value)) / WEI)
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def to_seconds(value: Any) -> float | None:
+    """Waktu dari API (detik atau milidetik) -> detik."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return v / 1000.0 if v > 1e11 else v
+
+
+def to_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z]+", (text or "").lower()))
+
+
+def outcome_side(name: str) -> str | None:
+    words = _words(name)
+    up = any(w in words for w in UP_WORDS)
+    down = any(w in words for w in DOWN_WORDS)
+    if up and not down:
+        return "NAIK"
+    if down and not up:
+        return "TURUN"
+    return None
+
+
+def looks_like_btc_5m(topic: dict) -> bool:
+    text = " ".join(str(topic.get(k) or "") for k in ("title", "slug", "question", "symbol")).lower()
+    has_btc = "btc" in text or "bitcoin" in text
+    has_5m = bool(re.search(r"(^|[^0-9])5\s*(-|\s)?(m\b|min|minute|menit)", text)) or "5m" in text
+    return has_btc and has_5m
+
+
+# ---------------------------------------------------------------------------------- API
+class PredictionAPI:
+    """Pembungkus tipis SDK resmi. Semua request ditandatangani oleh SDK (HMAC-SHA256)."""
+
+    def __init__(self, api_key: str, api_secret: str, base_path: str | None = None,
+                 timeout_ms: int = 4000) -> None:
+        try:
+            from binance_common.configuration import ConfigurationRestAPI
+            from binance_sdk_w3w_prediction.w3w_prediction import W3wPrediction
+        except ImportError as exc:  # pragma: no cover - tergantung instalasi
+            raise AutoTradeError("paket 'binance-sdk-w3w-prediction' belum terpasang "
+                                 "(pip install binance-sdk-w3w-prediction)") from exc
+        if not api_key or not api_secret:
+            raise AutoTradeError("BINANCE_API_KEY / BINANCE_API_SECRET belum diisi")
+        config = ConfigurationRestAPI(api_key=api_key, api_secret=api_secret, base_path=base_path,
+                                      timeout=timeout_ms, retries=0)
+        self.rest = W3wPrediction(config_rest_api=config).rest_api
+
+    def call(self, method: str, path: str, **params: Any) -> Any:
+        params = {k: v for k, v in params.items() if v is not None}
+        try:
+            # Fungsi inti SDK (penandatanganan & encoding sama persis dengan method SDK),
+            # dipanggil langsung karena helper generik SDK `send_signed_request` gagal di Python 3.13.
+            from binance_common.utils import send_request
+
+            resp = send_request(self.rest._session, self.rest.configuration, method, path,
+                                payload=params, body=None,
+                                time_unit=self.rest.configuration.time_unit,
+                                response_model=None, is_signed=True, signer=self.rest._signer)
+            data = resp.data()
+        except Exception as exc:  # noqa: BLE001 - pesan error SDK diringkas & disensor
+            raise AutoTradeError(f"{path.rsplit('/', 1)[-1]}: {exc.__class__.__name__}: "
+                                 f"{clean_error(str(exc))}") from exc
+        if hasattr(data, "model_dump"):
+            data = data.model_dump(by_alias=True)
+        if isinstance(data, (bytes, str)):
+            try:
+                data = json.loads(data)
+            except ValueError:
+                pass
+        if isinstance(data, dict) and "data" in data and ("code" in data or "success" in data):
+            data = data["data"]
+        return data
+
+    P = "/sapi/v1/w3w/wallet/prediction"
+
+    def wallets(self) -> list[dict]:
+        data = self.call("GET", f"{self.P}/wallet/list")
+        return (data or {}).get("wallets") or [] if isinstance(data, dict) else list(data or [])
+
+    def balances(self) -> list[dict]:
+        data = self.call("GET", f"{self.P}/balance/payment-options")
+        return (data or {}).get("items") or [] if isinstance(data, dict) else list(data or [])
+
+    def search(self, query: str, top_k: int = 20) -> list[dict]:
+        data = self.call("GET", f"{self.P}/market/search", query=query, top_k=top_k)
+        if isinstance(data, dict):
+            for key in ("items", "list", "marketTopics", "results"):
+                if isinstance(data.get(key), list):
+                    return data[key]
+            return [data] if data.get("marketTopicId") else []
+        return list(data or [])
+
+    def detail(self, topic_id: int) -> dict:
+        data = self.call("GET", f"{self.P}/market/detail", market_topic_id=int(topic_id))
+        return data if isinstance(data, dict) else {}
+
+    def quote(self, wallet_address: str, token_id: str, amount_usdt: float, slippage_bps: int,
+              funding_source: str) -> dict:
+        data = self.call("POST", f"{self.P}/trade/get-quote", wallet_address=wallet_address,
+                         token_id=str(token_id), side="BUY", amount_in=to_wei(amount_usdt),
+                         order_type="MARKET", slippage_bps=int(slippage_bps),
+                         funding_source=funding_source)
+        return data if isinstance(data, dict) else {}
+
+    def place(self, wallet_address: str, wallet_id: str, quote_id: str, slippage_bps: int,
+              account_type: str, funding_source: str) -> dict:
+        data = self.call("POST", f"{self.P}/trade/place-order-bundle", wallet_address=wallet_address,
+                         wallet_id=str(wallet_id), quote_id=str(quote_id), time_in_force="FOK",
+                         account_type=account_type, order_type="MARKET",
+                         slippage_bps=int(slippage_bps), funding_source=funding_source)
+        return data if isinstance(data, dict) else {}
+
+    def orders(self, wallet_address: str, limit: int = 20) -> list[dict]:
+        data = self.call("GET", f"{self.P}/order/history", wallet_address=wallet_address, limit=limit)
+        return (data or {}).get("orders") or [] if isinstance(data, dict) else list(data or [])
+
+    def positions(self, wallet_address: str, tab: str | None = None) -> list[dict]:
+        data = self.call("GET", f"{self.P}/position/list", wallet_address=wallet_address, tab=tab,
+                         limit=100)
+        return (data or {}).get("positions") or [] if isinstance(data, dict) else list(data or [])
+
+    def redeem(self, wallet_address: str, wallet_id: str, token_ids: list[str]) -> dict:
+        data = self.call("POST", f"{self.P}/batch-redeem", wallet_address=wallet_address,
+                         wallet_id=str(wallet_id), token_ids=[str(t) for t in token_ids])
+        return data if isinstance(data, dict) else {}
+
+
+# ---------------------------------------------------------------------------------- market
+@dataclass
+class RoundMarket:
+    topic_id: int
+    start: float
+    end: float
+    title: str = ""
+    market_id: int | None = None
+    trading_status: str = ""
+    start_price: float | None = None
+    price_feed: str = ""
+    tokens: dict[str, str] = field(default_factory=dict)      # NAIK/TURUN -> tokenId
+    outcome_names: dict[str, str] = field(default_factory=dict)
+    fetched_at: float = 0.0
+
+    def as_dict(self) -> dict:
+        return {"topic_id": self.topic_id, "start": self.start, "end": self.end, "title": self.title,
+                "market_id": self.market_id, "trading_status": self.trading_status,
+                "start_price": self.start_price, "price_feed": self.price_feed,
+                "outcomes": dict(self.outcome_names)}
+
+
+def parse_round_market(detail: dict, topic_id: int) -> RoundMarket:
+    variant = detail.get("variantData") or {}
+    rm = RoundMarket(
+        topic_id=int(detail.get("marketTopicId") or topic_id),
+        start=to_seconds(detail.get("startDate")) or 0.0,
+        end=to_seconds(detail.get("endDate")) or 0.0,
+        title=str(detail.get("title") or ""),
+        start_price=to_float(variant.get("startPrice")),
+        price_feed=" ".join(str(variant.get(k) or "") for k in ("priceFeedProvider", "priceFeedSymbol")).strip(),
+        fetched_at=time.time(),
+    )
+    markets = detail.get("markets") or []
+    if markets:
+        m = markets[0]
+        rm.market_id = m.get("marketId")
+        rm.trading_status = str(m.get("tradingStatus") or "")
+        for o in m.get("outcomes") or []:
+            side = outcome_side(str(o.get("name") or ""))
+            if side and o.get("tokenId") and side not in rm.tokens:
+                rm.tokens[side] = str(o["tokenId"])
+                rm.outcome_names[side] = str(o.get("name"))
+    return rm
+
+
+# ---------------------------------------------------------------------------------- trader
+@dataclass
+class AutoSettings:
+    mode: str = "off"              # off | simulasi | nyata
+    slippage_bps: int = 100        # toleransi slippage 1%
+    funding_source: str = "MPC"    # MPC (dompet Binance Wallet) | CEX (saldo exchange)
+    account_type: str = "SPOT"     # SPOT | FUNDING
+    topic_id: int | None = None    # paksa topik (salah satu ronde dalam seri BTC 5 menit)
+    queries: tuple[str, ...] = DEFAULT_QUERIES
+    auto_redeem: bool = True
+
+    @classmethod
+    def from_env(cls) -> "AutoSettings":
+        mode = os.environ.get("BOT_AUTO_MODE", "off").strip().lower() or "off"
+        if mode not in MODES:
+            mode = "off"
+        topic = os.environ.get("BINANCE_PREDICTION_TOPIC_ID", "").strip()
+        queries = tuple(q.strip() for q in os.environ.get("BINANCE_PREDICTION_QUERY", "").split("|")
+                        if q.strip()) or DEFAULT_QUERIES
+        return cls(
+            mode=mode,
+            slippage_bps=int(os.environ.get("BOT_SLIPPAGE_BPS", "100") or 100),
+            funding_source=(os.environ.get("BINANCE_FUNDING_SOURCE", "MPC").strip().upper() or "MPC"),
+            account_type=(os.environ.get("BINANCE_ACCOUNT_TYPE", "SPOT").strip().upper() or "SPOT"),
+            topic_id=int(topic) if topic.isdigit() else None,
+            queries=queries,
+        )
+
+
+class AutoTrader:
+    """Menjalankan order otomatis. Semua keputusan beli/tidak dicatat sebagai event."""
+
+    def __init__(self, api: PredictionAPI, settings: AutoSettings, state_path: str | None = None,
+                 log: Callable[[str, str], None] | None = None) -> None:
+        self.api = api
+        self.settings = settings
+        self.state_path = state_path
+        self.log = log or (lambda kind, msg: None)
+        self.lock = threading.Lock()
+        self.enabled = False                 # tombol ON/OFF di dashboard (default OFF)
+        self.wallet_address: str | None = None
+        self.wallet_id: str | None = None
+        self.series_topics: list[int] = []
+        self.markets: dict[int, RoundMarket] = {}   # round_start -> market
+        self.last_error = ""
+        self.last_result: dict | None = None
+        self.ready = False
+        self._load_state()
+
+    # ------------------------------------------------------------------ status
+    def _load_state(self) -> None:
+        if self.state_path and os.path.exists(self.state_path):
+            try:
+                with open(self.state_path, encoding="utf-8") as fh:
+                    self.enabled = bool(json.load(fh).get("enabled", False))
+            except (ValueError, OSError):
+                self.enabled = False
+
+    def set_enabled(self, value: bool) -> None:
+        self.enabled = bool(value)
+        if self.state_path:
+            with open(self.state_path, "w", encoding="utf-8") as fh:
+                json.dump({"enabled": self.enabled}, fh)
+        self.log("info", f"Auto-tembak {'DINYALAKAN' if self.enabled else 'DIMATIKAN'} "
+                         f"(mode {self.settings.mode}).")
+
+    def status(self) -> dict:
+        return {
+            "mode": self.settings.mode,
+            "enabled": self.enabled,
+            "ready": self.ready,
+            "wallet": mask(self.wallet_address),
+            "last_error": self.last_error,
+            "last_result": self.last_result,
+            "slippage_bps": self.settings.slippage_bps,
+            "funding_source": self.settings.funding_source,
+        }
+
+    # ------------------------------------------------------------------ persiapan
+    def setup(self) -> None:
+        wallets = self.api.wallets()
+        if not wallets:
+            raise AutoTradeError("tidak ada Prediction Wallet. Buat Prediction Account di app Binance dulu.")
+        wanted = os.environ.get("BINANCE_PREDICTION_WALLET", "").strip().lower()
+        chosen = next((w for w in wallets if wanted and str(w.get("walletAddress", "")).lower() == wanted),
+                      wallets[0])
+        self.wallet_address = str(chosen.get("walletAddress") or "")
+        self.wallet_id = str(chosen.get("walletId") or "")
+        if not self.wallet_address or not self.wallet_id:
+            raise AutoTradeError("data wallet tidak lengkap dari API")
+        self.ready = True
+
+    def discover_topics(self) -> list[dict]:
+        """Kandidat topik BTC 5 menit dari pencarian (untuk diagnosa & pemilihan seri)."""
+        seen: dict[int, dict] = {}
+        for q in self.settings.queries:
+            try:
+                for t in self.api.search(q, top_k=20):
+                    tid = t.get("marketTopicId")
+                    if tid and tid not in seen:
+                        seen[int(tid)] = t
+            except AutoTradeError as exc:
+                self.last_error = str(exc)
+        return [t for t in seen.values() if looks_like_btc_5m(t)]
+
+    def market_for_round(self, round_start: int, round_end: int, refresh: bool = False) -> RoundMarket | None:
+        """Market untuk ronde [round_start, round_end). Hasil disimpan; target resmi di-refresh."""
+        cached = self.markets.get(round_start)
+        if cached and not refresh and (cached.start_price is not None or time.time() - cached.fetched_at < 2):
+            return cached
+        if cached:
+            rm = parse_round_market(self.api.detail(cached.topic_id), cached.topic_id)
+            self.markets[round_start] = rm
+            return rm
+        topic_id = self._find_topic(round_start, round_end)
+        if topic_id is None:
+            return None
+        rm = parse_round_market(self.api.detail(topic_id), topic_id)
+        self.markets[round_start] = rm
+        for old in [k for k in self.markets if k < round_start - 3600]:
+            del self.markets[old]
+        return rm
+
+    def _find_topic(self, round_start: int, round_end: int) -> int | None:
+        seeds = ([self.settings.topic_id] if self.settings.topic_id else []) + self.series_topics
+        if not seeds:
+            seeds = [int(t["marketTopicId"]) for t in self.discover_topics()]
+            self.series_topics = seeds[:5]
+        for seed in seeds:
+            detail = self.api.detail(seed)
+            own_start, own_end = to_seconds(detail.get("startDate")), to_seconds(detail.get("endDate"))
+            if own_start is not None and abs(own_start - round_start) < 2 and own_end is not None \
+                    and abs(own_end - round_end) < 2:
+                return seed
+            for item in detail.get("timeline") or []:
+                s, e = to_seconds(item.get("startDate")), to_seconds(item.get("endDate"))
+                if s is not None and e is not None and abs(s - round_start) < 2 and abs(e - round_end) < 2:
+                    return int(item["marketTopicId"])
+        return None
+
+    # ------------------------------------------------------------------ eksekusi
+    def execute(self, side: str, stake: float, max_price: float, round_start: int,
+                round_end: int) -> dict:
+        """Coba beli. Selalu mengembalikan dict hasil (tidak melempar error)."""
+        result = {"side": side, "stake": stake, "max_price": max_price, "round_start": round_start,
+                  "status": "DILEWATI", "reason": "", "price": None, "worst_price": None,
+                  "shares": None, "order_id": None, "time": time.time(), "mode": self.settings.mode}
+        try:
+            if self.settings.mode == "off" or not self.enabled:
+                result["reason"] = "auto-tembak mati"
+                return self._finish(result)
+            if stake <= 0:
+                result["reason"] = "saran taruhan $0 (batas rugi harian/saldo)"
+                return self._finish(result)
+            if not self.ready:
+                self.setup()
+            rm = self.market_for_round(round_start, round_end)
+            if rm is None:
+                result["reason"] = "market ronde ini tidak ditemukan di API"
+                return self._finish(result)
+            if rm.trading_status and rm.trading_status.upper() != "OPEN":
+                rm = self.market_for_round(round_start, round_end, refresh=True) or rm
+                if rm.trading_status.upper() != "OPEN":
+                    result["reason"] = f"market tidak menerima order (status {rm.trading_status})"
+                    return self._finish(result)
+            token = rm.tokens.get(side)
+            if set(rm.tokens) != {"NAIK", "TURUN"} or rm.tokens["NAIK"] == rm.tokens["TURUN"] or not token:
+                result["reason"] = f"token sisi {side} tidak dikenali (outcome: {list(rm.outcome_names.values())})"
+                return self._finish(result)
+            q = self.api.quote(self.wallet_address or "", token, stake, self.settings.slippage_bps,
+                               self.settings.funding_source)
+            shares = from_wei(q.get("amountOut"))
+            min_shares = from_wei(q.get("minReceive")) or shares
+            if not shares or not min_shares or not q.get("quoteId"):
+                result["reason"] = "quote tidak lengkap dari API"
+                return self._finish(result)
+            result["shares"] = shares
+            result["price"] = stake / shares
+            result["worst_price"] = stake / min_shares
+            if result["worst_price"] > max_price:
+                result["reason"] = (f"harga terburuk {result['worst_price']:.2%} > batas {max_price:.2%} "
+                                    f"(termasuk biaya & slippage)")
+                return self._finish(result)
+            if self.settings.mode != "nyata":
+                result["status"] = "SIMULASI"
+                result["reason"] = f"layak di {result['price']:.2%}; mode simulasi, order tidak dikirim"
+                return self._finish(result)
+            order = self.api.place(self.wallet_address or "", self.wallet_id or "", str(q["quoteId"]),
+                                   self.settings.slippage_bps, self.settings.account_type,
+                                   self.settings.funding_source)
+            result["order_id"] = order.get("orderId")
+            result["status"] = "TERKIRIM"
+            result["reason"] = f"order MARKET FOK terkirim di ±{result['price']:.2%}"
+            return self._finish(result)
+        except AutoTradeError as exc:
+            result["status"] = "GAGAL"
+            result["reason"] = str(exc)
+            self.last_error = str(exc)
+            return self._finish(result)
+
+    def _finish(self, result: dict) -> dict:
+        self.last_result = result
+        return result
+
+    def order_status(self, order_id: str) -> dict | None:
+        """Cari order di riwayat. Hasil: {'state': TERISI|GAGAL|PROSES, 'usdt', 'shares', 'raw_status'}."""
+        if not self.wallet_address:
+            return None
+        for o in self.api.orders(self.wallet_address, limit=20):
+            if str(o.get("orderId")) != str(order_id):
+                continue
+            raw = str(o.get("status") or "").upper()
+            usdt = to_float(o.get("filledUsdtAmount"))
+            shares = to_float(o.get("filledShareQty"))
+            # nilai bisa dalam wei; angka sangat besar dianggap wei
+            if usdt and usdt > 1e12:
+                usdt = from_wei(o.get("filledUsdtAmount"))
+            if shares and shares > 1e12:
+                shares = from_wei(o.get("filledShareQty"))
+            if any(w in raw for w in FAILED_WORDS):
+                state = "GAGAL"
+            elif any(w in raw for w in FILLED_WORDS) or (shares and shares > 0):
+                state = "TERISI"
+            else:
+                state = "PROSES"
+            return {"state": state, "usdt": usdt, "shares": shares, "raw_status": raw}
+        return None
+
+    def redeem_claimable(self) -> list[str]:
+        """Klaim kemenangan yang sudah bisa diklaim. Mengembalikan daftar tokenId yang diklaim."""
+        if not self.settings.auto_redeem or not self.ready or self.settings.mode != "nyata":
+            return []
+        tokens = []
+        for tab in (None, "ENDED", "SETTLED", "RESOLVED"):
+            try:
+                positions = self.api.positions(self.wallet_address or "", tab=tab)
+            except AutoTradeError:
+                continue
+            tokens.extend(str(p["tokenId"]) for p in positions if p.get("canClaim") and p.get("tokenId"))
+        tokens = sorted(set(tokens))
+        if tokens:
+            self.api.redeem(self.wallet_address or "", self.wallet_id or "", tokens)
+        return tokens
+
+
+def clean_error(text: str, limit: int = 180) -> str:
+    """Buang query string (timestamp/signature) dan potong pesan error yang panjang."""
+    text = re.sub(r"\?[^\s'\")]*", "?…", text)
+    text = re.sub(r"(signature|apikey|api_key|secret)=[^&\s'\")]*", r"\1=…", text, flags=re.I)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def mask(text: str | None) -> str:
+    if not text:
+        return ""
+    return text if len(text) <= 10 else f"{text[:6]}…{text[-4:]}"
+
+
+def build_from_env(state_path: str | None, log: Callable[[str, str], None]) -> AutoTrader | None:
+    """AutoTrader dari variabel lingkungan; None bila auto-tembak tidak dikonfigurasi."""
+    settings = AutoSettings.from_env()
+    key = os.environ.get("BINANCE_API_KEY", "").strip()
+    secret = os.environ.get("BINANCE_API_SECRET", "").strip()
+    if settings.mode == "off" and not (key and secret):
+        return None
+    try:
+        api = PredictionAPI(key, secret, base_path=os.environ.get("BINANCE_API_BASE") or None)
+    except AutoTradeError as exc:
+        log("warning", f"Auto-tembak tidak aktif: {exc}")
+        return None
+    return AutoTrader(api, settings, state_path=state_path, log=log)

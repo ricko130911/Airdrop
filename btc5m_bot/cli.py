@@ -102,6 +102,12 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--cache", default="data/cache", help="folder cache data ('' untuk mematikan)")
     bt.add_argument("--simulasi", action="store_true", help="pakai data tiruan (tanpa internet)")
 
+    api = sub.add_parser("api-cek", help="cek API key prediksi Binance, wallet, saldo dan market (tanpa order)")
+    api.add_argument("--zona", default=None, help="zona waktu, mis. +7 untuk WIB")
+    api.add_argument("--quote", type=float, default=1.0,
+                     help="minta quote (tanpa order) sebesar N USDT untuk sisi unggul; 0 = lewati (bawaan 1)")
+    api.add_argument("--env-file", default=ENV_FILE, help=f"file variabel lingkungan (bawaan {ENV_FILE})")
+
     cek = sub.add_parser("cek", help="tampilkan harga target & hasil ronde dari Binance (cocokkan dengan app)")
     cek.add_argument("--simbol", default="BTCUSDT")
     cek.add_argument("--zona", default=None, help="zona waktu, mis. +7 untuk WIB")
@@ -110,6 +116,28 @@ def build_parser() -> argparse.ArgumentParser:
     cek.add_argument("--mulai", default=None,
                      help="detail satu ronde: waktu mulai 'YYYY-MM-DD HH:MM' (zona --zona), sampai milidetik")
     return parser
+
+
+ENV_FILE = "/etc/btc5m-bot.env"
+
+
+def load_env_file(path: str) -> None:
+    """Muat KEY=VALUE dari file env (mis. /etc/btc5m-bot.env) tanpa menimpa variabel yang sudah ada."""
+    import os
+
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -136,8 +164,18 @@ def main(argv: list[str] | None = None) -> int:
         if zone is not None:
             delta = zone.utcoffset(None)
             offset = int(delta.total_seconds() // 60) if delta is not None else None
+        import os
+
+        from .autotrade import build_from_env
+
         engine = BotEngine(cfg, use_ws=not args.rest, journal_path=args.jurnal or None,
                            notifier=Notifier(bell=False, telegram=args.telegram))
+        data_dir = os.path.dirname(os.path.abspath(args.jurnal)) if args.jurnal else "data"
+        engine.trader = build_from_env(os.path.join(data_dir, "auto.json"),
+                                       log=lambda kind, msg: engine.emit(kind, msg))
+        if engine.trader is not None:
+            print(f"Auto-tembak: mode {engine.trader.settings.mode}, "
+                  f"{'ON' if engine.trader.enabled else 'OFF'} (ubah ON/OFF di dashboard).")
         serve(engine, host=args.host, port=args.port, password=args.password,
               backtest_days=args.backtest_hari, zone_offset_minutes=offset)
         return 0
@@ -153,6 +191,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "cek":
         return _cek(args, zone)
+
+    if args.cmd == "api-cek":
+        load_env_file(args.env_file)
+        return _api_cek(args, zone)
     return 1
 
 
@@ -215,4 +257,108 @@ def _cek(args: argparse.Namespace, zone) -> int:
         print(f"{label:<23}{strike:>14,.2f}{final:>14,.2f}  {outcome}")
     if clock.synced and abs(clock.offset) >= 1.0:
         print(f"\n[peringatan] jam perangkat ini selisih {clock.offset:+.1f} detik dari server Binance.")
+    return 0
+
+
+def _api_cek(args: argparse.Namespace, zone) -> int:
+    """Diagnosa API prediksi tanpa memasang order. Tidak pernah menampilkan API key/secret."""
+    import os
+
+    from .autotrade import AutoSettings, AutoTradeError, AutoTrader, PredictionAPI, from_wei, mask
+    from .clock import ServerClock
+
+    def ok(msg: str) -> None:
+        print(f"  [OK]    {msg}")
+
+    def bad(msg: str) -> None:
+        print(f"  [GAGAL] {msg}")
+
+    key = os.environ.get("BINANCE_API_KEY", "").strip()
+    secret = os.environ.get("BINANCE_API_SECRET", "").strip()
+    settings = AutoSettings.from_env()
+    print("1) Kunci API")
+    if not key or not secret:
+        bad(f"BINANCE_API_KEY / BINANCE_API_SECRET belum diisi (file {args.env_file}).")
+        return 1
+    ok(f"API key terbaca ({mask(key)}), secret terbaca (disembunyikan). Mode auto: {settings.mode}")
+    try:
+        api = PredictionAPI(key, secret, base_path=os.environ.get("BINANCE_API_BASE") or None)
+    except AutoTradeError as exc:
+        bad(str(exc))
+        return 1
+    trader = AutoTrader(api, settings)
+
+    print("2) Akses API & Prediction Wallet")
+    try:
+        trader.setup()
+        ok(f"Prediction wallet: {mask(trader.wallet_address)} (id {mask(trader.wallet_id)})")
+    except AutoTradeError as exc:
+        bad(str(exc))
+        text = str(exc)
+        if "451" in text or "restricted location" in text.lower():
+            print("          -> Lokasi server VPS ini diblokir Binance. Pindahkan VPS ke negara yang dilayani.")
+        elif "-2015" in text or "-2014" in text or "permission" in text.lower():
+            print("          -> Cek: izin 'Prediction Trading' aktif di API Management, IP VPS di-whitelist.")
+        return 1
+
+    print("3) Saldo per sumber dana")
+    try:
+        for b in api.balances():
+            ok(f"{b.get('accountType')}: {b.get('availableBalanceDisplay')} (aktif: {b.get('enabled')})")
+    except AutoTradeError as exc:
+        bad(str(exc))
+
+    print("4) Mencari market BTC Naik/Turun 5 menit")
+    candidates = trader.discover_topics()
+    for t in candidates[:8]:
+        print(f"          topik {t.get('marketTopicId')}: {t.get('title')} | slug {t.get('slug')}")
+    if not candidates and not settings.topic_id:
+        bad("tidak ketemu lewat pencarian. Isi BINANCE_PREDICTION_TOPIC_ID dengan ID topik dari app/URL.")
+        return 1
+    trader.series_topics = [int(t["marketTopicId"]) for t in candidates[:5]]
+
+    clock = ServerClock(BinanceRest())
+    clock.sync()
+    start, end = round_bounds(clock.now())
+    print(f"5) Ronde berjalan {fmt_time(start, zone)} - {fmt_time(end, zone)}")
+    try:
+        rm = trader.market_for_round(start, end)
+    except AutoTradeError as exc:
+        bad(str(exc))
+        return 1
+    if rm is None:
+        bad("topik untuk ronde ini tidak ditemukan di timeline. Kirim hasil ini ke pengembang.")
+        return 1
+    ok(f"topik {rm.topic_id}: {rm.title} | status trading {rm.trading_status or '-'}")
+    ok(f"sumber harga resmi: {rm.price_feed or '-'}")
+    ours = BinanceRest().strike_for_round("BTCUSDT", start)
+    if rm.start_price is not None:
+        same = ours is not None and abs(ours - rm.start_price) < 0.005
+        print(f"  [{'OK' if same else 'BEDA'}]  target resmi API {rm.start_price:,.2f} | "
+              f"bot (BID) {ours:,.2f}" if ours else f"  [OK]    target resmi API {rm.start_price:,.2f}")
+    else:
+        print("  [INFO]  target resmi (startPrice) belum tersedia dari API untuk ronde ini.")
+    if set(rm.tokens) == {"NAIK", "TURUN"}:
+        ok(f"outcome dikenali: NAIK = '{rm.outcome_names['NAIK']}', TURUN = '{rm.outcome_names['TURUN']}'")
+    else:
+        bad(f"outcome tidak dikenali: {rm.outcome_names or 'kosong'}. Auto-tembak akan menolak order.")
+        return 1
+
+    if args.quote > 0:
+        print(f"6) Quote ${args.quote:g} (TANPA order)")
+        last = BinanceRest().book_ticker("BTCUSDT")[0]
+        side = "NAIK" if (rm.start_price or ours or last) <= last else "TURUN"
+        try:
+            q = api.quote(trader.wallet_address or "", rm.tokens[side], args.quote,
+                          settings.slippage_bps, settings.funding_source)
+            shares = from_wei(q.get("amountOut"))
+            min_shares = from_wei(q.get("minReceive")) or shares
+            if shares:
+                ok(f"{side}: bayar ${args.quote:g} -> {shares:.4f} lembar (harga {args.quote / shares:.2%}; "
+                   f"terburuk {args.quote / min_shares:.2%}); biaya {from_wei(q.get('feeAmount')) or 0:.4f} USDT")
+            else:
+                bad(f"quote tanpa amountOut: {sorted(q.keys())}")
+        except AutoTradeError as exc:
+            bad(str(exc))
+    print("\nSelesai. Tidak ada order yang dipasang.")
     return 0

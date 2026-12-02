@@ -1,0 +1,255 @@
+"""Uji auto-tembak memakai SDK resmi Binance ke server prediksi tiruan (cek tanda tangan & parameter)."""
+import hashlib
+import hmac
+import json
+import threading
+from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qsl, urlsplit
+
+import pytest
+
+pytest.importorskip("binance_sdk_w3w_prediction")
+
+from btc5m_bot.autotrade import (AutoSettings, AutoTrader, PredictionAPI, looks_like_btc_5m,  # noqa: E402
+                                 outcome_side, to_wei)
+
+from test_engine_web import ROUND, make_engine, wiggle  # noqa: E402
+
+KEY, SECRET = "kunci-uji", "rahasia-uji"
+WEI = Decimal(10) ** 18
+P = "/sapi/v1/w3w/wallet/prediction"
+
+
+class FakePrediction:
+    def __init__(self, wrap=False, price=0.98, outcomes=("Up", "Down")):
+        self.wrap, self.price, self.outcomes = wrap, price, outcomes
+        self.calls = []
+        self.orders = []
+
+    def handle(self, method, path, query):
+        self.calls.append((method, path, query))
+        if path == f"{P}/wallet/list":
+            return {"wallets": [{"walletAddress": "0xAbC0000000000000000000000000000000001234",
+                                 "walletId": "w-77"}]}
+        if path == f"{P}/balance/payment-options":
+            return {"items": [{"accountType": "MPC", "availableBalanceDisplay": "140.52", "enabled": True}]}
+        if path == f"{P}/market/search":
+            return [{"marketTopicId": 900, "title": "BTC Up or Down - 5 Minutes", "slug": "btc-updown-5m"},
+                    {"marketTopicId": 901, "title": "ETH Up or Down - 5 Minutes", "slug": "eth-updown-5m"}]
+        if path == f"{P}/market/detail":
+            tid = int(query["marketTopicId"])
+            if tid == 900:
+                return {"marketTopicId": 900, "title": "BTC Up or Down - 5 Minutes",
+                        "startDate": (ROUND - 600) * 1000, "endDate": (ROUND - 300) * 1000,
+                        "timeline": [{"marketTopicId": 1000 + k, "startDate": (ROUND + 300 * k) * 1000,
+                                      "endDate": (ROUND + 300 * (k + 1)) * 1000} for k in range(-1, 3)]}
+            k = tid - 1000
+            return {"marketTopicId": tid, "title": "BTC Up or Down - 5 Minutes",
+                    "startDate": (ROUND + 300 * k) * 1000, "endDate": (ROUND + 300 * (k + 1)) * 1000,
+                    "variantData": {"type": "UP_DOWN", "startPrice": "59938.99",
+                                    "priceFeedProvider": "BINANCE", "priceFeedSymbol": "BTCUSDT"},
+                    "markets": [{"marketId": 5, "tradingStatus": "OPEN", "decimalPrecision": 2,
+                                 "outcomes": [{"name": self.outcomes[0], "tokenId": "111", "index": 0},
+                                              {"name": self.outcomes[1], "tokenId": "222", "index": 1}]}]}
+        if path == f"{P}/trade/get-quote":
+            assert query["side"] == "BUY" and query["orderType"] == "MARKET"
+            assert query["tokenId"] in ("111", "222") and int(query["slippageBps"]) > 0
+            assert query["walletAddress"].startswith("0x")
+            amount = Decimal(query["amountIn"])
+            out = amount / Decimal(str(self.price))
+            return {"quoteId": "q-1", "amountIn": str(amount), "amountOut": str(int(out)),
+                    "minReceive": str(int(out * Decimal("0.995"))), "feeAmount": "0"}
+        if path == f"{P}/trade/place-order-bundle":
+            assert query["quoteId"] == "q-1" and query["timeInForce"] == "FOK"
+            assert query["orderType"] == "MARKET" and query["walletId"] == "w-77"
+            assert query["accountType"] in ("SPOT", "FUNDING")
+            self.orders.append(query)
+            return {"orderId": f"o-{len(self.orders)}"}
+        if path == f"{P}/order/history":
+            return {"orders": [{"orderId": "o-1", "status": "FILLED", "filledUsdtAmount": "20",
+                                "filledShareQty": "20.3"}]}
+        if path == f"{P}/position/list":
+            return {"positions": [{"tokenId": "111", "canClaim": True}]}
+        if path == f"{P}/batch-redeem":
+            return {"batchId": "b-1", "results": []}
+        return None
+
+
+@pytest.fixture()
+def fake_api():
+    fake = FakePrediction()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _do(self, method):
+            parts = urlsplit(self.path)
+            raw = parts.query
+            assert self.headers.get("X-MBX-APIKEY") == KEY, "header API key salah"
+            unsigned, _, sig = raw.rpartition("&signature=")
+            expected = hmac.new(SECRET.encode(), unsigned.encode(), hashlib.sha256).hexdigest()
+            if sig != expected:
+                self.send_response(401)
+                self.end_headers()
+                return
+            query = dict(parse_qsl(unsigned))
+            assert "timestamp" in query
+            try:
+                data = fake.handle(method, parts.path, query)
+            except AssertionError as exc:
+                body = json.dumps({"code": -1102, "msg": str(exc)}).encode()
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if data is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            if fake.wrap:
+                data = {"code": "000000", "data": data, "success": True}
+            body = json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self._do("GET")
+
+        def do_POST(self):
+            self._do("POST")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    fake.base = f"http://127.0.0.1:{server.server_address[1]}"
+    yield fake
+    server.shutdown()
+
+
+def make_trader(fake, mode="nyata", enabled=True, tmp_path=None):
+    api = PredictionAPI(KEY, SECRET, base_path=fake.base)
+    trader = AutoTrader(api, AutoSettings(mode=mode), state_path=str(tmp_path / "auto.json") if tmp_path else None)
+    trader.enabled = enabled
+    return trader
+
+
+def test_helpers():
+    assert to_wei(20) == str(20 * 10**18)
+    assert to_wei(0.5) == str(5 * 10**17)
+    assert outcome_side("Up") == "NAIK" and outcome_side("Naik") == "NAIK"
+    assert outcome_side("Down") == "TURUN" and outcome_side("Turun") == "TURUN"
+    assert outcome_side("Maybe") is None
+    assert looks_like_btc_5m({"title": "BTC Up or Down - 5 Minutes"})
+    assert looks_like_btc_5m({"slug": "btc-updown-5m"})
+    assert not looks_like_btc_5m({"title": "BTC Up or Down - 15 Minutes"})
+    assert not looks_like_btc_5m({"title": "ETH Up or Down - 5 Minutes"})
+
+
+@pytest.mark.parametrize("wrap", [False, True])
+def test_live_order_signed_and_sent(fake_api, wrap):
+    fake_api.wrap = wrap
+    trader = make_trader(fake_api)
+    res = trader.execute("TURUN", 20, 0.99, ROUND, ROUND + 300)
+    assert res["status"] == "TERKIRIM", res["reason"]
+    assert res["order_id"] == "o-1"
+    assert res["price"] == pytest.approx(0.98, abs=1e-6)
+    assert res["worst_price"] == pytest.approx(0.98 / 0.995, abs=1e-4)
+    order = fake_api.orders[0]
+    assert order["slippageBps"] == "100" and order["fundingSource"] == "MPC"
+    quote = next(q for m, p, q in fake_api.calls if p.endswith("get-quote"))
+    assert quote["tokenId"] == "222"                    # TURUN = Down
+    assert quote["amountIn"] == str(20 * 10**18)
+    rm = trader.markets[ROUND]
+    assert rm.start_price == pytest.approx(59938.99) and rm.topic_id == 1000
+    st = trader.order_status("o-1")
+    assert st["state"] == "TERISI" and st["shares"] == pytest.approx(20.3)
+    assert trader.redeem_claimable() == ["111"]
+
+
+def test_simulation_never_places_order(fake_api):
+    trader = make_trader(fake_api, mode="simulasi")
+    res = trader.execute("NAIK", 20, 0.99, ROUND, ROUND + 300)
+    assert res["status"] == "SIMULASI"
+    assert fake_api.orders == []
+    assert trader.redeem_claimable() == []
+
+
+def test_skip_when_price_above_limit(fake_api):
+    trader = make_trader(fake_api)
+    res = trader.execute("NAIK", 20, 0.975, ROUND, ROUND + 300)
+    assert res["status"] == "DILEWATI" and "harga terburuk" in res["reason"]
+    assert fake_api.orders == []
+
+
+def test_disabled_or_zero_stake(fake_api):
+    assert make_trader(fake_api, enabled=False).execute("NAIK", 20, 0.99, ROUND, ROUND + 300)["status"] == "DILEWATI"
+    res = make_trader(fake_api).execute("NAIK", 0, 0.99, ROUND, ROUND + 300)
+    assert res["status"] == "DILEWATI" and "$0" in res["reason"]
+    assert fake_api.orders == []
+
+
+def test_unknown_outcomes_refused(fake_api):
+    fake_api.outcomes = ("Yes", "Yes")
+    res = make_trader(fake_api).execute("NAIK", 20, 0.99, ROUND, ROUND + 300)
+    assert res["status"] == "DILEWATI" and "tidak dikenali" in res["reason"]
+    assert fake_api.orders == []
+
+
+def test_wrong_secret_fails_cleanly(fake_api):
+    api = PredictionAPI(KEY, "rahasia-salah", base_path=fake_api.base)
+    trader = AutoTrader(api, AutoSettings(mode="nyata"))
+    trader.enabled = True
+    res = trader.execute("NAIK", 20, 0.99, ROUND, ROUND + 300)
+    assert res["status"] == "GAGAL"
+    assert "rahasia-salah" not in res["reason"] and SECRET not in res["reason"]
+
+
+def test_errors_are_sanitized():
+    from btc5m_bot.autotrade import clean_error
+    raw = ("Max retries exceeded with url: /sapi/v1/w3w/wallet/prediction/market/search?query=BTC&"
+           "timestamp=1796195667499&signature=abcdef0123456789 (Caused by NewConnectionError('x'))" + "y" * 300)
+    out = clean_error(raw)
+    assert "signature" not in out and "abcdef0123456789" not in out and "timestamp" not in out
+    assert len(out) <= 180
+
+
+def test_toggle_persisted(fake_api, tmp_path):
+    t = make_trader(fake_api, enabled=False, tmp_path=tmp_path)
+    t.set_enabled(True)
+    t2 = make_trader(fake_api, enabled=False, tmp_path=tmp_path)
+    t2._load_state()
+    assert t2.enabled is True
+
+
+def test_engine_auto_execute_records_bet_and_official_strike(fake_api, tmp_path):
+    def path(t):
+        return 59938.99 + wiggle(t) if t < ROUND else 59938.99 - min(150.0, t - ROUND)
+
+    eng, clock = make_engine(path, ROUND + 2, tmp_path)
+    eng.trader = make_trader(fake_api)
+    eng.bootstrap()
+    eng.step()
+    rs = eng.current
+    # target resmi dari API dipakai sebagai sumber utama
+    rm = eng.trader.market_for_round(rs.start, rs.end)
+    rs.strike_api = rm.start_price
+    eng.step()
+    snap = eng.snapshot()
+    assert snap["strike"] == pytest.approx(59938.99) and snap["strike_source"] == "resmi API Binance"
+    clock.t = ROUND + 285
+    checks = []
+    eng._auto_execute(rs, "TURUN", 20, 0.99, checks=checks)
+    bets = eng.account(with_recent=True)["recent"]
+    assert bets[0]["sumber"] == "otomatis" and bets[0]["order_id"] == "o-1"
+    assert bets[0]["untuk_dimenangkan"] == pytest.approx(20 / 0.98, abs=0.01)
+    assert len(checks) == 1
+    checks[0][3] = 0
+    eng._check_order(checks[0], checks)
+    assert checks == []
+    assert eng.account(with_recent=True)["recent"][0]["untuk_dimenangkan"] == pytest.approx(20.3)
+    assert eng.snapshot()["auto"]["mode"] == "nyata"

@@ -200,6 +200,14 @@
   @media (max-width: 560px) { .settings .row4 { grid-template-columns: repeat(2, minmax(0,1fr)); } }
   .settings label { font-size: 11px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 4px; }
   .xbtn { background: none; border: 0; color: var(--text-muted); cursor: pointer; font-size: 14px; }
+  .autobox { background: var(--surface-2); border: 1px solid var(--hairline); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .autobox.live { border-color: rgba(25,167,160,.6); box-shadow: 0 0 24px rgba(25,167,160,.15); }
+  .autohead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .toggle { width: 52px; height: 30px; border-radius: 999px; border: 1px solid var(--grid); background: var(--surface-3); position: relative; cursor: pointer; flex: none; }
+  .toggle span { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--text-secondary); transition: left .2s, background .2s; }
+  .toggle[aria-checked="true"] { background: rgba(25,167,160,.35); border-color: var(--up); }
+  .toggle[aria-checked="true"] span { left: 25px; background: var(--up); }
+  .toggle:disabled { opacity: .4; cursor: not-allowed; }
   footer { margin-top: 18px; text-align: center; color: var(--text-muted); font-size: 12px; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--surface-3); border: 1px solid var(--grid);
@@ -263,6 +271,14 @@
         <div style="display:flex; gap:8px; flex-wrap:wrap">
           <button class="btn primary" id="alertBtn">🔔 Aktifkan suara &amp; notifikasi</button>
           <button class="btn" id="testBtn">Tes bunyi</button>
+        </div>
+        <div class="autobox" id="autoBox">
+          <div class="autohead">
+            <div><b>🤖 Auto-tembak</b> <span class="badge" id="autoMode">–</span></div>
+            <button class="toggle" id="autoToggle" type="button" role="switch" aria-checked="false"><span></span></button>
+          </div>
+          <div class="small" id="autoInfo">Belum dikonfigurasi.</div>
+          <div class="small" id="autoLast"></div>
         </div>
       </div>
     </section>
@@ -497,6 +513,7 @@ function applyState(d) {
   renderSignal(d);
   renderStats(d.stats || {});
   if (d.account) renderAccount(d.account);
+  if ("auto" in d) renderAuto(d.auto);
 }
 
 function renderGuard(d) {
@@ -592,7 +609,7 @@ function renderHistory() {
   }
 }
 
-const ICONS = { signal: "🎯", cancel: "⚠️", settle: "🏁", strike: "📌", round: "⏱", warning: "⚠", info: "ℹ", bet: "💵" };
+const ICONS = { signal: "🎯", cancel: "⚠️", settle: "🏁", strike: "📌", round: "⏱", warning: "⚠", info: "ℹ", bet: "💵", auto: "🤖" };
 function renderFeed(events, reset) {
   const feed = $("feed");
   if (reset) feed.replaceChildren();
@@ -628,6 +645,35 @@ function handleEvents(events) {
   }
 }
 function flash() { const st = $("state"); st.classList.remove("flash"); void st.offsetWidth; st.classList.add("flash"); setTimeout(() => st.classList.remove("flash"), 4200); }
+
+// ---------- auto-tembak ----------
+const MODE_TXT = { off: "mati", simulasi: "SIMULASI (tanpa order)", nyata: "UANG ASLI" };
+function renderAuto(a) {
+  const box = $("autoBox"), tg = $("autoToggle"), info = $("autoInfo"), last = $("autoLast");
+  S.auto = a;
+  if (!a) {
+    $("autoMode").textContent = "belum aktif"; tg.disabled = true; tg.setAttribute("aria-checked", "false");
+    info.textContent = "Isi BINANCE_API_KEY, BINANCE_API_SECRET dan BOT_AUTO_MODE di VPS untuk mengaktifkan.";
+    last.textContent = ""; box.classList.toggle("live", false); return;
+  }
+  $("autoMode").textContent = MODE_TXT[a.mode] || a.mode;
+  tg.disabled = a.mode === "off";
+  tg.setAttribute("aria-checked", a.enabled ? "true" : "false");
+  box.classList.toggle("live", a.enabled && a.mode === "nyata");
+  info.textContent = a.mode === "off" ? "Mode off (BOT_AUTO_MODE=off)."
+    : `${a.enabled ? "ON" : "OFF"} · wallet ${a.wallet || "–"} · slippage ${(a.slippage_bps / 100).toFixed(2)}% · dana ${a.funding_source}`
+      + (a.last_error ? ` · error terakhir: ${a.last_error}` : "");
+  const r = a.last_result;
+  last.textContent = r ? `Terakhir: ${r.status} ${r.side} $${Number(r.stake).toFixed(0)}${r.price ? " @" + pct(r.price, 2) : ""} — ${r.reason}` : "";
+}
+$("autoToggle").onclick = async () => {
+  const a = S.auto; if (!a || a.mode === "off") return;
+  const want = !a.enabled;
+  const warn = "Nyalakan auto-tembak UANG ASLI?\n\nBot akan memasang order sendiri saat sinyal TEMBAK, dengan taruhan sesuai pengaturan modal dan batas rugi harian.";
+  if (want && a.mode === "nyata" && !confirm(warn)) return;
+  try { const j = await post("/api/auto", { enabled: want }); renderAuto(j.auto); toast(want ? "Auto-tembak ON" : "Auto-tembak OFF"); }
+  catch (e) { toast("Gagal: " + e.message); }
+};
 
 // ---------- uang asli ----------
 const money = (v) => v == null ? "–" : (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

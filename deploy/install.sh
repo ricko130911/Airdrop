@@ -51,7 +51,7 @@ chown -R "$APP_USER:$APP_USER" "$APP_DIR/data"
 say "[3/7] Menyiapkan Python virtualenv..."
 python3 -m venv "$APP_DIR/.venv"
 "$APP_DIR/.venv/bin/pip" install -q --upgrade pip
-"$APP_DIR/.venv/bin/pip" install -q -r "$APP_DIR/requirements.txt"
+"$APP_DIR/.venv/bin/pip" install -q -r "$APP_DIR/requirements.txt" -r "$APP_DIR/requirements-auto.txt"
 
 say "[4/7] Password dashboard..."
 if [ -f "$ENV_FILE" ] && grep -q '^BOT_DASHBOARD_PASSWORD=' "$ENV_FILE"; then
@@ -61,6 +61,20 @@ else
   umask 077
   printf 'BOT_DASHBOARD_PASSWORD=%s\n# TELEGRAM_BOT_TOKEN=\n# TELEGRAM_CHAT_ID=\n' "$PASS" > "$ENV_FILE"
   echo "Password baru dibuat."
+fi
+if ! grep -q 'BOT_AUTO_MODE' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVAUTO'
+
+# --- Auto-tembak lewat API Binance (isi sendiri, JANGAN dibagikan ke siapa pun) ---
+# BINANCE_API_KEY=
+# BINANCE_API_SECRET=
+# Mode: off | simulasi (tanpa order) | nyata (uang asli). ON/OFF tetap lewat tombol di dashboard.
+BOT_AUTO_MODE=off
+# Toleransi slippage dalam basis poin (100 = 1%)
+BOT_SLIPPAGE_BPS=100
+# Sumber dana: MPC (Binance Wallet) atau CEX (saldo exchange)
+BINANCE_FUNDING_SOURCE=MPC
+ENVAUTO
 fi
 chmod 600 "$ENV_FILE"
 PASS="$(grep '^BOT_DASHBOARD_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)"
@@ -97,6 +111,13 @@ UNIT
 systemctl daemon-reload
 systemctl enable "$SERVICE" >/dev/null 2>&1
 systemctl restart "$SERVICE"
+
+cat > /usr/local/bin/btc5m-api-cek <<CEK
+#!/usr/bin/env bash
+# Cek API key prediksi Binance, wallet, saldo dan market (TANPA memasang order).
+cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot api-cek --zona "$ZONA" --env-file "$ENV_FILE" "\$@"
+CEK
+chmod 755 /usr/local/bin/btc5m-api-cek
 
 say "[6/7] Menyiapkan HTTPS (Caddy) dan firewall..."
 if [ -z "${DOMAIN:-}" ]; then
@@ -152,6 +173,7 @@ cat <<DONE
   Restart   : systemctl restart $SERVICE
   Update    : jalankan ulang perintah instal yang sama
   Telegram  : isi token di $ENV_FILE lalu jalankan ulang installer
+  Auto-tembak: isi API key di $ENV_FILE, cek dengan: btc5m-api-cek
 
   PENTING: segera ganti password root VPS dengan perintah:  passwd
 ==================================================================

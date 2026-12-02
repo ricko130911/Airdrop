@@ -7,6 +7,7 @@ Rute:
   POST /api/strike       koreksi target manual {"value": 60055.86} atau {"value": null}
   POST /api/bet          catat taruhan asli {"jumlah": 20, "untuk_dimenangkan": 20.41, "sisi"?, "ronde"?}
   POST /api/bet/delete   hapus catatan taruhan {"id": 3}
+  POST /api/auto         nyalakan/matikan auto-tembak {"enabled": true}
   POST /api/akun         pengaturan modal {"modal_awal", "taruhan_min", "taruhan_maks", "batas_rugi_harian"}
   GET  /api/taruhan.csv  unduh catatan taruhan
   GET  /api/journal.csv  unduh jurnal sinyal
@@ -207,6 +208,8 @@ class Dashboard:
                         result = {"ok": True, "bet": bet}
                     elif path == "/api/bet/delete":
                         result = {"ok": app.engine.delete_bet(int(payload["id"]))}
+                    elif path == "/api/auto":
+                        result = {"ok": True, "auto": app.engine.set_auto_enabled(bool(payload.get("enabled")))}
                     elif path == "/api/akun":
                         fields = ("modal_awal", "taruhan_min", "taruhan_maks", "batas_rugi_harian")
                         values = {k: float(payload[k]) for k in fields if payload.get(k) not in (None, "")}

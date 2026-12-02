@@ -17,7 +17,7 @@ import time
 from dataclasses import asdict, dataclass
 
 FIELDS = ["id", "waktu", "ronde_mulai_epoch", "sisi", "jumlah", "untuk_dimenangkan",
-          "status", "pnl", "target", "harga_akhir"]
+          "status", "pnl", "target", "harga_akhir", "sumber", "order_id"]
 OPEN, WIN, LOSS = "TERBUKA", "MENANG", "KALAH"
 
 
@@ -113,7 +113,7 @@ class Ledger:
 
     # ------------------------------------------------------------------ taruhan
     def add_bet(self, round_start: int, side: str, amount: float, payout: float,
-                now: float | None = None) -> dict:
+                now: float | None = None, source: str = "manual", order_id: str | None = None) -> dict:
         side = side.upper()
         if side not in ("NAIK", "TURUN"):
             raise ValueError("sisi harus NAIK atau TURUN")
@@ -135,10 +135,25 @@ class Ledger:
                 "pnl": None,
                 "target": None,
                 "harga_akhir": None,
+                "sumber": source,
+                "order_id": order_id,
             }
             self.bets.append(bet)
             self._save()
             return dict(bet)
+
+    def update_bet(self, bet_id: int, amount: float | None = None, payout: float | None = None) -> dict | None:
+        """Perbarui jumlah/untuk dimenangkan (mis. dari hasil order sebenarnya)."""
+        with self.lock:
+            for bet in self.bets:
+                if bet["id"] == bet_id and bet["status"] == OPEN:
+                    if amount:
+                        bet["jumlah"] = round(amount, 2)
+                    if payout:
+                        bet["untuk_dimenangkan"] = round(payout, 2)
+                    self._save()
+                    return dict(bet)
+        return None
 
     def delete_bet(self, bet_id: int) -> bool:
         with self.lock:
@@ -212,4 +227,6 @@ def _parse_row(row: dict) -> dict:
         "pnl": float(pnl) if pnl not in (None, "") else None,
         "target": float(row["target"]) if row.get("target") else None,
         "harga_akhir": float(row["harga_akhir"]) if row.get("harga_akhir") else None,
+        "sumber": row.get("sumber") or "manual",
+        "order_id": row.get("order_id") or None,
     }
