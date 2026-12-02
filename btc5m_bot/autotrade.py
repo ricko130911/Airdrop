@@ -197,6 +197,11 @@ class PredictionAPI:
         data = self.call("GET", f"{self.P}/market/detail", market_topic_id=int(topic_id))
         return data if isinstance(data, dict) else {}
 
+    def order_book(self, vendor: str | None, market_id: int | None, token_id: str) -> dict:
+        data = self.call("GET", f"{self.P}/order-book", vendor=vendor, market_id=market_id,
+                         token_id=str(token_id))
+        return data if isinstance(data, dict) else {}
+
     def quote(self, wallet_address: str, token_id: str, amount_usdt: float, slippage_bps: int,
               funding_source: str) -> dict:
         data = self.call("POST", f"{self.P}/trade/get-quote", wallet_address=wallet_address,
@@ -235,6 +240,7 @@ class RoundMarket:
     start: float
     end: float
     title: str = ""
+    vendor: str | None = None
     market_id: int | None = None
     trading_status: str = ""
     start_price: float | None = None
@@ -259,6 +265,7 @@ def parse_round_market(detail: dict, topic_id: int) -> RoundMarket:
         start=to_seconds(detail.get("startDate")) or 0.0,
         end=to_seconds(detail.get("endDate")) or 0.0,
         title=str(detail.get("title") or ""),
+        vendor=(str(detail["vendor"]) if detail.get("vendor") else None),
         start_price=to_float(variant.get("startPrice")),
         end_price=to_float(variant.get("endPrice")),
         price_feed=" ".join(str(variant.get(k) or "") for k in ("priceFeedProvider", "priceFeedSymbol")).strip(),
@@ -287,6 +294,8 @@ class AutoSettings:
     topic_id: int | None = None    # paksa topik (salah satu ronde dalam seri BTC 5 menit)
     queries: tuple[str, ...] = DEFAULT_QUERIES
     auto_redeem: bool = True
+    min_order: float = 1.0         # order lebih kecil dari ini tidak dikirim
+    liquidity_share: float = 0.9   # pakai maks 90% likuiditas yang tersedia di <= batas harga
 
     @classmethod
     def from_env(cls) -> "AutoSettings":
@@ -303,6 +312,7 @@ class AutoSettings:
             account_type=(os.environ.get("BINANCE_ACCOUNT_TYPE", "SPOT").strip().upper() or "SPOT"),
             topic_id=int(topic) if topic.isdigit() else None,
             queries=queries,
+            min_order=float(os.environ.get("BOT_MIN_ORDER", "1") or 1),
         )
 
 
@@ -502,8 +512,35 @@ class AutoTrader:
             if set(rm.tokens) != {"NAIK", "TURUN"} or rm.tokens["NAIK"] == rm.tokens["TURUN"] or not token:
                 result["reason"] = f"token sisi {side} tidak dikenali (outcome: {list(rm.outcome_names.values())})"
                 return self._finish(result)
-            q = self.api.quote(self.wallet_address or "", token, stake, self.settings.slippage_bps,
-                               self.settings.funding_source)
+            amount = stake
+            liquidity = None
+            try:
+                liquidity = book_liquidity_usdt(self.api.order_book(rm.vendor, rm.market_id, token), max_price)
+            except AutoTradeError:
+                liquidity = None          # order book tidak terbaca: andalkan coba ulang di bawah
+            if liquidity is not None:
+                result["liquidity"] = liquidity
+                amount = min(stake, int(liquidity * self.settings.liquidity_share * 100) / 100)
+                if amount < self.settings.min_order:
+                    result["reason"] = (f"likuiditas tipis: hanya ${liquidity:,.2f} tersedia di harga "
+                                        f"<= {max_price:.2%}")
+                    return self._finish(result)
+            q = None
+            tries = [amount, amount / 2, amount / 4]
+            for attempt in [round(a, 2) for a in tries if a >= self.settings.min_order]:
+                try:
+                    q = self.api.quote(self.wallet_address or "", token, attempt,
+                                       self.settings.slippage_bps, self.settings.funding_source)
+                    amount = attempt
+                    break
+                except AutoTradeError as exc:
+                    if not is_liquidity_error(exc):
+                        raise
+            if q is None:
+                result["reason"] = (f"likuiditas tidak cukup, bahkan untuk ${max(tries[-1], self.settings.min_order):,.2f}"
+                                    + (f" (tersedia ${liquidity:,.2f} di <= {max_price:.2%})" if liquidity else ""))
+                return self._finish(result)
+            result["stake"] = stake = amount
             shares = from_wei(q.get("amountOut"))
             min_shares = from_wei(q.get("minReceive")) or shares
             if not shares or not min_shares or not q.get("quoteId"):
@@ -595,6 +632,27 @@ def clean_error(text: str, limit: int = 180) -> str:
     text = re.sub(r"(signature|apikey|api_key|secret)=[^&\s'\")]*", r"\1=…", text, flags=re.I)
     text = re.sub(r"\s+", " ", text).strip()
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def book_liquidity_usdt(book: dict, max_price: float) -> float:
+    """USDT yang bisa dibelanjakan pada ask dengan harga <= max_price."""
+    total = 0.0
+    for ask in book.get("asks") or []:
+        price, size = to_float(ask.get("price")), to_float(ask.get("size"))
+        if price is None or size is None:
+            continue
+        if price > 1.0:          # angka dalam wei
+            price = from_wei(ask.get("price")) or 0.0
+        if size > 1e12:
+            size = from_wei(ask.get("size")) or 0.0
+        if 0 < price <= max_price:
+            total += price * size
+    return total
+
+
+def is_liquidity_error(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return "-9000" in text and ("liquidity" in text or "smaller amount" in text)
 
 
 def mask(text: str | None) -> str:

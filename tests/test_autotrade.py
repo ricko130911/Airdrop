@@ -25,6 +25,8 @@ class FakePrediction:
     def __init__(self, wrap=False, price=0.98, outcomes=("Up", "Down")):
         self.wrap, self.price, self.outcomes = wrap, price, outcomes
         self.search_works = True
+        self.liquidity = None      # USDT yang tersedia di <= harga; None = tak terbatas
+        self.book_works = True
         self.calls = []
         self.orders = []
 
@@ -65,7 +67,18 @@ class FakePrediction:
                     "markets": [{"marketId": 5, "tradingStatus": "OPEN", "decimalPrecision": 2,
                                  "outcomes": [{"name": self.outcomes[0], "tokenId": "111", "index": 0},
                                               {"name": self.outcomes[1], "tokenId": "222", "index": 1}]}]}
+        if path == f"{P}/order-book":
+            if not self.book_works or self.liquidity is None:
+                return None
+            assert query["tokenId"] in ("111", "222") and query["marketId"] == "5"
+            shares = self.liquidity / self.price
+            return {"tokenId": query["tokenId"], "asks": [
+                {"price": f"{self.price:.2f}", "size": f"{shares:.4f}"},
+                {"price": "0.999", "size": "500"}]}          # di atas batas: tidak dihitung
         if path == f"{P}/trade/get-quote":
+            if self.liquidity is not None and Decimal(query["amountIn"]) / WEI > Decimal(str(self.liquidity)):
+                return ("ERR", -9000, "The market lacks enough liquidity for this trade. "
+                                      "Please try a smaller amount.")
             assert query["side"] == "BUY" and query["orderType"] == "MARKET"
             assert query["tokenId"] in ("111", "222") and int(query["slippageBps"]) > 0
             assert query["walletAddress"].startswith("0x")
@@ -115,6 +128,14 @@ def fake_api():
                 body = json.dumps({"code": -1102, "msg": str(exc)}).encode()
                 self.send_response(400)
                 self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if isinstance(data, tuple) and data[0] == "ERR":
+                body = json.dumps({"code": data[1], "msg": data[2]}).encode()
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
                 return
@@ -311,3 +332,52 @@ def test_official_strike_and_final_price_used(fake_api, tmp_path):
     bet = eng.account(with_recent=True)["recent"][0]
     assert bet["status"] == "MENANG" and bet["harga_akhir"] == pytest.approx(59900.0)
     assert bet["target"] == pytest.approx(59938.99)
+
+
+
+def test_order_sized_to_book_liquidity(fake_api):
+    fake_api.liquidity = 15.0
+    trader = make_trader(fake_api)
+    res = trader.execute("NAIK", 40, 0.99, ROUND, ROUND + 300)
+    assert res["status"] == "TERKIRIM", res["reason"]
+    assert res["stake"] == pytest.approx(13.5, abs=0.011)    # 90% dari $15, dibulatkan ke bawah
+    assert res["liquidity"] == pytest.approx(15.0, abs=0.01)
+    quote = [q for m, p, q in fake_api.calls if p.endswith("get-quote")][-1]
+    assert Decimal(quote["amountIn"]) / WEI == Decimal(str(res["stake"]))
+
+
+def test_liquidity_error_retries_smaller(fake_api):
+    fake_api.liquidity = 12.0
+    fake_api.book_works = False                              # order book tidak terbaca
+    trader = make_trader(fake_api)
+    res = trader.execute("NAIK", 40, 0.99, ROUND, ROUND + 300)
+    assert res["status"] == "TERKIRIM", res["reason"]
+    assert res["stake"] == pytest.approx(10.0)               # 40 -> 20 -> 10
+    amounts = [Decimal(q["amountIn"]) / WEI for m, p, q in fake_api.calls if p.endswith("get-quote")]
+    assert amounts == [40, 20, 10]
+
+
+def test_thin_liquidity_skips(fake_api):
+    fake_api.liquidity = 0.5
+    trader = make_trader(fake_api)
+    res = trader.execute("TURUN", 40, 0.99, ROUND, ROUND + 300)
+    assert res["status"] == "DILEWATI" and "likuiditas tipis" in res["reason"]
+    assert fake_api.orders == []
+
+
+def test_engine_records_actual_amount(fake_api, tmp_path):
+    def path(t):
+        return 59938.99 + wiggle(t) if t < ROUND else 59938.99 - min(150.0, t - ROUND)
+
+    fake_api.liquidity = 15.0
+    eng, clock = make_engine(path, ROUND + 2, tmp_path)
+    eng.trader = make_trader(fake_api)
+    eng.bootstrap()
+    eng.step()
+    clock.t = ROUND + 285
+    events = []
+    eng.add_listener(events.append)
+    eng._auto_execute(eng.current, "TURUN", 40, 0.99, checks=[])
+    bet = eng.account(with_recent=True)["recent"][0]
+    assert bet["jumlah"] == pytest.approx(13.5, abs=0.011)
+    assert any("Likuiditas" in e["message"] for e in events if e["type"] == "auto")

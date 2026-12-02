@@ -400,10 +400,12 @@ class BotEngine:
                               "API belum tersedia.", result=None)
             return
         result = trader.execute(side, stake, max_price, rs.start, rs.end)
+        stake = float(result.get("stake") or stake)
         label = {"TERKIRIM": "🤖 ORDER DIKIRIM", "SIMULASI": "🧪 SIMULASI", "DILEWATI": "⏭ DILEWATI",
                  "GAGAL": "❌ GAGAL"}.get(result["status"], result["status"])
         price = f" harga ±{result['price']:.2%}" if result.get("price") else ""
-        self.emit("auto", f"{label}: {side} ${stake:,.0f}{price}. {result['reason']}", result=result)
+        liq = (f" Likuiditas <= batas: ${result['liquidity']:,.2f}." if result.get("liquidity") is not None else "")
+        self.emit("auto", f"{label}: {side} ${stake:,.2f}{price}. {result['reason']}.{liq}", result=result)
         if result["status"] == "TERKIRIM" and result.get("shares"):
             bet = self.ledger.add_bet(rs.start, side, stake, result["shares"], now=self.clock.now(),
                                       source="otomatis", order_id=str(result.get("order_id") or ""))
