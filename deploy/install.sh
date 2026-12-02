@@ -76,6 +76,18 @@ BOT_SLIPPAGE_BPS=100
 BINANCE_FUNDING_SOURCE=MPC
 ENVAUTO
 fi
+if ! grep -q 'BOT_STRATEGY' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVEDGE'
+
+# --- Strategi ---
+# edge  = beli saat harga di app lebih murah dari peluang model (disarankan)
+# snipe = tembak di 20 detik terakhir (di market ini hampir tidak pernah ada penjual)
+BOT_STRATEGY=edge
+# Edge scan dengan UANG ASLI? ya/tidak. "tidak" = simulasi (dibukukan terpisah).
+# Uang asli butuh BOT_EDGE_NYATA=ya DAN BOT_AUTO_MODE=nyata.
+BOT_EDGE_NYATA=tidak
+ENVEDGE
+fi
 chmod 600 "$ENV_FILE"
 PASS="$(grep '^BOT_DASHBOARD_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)"
 

@@ -208,6 +208,8 @@
   .toggle[aria-checked="true"] { background: rgba(25,167,160,.35); border-color: var(--up); }
   .toggle[aria-checked="true"] span { left: 25px; background: var(--up); }
   .toggle:disabled { opacity: .4; cursor: not-allowed; }
+  .edgeline { border-top: 1px solid var(--hairline); padding-top: 8px; margin-top: 4px; display: flex; flex-direction: column; gap: 4px; }
+  .edge-ok { color: #b9f0c4; font-weight: 700; }
   footer { margin-top: 18px; text-align: center; color: var(--text-muted); font-size: 12px; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--surface-3); border: 1px solid var(--grid);
@@ -281,6 +283,10 @@
           </div>
           <div class="small" id="autoInfo">Belum dikonfigurasi.</div>
           <div class="small" id="autoLast"></div>
+          <div class="edgeline" id="edgeLine" hidden>
+            <div><b>📈 Edge scan</b> <span class="badge" id="edgeMode">–</span></div>
+            <div class="small" id="edgeScan">–</div>
+          </div>
         </div>
       </div>
     </section>
@@ -366,6 +372,25 @@
       </details>
     </section>
 
+    <!-- simulasi edge -->
+    <section class="card span-12" aria-label="Simulasi Edge scan" id="simCard" hidden>
+      <h2>Edge scan <span class="sub" id="simSub">simulasi — uang tiruan, saldo asli tidak tersentuh</span></h2>
+      <div class="tiles">
+        <div class="tile"><span>Saldo simulasi</span><b class="num" id="simBalance">–</b></div>
+        <div class="tile"><span>Hari ini</span><b class="num" id="simToday">–</b></div>
+        <div class="tile"><span>Total untung/rugi</span><b class="num" id="simTotal">–</b></div>
+        <div class="tile"><span>Tembakan (menang/kalah)</span><b class="num" id="simCount">–</b></div>
+        <div class="tile"><span>ROI</span><b class="num" id="simRoi">–</b></div>
+      </div>
+      <div class="small" id="simRules" style="margin-top:10px"></div>
+      <div class="table-wrap" style="margin-top:10px; max-height:300px">
+        <table>
+          <thead><tr><th>#</th><th>Ronde</th><th>Sisi</th><th class="r">Taruhan</th><th class="r">Menang jadi</th><th class="r">Harga</th><th>Status</th><th class="r">Untung/rugi</th></tr></thead>
+          <tbody id="simBody"></tbody>
+        </table>
+      </div>
+    </section>
+
     <!-- history -->
     <section class="card span-7" aria-label="Riwayat ronde">
       <h2>Riwayat ronde <span class="sub">cocokkan dengan tab "Lampau" di app</span></h2>
@@ -392,7 +417,7 @@
       <div class="cfg" id="cfg"></div>
     </section>
   </main>
-  <footer>Bot memberi sinyal, bukan jaminan. Eksekusi tetap manual di aplikasi. Pakai modal yang siap hilang.</footer>
+  <footer>Bot memberi sinyal dan bisa menembak otomatis lewat API resmi. Tidak ada jaminan menang. Pakai modal yang siap hilang.</footer>
 </div>
 <div class="toast" id="toast" role="status"></div>
 
@@ -485,6 +510,7 @@ function applyState(d) {
   if (d.account) renderAccount(d.account);
   if ("auto" in d) renderAuto(d.auto);
   if (d.ping) renderPing(d.ping);
+  if ("edge" in d) renderEdge(d.edge);
   if (!d.round) {
     $("stateTitle").textContent = "BOT SEDANG MEMULAI";
     $("stateReason").textContent = "memuat data awal dari Binance (biasanya 10–40 detik setelah restart)…";
@@ -694,6 +720,59 @@ $("autoToggle").onclick = async () => {
   catch (e) { toast("Gagal: " + e.message); }
 };
 
+// ---------- edge scan ----------
+const EDGE_MODE_TXT = { off: "mati", simulasi: "SIMULASI", nyata: "UANG ASLI" };
+function renderEdge(e) {
+  const line = $("edgeLine"), card = $("simCard");
+  if (!e || !e.enabled) { line.hidden = true; card.hidden = true; return; }
+  line.hidden = false; card.hidden = false;
+  const adv = $("advice");
+  const edgeTxt = "Strategi Edge scan: 3 menit terakhir tiap ronde, bot membandingkan harga jual di app dengan peluang model "
+    + "dan hanya membeli saat app jelas lebih murah (selisih ≥ 3 poin, lolos uji stres). Kartu TEMBAK di atas tetap tampil sebagai info.";
+  if (adv.dataset.default !== edgeTxt) { adv.dataset.default = edgeTxt; if (!(S.state && S.state.signal)) adv.textContent = edgeTxt; }
+  $("edgeMode").textContent = EDGE_MODE_TXT[e.mode] || e.mode;
+  const st = e.status || {};
+  const box = $("edgeScan");
+  if (st.side && st.ask != null) {
+    const parts = [document.createTextNode(`${st.side === "NAIK" ? "▲" : "▼"} ${st.side}: app `),
+      el("b", "num", pct(st.ask, 0)), document.createTextNode(" vs model "), el("b", "num", pct(st.p, 1)),
+      document.createTextNode(` (stres ${pct(st.p_stress, 1)})`)];
+    if (st.edge != null) parts.push(document.createTextNode(" · selisih "), el("b", "num", `${(st.edge * 100).toFixed(1)} poin`));
+    parts.push(document.createTextNode(" · "), st.ok ? el("span", "edge-ok", "✓ layak") : document.createTextNode(st.reason || ""));
+    box.replaceChildren(...parts);
+  } else {
+    box.textContent = st.reason || "menunggu data…";
+  }
+  const sim = e.sim || {}, cfg = e.settings || {};
+  $("simSub").textContent = e.mode === "nyata" ? "UANG ASLI aktif — hasil simulasi lama tetap ditampilkan"
+                                                 : "simulasi — uang tiruan, saldo asli tidak tersentuh";
+  $("simBalance").textContent = money(sim.balance);
+  const td = $("simToday"); td.textContent = smoney(sim.pnl_today); td.className = "num " + (sim.pnl_today > 0 ? "pos" : sim.pnl_today < 0 ? "neg" : "");
+  const tt = $("simTotal"); tt.textContent = smoney(sim.pnl_total); tt.className = "num " + (sim.pnl_total > 0 ? "pos" : sim.pnl_total < 0 ? "neg" : "");
+  $("simCount").textContent = `${sim.bets_total ?? 0} (${sim.wins ?? 0}/${sim.losses ?? 0})`;
+  $("simRoi").textContent = sim.roi == null ? "–" : (sim.roi >= 0 ? "+" : "") + (sim.roi * 100).toFixed(2) + "%";
+  $("simRules").textContent = `Aturan: pindai sisa ${cfg.start_left}–${cfg.end_left} dtk · peluang ≥ ${pct(cfg.min_prob, 0)} · `
+    + `selisih ${Math.round(cfg.min_edge * 100)}–${Math.round(cfg.max_edge * 100)} poin · uji stres ×${cfg.stress} · `
+    + `¼ Kelly · jeda ${Math.round(cfg.cooldown_after_loss / 60)} mnt setelah kalah · maks 1 tembakan/ronde.`;
+  if (sim.recent) {
+    const body = $("simBody"); body.replaceChildren();
+    for (const b of sim.recent) {
+      const tr = document.createElement("tr");
+      tr.append(el("td", "num", "#" + b.id), el("td", "num", hms(b.ronde_mulai_epoch, false)),
+        el("td", null, (b.sisi === "NAIK" ? "▲ " : "▼ ") + b.sisi), el("td", "r num", money(b.jumlah)),
+        el("td", "r num", money(b.untuk_dimenangkan)), el("td", "r num", pct(b.jumlah / b.untuk_dimenangkan)),
+        el("td", b.status === "MENANG" ? "res-win" : b.status === "KALAH" ? "res-loss" : null,
+          b.status === "MENANG" ? "✓ MENANG" : b.status === "KALAH" ? "✗ KALAH" : "⏳ terbuka"),
+        el("td", "r num " + (b.pnl > 0 ? "pos" : b.pnl < 0 ? "neg" : ""), b.pnl == null ? "–" : smoney(b.pnl)));
+      body.append(tr);
+    }
+    if (!sim.recent.length) {
+      const tr = document.createElement("tr"); const td = el("td", null, "Belum ada tembakan. Bot menunggu selisih harga yang layak.");
+      td.colSpan = 8; td.style.color = "var(--text-muted)"; tr.append(td); body.append(tr);
+    }
+  }
+}
+
 // ---------- uang asli ----------
 const money = (v) => v == null ? "–" : (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const smoney = (v) => v == null ? "–" : (v > 0 ? "+" : "") + money(v);
@@ -737,7 +816,7 @@ async function post(url, data) {
   return j;
 }
 async function refreshAccount() {
-  try { const r = await fetch("/api/state", { cache: "no-store" }); const d = await r.json(); renderAccount(d.account); } catch (_) {}
+  try { const r = await fetch("/api/state", { cache: "no-store" }); const d = await r.json(); renderAccount(d.account); renderEdge(d.edge); } catch (_) {}
 }
 function fillRounds(preferPrev) {
   const d = S.state; if (!d || !d.round) return;

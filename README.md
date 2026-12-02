@@ -137,6 +137,34 @@ Catatan:
 - Opsi lain: `BOT_SLIPPAGE_BPS` (bawaan 100 = 1%), `BINANCE_FUNDING_SOURCE` (`MPC` = Binance Wallet,
   `CEX` = saldo exchange), `BINANCE_ACCOUNT_TYPE` (`SPOT`/`FUNDING`).
 
+## Strategi Edge scan (bawaan)
+
+Data order book asli menunjukkan bahwa di 20 detik terakhir, sisi yang hampir pasti menang **tidak punya
+penjual**. Bot lain sudah antre membeli di 99¢ (±$5.000–$10.000), dan harga maksimal memang 99¢.
+Jadi tembak detik akhir hampir tidak pernah bisa terisi. Edge scan mencari peluang lebih awal:
+
+- **Jendela pindai:** sisa 180 → 10 detik, setiap detik.
+- **Beli hanya jika:** peluang model ≥ 80%, harga jual termurah di app ≤ peluang − 3 poin (tetapi selisih
+  > 25 poin dianggap data salah), **uji stres** (volatilitas ×1,5) masih ≥ harga, BTC tidak sedang
+  bergerak cepat ke arah target, target resmi API tersedia, dan harga live dari WebSocket.
+- **Ukuran taruhan:** ¼ Kelly dari saldo, dibatasi taruhan min/maks ($20–$40), sisa batas rugi harian,
+  saldo dan likuiditas order book. Keunggulan yang terlalu kecil dilewati.
+- **Disiplin:** maksimal 1 tembakan per ronde, jeda 30 menit setelah kalah, batas rugi harian.
+- **Simulasi dulu:** bawaannya simulasi dengan pembukuan terpisah (`data/simulasi`), terlihat di kartu
+  **Edge scan** di dashboard. Uang asli hanya jika `BOT_EDGE_NYATA=ya` **dan** `BOT_AUTO_MODE=nyata`.
+
+Pindah ke uang asli setelah hasil simulasi meyakinkan:
+```bash
+sed -i 's/^BOT_EDGE_NYATA=.*/BOT_EDGE_NYATA=ya/' /etc/btc5m-bot.env && systemctl restart btc5m-bot
+```
+Kembali ke simulasi: ganti `ya` menjadi `tidak`. Opsi lanjutan: `BOT_EDGE_MIN_EDGE` (0.03),
+`BOT_EDGE_MIN_PROB` (0.80), `BOT_EDGE_START` (180), `BOT_EDGE_END` (10), `BOT_EDGE_KELLY` (0.25),
+`BOT_EDGE_STRESS` (1.5), `BOT_EDGE_COOLDOWN` (1800 detik). Strategi lama: `BOT_STRATEGY=snipe`.
+
+Ini belum terbukti menguntungkan. Model bisa salah, dan pemain lain di market ini juga cepat.
+Selisih harga yang muncul bisa berarti pasar tahu sesuatu yang tidak dilihat model. Itulah alasan
+simulasi dijalankan dulu.
+
 ## Cara kerja
 
 1. **Target = harga BID BTCUSDT Binance, tepat di batas detik.** App memakai harga **BID terbaik
@@ -288,5 +316,6 @@ python -m pytest -q
 - `btc5m_bot/web.py`, `static/index.html`: dashboard
 - `btc5m_bot/ledger.py`: catatan taruhan uang asli, saldo, saran taruhan
 - `btc5m_bot/autotrade.py`: auto-tembak lewat API prediksi resmi (SDK Binance)
+- `btc5m_bot/edge.py`: strategi Edge scan (selisih harga vs model, uji stres, Kelly)
 - `btc5m_bot/backtest.py`: backtest
 - `deploy/install.sh`: installer VPS
