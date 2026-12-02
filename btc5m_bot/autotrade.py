@@ -515,15 +515,26 @@ class AutoTrader:
             amount = stake
             liquidity = None
             try:
-                liquidity = book_liquidity_usdt(self.api.order_book(rm.vendor, rm.market_id, token), max_price)
+                book = summarize_book(self.api.order_book(rm.vendor, rm.market_id, token), max_price)
+                result["book"] = book
+                liquidity = book["depth_le"] if book["levels"] else (None if book["unknown_levels"] else 0.0)
             except AutoTradeError:
                 liquidity = None          # order book tidak terbaca: andalkan coba ulang di bawah
             if liquidity is not None:
                 result["liquidity"] = liquidity
                 amount = min(stake, int(liquidity * self.settings.liquidity_share * 100) / 100)
                 if amount < self.settings.min_order:
-                    result["reason"] = (f"likuiditas tipis: hanya ${liquidity:,.2f} tersedia di harga "
-                                        f"<= {max_price:.2%}")
+                    book = result["book"]
+                    if not book["levels"]:
+                        result["reason"] = f"tidak ada penjual {side} di order book saat ini"
+                    elif book["best_ask"] is not None and book["best_ask"] > max_price:
+                        result["reason"] = (f"harga jual termurah {side} di app {book['best_ask']:.2%} "
+                                            f"(data '{book['best_ask_raw']}', ${book['best_ask_usdt']:,.2f}) "
+                                            f"> batas layak {max_price:.2%}; total dijual "
+                                            f"${book['depth_all']:,.2f}")
+                    else:
+                        result["reason"] = (f"likuiditas tipis: hanya ${liquidity:,.2f} tersedia di harga "
+                                            f"<= {max_price:.2%}")
                     return self._finish(result)
             q = None
             tries = [amount, amount / 2, amount / 4]
@@ -634,20 +645,48 @@ def clean_error(text: str, limit: int = 180) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def parse_book_price(raw: Any) -> float | None:
+    """Harga order book -> 0..1. Mendukung desimal (0.995), persen (99.5) dan wei (18 desimal)."""
+    v = to_float(raw)
+    if v is None or v <= 0:
+        return None
+    if v > 1e12:
+        return from_wei(raw)
+    if v <= 1.0:
+        return v
+    if v <= 100.0:
+        return v / 100.0
+    return None
+
+
+def parse_book_size(raw: Any) -> float | None:
+    v = to_float(raw)
+    if v is None or v <= 0:
+        return None
+    return from_wei(raw) if v > 1e12 else v
+
+
+def summarize_book(book: dict, max_price: float) -> dict:
+    """Ringkas sisi ask: harga jual termurah, USDT tersedia <= max_price dan total."""
+    levels, unknown = [], 0
+    for ask in book.get("asks") or []:
+        price, size = parse_book_price(ask.get("price")), parse_book_size(ask.get("size"))
+        if price is None or size is None:
+            unknown += 1
+            continue
+        levels.append((price, size, str(ask.get("price"))))
+    levels.sort()
+    depth_le = sum(p * q for p, q, _ in levels if p <= max_price)
+    depth_all = sum(p * q for p, q, _ in levels)
+    best = levels[0] if levels else None
+    return {"best_ask": best[0] if best else None, "best_ask_raw": best[2] if best else None,
+            "best_ask_usdt": best[0] * best[1] if best else 0.0, "depth_le": depth_le,
+            "depth_all": depth_all, "levels": len(levels), "unknown_levels": unknown}
+
+
 def book_liquidity_usdt(book: dict, max_price: float) -> float:
     """USDT yang bisa dibelanjakan pada ask dengan harga <= max_price."""
-    total = 0.0
-    for ask in book.get("asks") or []:
-        price, size = to_float(ask.get("price")), to_float(ask.get("size"))
-        if price is None or size is None:
-            continue
-        if price > 1.0:          # angka dalam wei
-            price = from_wei(ask.get("price")) or 0.0
-        if size > 1e12:
-            size = from_wei(ask.get("size")) or 0.0
-        if 0 < price <= max_price:
-            total += price * size
-    return total
+    return summarize_book(book, max_price)["depth_le"]
 
 
 def is_liquidity_error(exc: Exception) -> bool:

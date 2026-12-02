@@ -107,6 +107,8 @@ def build_parser() -> argparse.ArgumentParser:
     api.add_argument("--quote", type=float, default=1.0,
                      help="minta quote (tanpa order) sebesar N USDT untuk sisi unggul; 0 = lewati (bawaan 1)")
     api.add_argument("--env-file", default=ENV_FILE, help=f"file variabel lingkungan (bawaan {ENV_FILE})")
+    api.add_argument("--book", action="store_true",
+                     help="tampilkan order book NAIK & TURUN ronde berjalan (data mentah) lalu selesai")
 
     cek = sub.add_parser("cek", help="tampilkan harga target & hasil ronde dari Binance (cocokkan dengan app)")
     cek.add_argument("--simbol", default="BTCUSDT")
@@ -410,6 +412,31 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     else:
         bad(f"outcome tidak dikenali: {rm.outcome_names or 'kosong'}. Auto-tembak akan menolak order.")
         return 1
+
+    if args.book:
+        from .autotrade import parse_book_price, parse_book_size
+
+        left = end - clock.now()
+        print(f"6) Order book ronde berjalan (sisa {left:.0f} detik)")
+        for side in ("NAIK", "TURUN"):
+            try:
+                book = api.order_book(rm.vendor, rm.market_id, rm.tokens[side])
+            except AutoTradeError as exc:
+                bad(f"{side}: {exc}")
+                continue
+            print(f"   {side} ({rm.outcome_names.get(side)}): kunci data {sorted(book.keys())}")
+            for kind in ("asks", "bids"):
+                rows = book.get(kind) or []
+                print(f"     {kind}: {len(rows)} level")
+                total = 0.0
+                for row in rows[:6]:
+                    p, q = parse_book_price(row.get("price")), parse_book_size(row.get("size"))
+                    usdt = (p or 0) * (q or 0)
+                    total += usdt
+                    print(f"       harga '{row.get('price')}' -> {p if p is None else f'{p:.2%}'} | "
+                          f"jumlah '{row.get('size')}' | ±${usdt:,.2f} (kumulatif ${total:,.2f})")
+        print("\nSelesai. Tidak ada order yang dipasang.")
+        return 0
 
     if args.quote > 0:
         print(f"6) Quote ${args.quote:g} (TANPA order)")

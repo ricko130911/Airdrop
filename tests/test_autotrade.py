@@ -73,7 +73,7 @@ class FakePrediction:
             assert query["tokenId"] in ("111", "222") and query["marketId"] == "5"
             shares = self.liquidity / self.price
             return {"tokenId": query["tokenId"], "asks": [
-                {"price": f"{self.price:.2f}", "size": f"{shares:.4f}"},
+                {"price": f"{self.price:.3f}", "size": f"{shares:.4f}"},
                 {"price": "0.999", "size": "500"}]}          # di atas batas: tidak dihitung
         if path == f"{P}/trade/get-quote":
             if self.liquidity is not None and Decimal(query["amountIn"]) / WEI > Decimal(str(self.liquidity)):
@@ -381,3 +381,26 @@ def test_engine_records_actual_amount(fake_api, tmp_path):
     bet = eng.account(with_recent=True)["recent"][0]
     assert bet["jumlah"] == pytest.approx(13.5, abs=0.011)
     assert any("Likuiditas" in e["message"] for e in events if e["type"] == "auto")
+
+
+
+def test_book_price_formats():
+    from btc5m_bot.autotrade import parse_book_price, summarize_book
+
+    assert parse_book_price("0.995") == pytest.approx(0.995)
+    assert parse_book_price("99.5") == pytest.approx(0.995)          # persen
+    assert parse_book_price(str(995 * 10**15)) == pytest.approx(0.995)  # wei
+    assert parse_book_price("0") is None and parse_book_price("abc") is None
+    book = {"asks": [{"price": "99.6", "size": "10"}, {"price": "98.5", "size": "20"}]}
+    sm = summarize_book(book, 0.99)
+    assert sm["best_ask"] == pytest.approx(0.985) and sm["best_ask_raw"] == "98.5"
+    assert sm["depth_le"] == pytest.approx(19.7) and sm["depth_all"] == pytest.approx(29.66)
+
+
+def test_skip_reason_shows_best_ask(fake_api):
+    fake_api.liquidity = 30.0
+    fake_api.price = 0.996                                         # semua penjual di atas batas
+    res = make_trader(fake_api).execute("NAIK", 20, 0.99, ROUND, ROUND + 300)
+    assert res["status"] == "DILEWATI"
+    assert "harga jual termurah NAIK di app 99.60%" in res["reason"]
+    assert fake_api.orders == []
