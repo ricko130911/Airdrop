@@ -146,6 +146,7 @@ class BotEngine:
         self.state: dict = {}
         self.started_at = time.time()
         self.rounds_settled = 0
+        self.ping: dict = {}
         self._journal_signals: dict[int, dict] = {}
         self._event_seq = 0
         self._stop = threading.Event()
@@ -203,6 +204,7 @@ class BotEngine:
             except Exception as exc:  # noqa: BLE001
                 self.emit("warning", f"Gagal memuat {label}: {exc.__class__.__name__}: {exc}")
         self.feed.start()
+        threading.Thread(target=self._ping_loop, name="ping", daemon=True).start()
         if self.trader is not None:
             threading.Thread(target=self._trader_loop, name="auto-trader", daemon=True).start()
 
@@ -319,6 +321,20 @@ class BotEngine:
                           f"${settings.taruhan_min:,.0f}-${settings.taruhan_maks:,.0f}, batas rugi harian "
                           f"${settings.batas_rugi_harian:,.0f}.")
         return self.account()
+
+    def _ping_loop(self, every: float = 30.0) -> None:
+        """Ukur ping ke Binance (data & API order) tiap ``every`` detik."""
+        from .ping import measure_all
+
+        while not self._stop.is_set():
+            try:
+                result = measure_all()
+                result["stream"] = self.feed.latency_ms or None if self.feed.connected else None
+                result["time"] = time.time()
+                self.ping = result
+            except Exception:  # noqa: BLE001 - ping bukan fungsi penting
+                pass
+            self._stop.wait(every)
 
     # ------------------------------------------------------------------ auto-tembak
     def _trader_loop(self) -> None:
@@ -709,6 +725,10 @@ class BotEngine:
                 data["config"] = self.cfg.to_dict()
         data["account"] = self.account(with_recent=full)
         data["auto"] = self.trader.status() if self.trader is not None else None
+        ping = dict(self.ping)
+        if self.feed.connected and self.feed.latency_ms:
+            ping["stream"] = self.feed.latency_ms
+        data["ping"] = ping
         return data
 
 

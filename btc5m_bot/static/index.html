@@ -229,6 +229,8 @@
     <div class="chips">
       <span class="chip"><span id="connDot" class="dot"></span><span id="connTxt">menyambung…</span></span>
       <span class="chip" title="Selisih jam server Binance">⏱ <span id="clockTxt" class="num">–</span></span>
+      <span class="chip" id="pingChip" title="Ping VPS ke Binance: Data (harga), API order, Stream (WebSocket)">
+        <span id="pingDot" class="dot"></span>📶 <span id="pingTxt" class="num">ping –</span></span>
       <span class="chip num" id="nowTxt">–</span>
     </div>
   </header>
@@ -482,6 +484,7 @@ function applyState(d) {
   S.state = d; S.recvAt = performance.now();
   if (d.account) renderAccount(d.account);
   if ("auto" in d) renderAuto(d.auto);
+  if (d.ping) renderPing(d.ping);
   if (!d.round) {
     $("stateTitle").textContent = "BOT SEDANG MEMULAI";
     $("stateReason").textContent = "memuat data awal dari Binance (biasanya 10–40 detik setelah restart)…";
@@ -520,6 +523,16 @@ function applyState(d) {
   renderGuard(d);
   renderSignal(d);
   renderStats(d.stats || {});
+}
+
+function renderPing(p) {
+  if (!p) return;
+  const f = (v) => v == null ? "–" : Math.round(v) + "";
+  $("pingTxt").textContent = `Data ${f(p.data)} · API ${f(p.api)} · Stream ${f(p.stream)} ms`;
+  const worst = Math.max(...[p.data, p.api].filter((v) => v != null), 0);
+  const fail = p.data == null && p.api == null;
+  $("pingDot").className = "dot " + (fail ? "warn" : worst < 150 ? "live" : "warn");
+  $("pingChip").title = `Ping VPS ke Binance (diperbarui tiap 30 detik)\nData (harga): ${f(p.data)} ms\nAPI order: ${f(p.api)} ms\nStream WebSocket: ${f(p.stream)} ms`;
 }
 
 function renderGuard(d) {

@@ -345,3 +345,31 @@ def test_web_stream_sends_snapshot(dashboard):
     snap = json.loads(payload)
     assert "price" in snap and "round" in snap
     resp.close()
+
+
+def test_ping_measure_local_server():
+    from http.server import BaseHTTPRequestHandler
+
+    from btc5m_bot.ping import grade, measure
+
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        ms = measure(f"http://127.0.0.1:{srv.server_address[1]}/api/v3/ping", tries=3)
+        assert ms is not None and 0 <= ms < 500
+    finally:
+        srv.shutdown()
+    assert measure("http://127.0.0.1:9/api/v3/ping", tries=1, timeout=0.5) is None
+    assert grade(5) == "sangat baik" and grade(100) == "baik" and grade(None) == "gagal"

@@ -322,6 +322,16 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     def bad(msg: str) -> None:
         print(f"  [GAGAL] {msg}")
 
+    from .ping import TARGETS, grade, measure
+
+    print("0) Ping VPS ke Binance (HTTPS, tercepat dari 5 kali)")
+    for name, url in TARGETS:
+        ms = measure(url, tries=5)
+        label = {"data": "Data (harga)", "api": "API order"}.get(name, name)
+        host = url.split("/")[2]
+        print(f"  [{'OK' if ms is not None else 'GAGAL'}]    {label:<13} {host:<26} "
+              + (f"{ms:6.1f} ms ({grade(ms)})" if ms is not None else "tidak terjangkau"))
+
     key = os.environ.get("BINANCE_API_KEY", "").strip()
     secret = os.environ.get("BINANCE_API_SECRET", "").strip()
     settings = AutoSettings.from_env()
