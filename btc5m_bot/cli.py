@@ -107,6 +107,10 @@ def build_parser() -> argparse.ArgumentParser:
     api.add_argument("--quote", type=float, default=1.0,
                      help="minta quote (tanpa order) sebesar N USDT untuk sisi unggul; 0 = lewati (bawaan 1)")
     api.add_argument("--env-file", default=ENV_FILE, help=f"file variabel lingkungan (bawaan {ENV_FILE})")
+    api.add_argument("--tes-order", type=float, default=0.0,
+                     help="pasang SATU order ASLI sebesar N USDT untuk menguji alur (minta konfirmasi YA)")
+    api.add_argument("--sisi", choices=("NAIK", "TURUN"), default=None,
+                     help="sisi order tes (bawaan: sisi yang sedang unggul)")
     api.add_argument("--book", action="store_true",
                      help="tampilkan order book NAIK & TURUN ronde berjalan (data mentah) lalu selesai")
 
@@ -412,6 +416,27 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     else:
         bad(f"outcome tidak dikenali: {rm.outcome_names or 'kosong'}. Auto-tembak akan menolak order.")
         return 1
+
+    if args.tes_order > 0:
+        from .autotrade import run_test_order
+
+        left = end - clock.now()
+        last = BinanceRest().book_ticker("BTCUSDT")[0]
+        ref = rm.start_price or ours or last
+        side = args.sisi or ("NAIK" if last >= ref else "TURUN")
+        print(f"6) TES ORDER ASLI ${args.tes_order:g} {side} | BTC {last:,.2f} vs target {ref:,.2f} | "
+              f"sisa {left:.0f} dtk")
+        if left < 25:
+            bad("ronde hampir habis (< 25 detik). Jalankan lagi di awal ronde berikutnya.")
+            return 1
+        try:
+            run_test_order(trader, rm, side, args.tes_order,
+                           confirm=lambda prompt: input(prompt).strip().upper() == "YA")
+        except AutoTradeError as exc:
+            bad(str(exc))
+            return 1
+        print("\nSelesai. Hasil ronde & klaim kemenangan otomatis ditangani bot yang sedang berjalan.")
+        return 0
 
     if args.book:
         from .autotrade import parse_book_price, parse_book_size

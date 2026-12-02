@@ -696,6 +696,62 @@ def is_liquidity_error(exc: Exception) -> bool:
     return "-9000" in text and ("liquidity" in text or "smaller amount" in text)
 
 
+def run_test_order(trader: "AutoTrader", rm: RoundMarket, side: str, amount: float,
+                   confirm: Callable[[str], bool], out: Callable[[str], None] = print,
+                   poll_seconds: float = 30.0, sleep: Callable[[float], None] = time.sleep) -> dict:
+    """Satu order ASLI kecil untuk menguji alur quote -> order -> status -> posisi."""
+    token = rm.tokens[side]
+    wallet = trader.wallet_address or ""
+    st = trader.settings
+    book = summarize_book(trader.api.order_book(rm.vendor, rm.market_id, token), 1.0)
+    if book["best_ask"] is None:
+        out(f"  [GAGAL] tidak ada penjual {side} saat ini. Coba lagi di awal/tengah ronde berikutnya.")
+        return {"status": "TANPA_PENJUAL"}
+    out(f"  [OK]    order book {side}: harga jual termurah {book['best_ask']:.2%} "
+        f"(${book['best_ask_usdt']:,.2f}), total dijual ${book['depth_all']:,.2f}")
+    q = trader.api.quote(wallet, token, amount, st.slippage_bps, st.funding_source)
+    shares = from_wei(q.get("amountOut"))
+    min_shares = from_wei(q.get("minReceive")) or shares
+    if not shares or not q.get("quoteId"):
+        out(f"  [GAGAL] quote tidak lengkap: {sorted(q.keys())}")
+        return {"status": "QUOTE_GAGAL"}
+    fee = from_wei(q.get("feeAmount")) or 0.0
+    out(f"  [OK]    quote: bayar ${amount:g} -> {shares:.4f} lembar (harga {amount / shares:.2%}, "
+        f"terburuk {amount / min_shares:.2%}); biaya {fee:.4f} USDT; jika menang terima ±${shares:,.2f}")
+    if not confirm(f"\n  >>> Ketik YA untuk MEMBELI {side} ${amount:g} dengan UANG ASLI: "):
+        out("  Dibatalkan. Tidak ada order.")
+        return {"status": "BATAL"}
+    order = trader.api.place(wallet, trader.wallet_id or "", str(q["quoteId"]), st.slippage_bps,
+                             st.account_type, st.funding_source)
+    order_id = order.get("orderId")
+    out(f"  [OK]    order terkirim: orderId {order_id} (balasan API: {sorted(order.keys())})")
+    state = None
+    waited = 0.0
+    while waited < poll_seconds:
+        sleep(2.0)
+        waited += 2.0
+        state = trader.order_status(str(order_id)) if order_id else None
+        if state:
+            out(f"          status: {state['raw_status'] or '-'} -> {state['state']} | "
+                f"terisi USDT {state.get('usdt')} | lembar {state.get('shares')}")
+            if state["state"] in ("TERISI", "GAGAL"):
+                break
+        else:
+            out(f"          ({waited:.0f} dtk) order belum muncul di riwayat…")
+    try:
+        held = [p for p in trader.api.positions(wallet) if str(p.get("tokenId")) == str(token)]
+    except AutoTradeError as exc:
+        held = []
+        out(f"  [INFO]  posisi tidak terbaca: {exc}")
+    for p in held[:1]:
+        out(f"  [OK]    posisi di wallet: {p.get('outcomeName')} | lembar {p.get('shares')} | "
+            f"harga rata2 {p.get('avgPrice')} | modal {p.get('totalCost')} | jika menang {p.get('toWin')}")
+    if not held:
+        out("  [INFO]  posisi belum terlihat (bisa butuh beberapa detik). Cek tab Posisi di app.")
+    return {"status": "TERKIRIM", "order_id": order_id, "state": state["state"] if state else None,
+            "position": bool(held)}
+
+
 def mask(text: str | None) -> str:
     if not text:
         return ""

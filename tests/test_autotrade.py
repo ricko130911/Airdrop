@@ -520,3 +520,47 @@ def test_chainlink_basis_tracked_and_used_in_stress(fake_api, tmp_path):
     assert eng.edge_view.p_stress < p_before                  # uji stres lebih ketat
     snap = eng.snapshot()
     assert snap["edge"]["basis"]["buffer"] == 60.0
+
+
+
+def _rm_for_test(trader):
+    return trader.market_for_round(ROUND, ROUND + 300)
+
+
+def test_run_test_order_places_one_real_order(fake_api):
+    from btc5m_bot.autotrade import run_test_order
+
+    fake_api.liquidity, fake_api.price = 100.0, 0.70
+    trader = make_trader(fake_api)
+    trader.setup()
+    lines, prompts = [], []
+    res = run_test_order(trader, _rm_for_test(trader), "NAIK", 1.0,
+                         confirm=lambda p: prompts.append(p) or True, out=lines.append, sleep=lambda s: None)
+    assert res["status"] == "TERKIRIM" and res["order_id"] == "o-1" and res["state"] == "TERISI"
+    assert res["position"] is True and len(fake_api.orders) == 1
+    assert "YA" in prompts[0] and "$1" in prompts[0]
+    assert any("quote: bayar $1" in line for line in lines)
+
+
+def test_run_test_order_needs_confirmation(fake_api):
+    from btc5m_bot.autotrade import run_test_order
+
+    fake_api.liquidity, fake_api.price = 100.0, 0.70
+    trader = make_trader(fake_api)
+    trader.setup()
+    res = run_test_order(trader, _rm_for_test(trader), "NAIK", 1.0, confirm=lambda p: False,
+                         out=lambda line: None, sleep=lambda s: None)
+    assert res["status"] == "BATAL" and fake_api.orders == []
+
+
+def test_run_test_order_without_sellers(fake_api):
+    from btc5m_bot.autotrade import run_test_order
+
+    trader = make_trader(fake_api)
+    trader.setup()
+    trader.api.order_book = lambda vendor, market_id, token_id: {"asks": [], "bids": [{"price": "0.99", "size": "9000"}]}
+    lines = []
+    res = run_test_order(trader, _rm_for_test(trader), "NAIK", 1.0, confirm=lambda p: True,
+                         out=lines.append, sleep=lambda s: None)
+    assert res["status"] == "TANPA_PENJUAL" and fake_api.orders == []
+    assert "tidak ada penjual" in lines[0]
