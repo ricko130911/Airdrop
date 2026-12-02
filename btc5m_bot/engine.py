@@ -17,6 +17,7 @@ from typing import Callable
 from .binance import BinanceError, BinanceRest, PriceFeed
 from .clock import ServerClock
 from .config import Settings
+from .ledger import Ledger, suggest_stake
 from .model import PriceHistory, VolEstimator, expected_move_usd, prob_up
 from .notify import Notifier
 from .rounds import round_bounds
@@ -41,6 +42,7 @@ class RoundState:
     signal_left: float = 0.0
     signal_price: float = 0.0
     signal_time: float = 0.0
+    signal_stake: float = 0.0
     cancelled: bool = False
     last_strike_try: float = 0.0
     last_settle_try: float = 0.0
@@ -103,8 +105,10 @@ class Journal:
 class BotEngine:
     def __init__(self, cfg: Settings, use_ws: bool = True, journal_path: str | None = None,
                  rest: BinanceRest | None = None, notifier: Notifier | None = None,
-                 feed: PriceFeed | None = None, clock: ServerClock | None = None) -> None:
+                 feed: PriceFeed | None = None, clock: ServerClock | None = None,
+                 ledger: Ledger | None = None) -> None:
         self.cfg = cfg
+        self.zone_offset_minutes: int | None = None
         self.rest = rest or BinanceRest()
         self.clock = clock or ServerClock(self.rest)
         self.feed = feed or PriceFeed(cfg.symbol, self.rest, use_ws=use_ws, log=self._info)
@@ -112,6 +116,9 @@ class BotEngine:
         self.vol = VolEstimator(cfg.half_life_fast, cfg.half_life_slow, cfg.vol_floor)
         self.hist = PriceHistory(capacity=cfg.guard_lookback + 600)
         self.journal = Journal(journal_path)
+        if ledger is None:
+            ledger = Ledger(os.path.dirname(os.path.abspath(journal_path)) if journal_path else None)
+        self.ledger = ledger
         self.lock = threading.RLock()
         self.listeners: list[Listener] = []
         self.current: RoundState | None = None
@@ -174,6 +181,7 @@ class BotEngine:
 
         self._load_journal()
         self._load_recent_rounds(now_s)
+        self._settle_old_bets(now_s)
         self.feed.start()
 
     def _load_journal(self) -> None:
@@ -221,6 +229,75 @@ class BotEngine:
         return row
 
     # ------------------------------------------------------------------ kontrol
+    def _settle_old_bets(self, now_s: int) -> None:
+        """Taruhan yang rondenya selesai saat bot mati diselesaikan dari data Binance."""
+        length = self.cfg.round_seconds
+        starts = sorted({b["ronde_mulai_epoch"] for b in self.ledger.bets
+                         if b["status"] == "TERBUKA" and b["ronde_mulai_epoch"] + length <= now_s - 2})
+        for start in starts:
+            row = next((h for h in self.history if h["start"] == start), None)
+            try:
+                strike = row["strike"] if row else self.rest.strike_for_round(self.cfg.symbol, start)
+                final = row["final"] if row else self.rest.final_for_round(self.cfg.symbol, start + length)
+            except BinanceError:
+                continue
+            if strike is not None and final is not None:
+                self._settle_bets(start, strike, final)
+
+    def _settle_bets(self, start: int, strike: float, final: float) -> None:
+        for bet in self.ledger.settle_round(start, strike, final):
+            sign = "+" if bet["pnl"] >= 0 else "-"
+            self.emit("bet", f"Taruhan {bet['sisi']} ${bet['jumlah']:,.2f} -> {bet['status']} "
+                             f"({sign}${abs(bet['pnl']):,.2f}).", bet=bet)
+
+    def account(self, with_recent: bool = False) -> dict:
+        data = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
+        if not with_recent:
+            data.pop("recent", None)
+        return data
+
+    def add_bet(self, amount: float, payout: float, side: str | None = None,
+                round_start: int | None = None) -> dict:
+        """Catat taruhan asli. Ronde: ronde berjalan atau ronde sebelumnya."""
+        with self.lock:
+            current = self.current
+        if current is None:
+            raise ValueError("bot belum siap")
+        allowed = {current.start, current.start - self.cfg.round_seconds}
+        start = int(round_start) if round_start is not None else current.start
+        if start not in allowed:
+            raise ValueError("ronde harus ronde berjalan atau ronde sebelumnya")
+        if side is None:
+            rs = current if start == current.start else next(
+                (p for p in self.pending if p.start == start), None)
+            if rs is not None and rs.signal is not None:
+                side = rs.signal.side
+            elif start == current.start and self.state.get("decision"):
+                side = self.state["decision"]["side"]
+            else:
+                raise ValueError("pilih sisi NAIK atau TURUN")
+        bet = self.ledger.add_bet(start, side, amount, payout, now=self.clock.now())
+        price = bet["jumlah"] / bet["untuk_dimenangkan"]
+        self.emit("bet", f"Taruhan dicatat: {bet['sisi']} ${bet['jumlah']:,.2f}, menang jadi "
+                         f"${bet['untuk_dimenangkan']:,.2f} (harga {price:.1%}).", bet=bet)
+        row = next((h for h in self.history if h["start"] == start), None)
+        if row is not None:  # ronde sudah selesai -> langsung hitung
+            self._settle_bets(start, row["strike"], row["final"])
+        return bet
+
+    def delete_bet(self, bet_id: int) -> bool:
+        ok = self.ledger.delete_bet(bet_id)
+        if ok:
+            self.emit("bet", f"Taruhan #{bet_id} dihapus.")
+        return ok
+
+    def update_account(self, **values: float) -> dict:
+        settings = self.ledger.update_settings(**values)
+        self.emit("info", f"Pengaturan uang asli disimpan: modal ${settings.modal_awal:,.2f}, taruhan "
+                          f"${settings.taruhan_min:,.0f}-${settings.taruhan_maks:,.0f}, batas rugi harian "
+                          f"${settings.batas_rugi_harian:,.0f}.")
+        return self.account()
+
     def set_manual_strike(self, value: float | None) -> None:
         with self.lock:
             if self.current is None:
@@ -374,11 +451,18 @@ class BotEngine:
             rs.signal, rs.signal_left, rs.signal_price = decision, left, price
             rs.signal_time = self.clock.now()
             self.stats["signals"] += 1
+            acc = self.ledger.summary(self.zone_offset_minutes, now=rs.signal_time)
+            rs.signal_stake = suggest_stake(decision.guard_ratio, self.ledger.settings,
+                                            acc["available"], acc["loss_room_today"])
+            min_payout = min_payout_for(rs.signal_stake, decision.max_price)
+            stake_txt = (f"Taruhan ${rs.signal_stake:,.0f}: 'Untuk Dimenangkan' minimal ${min_payout:,.2f}. "
+                         if rs.signal_stake > 0 else "Batas rugi harian/saldo habis: jangan bertaruh. ")
             msg = (f"TEMBAK {decision.side} (sisa {left:.0f} dtk). Peluang model {fmt_prob(decision.prob)}. "
                    f"BTC {price:,.2f} vs target {strike:,.2f} ({price - strike:+,.2f}). "
-                   f"Beli hanya jika peluang {decision.side} di app <= {decision.max_price:.1%}.")
-            self.emit("signal", msg, side=decision.side, prob=decision.prob, left=left,
-                      price=price, strike=strike, max_price=decision.max_price)
+                   f"Beli hanya jika peluang {decision.side} di app <= {decision.max_price:.1%}. {stake_txt}")
+            self.emit("signal", msg.strip(), side=decision.side, prob=decision.prob, left=left,
+                      price=price, strike=strike, max_price=decision.max_price,
+                      stake=rs.signal_stake, min_payout=min_payout)
             if self.notifier:
                 self.notifier.alert(msg)
         elif rs.signal is not None and not rs.cancelled and left > 0:
@@ -441,6 +525,7 @@ class BotEngine:
         row = self._history_row(rs.start, strike, final, signal_row)
         with self.lock:
             self.history.append(row)
+        self._settle_bets(rs.start, strike, final)
         msg = f"Ronde selesai: akhir {final:,.2f} vs target {strike:,.2f} -> {row['outcome']}."
         if result:
             msg += f" Sinyal {rs.signal.side} -> {result}."  # type: ignore[union-attr]
@@ -452,7 +537,8 @@ class BotEngine:
             return None
         return {"side": rs.signal.side, "prob": rs.signal.prob, "left": rs.signal_left,
                 "price": rs.signal_price, "max_price": rs.signal.max_price,
-                "time": rs.signal_time, "cancelled": rs.cancelled}
+                "time": rs.signal_time, "cancelled": rs.cancelled, "stake": rs.signal_stake,
+                "min_payout": min_payout_for(rs.signal_stake, rs.signal.max_price)}
 
     def _stats_dict(self) -> dict:
         s = dict(self.stats)
@@ -472,7 +558,15 @@ class BotEngine:
                 data["history"] = list(self.history)[::-1]
                 data["events"] = list(self.events)[::-1][:30]
                 data["config"] = self.cfg.to_dict()
+        data["account"] = self.account(with_recent=full)
         return data
+
+
+def min_payout_for(stake: float, max_price: float) -> float:
+    """'Untuk Dimenangkan' minimal supaya harga efektif <= harga maksimal yang layak."""
+    if stake <= 0 or max_price <= 0:
+        return 0.0
+    return math.ceil(stake / max_price * 100 - 1e-9) / 100
 
 
 def _decision_dict(decision: Decision | None) -> dict | None:

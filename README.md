@@ -57,6 +57,31 @@ lama pernah terlihat di screenshot. Lebih aman lagi pakai SSH key.
 Warna NAIK (hijau-toska) dan TURUN (merah) sudah dicek aman untuk buta warna dan selalu disertai
 ikon ▲/▼.
 
+## Pakai dengan uang asli
+
+Bot **tidak** memasang order; Anda yang menekan tombol di app. Bawaan dashboard: modal $100,
+taruhan $20–$40, batas rugi harian $40 (ubah di kartu **Uang asli → Pengaturan modal & batas**).
+
+Persiapan (sekali):
+1. Buka dashboard di Chrome dan app Binance berdampingan (Android: *split screen*), atau pindah cepat
+   antar-aplikasi. Tekan **"Aktifkan suara & notifikasi"**.
+2. Di app, ganti slippage **"Otomatis | 10%"** ke serendah mungkin, atau pakai **Limit Order**.
+   Slippage 10% bisa membuat Anda membeli jauh lebih mahal di detik terakhir.
+
+Setiap sinyal:
+1. Bunyi + kartu **TEMBAK NAIK/TURUN** muncul (rata-rata ±14 detik sebelum ronde berakhir).
+2. Di app pilih sisi yang sama, isi **Jumlah USDT** sesuai saran ($20 / $30 / $40).
+3. Lihat **"Untuk Dimenangkan"** di app. Beli hanya jika angkanya **≥ angka minimal di kartu sinyal**
+   (artinya harga ≤ batas). Kurang dari itu → lewati.
+4. Setelah membeli, isi **Jumlah USDT** dan **Untuk Dimenangkan** di kartu **Uang asli** → **Catat taruhan**.
+   Bot menyelesaikan taruhan otomatis saat ronde berakhir dan menghitung saldo, untung/rugi, ROI.
+5. Jika muncul **BATAL** sebelum Anda membeli → jangan beli. Jika batas rugi harian tercapai,
+   dashboard menampilkan ⛔ dan saran taruhan menjadi $0: berhenti hari itu.
+
+Saran taruhan: minimal saat jarak ke target 1–1,5× lonjakan terbesar, tengah 1,5–2,5×, maksimal ≥ 2,5×
+(aturan kehati-hatian, bukan jaminan). Satu kekalahan $40 menghapus untung ±40–100 kemenangan
+kecil, jadi patuhi batas harga dan batas rugi.
+
 ## Cara kerja
 
 1. **Target = harga BID BTCUSDT Binance, tepat di batas detik.** App memakai harga **BID terbaik
@@ -204,5 +229,6 @@ python -m pytest -q
 - `btc5m_bot/strategy.py`: aturan tembak
 - `btc5m_bot/binance.py`, `clock.py`: data Binance & jam server
 - `btc5m_bot/web.py`, `static/index.html`: dashboard
+- `btc5m_bot/ledger.py`: catatan taruhan uang asli, saldo, saran taruhan
 - `btc5m_bot/backtest.py`: backtest
 - `deploy/install.sh`: installer VPS

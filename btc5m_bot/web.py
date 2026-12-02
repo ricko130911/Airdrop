@@ -5,6 +5,10 @@ Rute:
   GET  /api/state        data lengkap (grafik ronde, riwayat, event, backtest)
   GET  /api/stream       Server-Sent Events: pembaruan tiap 0,5-1 detik + event
   POST /api/strike       koreksi target manual {"value": 60055.86} atau {"value": null}
+  POST /api/bet          catat taruhan asli {"jumlah": 20, "untuk_dimenangkan": 20.41, "sisi"?, "ronde"?}
+  POST /api/bet/delete   hapus catatan taruhan {"id": 3}
+  POST /api/akun         pengaturan modal {"modal_awal", "taruhan_min", "taruhan_maks", "batas_rugi_harian"}
+  GET  /api/taruhan.csv  unduh catatan taruhan
   GET  /api/journal.csv  unduh jurnal sinyal
   GET  /healthz          cek hidup (tanpa password)
 
@@ -155,6 +159,11 @@ class Dashboard:
                     self._send(200, _dumps(app.full_state()), "application/json")
                 elif path == "/api/stream":
                     self._stream()
+                elif path == "/api/taruhan.csv":
+                    lp = app.engine.ledger.path
+                    body = open(lp, "rb").read() if lp and os.path.exists(lp) else b""
+                    self._send(200, body, "text/csv; charset=utf-8",
+                               {"Content-Disposition": 'attachment; filename="taruhan.csv"'})
                 elif path == "/api/journal.csv":
                     jp = app.engine.journal.path
                     body = open(jp, "rb").read() if jp and os.path.exists(jp) else b""
@@ -163,24 +172,55 @@ class Dashboard:
                 else:
                     self._send(404, b"tidak ditemukan", "text/plain")
 
+            def _json_body(self) -> dict:
+                length = min(int(self.headers.get("Content-Length") or 0), 4000)
+                data = json.loads(self.rfile.read(length) or b"{}")
+                if not isinstance(data, dict):
+                    raise ValueError("format salah")
+                return data
+
+            def _fail(self, message: str) -> None:
+                self._send(400, _dumps({"ok": False, "error": message}), "application/json")
+
             def do_POST(self) -> None:
                 if not self._authorized():
                     return
-                if self.path != "/api/strike":
-                    self._send(404, b"tidak ditemukan", "text/plain")
+                path = self.path.split("?", 1)[0]
+                try:
+                    payload = self._json_body()
+                except (ValueError, TypeError, json.JSONDecodeError):
+                    self._fail("data tidak valid")
                     return
                 try:
-                    length = min(int(self.headers.get("Content-Length") or 0), 1000)
-                    payload = json.loads(self.rfile.read(length) or b"{}")
-                    value = payload.get("value")
-                    value = None if value in (None, "") else float(value)
-                    if value is not None and not (0 < value < 10_000_000):
-                        raise ValueError("di luar jangkauan")
-                except (ValueError, TypeError, json.JSONDecodeError):
-                    self._send(400, _dumps({"ok": False, "error": "angka tidak valid"}), "application/json")
+                    if path == "/api/strike":
+                        value = payload.get("value")
+                        value = None if value in (None, "") else float(value)
+                        if value is not None and not (0 < value < 10_000_000):
+                            raise ValueError("angka di luar jangkauan")
+                        app.engine.set_manual_strike(value)
+                        result: dict = {"ok": True}
+                    elif path == "/api/bet":
+                        side = payload.get("sisi") or None
+                        ronde = payload.get("ronde")
+                        bet = app.engine.add_bet(float(payload["jumlah"]), float(payload["untuk_dimenangkan"]),
+                                                 side=side, round_start=int(ronde) if ronde else None)
+                        result = {"ok": True, "bet": bet}
+                    elif path == "/api/bet/delete":
+                        result = {"ok": app.engine.delete_bet(int(payload["id"]))}
+                    elif path == "/api/akun":
+                        fields = ("modal_awal", "taruhan_min", "taruhan_maks", "batas_rugi_harian")
+                        values = {k: float(payload[k]) for k in fields if payload.get(k) not in (None, "")}
+                        result = {"ok": True, "account": app.engine.update_account(**values)}
+                    else:
+                        self._send(404, b"tidak ditemukan", "text/plain")
+                        return
+                except KeyError as exc:
+                    self._fail(f"kolom {exc.args[0]} wajib diisi")
                     return
-                app.engine.set_manual_strike(value)
-                self._send(200, _dumps({"ok": True}), "application/json")
+                except (ValueError, TypeError) as exc:
+                    self._fail(str(exc) or "data tidak valid")
+                    return
+                self._send(200, _dumps(result), "application/json")
 
             def _stream(self) -> None:
                 self.send_response(200)
@@ -223,6 +263,7 @@ def serve(engine: BotEngine, host: str = "127.0.0.1", port: int = 8080, password
         password = secrets.token_urlsafe(12)
         generated = True
     worker = BacktestWorker(engine.cfg, days=backtest_days) if backtest_days > 0 else None
+    engine.zone_offset_minutes = zone_offset_minutes
     dash = Dashboard(engine, password, worker, zone_offset_minutes)
     server = ThreadingHTTPServer((host, port), dash.make_handler())
     server.daemon_threads = True

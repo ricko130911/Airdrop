@@ -181,6 +181,25 @@
   .form input { flex: 1 1 160px; background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--grid);
                 border-radius: 10px; padding: 9px 12px; font: inherit; font-variant-numeric: tabular-nums; }
   .cfg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .money-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .stop { display: none; margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: rgba(229,56,59,.14);
+          border: 1px solid rgba(229,56,59,.55); font-weight: 600; }
+  .stop.show { display: block; }
+  .bet-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 8px; align-items: end; margin-top: 12px; }
+  @media (max-width: 760px) { .bet-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .bet-form .btn { grid-column: span 2; } }
+  .bet-form label { font-size: 11px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 4px; }
+  .bet-form input, .bet-form select, .settings input { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--grid);
+          border-radius: 10px; padding: 9px 10px; font: inherit; font-variant-numeric: tabular-nums; width: 100%; }
+  .preview { margin-top: 8px; font-size: 13px; color: var(--text-secondary); min-height: 20px; }
+  .preview b { color: var(--text-primary); }
+  .ok-txt { color: #b9f0c4; font-weight: 700; } .no-txt { color: #ffb4b5; font-weight: 700; }
+  .pos { color: #b9f0c4; } .neg { color: #ffb4b5; }
+  details.settings { margin-top: 12px; background: var(--surface-2); border: 1px solid var(--hairline); border-radius: 12px; padding: 10px 12px; }
+  details.settings summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+  .settings .row4 { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; margin-top: 10px; }
+  @media (max-width: 560px) { .settings .row4 { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+  .settings label { font-size: 11px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 4px; }
+  .xbtn { background: none; border: 0; color: var(--text-muted); cursor: pointer; font-size: 14px; }
   footer { margin-top: 18px; text-align: center; color: var(--text-muted); font-size: 12px; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--surface-3); border: 1px solid var(--grid);
@@ -285,6 +304,50 @@
       <div class="bt" id="btTxt">Backtest otomatis sedang disiapkan…</div>
     </section>
 
+    <!-- uang asli -->
+    <section class="card span-12" aria-label="Uang asli">
+      <div class="money-head">
+        <h2 style="margin:0">Uang asli <span class="sub">catat taruhan Anda di app, bot menghitung untung/rugi</span></h2>
+        <a class="btn" href="/api/taruhan.csv" download>⬇ CSV taruhan</a>
+      </div>
+      <div class="stop" id="stopBanner" role="alert"></div>
+      <div class="tiles" style="margin-top:12px">
+        <div class="tile"><span>Saldo</span><b class="num" id="acBalance">–</b></div>
+        <div class="tile"><span>Hari ini</span><b class="num" id="acToday">–</b></div>
+        <div class="tile"><span>Total untung/rugi</span><b class="num" id="acTotal">–</b></div>
+        <div class="tile"><span>Taruhan (menang/kalah)</span><b class="num" id="acCount">–</b></div>
+        <div class="tile"><span>ROI</span><b class="num" id="acRoi">–</b></div>
+      </div>
+      <form class="bet-form" id="betForm" autocomplete="off">
+        <label>Ronde<select id="betRound"></select></label>
+        <label>Sisi<select id="betSide"><option value="NAIK">▲ NAIK</option><option value="TURUN">▼ TURUN</option></select></label>
+        <label>Jumlah USDT<input id="betAmount" inputmode="decimal" placeholder="20"></label>
+        <label>Untuk Dimenangkan<input id="betPayout" inputmode="decimal" placeholder="20.41"></label>
+        <button class="btn primary" type="submit">Catat taruhan</button>
+      </form>
+      <div class="preview" id="betPreview">Isi dua angka dari app: "Jumlah USDT" dan "Untuk Dimenangkan".</div>
+      <div class="table-wrap" style="margin-top:10px; max-height:300px">
+        <table>
+          <thead><tr><th>#</th><th>Ronde</th><th>Sisi</th><th class="r">Jumlah</th><th class="r">Menang jadi</th><th class="r">Harga</th><th>Status</th><th class="r">Untung/rugi</th><th></th></tr></thead>
+          <tbody id="betBody"></tbody>
+        </table>
+      </div>
+      <details class="settings">
+        <summary>⚙ Pengaturan modal &amp; batas</summary>
+        <form id="acForm">
+          <div class="row4">
+            <label>Modal awal ($)<input id="acModal" inputmode="decimal"></label>
+            <label>Taruhan minimal ($)<input id="acMin" inputmode="decimal"></label>
+            <label>Taruhan maksimal ($)<input id="acMax" inputmode="decimal"></label>
+            <label>Batas rugi harian ($)<input id="acLimit" inputmode="decimal"></label>
+          </div>
+          <div class="small" style="margin-top:8px">Saran taruhan: minimal saat jarak ke target 1–1,5× lonjakan terbesar, tengah 1,5–2,5×, maksimal ≥ 2,5×.
+            Saran tidak pernah melebihi sisa batas rugi harian atau saldo. Batas 0 = tanpa batas.</div>
+          <button class="btn primary" type="submit" style="margin-top:8px">Simpan</button>
+        </form>
+      </details>
+    </section>
+
     <!-- history -->
     <section class="card span-7" aria-label="Riwayat ronde">
       <h2>Riwayat ronde <span class="sub">cocokkan dengan tab "Lampau" di app</span></h2>
@@ -363,6 +426,12 @@ async function loadFull() {
   renderFeed(d.events || [], true);
   renderConfig(d.config || {});
   renderBacktest(d.backtest, d.backtest_status);
+  renderAccount(d.account);
+  const sinceStart = d.round ? (d.t - d.round.start) : 999;
+  const prevSignal = S.history[0] && S.history[0].signal && S.history[0].start === (d.round ? d.round.start - 300 : -1);
+  fillRounds(prevSignal && sinceStart < 90);
+  if (d.signal) { $("betSide").value = d.signal.side; if (d.signal.stake > 0 && !$("betAmount").value) $("betAmount").value = d.signal.stake.toFixed(0); }
+  else if (S.account && S.account.settings && !$("betAmount").value) $("betAmount").value = S.account.settings.taruhan_min;
 }
 
 function connect() {
@@ -372,6 +441,7 @@ function connect() {
   es.onmessage = (m) => {
     const d = JSON.parse(m.data);
     if (d.new_round) { loadFull(); }
+    else if (d.round && (!S.state || !S.state.round || S.state.round.start !== d.round.start)) { S.state = d; fillRounds(false); }
     pushPoint(d);
     applyState(d);
     if (d.events && d.events.length) handleEvents(d.events);
@@ -426,6 +496,7 @@ function applyState(d) {
   renderGuard(d);
   renderSignal(d);
   renderStats(d.stats || {});
+  if (d.account) renderAccount(d.account);
 }
 
 function renderGuard(d) {
@@ -459,7 +530,9 @@ function renderSignal(d) {
     const up = sig.side === "NAIK";
     cls = up ? "s-up" : "s-down"; icon = up ? "▲" : "▼"; title = `TEMBAK ${sig.side}`;
     reason = `Peluang model ${pct(sig.prob, 2)} · ditembak sisa ${Math.round(sig.left)} dtk di ${usd(sig.price)}`;
-    advice = `Beli ${sig.side} hanya jika peluangnya di app ≤ ${pct(sig.max_price)}. Lebih tinggi dari itu → lewati.`;
+    advice = sig.stake > 0
+      ? `Taruh $${sig.stake.toFixed(0)} di ${sig.side}. Beli hanya jika peluang di app ≤ ${pct(sig.max_price)} — artinya "Untuk Dimenangkan" minimal $${sig.min_payout.toFixed(2)}. Kurang dari itu → lewati.`
+      : `Batas rugi harian / saldo sudah habis: JANGAN bertaruh hari ini.`;
   } else if (!d.strike) {
     title = "MENUNGGU TARGET"; reason = "mengambil harga yang perlu dikalahkan…";
   } else if (!dec) {
@@ -519,7 +592,7 @@ function renderHistory() {
   }
 }
 
-const ICONS = { signal: "🎯", cancel: "⚠️", settle: "🏁", strike: "📌", round: "⏱", warning: "⚠", info: "ℹ" };
+const ICONS = { signal: "🎯", cancel: "⚠️", settle: "🏁", strike: "📌", round: "⏱", warning: "⚠", info: "ℹ", bet: "💵" };
 function renderFeed(events, reset) {
   const feed = $("feed");
   if (reset) feed.replaceChildren();
@@ -545,7 +618,8 @@ function renderConfig(c) {
 function handleEvents(events) {
   renderFeed(events, false);
   for (const e of events) {
-    if (e.type === "signal") { flash(); alarm("signal", e); }
+    if (e.type === "signal") { flash(); alarm("signal", e); prefillFromSignal(e); }
+    else if (e.type === "bet") { refreshAccount(); }
     else if (e.type === "cancel") { alarm("cancel", e); }
     else if (e.type === "settle" && e.row) {
       S.history = [e.row].concat(S.history.filter((h) => h.start !== e.row.start)).slice(0, 60);
@@ -554,6 +628,101 @@ function handleEvents(events) {
   }
 }
 function flash() { const st = $("state"); st.classList.remove("flash"); void st.offsetWidth; st.classList.add("flash"); setTimeout(() => st.classList.remove("flash"), 4200); }
+
+// ---------- uang asli ----------
+const money = (v) => v == null ? "–" : (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const smoney = (v) => v == null ? "–" : (v > 0 ? "+" : "") + money(v);
+function renderAccount(a) {
+  if (!a) return;
+  S.account = Object.assign(S.account || {}, a);
+  $("acBalance").textContent = money(a.balance);
+  const td = $("acToday"); td.textContent = smoney(a.pnl_today); td.className = "num " + (a.pnl_today > 0 ? "pos" : a.pnl_today < 0 ? "neg" : "");
+  const tt = $("acTotal"); tt.textContent = smoney(a.pnl_total); tt.className = "num " + (a.pnl_total > 0 ? "pos" : a.pnl_total < 0 ? "neg" : "");
+  $("acCount").textContent = `${a.wins}/${a.losses}`;
+  $("acRoi").textContent = a.roi == null ? "–" : (a.roi >= 0 ? "+" : "") + (a.roi * 100).toFixed(2) + "%";
+  const st = a.settings || {};
+  const banner = $("stopBanner");
+  if (a.stop_today) { banner.textContent = `⛔ Batas rugi harian ${money(st.batas_rugi_harian)} tercapai (hari ini ${smoney(a.pnl_today)}). Berhenti bertaruh hari ini.`; banner.classList.add("show"); }
+  else banner.classList.remove("show");
+  if (!S.acFormTouched && st.modal_awal != null) {
+    $("acModal").value = st.modal_awal; $("acMin").value = st.taruhan_min; $("acMax").value = st.taruhan_maks; $("acLimit").value = st.batas_rugi_harian;
+  }
+  if (a.recent) renderBets(a.recent);
+}
+function renderBets(bets) {
+  const body = $("betBody"); body.replaceChildren();
+  for (const b of bets) {
+    const tr = document.createElement("tr");
+    tr.append(el("td", "num", "#" + b.id), el("td", "num", hms(b.ronde_mulai_epoch, false)),
+      el("td", null, (b.sisi === "NAIK" ? "▲ " : "▼ ") + b.sisi), el("td", "r num", money(b.jumlah)),
+      el("td", "r num", money(b.untuk_dimenangkan)), el("td", "r num", pct(b.jumlah / b.untuk_dimenangkan)));
+    const stc = el("td", b.status === "MENANG" ? "res-win" : b.status === "KALAH" ? "res-loss" : null,
+      b.status === "MENANG" ? "✓ MENANG" : b.status === "KALAH" ? "✗ KALAH" : "⏳ terbuka");
+    tr.append(stc, el("td", "r num " + (b.pnl > 0 ? "pos" : b.pnl < 0 ? "neg" : ""), b.pnl == null ? "–" : smoney(b.pnl)));
+    const del = el("td"); const x = el("button", "xbtn", "✕"); x.title = "hapus catatan"; x.type = "button";
+    x.onclick = async () => { if (!confirm(`Hapus catatan taruhan #${b.id}?`)) return; await post("/api/bet/delete", { id: b.id }); refreshAccount(); };
+    del.append(x); tr.append(del); body.append(tr);
+  }
+  if (!bets.length) { const tr = document.createElement("tr"); const td = el("td", null, "Belum ada taruhan tercatat."); td.colSpan = 9; td.style.color = "var(--text-muted)"; tr.append(td); body.append(tr); }
+}
+async function post(url, data) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  let j = {}; try { j = await r.json(); } catch (_) {}
+  if (!r.ok) throw new Error(j.error || "gagal");
+  return j;
+}
+async function refreshAccount() {
+  try { const r = await fetch("/api/state", { cache: "no-store" }); const d = await r.json(); renderAccount(d.account); } catch (_) {}
+}
+function fillRounds(preferPrev) {
+  const d = S.state; if (!d || !d.round) return;
+  const sel = $("betRound"), cur = d.round.start, prev = cur - (d.round.end - d.round.start);
+  const keep = sel.value;
+  sel.replaceChildren();
+  for (const [v, t] of [[cur, `ini ${hms(cur, false)}–${hms(d.round.end, false)}`], [prev, `sebelumnya ${hms(prev, false)}–${hms(cur, false)}`]]) {
+    const o = el("option", null, t); o.value = String(v); sel.append(o);
+  }
+  if (preferPrev) sel.value = String(prev); else if (keep && [String(cur), String(prev)].includes(keep)) sel.value = keep;
+}
+function maxPriceNow() {
+  const d = S.state || {};
+  if (d.signal) return d.signal.max_price;
+  return d.decision ? d.decision.max_price : null;
+}
+function updatePreview() {
+  const a = parseFloat($("betAmount").value), w = parseFloat($("betPayout").value), box = $("betPreview");
+  if (!(a > 0) || !(w > 0)) { box.textContent = 'Isi dua angka dari app: "Jumlah USDT" dan "Untuk Dimenangkan".'; return; }
+  const price = a / w, mp = maxPriceNow();
+  const parts = [document.createTextNode("Harga efektif "), el("b", "num", pct(price, 2)),
+    document.createTextNode(" · jika menang "), el("b", "num pos", smoney(w - a)),
+    document.createTextNode(" · jika kalah "), el("b", "num neg", smoney(-a))];
+  if (w < a) parts.push(document.createTextNode(" · "), el("span", "no-txt", "✗ angka tidak masuk akal (menang < jumlah)"));
+  else if (mp != null) parts.push(document.createTextNode(" · "), price <= mp ? el("span", "ok-txt", `✓ layak (batas ${pct(mp)})`) : el("span", "no-txt", `✗ terlalu mahal (batas ${pct(mp)})`));
+  box.replaceChildren(...parts);
+}
+for (const id of ["betAmount", "betPayout"]) $(id).addEventListener("input", updatePreview);
+for (const id of ["acModal", "acMin", "acMax", "acLimit"]) $(id).addEventListener("input", () => { S.acFormTouched = true; });
+$("betForm").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const body = { jumlah: parseFloat($("betAmount").value), untuk_dimenangkan: parseFloat($("betPayout").value),
+                 sisi: $("betSide").value, ronde: parseInt($("betRound").value, 10) };
+  if (!(body.jumlah > 0) || !(body.untuk_dimenangkan > 0)) { toast("Isi Jumlah USDT dan Untuk Dimenangkan."); return; }
+  try { await post("/api/bet", body); toast("Taruhan dicatat ✓"); $("betPayout").value = ""; updatePreview(); refreshAccount(); }
+  catch (e) { toast("Gagal: " + e.message); }
+};
+$("acForm").onsubmit = async (ev) => {
+  ev.preventDefault();
+  try {
+    const j = await post("/api/akun", { modal_awal: $("acModal").value, taruhan_min: $("acMin").value, taruhan_maks: $("acMax").value, batas_rugi_harian: $("acLimit").value });
+    S.acFormTouched = false; renderAccount(j.account); toast("Pengaturan disimpan ✓");
+  } catch (e) { toast("Gagal: " + e.message); }
+};
+function prefillFromSignal(e) {
+  fillRounds(false);
+  $("betSide").value = e.side;
+  if (e.stake > 0) $("betAmount").value = e.stake.toFixed(0);
+  $("betPayout").value = ""; updatePreview();
+}
 
 // ---------- suara & notifikasi ----------
 function beep(freqs, dur = 0.16, gap = 0.06, type = "sine") {

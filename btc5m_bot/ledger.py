@@ -1,0 +1,215 @@
+"""Catatan taruhan uang asli: saldo, untung/rugi, dan saran ukuran taruhan.
+
+Pengguna mencatat dua angka dari aplikasi sebelum/ sesudah membeli:
+  * Jumlah USDT       (modal taruhan)
+  * Untuk Dimenangkan (uang yang diterima bila menang, sudah termasuk biaya)
+Harga efektif = Jumlah / Untuk Dimenangkan. Untung bila menang = Untuk Dimenangkan - Jumlah;
+rugi bila kalah = -Jumlah. Hasil ronde diambil dari bot (BID akhir vs target).
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+import threading
+import time
+from dataclasses import asdict, dataclass
+
+FIELDS = ["id", "waktu", "ronde_mulai_epoch", "sisi", "jumlah", "untuk_dimenangkan",
+          "status", "pnl", "target", "harga_akhir"]
+OPEN, WIN, LOSS = "TERBUKA", "MENANG", "KALAH"
+
+
+@dataclass
+class AccountSettings:
+    modal_awal: float = 100.0
+    taruhan_min: float = 20.0
+    taruhan_maks: float = 40.0
+    batas_rugi_harian: float = 40.0
+
+    def validate(self) -> None:
+        if self.modal_awal <= 0:
+            raise ValueError("modal awal harus > 0")
+        if not 0 < self.taruhan_min <= self.taruhan_maks:
+            raise ValueError("taruhan minimal harus > 0 dan <= maksimal")
+        if self.batas_rugi_harian < 0:
+            raise ValueError("batas rugi harian tidak boleh negatif")
+
+
+def suggest_stake(guard_ratio: float | None, settings: AccountSettings, balance: float,
+                  loss_room: float) -> float:
+    """Saran taruhan: minimal, tengah, atau maksimal sesuai seberapa aman jarak ke target.
+
+    Rasio = jarak ke target / lonjakan terbesar 30 menit. Sinyal butuh >= 1.
+    < 1.5 -> minimal, 1.5-2.5 -> tengah, >= 2.5 -> maksimal. Ini aturan kehati-hatian
+    (makin jauh dari lonjakan terbesar, makin aman), bukan hasil optimasi.
+    """
+    lo, hi = settings.taruhan_min, settings.taruhan_maks
+    ratio = guard_ratio or 0.0
+    if ratio >= 2.5:
+        stake = hi
+    elif ratio >= 1.5:
+        stake = round((lo + hi) / 2.0)
+    else:
+        stake = lo
+    if settings.batas_rugi_harian > 0:
+        stake = min(stake, max(loss_room, 0.0))
+    return max(0.0, min(stake, max(balance, 0.0)))
+
+
+class Ledger:
+    def __init__(self, data_dir: str | None) -> None:
+        self.data_dir = data_dir
+        self.path = os.path.join(data_dir, "taruhan.csv") if data_dir else None
+        self.settings_path = os.path.join(data_dir, "akun.json") if data_dir else None
+        self.lock = threading.Lock()
+        self.bets: list[dict] = []
+        self.settings = AccountSettings()
+        if data_dir:
+            os.makedirs(data_dir, exist_ok=True)
+        self._load()
+
+    # ------------------------------------------------------------------ simpan/muat
+    def _load(self) -> None:
+        if self.settings_path and os.path.exists(self.settings_path):
+            try:
+                with open(self.settings_path, encoding="utf-8") as fh:
+                    data = json.load(fh)
+                self.settings = AccountSettings(**{k: float(v) for k, v in data.items()
+                                                   if k in AccountSettings.__dataclass_fields__})
+            except (ValueError, TypeError, json.JSONDecodeError):
+                self.settings = AccountSettings()
+        if self.path and os.path.exists(self.path):
+            with open(self.path, newline="", encoding="utf-8") as fh:
+                for row in csv.DictReader(fh):
+                    try:
+                        self.bets.append(_parse_row(row))
+                    except (KeyError, ValueError):
+                        continue
+
+    def _save(self) -> None:
+        if not self.path:
+            return
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=FIELDS)
+            writer.writeheader()
+            for bet in self.bets:
+                writer.writerow({k: ("" if bet.get(k) is None else bet.get(k)) for k in FIELDS})
+        os.replace(tmp, self.path)
+
+    def update_settings(self, **values: float) -> AccountSettings:
+        with self.lock:
+            new = AccountSettings(**{**asdict(self.settings),
+                                     **{k: float(v) for k, v in values.items()
+                                        if k in AccountSettings.__dataclass_fields__ and v is not None}})
+            new.validate()
+            self.settings = new
+            if self.settings_path:
+                with open(self.settings_path, "w", encoding="utf-8") as fh:
+                    json.dump(asdict(new), fh)
+            return new
+
+    # ------------------------------------------------------------------ taruhan
+    def add_bet(self, round_start: int, side: str, amount: float, payout: float,
+                now: float | None = None) -> dict:
+        side = side.upper()
+        if side not in ("NAIK", "TURUN"):
+            raise ValueError("sisi harus NAIK atau TURUN")
+        if amount <= 0 or payout <= 0:
+            raise ValueError("jumlah dan untuk dimenangkan harus > 0")
+        if payout < amount:
+            raise ValueError("'Untuk Dimenangkan' lebih kecil dari jumlah taruhan; periksa angkanya")
+        if amount > 100_000:
+            raise ValueError("jumlah terlalu besar")
+        with self.lock:
+            bet = {
+                "id": (max((b["id"] for b in self.bets), default=0) + 1),
+                "waktu": now if now is not None else time.time(),
+                "ronde_mulai_epoch": int(round_start),
+                "sisi": side,
+                "jumlah": round(amount, 2),
+                "untuk_dimenangkan": round(payout, 2),
+                "status": OPEN,
+                "pnl": None,
+                "target": None,
+                "harga_akhir": None,
+            }
+            self.bets.append(bet)
+            self._save()
+            return dict(bet)
+
+    def delete_bet(self, bet_id: int) -> bool:
+        with self.lock:
+            before = len(self.bets)
+            self.bets = [b for b in self.bets if b["id"] != bet_id]
+            if len(self.bets) != before:
+                self._save()
+                return True
+            return False
+
+    def settle_round(self, round_start: int, strike: float, final: float) -> list[dict]:
+        """Selesaikan semua taruhan terbuka di ronde ini. Harga akhir = target dihitung kalah."""
+        settled = []
+        with self.lock:
+            for bet in self.bets:
+                if bet["status"] != OPEN or bet["ronde_mulai_epoch"] != round_start:
+                    continue
+                won = final > strike if bet["sisi"] == "NAIK" else final < strike
+                bet["status"] = WIN if won else LOSS
+                bet["pnl"] = round(bet["untuk_dimenangkan"] - bet["jumlah"], 2) if won else -bet["jumlah"]
+                bet["target"], bet["harga_akhir"] = strike, final
+                settled.append(dict(bet))
+            if settled:
+                self._save()
+        return settled
+
+    # ------------------------------------------------------------------ ringkasan
+    def summary(self, zone_offset_minutes: int | None = None, now: float | None = None) -> dict:
+        now = now if now is not None else time.time()
+        offset = (zone_offset_minutes or 0) * 60
+        day_start = (now + offset) // 86400 * 86400 - offset
+        with self.lock:
+            bets = [dict(b) for b in self.bets]
+            s = self.settings
+        done = [b for b in bets if b["status"] != OPEN]
+        pnl_total = round(sum(b["pnl"] for b in done), 2)
+        today = [b for b in done if b["waktu"] >= day_start]
+        pnl_today = round(sum(b["pnl"] for b in today), 2)
+        open_amount = round(sum(b["jumlah"] for b in bets if b["status"] == OPEN), 2)
+        balance = round(s.modal_awal + pnl_total, 2)
+        wins = sum(1 for b in done if b["status"] == WIN)
+        staked = sum(b["jumlah"] for b in done)
+        loss_room = s.batas_rugi_harian + min(pnl_today, 0.0) if s.batas_rugi_harian > 0 else balance
+        return {
+            "settings": asdict(s),
+            "balance": balance,
+            "available": round(balance - open_amount, 2),
+            "open_amount": open_amount,
+            "pnl_total": pnl_total,
+            "pnl_today": pnl_today,
+            "bets_total": len(done),
+            "wins": wins,
+            "losses": len(done) - wins,
+            "roi": (pnl_total / staked) if staked else None,
+            "loss_room_today": round(max(loss_room, 0.0), 2),
+            "stop_today": s.batas_rugi_harian > 0 and -pnl_today >= s.batas_rugi_harian,
+            "recent": sorted(bets, key=lambda b: b["id"], reverse=True)[:30],
+        }
+
+
+def _parse_row(row: dict) -> dict:
+    pnl = row.get("pnl")
+    return {
+        "id": int(row["id"]),
+        "waktu": float(row["waktu"]),
+        "ronde_mulai_epoch": int(row["ronde_mulai_epoch"]),
+        "sisi": row["sisi"],
+        "jumlah": float(row["jumlah"]),
+        "untuk_dimenangkan": float(row["untuk_dimenangkan"]),
+        "status": row["status"],
+        "pnl": float(pnl) if pnl not in (None, "") else None,
+        "target": float(row["target"]) if row.get("target") else None,
+        "harga_akhir": float(row["harga_akhir"]) if row.get("harga_akhir") else None,
+    }
