@@ -17,7 +17,7 @@ def test_healthz_reports_stuck_loop(multi_dashboard):
     engines["ETH"].last_step_wall = time.time() - 100           # loop ETH macet
     with pytest.raises(urllib.error.HTTPError) as exc:
         _req(base + "/healthz")
-    assert exc.value.code == 503 and b"ETH macet" in exc.value.read()
+    assert exc.value.code == 503 and b"ETH 5m macet" in exc.value.read()
 
 
 def test_check_bot_rows():

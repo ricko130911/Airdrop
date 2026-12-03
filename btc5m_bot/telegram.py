@@ -18,6 +18,12 @@ import requests
 LINE = "━━━━━━━━━━━━━━━━━━"
 
 
+def tf_label(seconds: int) -> str:
+    from .rounds import tf_label as _label
+
+    return _label(seconds)
+
+
 def _e(value: object) -> str:
     return html.escape(str(value), quote=False)
 
@@ -119,8 +125,9 @@ class Telegram:
                 price: float | None = None, strike: float | None = None, simulated: bool = False,
                 balance: float | None = None, today: float | None = None, asset: str = "BTC") -> str:
         head = "🧪 <b>SIMULASI BELI</b>" if simulated else "🟢 <b>BELI</b>"
+        market = f"{_e(asset.upper())} {tf_label(round_end - round_start)}"
         asset = _e(asset.upper())
-        lines = [f"{head} {self._arrow(side)} <b>{_e(side)}</b> · {asset} 5 Menit", LINE,
+        lines = [f"{head} {self._arrow(side)} <b>{_e(side)}</b> · {market}", LINE,
                  f"🕐 Ronde <b>{self._round(round_start, round_end)}</b>"
                  + (f" · sisa {left:.0f} dtk" if left is not None else ""),
                  f"💵 Taruhan    <code>{money(amount)}</code>",
@@ -146,8 +153,9 @@ class Telegram:
         tag = "🧪 SIMULASI · " if simulated else ""
         head = f"🏆 <b>{tag}MENANG!</b>" if won else f"🔴 <b>{tag}KALAH</b>"
         asset = _e(str(bet.get("aset") or "BTC").upper())
-        lines = [f"{head} {self._arrow(side)} {_e(side)} · {asset} 5 Menit", LINE,
-                 f"🕐 Ronde <b>{self._round(start, start + 300)}</b>"]
+        duration = int(bet.get("durasi") or 300)
+        lines = [f"{head} {self._arrow(side)} {_e(side)} · {asset} {tf_label(duration)}", LINE,
+                 f"🕐 Ronde <b>{self._round(start, start + duration)}</b>"]
         final, strike = bet.get("harga_akhir"), bet.get("target")
         if final is not None and strike is not None:
             lines.append(f"📍 Akhir <code>{float(final):,.2f}</code> vs target <code>{float(strike):,.2f}</code> "
@@ -168,10 +176,11 @@ class Telegram:
             lines.append(f"⏸ Jeda {cooldown_minutes:.0f} menit sebelum menembak lagi.")
         return "\n".join(line for line in lines if line)
 
-    def fmt_fail(self, side: str, round_start: int, amount: float, reason: str, asset: str = "BTC") -> str:
-        return "\n".join([f"⚠️ <b>Order gagal</b> {self._arrow(side)} {_e(side)} · {_e(asset.upper())} 5 Menit",
-                          LINE,
-                          f"🕐 Ronde <b>{self._round(round_start, round_start + 300)}</b>",
+    def fmt_fail(self, side: str, round_start: int, amount: float, reason: str, asset: str = "BTC",
+                 duration: int = 300) -> str:
+        return "\n".join([f"⚠️ <b>Order gagal</b> {self._arrow(side)} {_e(side)} · {_e(asset.upper())} "
+                          f"{tf_label(duration)}", LINE,
+                          f"🕐 Ronde <b>{self._round(round_start, round_start + duration)}</b>",
                           f"💵 Taruhan <code>{money(amount)}</code> (tidak terpakai)",
                           f"📝 {_e(reason)[:300]}"])
 

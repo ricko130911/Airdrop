@@ -17,7 +17,7 @@ import time
 from dataclasses import asdict, dataclass
 
 FIELDS = ["id", "waktu", "ronde_mulai_epoch", "sisi", "jumlah", "untuk_dimenangkan",
-          "status", "pnl", "target", "harga_akhir", "sumber", "order_id", "aset"]
+          "status", "pnl", "target", "harga_akhir", "sumber", "order_id", "aset", "durasi"]
 OPEN, WIN, LOSS = "TERBUKA", "MENANG", "KALAH"
 
 
@@ -118,7 +118,7 @@ class Ledger:
     # ------------------------------------------------------------------ taruhan
     def add_bet(self, round_start: int, side: str, amount: float, payout: float,
                 now: float | None = None, source: str = "manual", order_id: str | None = None,
-                asset: str = "BTC") -> dict:
+                asset: str = "BTC", duration: int = 300) -> dict:
         side = side.upper()
         if side not in ("NAIK", "TURUN"):
             raise ValueError("sisi harus NAIK atau TURUN")
@@ -143,6 +143,7 @@ class Ledger:
                 "sumber": source,
                 "order_id": order_id,
                 "aset": asset.upper(),
+                "durasi": int(duration),
             }
             self.bets.append(bet)
             self._save()
@@ -160,6 +161,13 @@ class Ledger:
                     self._save()
                     return dict(bet)
         return None
+
+    def bets_ending_at(self, round_end: int) -> list[dict]:
+        """Taruhan (semua aset & durasi) yang rondenya berakhir di detik ini — untuk batas korelasi:
+        5m, 15m dan 1h yang berakhir bersamaan pada dasarnya taruhan yang sama."""
+        with self.lock:
+            return [dict(b) for b in self.bets
+                    if b["ronde_mulai_epoch"] + int(b.get("durasi") or 300) == int(round_end)]
 
     def bets_in_round(self, round_start: int) -> list[dict]:
         """Taruhan (semua aset, semua status) di ronde ini — untuk batas korelasi per ronde."""
@@ -183,7 +191,7 @@ class Ledger:
             return False
 
     def settle_round(self, round_start: int, strike: float, final: float,
-                     asset: str | None = None) -> list[dict]:
+                     asset: str | None = None, duration: int | None = None) -> list[dict]:
         """Selesaikan taruhan terbuka ronde ini (untuk satu aset bila ``asset`` diisi).
         Harga akhir = target dihitung kalah."""
         settled = []
@@ -192,6 +200,8 @@ class Ledger:
                 if bet["status"] != OPEN or bet["ronde_mulai_epoch"] != round_start:
                     continue
                 if asset is not None and bet.get("aset", "BTC") != asset.upper():
+                    continue
+                if duration is not None and int(bet.get("durasi") or 300) != int(duration):
                     continue
                 won = final > strike if bet["sisi"] == "NAIK" else final < strike
                 bet["status"] = WIN if won else LOSS
@@ -222,18 +232,21 @@ class Ledger:
         staked = sum(b["jumlah"] for b in done)
         loss_room = s.batas_rugi_harian + min(pnl_today, 0.0) if s.batas_rugi_harian > 0 else balance
         by_asset: dict[str, dict] = {}
+        by_market: dict[str, dict] = {}
         for b in bets:
-            a = by_asset.setdefault(b.get("aset") or "BTC", {"bets": 0, "wins": 0, "losses": 0, "pnl_total": 0.0,
-                                                             "pnl_today": 0.0, "open_amount": 0.0, "staked": 0.0})
-            if b["status"] == OPEN:
-                a["open_amount"] = round(a["open_amount"] + b["jumlah"], 2)
-                continue
-            a["bets"] += 1
-            a["wins" if b["status"] == WIN else "losses"] += 1
-            a["pnl_total"] = round(a["pnl_total"] + b["pnl"], 2)
-            a["staked"] = round(a["staked"] + b["jumlah"], 2)
-            if b["waktu"] >= day_start:
-                a["pnl_today"] = round(a["pnl_today"] + b["pnl"], 2)
+            market = f"{b.get('aset') or 'BTC'}-{tf_name(int(b.get('durasi') or 300))}"
+            for group, key in ((by_asset, b.get("aset") or "BTC"), (by_market, market)):
+                a = group.setdefault(key, {"bets": 0, "wins": 0, "losses": 0, "pnl_total": 0.0,
+                                           "pnl_today": 0.0, "open_amount": 0.0, "staked": 0.0})
+                if b["status"] == OPEN:
+                    a["open_amount"] = round(a["open_amount"] + b["jumlah"], 2)
+                    continue
+                a["bets"] += 1
+                a["wins" if b["status"] == WIN else "losses"] += 1
+                a["pnl_total"] = round(a["pnl_total"] + b["pnl"], 2)
+                a["staked"] = round(a["staked"] + b["jumlah"], 2)
+                if b["waktu"] >= day_start:
+                    a["pnl_today"] = round(a["pnl_today"] + b["pnl"], 2)
         return {
             "settings": asdict(s),
             "balance": balance,
@@ -249,6 +262,7 @@ class Ledger:
             "stop_today": s.batas_rugi_harian > 0 and -pnl_today >= s.batas_rugi_harian,
             "recent": sorted(bets, key=lambda b: b["id"], reverse=True)[:30],
             "by_asset": by_asset,
+            "by_market": by_market,
         }
 
 
@@ -268,4 +282,11 @@ def _parse_row(row: dict) -> dict:
         "sumber": row.get("sumber") or "manual",
         "order_id": row.get("order_id") or None,
         "aset": (row.get("aset") or "BTC").upper(),
+        "durasi": int(float(row.get("durasi") or 300)),
     }
+
+
+def tf_name(seconds: int) -> str:
+    from .rounds import tf_of
+
+    return tf_of(seconds)

@@ -154,7 +154,7 @@ def check_bot(state: dict, now: float | None = None) -> list[tuple[str, str, str
     rows = []
     for a in state.get("assets") or []:
         age = a.get("age")
-        name = a.get("asset", "?")
+        name = a.get("label") or a.get("asset", "?")
         if not a.get("ready") or a.get("price") is None:
             rows.append((f"Data {name}", WARN, "belum ada data (bot baru mulai?)"))
             continue
@@ -212,7 +212,7 @@ def check_log(minutes: int = 60) -> tuple[str, str] | None:
         return None
     lines = out.splitlines()
     crashes = [ln for ln in lines if "Traceback" in ln]
-    warns = [ln for ln in lines if re.search(r"\[\w+ warning\]", ln)]
+    warns = [ln for ln in lines if re.search(r"\[\w+(?: \w+)? warning\]", ln)]
     if not crashes and not warns:
         return OK, f"tidak ada peringatan {minutes} menit terakhir"
     detail = f"{len(warns)} peringatan" + (f", {len(crashes)} crash" if crashes else "")

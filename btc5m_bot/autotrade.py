@@ -85,9 +85,21 @@ def outcome_side(name: str) -> str | None:
     return None
 
 
-def looks_like_5m(topic: dict) -> bool:
+DURATION_PATTERNS = {
+    300: r"(^|[^0-9])5\s*(-|\s)?(m\b|min|minute|menit)",
+    900: r"(^|[^0-9])15\s*(-|\s)?(m\b|min|minute|menit)",
+    3600: r"(^|[^0-9])(1\s*(-|\s)?(h\b|hr\b|hour|jam)|60\s*(-|\s)?(m\b|min|minute|menit))",
+}
+
+
+def looks_like_duration(topic: dict, seconds: int) -> bool:
     text = " ".join(str(topic.get(k) or "") for k in ("title", "slug", "question", "symbol")).lower()
-    return bool(re.search(r"(^|[^0-9])5\s*(-|\s)?(m\b|min|minute|menit)", text)) or "5m" in text
+    pattern = DURATION_PATTERNS.get(int(seconds))
+    return bool(pattern and re.search(pattern, text))
+
+
+def looks_like_5m(topic: dict) -> bool:
+    return looks_like_duration(topic, 300)
 
 
 def is_asset_topic(topic: dict, asset: str) -> bool:
@@ -112,11 +124,16 @@ def is_btc_topic(topic: dict) -> bool:
     return is_asset_topic(topic, "BTC")
 
 
-def is_5m_topic(topic: dict) -> bool:
+def is_duration_topic(topic: dict, seconds: int) -> bool:
+    """Topik dengan durasi ronde ini (dari tanggal mulai/selesai; tanpa tanggal: dari judul)."""
     start, end = topic_window(topic)
     if start is not None and end is not None:
-        return 290 <= end - start <= 310
-    return looks_like_5m(topic)
+        return abs((end - start) - seconds) <= 10
+    return looks_like_duration(topic, seconds)
+
+
+def is_5m_topic(topic: dict) -> bool:
+    return is_duration_topic(topic, 300)
 
 
 def describe_topic(topic: dict) -> str:
@@ -309,14 +326,19 @@ class AutoSettings:
     topic_id: int | None = None    # paksa topik (salah satu ronde dalam seri 5 menit aset ini)
     queries: tuple[str, ...] = DEFAULT_QUERIES
     asset: str = "BTC"
+    round_seconds: int = 300       # 300 = 5 menit, 900 = 15 menit, 3600 = 1 jam
     auto_redeem: bool = True
     min_order: float = 1.0         # order lebih kecil dari ini tidak dikirim
     liquidity_share: float = 0.9   # pakai maks 90% likuiditas yang tersedia di <= batas harga
 
     @classmethod
-    def from_env(cls, asset: str = "BTC") -> "AutoSettings":
+    def from_env(cls, asset: str = "BTC", round_seconds: int = 300) -> "AutoSettings":
+        from .rounds import tf_of
+
         asset = asset.upper()
         suffix = "" if asset == "BTC" else f"_{asset}"
+        if int(round_seconds) != 300:            # mis. BINANCE_PREDICTION_TOPIC_ID_BTC_15M
+            suffix = f"_{asset}_{tf_of(round_seconds).upper()}"
         mode = os.environ.get("BOT_AUTO_MODE", "off").strip().lower() or "off"
         if mode not in MODES:
             mode = "off"
@@ -331,6 +353,7 @@ class AutoSettings:
             topic_id=int(topic) if topic.isdigit() else None,
             queries=queries,
             asset=asset,
+            round_seconds=int(round_seconds),
             min_order=float(os.environ.get("BOT_MIN_ORDER", "1") or 1),
         )
 
@@ -378,6 +401,7 @@ class AutoTrader:
         self.ready = False
         self.diag: list[str] = []
         self._last_discovery = 0.0
+        self._discovery_misses = 0       # pencarian berturut-turut tanpa hasil (market tidak ada?)
 
     # ------------------------------------------------------------------ status
     @property
@@ -407,6 +431,7 @@ class AutoTrader:
             "slippage_bps": self.settings.slippage_bps,
             "funding_source": self.settings.funding_source,
             "asset": self.settings.asset,
+            "round_seconds": self.settings.round_seconds,
         }
 
     # ------------------------------------------------------------------ persiapan
@@ -424,7 +449,7 @@ class AutoTrader:
         self.ready = True
 
     def discover_topics(self, round_start: int | None = None, round_end: int | None = None) -> list[dict]:
-        """Cari topik 5 menit aset ini: lewat pencarian kata kunci DAN daftar market yang paling cepat
+        """Cari topik aset & durasi ini: lewat pencarian kata kunci DAN daftar market yang paling cepat
         berakhir (tidak bergantung judul). Catatan diagnosa disimpan di ``self.diag``."""
         self.diag: list[str] = []
         seen: dict[int, dict] = {}
@@ -460,7 +485,9 @@ class AutoTrader:
                 offset += len(topics)
                 if not more or not topics:
                     break
-        candidates = [t for t in seen.values() if is_asset_topic(t, self.settings.asset) and is_5m_topic(t)]
+        seconds = self.settings.round_seconds
+        candidates = [t for t in seen.values()
+                      if is_asset_topic(t, self.settings.asset) and is_duration_topic(t, seconds)]
         if round_start is not None and round_end is not None:
             def score(t: dict) -> float:
                 s0, e0 = topic_window(t)
@@ -468,7 +495,9 @@ class AutoTrader:
                     return 1e9
                 return abs(s0 - round_start) + abs(e0 - round_end)
             candidates.sort(key=score)
-        self.diag.append(f"kandidat {self.settings.asset} 5 menit: {len(candidates)}"
+        from .rounds import tf_label
+
+        self.diag.append(f"kandidat {self.settings.asset} {tf_label(seconds).lower()}: {len(candidates)}"
                          + "".join(f"\n      - {describe_topic(t)}" for t in candidates[:5]))
         return candidates
 
@@ -515,16 +544,21 @@ class AutoTrader:
         hit = from_seeds(known[:3])
         if hit is not None:
             return hit
-        # 2) mahal: cari ulang (paling sering tiap 15 detik)
-        if time.time() - self._last_discovery < 15:
+        # 2) mahal: cari ulang (paling sering tiap 15 detik; tiap 60 detik bila terus tidak ketemu,
+        #    mis. market durasi ini belum ada di Binance, supaya tidak membebani API)
+        wait = 15 if self._discovery_misses < 8 else 60
+        if time.time() - self._last_discovery < wait:
             return None
         self._last_discovery = time.time()
         candidates = self.discover_topics(round_start, round_end)
         for t in candidates:
             if matches(*topic_window(t)):
                 self.series_topics = [int(t["marketTopicId"])] + self.series_topics[:4]
+                self._discovery_misses = 0
                 return int(t["marketTopicId"])
-        return from_seeds([int(t["marketTopicId"]) for t in candidates[:5]])
+        hit = from_seeds([int(t["marketTopicId"]) for t in candidates[:5]])
+        self._discovery_misses = 0 if hit is not None else self._discovery_misses + 1
+        return hit
 
     # ------------------------------------------------------------------ eksekusi
     def execute(self, side: str, stake: float, max_price: float, round_start: int,
@@ -822,9 +856,10 @@ def mask(text: str | None) -> str:
 
 
 def build_from_env(state_path: str | None, log: Callable[[str, str], None], asset: str = "BTC",
-                   switch: AutoSwitch | None = None) -> AutoTrader | None:
-    """AutoTrader untuk satu aset dari variabel lingkungan; None bila auto-tembak tidak dikonfigurasi."""
-    settings = AutoSettings.from_env(asset)
+                   switch: AutoSwitch | None = None, round_seconds: int = 300) -> AutoTrader | None:
+    """AutoTrader untuk satu market (aset + durasi) dari variabel lingkungan; None bila auto-tembak
+    tidak dikonfigurasi."""
+    settings = AutoSettings.from_env(asset, round_seconds)
     key = os.environ.get("BINANCE_API_KEY", "").strip()
     secret = os.environ.get("BINANCE_API_SECRET", "").strip()
     if settings.mode == "off" and not (key and secret):

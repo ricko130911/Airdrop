@@ -214,7 +214,8 @@ class PriceFeed:
 
     # ---- WebSocket ----
     def start(self) -> None:
-        if not self.use_ws:
+        """Mulai WebSocket. Aman dipanggil berkali-kali (feed dipakai bersama beberapa durasi)."""
+        if not self.use_ws or (self._thread is not None and self._thread.is_alive()):
             return
         if importlib.util.find_spec("websocket") is None:  # paket websocket-client
             self.log("[info] paket 'websocket-client' tidak terpasang; memakai REST polling.")

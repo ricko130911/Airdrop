@@ -226,7 +226,16 @@
   .tab .t-price { font-size: 15px; color: var(--text-primary); }
   .tab .t-sub { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tab .t-up { color: #19a7a0; } .tab .t-down { color: #e5383b; }
+  .tfbar { display: flex; gap: 6px; margin: -4px 0 14px; overflow-x: auto; scrollbar-width: none; }
+  .tf { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+        background: var(--surface-2); border: 1px solid var(--hairline); color: var(--text-secondary); cursor: pointer; font: inherit; font-size: 12px; }
+  .tf:hover { border-color: var(--grid); }
+  .tf b { color: var(--text-primary); font-size: 13px; }
+  .tf[aria-selected="true"] { border-color: #f0b90b; color: var(--text-primary); background: var(--surface-3); box-shadow: 0 0 0 1px #f0b90b inset; }
+  .tf .t-up { color: #19a7a0; } .tf .t-down { color: #e5383b; }
   @media (max-width: 480px) {
+    .tf { flex: 1 1 0; flex-direction: column; gap: 1px; padding: 5px 6px; border-radius: 12px; font-size: 11px; }
+    .tf b { font-size: 12px; }
     .tabs { gap: 6px; }
     .tab { min-width: 0; padding: 8px 9px; }
     .tab .t-head { font-size: 13px; } .tab .t-price { font-size: 13px; }
@@ -243,7 +252,7 @@
           <circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="#1d1600"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/>
         </svg>
       </div>
-      <div><h1><span class="assetName">BTC</span> 5M Sniper</h1><small id="pair">BTCUSDT · Naik/Turun 5 menit</small></div>
+      <div><h1><span class="assetName">BTC</span> <span class="tfName">5M</span> Sniper</h1><small id="pair">BTCUSDT · Naik/Turun 5 menit</small></div>
     </div>
     <div class="chips">
       <span class="chip"><span id="connDot" class="dot"></span><span id="connTxt">menyambung…</span></span>
@@ -255,6 +264,7 @@
     </div>
   </header>
   <nav class="tabs" id="assetTabs" role="tablist" aria-label="Pilih aset" hidden></nav>
+  <nav class="tfbar" id="tfTabs" role="tablist" aria-label="Pilih durasi market" hidden></nav>
 
   <main class="grid">
     <!-- hero -->
@@ -334,12 +344,12 @@
       </div>
     </section>
 
-    <!-- live per aset -->
-    <section class="card span-12" aria-label="Live per aset">
-      <h2>Live per aset <span class="sub">hasil uang asli tiap aset · satu saldo bersama</span></h2>
+    <!-- live per market -->
+    <section class="card span-12" aria-label="Live per market">
+      <h2>Live per market <span class="sub">hasil uang asli tiap aset &amp; durasi · satu saldo bersama</span></h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Aset</th><th>Mode</th><th class="r">Taruhan</th><th class="r">Menang/kalah</th><th class="r">Win rate</th>
+          <thead><tr><th>Market</th><th>Mode</th><th class="r">Taruhan</th><th class="r">Menang/kalah</th><th class="r">Win rate</th>
             <th class="r">Hari ini</th><th class="r">Total</th><th>Edge scan sekarang</th></tr></thead>
           <tbody id="liveBody"></tbody>
         </table>
@@ -427,8 +437,16 @@ const $ = (id) => document.getElementById(id);
 const S = { state: null, series: [], history: [], zone: null, offset: 0, recvAt: 0, signalKey: null,
             cancelKey: null, audio: null, alerts: false, lastPrice: null, hover: null, btDays: 2,
             asset: (new URLSearchParams(location.search).get("aset") || localStorage.getItem("aset") || "").toUpperCase(),
+            tf: (new URLSearchParams(location.search).get("durasi") || localStorage.getItem("durasi") || "").toLowerCase(),
             assets: [], es: null, assetShown: null };
-const api = (p) => S.asset ? `${p}${p.includes("?") ? "&" : "?"}aset=${encodeURIComponent(S.asset)}` : p;
+const api = (p) => {
+  const q = [];
+  if (S.asset) q.push("aset=" + encodeURIComponent(S.asset));
+  if (S.tf) q.push("durasi=" + encodeURIComponent(S.tf));
+  return q.length ? `${p}${p.includes("?") ? "&" : "?"}${q.join("&")}` : p;
+};
+const TF_TXT = { "5m": "5 menit", "15m": "15 menit", "1h": "1 jam" };
+const tfOf = (sec) => ({ 300: "5m", 900: "15m", 3600: "1h" })[sec || 300] || `${Math.round((sec || 300) / 60)}m`;
 
 // ---------- format ----------
 const usd = (v, d = 2) => v == null ? "–" : "$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -464,10 +482,13 @@ async function loadFull() {
   let r;
   try { r = await fetch(api("/api/state"), { cache: "no-store" }); }
   catch (_) { setConn(false, "server tidak terjangkau"); return; }
-  if (r.status === 404 && S.asset) { S.asset = ""; localStorage.removeItem("aset"); return loadFull(); }
+  if (r.status === 404 && (S.asset || S.tf)) {
+    S.asset = ""; S.tf = ""; localStorage.removeItem("aset"); localStorage.removeItem("durasi"); return loadFull();
+  }
   if (!r.ok) { setConn(false, `server error ${r.status}`); return; }
   const d = await r.json();
   if (!S.asset && d.asset) S.asset = d.asset;
+  if (!S.tf && d.tf) S.tf = d.tf;
   renderTabs(d.assets);
   S.zone = d.zone_offset_minutes;
   S.series = (d.series || []).map((p) => [p[0], p[1]]);
@@ -478,7 +499,7 @@ async function loadFull() {
   renderConfig(d.config || {});
   renderAccount(d.account);
   const sinceStart = d.round ? (d.t - d.round.start) : 999;
-  const prevSignal = S.history[0] && S.history[0].signal && S.history[0].start === (d.round ? d.round.start - 300 : -1);
+  const prevSignal = S.history[0] && S.history[0].signal && S.history[0].start === (d.round ? 2 * d.round.start - d.round.end : -1);
   fillRounds(prevSignal && sinceStart < 90);
   if (d.signal) { $("betSide").value = d.signal.side; if (d.signal.stake > 0 && !$("betAmount").value) $("betAmount").value = d.signal.stake.toFixed(0); }
   else if (S.account && S.account.settings && !$("betAmount").value) $("betAmount").value = S.account.settings.taruhan_min;
@@ -517,63 +538,110 @@ function pushPoint(d) {
 function renderTabs(list) {
   if (!list) return;
   S.assets = list;
+  const cur = (S.state && S.state.asset) || S.asset, curTf = (S.state && S.state.tf) || S.tf;
+  const names = [...new Set(list.map((a) => a.asset))];
   const nav = $("assetTabs");
-  if (list.length < 2) { nav.hidden = true; return; }
+  if (names.length < 2) nav.hidden = true;
+  else {
+    nav.hidden = false;
+    const keys = names.join(",");
+    if (nav.dataset.keys !== keys) {
+      nav.replaceChildren();
+      for (const name of names) {
+        const b = el("button", "tab"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.asset = name;
+        const head = el("span", "t-head"); head.append(el("span", null, name), el("span", "badge t-mode", "–"));
+        b.append(head, el("span", "t-price num", "–"), el("span", "t-sub", "memulai…"));
+        b.onclick = () => switchMarket(name, null);
+        nav.append(b);
+      }
+      nav.dataset.keys = keys;
+    }
+    for (const name of names) {
+      const b = nav.querySelector(`[data-asset="${name}"]`); if (!b) continue;
+      const a = list.find((x) => x.asset === name && x.tf === curTf) || list.find((x) => x.asset === name);
+      b.setAttribute("aria-selected", String(name === cur));
+      const mode = b.querySelector(".t-mode");
+      mode.textContent = a.mode === "nyata" ? "💰 ASLI" : a.mode === "simulasi" ? "🧪 SIM" : "OFF";
+      mode.className = "badge t-mode " + (a.mode === "nyata" ? "ok" : "");
+      b.querySelector(".t-price").textContent = a.price == null ? "–" : usd(a.price);
+      const sub = b.querySelector(".t-sub");
+      const many = list.filter((x) => x.asset === name).length > 1;
+      if (a.p_up == null) { sub.textContent = a.ready ? "menunggu data" : "memulai…"; sub.className = "t-sub"; }
+      else {
+        const up = a.p_up >= 0.5;
+        sub.textContent = `${many ? a.tf + " " : ""}${up ? "▲ NAIK" : "▼ TURUN"} ${pct(up ? a.p_up : 1 - a.p_up, 0)}`;
+        sub.className = "t-sub " + (up ? "t-up" : "t-down");
+      }
+      b.title = a.edge_reason ? `${a.label || name} · Edge scan: ${a.edge_reason}` : (a.label || name);
+    }
+  }
+  renderTfTabs(list, cur, curTf);
+  renderLive();
+}
+function renderTfTabs(list, cur, curTf) {
+  const nav = $("tfTabs");
+  const mine = list.filter((x) => x.asset === cur);
+  if (mine.length < 2) { nav.hidden = true; return; }
   nav.hidden = false;
-  const keys = list.map((a) => a.asset).join(",");
+  const keys = mine.map((x) => x.key || x.tf).join(",");
   if (nav.dataset.keys !== keys) {
     nav.replaceChildren();
-    for (const a of list) {
-      const b = el("button", "tab"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.asset = a.asset;
-      const head = el("span", "t-head"); head.append(el("span", null, a.asset), el("span", "badge t-mode", "–"));
-      b.append(head, el("span", "t-price num", "–"), el("span", "t-sub", "memulai…"));
-      b.onclick = () => switchAsset(a.asset);
+    for (const a of mine) {
+      const b = el("button", "tf"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.tf = a.tf;
+      b.append(el("b", null, TF_TXT[a.tf] || a.tf), el("span", "tf-left num", "–"), el("span", "tf-lead", ""));
+      b.onclick = () => switchMarket(cur, a.tf);
       nav.append(b);
     }
     nav.dataset.keys = keys;
   }
-  for (const a of list) {
-    const b = nav.querySelector(`[data-asset="${a.asset}"]`); if (!b) continue;
-    b.setAttribute("aria-selected", String(a.asset === S.asset));
-    const mode = b.querySelector(".t-mode");
-    mode.textContent = a.mode === "nyata" ? "💰 ASLI" : a.mode === "simulasi" ? "🧪 SIM" : "OFF";
-    mode.className = "badge t-mode " + (a.mode === "nyata" ? "ok" : "");
-    b.querySelector(".t-price").textContent = a.price == null ? "–" : usd(a.price);
-    const sub = b.querySelector(".t-sub");
-    if (a.p_up == null) { sub.textContent = a.ready ? "menunggu data" : "memulai…"; sub.className = "t-sub"; }
+  for (const a of mine) {
+    const b = nav.querySelector(`[data-tf="${a.tf}"]`); if (!b) continue;
+    b.setAttribute("aria-selected", String(a.tf === curTf));
+    b.querySelector(".tf-left").textContent = a.left == null ? "–" : countdown(a.left);
+    const lead = b.querySelector(".tf-lead");
+    if (a.p_up == null) { lead.textContent = ""; lead.className = "tf-lead"; }
     else {
       const up = a.p_up >= 0.5;
-      sub.textContent = `${up ? "▲ NAIK" : "▼ TURUN"} ${pct(up ? a.p_up : 1 - a.p_up, 0)}`;
-      sub.className = "t-sub " + (up ? "t-up" : "t-down");
+      lead.textContent = `${up ? "▲" : "▼"} ${pct(up ? a.p_up : 1 - a.p_up, 0)}`;
+      lead.className = "tf-lead " + (up ? "t-up" : "t-down");
     }
-    b.title = a.edge_reason ? `Edge scan: ${a.edge_reason}` : a.asset;
+    b.title = `${a.label || a.tf} · ${LIVE_MODE_TXT[a.mode] || "–"}` + (a.edge_reason ? ` · Edge scan: ${a.edge_reason}` : "");
   }
-  renderLive();
 }
-function switchAsset(name) {
-  if (!name || name === S.asset) return;
-  S.asset = name; localStorage.setItem("aset", name);
-  const u = new URL(location.href); u.searchParams.set("aset", name); history.replaceState(null, "", u);
+function switchMarket(asset, tf) {
+  if (!asset) return;
+  const curA = (S.state && S.state.asset) || S.asset, curT = (S.state && S.state.tf) || S.tf;
+  if (tf == null) tf = S.assets.some((x) => x.asset === asset && x.tf === curT) ? curT : "";
+  if (asset === curA && (tf || curT) === curT) return;
+  S.asset = asset; S.tf = tf || "";
+  localStorage.setItem("aset", asset);
+  if (S.tf) localStorage.setItem("durasi", S.tf); else localStorage.removeItem("durasi");
+  const u = new URL(location.href); u.searchParams.set("aset", asset);
+  if (S.tf) u.searchParams.set("durasi", S.tf); else u.searchParams.delete("durasi");
+  history.replaceState(null, "", u);
   if (S.es) { S.es.close(); S.es = null; }
   Object.assign(S, { state: null, series: [], history: [], lastPrice: null, signalKey: null, cancelKey: null, hover: null });
   $("feed").replaceChildren();
   renderTabs(S.assets);
-  setConn(false, `memuat ${name}…`);
+  setConn(false, `memuat ${asset}${S.tf ? " " + S.tf : ""}…`);
   loadFull().catch((e) => setConn(false, "error halaman: " + e.message)).finally(connect);
 }
-function showAsset(a) {
-  if (!a || a === S.assetShown) return;
-  S.assetShown = a;
+function showMarket(d) {
+  const tf = d.tf || "5m", key = `${d.asset}-${tf}`;
+  if (!d.asset || key === S.assetShown) return;
+  S.assetShown = key;
+  const a = d.asset, big = tf.toUpperCase();
   document.querySelectorAll(".assetName").forEach((e) => { e.textContent = a; });
-  document.title = `${a} 5M Sniper`;
-  $("chart").setAttribute("aria-label", `Grafik harga ${a} dalam ronde berjalan`);
-  $("journalLink").href = `/api/journal.csv?aset=${encodeURIComponent(a)}`;
+  document.querySelectorAll(".tfName").forEach((e) => { e.textContent = big; });
+  document.title = `${a} ${big} Sniper`;
+  $("chart").setAttribute("aria-label", `Grafik harga ${a} dalam ronde ${TF_TXT[tf] || tf} berjalan`);
+  $("journalLink").href = `/api/journal.csv?aset=${encodeURIComponent(a)}&durasi=${encodeURIComponent(tf)}`;
 }
 
 // ---------- render ----------
 function applyState(d) {
   S.state = d; S.recvAt = performance.now();
-  showAsset(d.asset);
+  showMarket(d);
   if (d.account) renderAccount(d.account);
   if ("auto" in d) renderAuto(d.auto);
   if (d.ping) renderPing(d.ping);
@@ -584,7 +652,7 @@ function applyState(d) {
     $("stateReason").textContent = "memuat data awal dari Binance (biasanya 10–40 detik setelah restart)…";
     return;
   }
-  $("pair").textContent = `${d.symbol} · Naik/Turun 5 menit`;
+  $("pair").textContent = `${d.symbol} · Naik/Turun ${(d.tf_label || "5 Menit").toLowerCase()}`;
   $("roundTxt").textContent = `${hms(d.round.start, false)}–${hms(d.round.end, false)}`;
   const p = $("price");
   if (S.lastPrice != null && d.price !== S.lastPrice) {
@@ -709,7 +777,9 @@ function renderHistory() {
     tr.append(el("td", "r num", usd(h.final)));
     const sg = el("td");
     const asset = S.asset || (S.state && S.state.asset) || "BTC";
-    const bets = ((S.account && S.account.recent) || []).filter((b) => b.ronde_mulai_epoch === h.start && (b.aset || "BTC") === asset);
+    const dur = (S.state && S.state.round_seconds) || 300;
+    const bets = ((S.account && S.account.recent) || []).filter((b) => b.ronde_mulai_epoch === h.start
+      && (b.aset || "BTC") === asset && (b.durasi || 300) === dur);
     if (bets.length) {
       for (const b of bets) {
         const cls = b.status === "MENANG" ? "res-win" : b.status === "KALAH" ? "res-loss" : null;
@@ -819,7 +889,7 @@ function renderEdge(e) {
     + `selisih ${Math.round(cfg.min_edge * 100)}–${Math.round(cfg.max_edge * 100)} poin · uji stres ×${cfg.stress} `
     + `+ geser harga sebesar selisih Chainlink−Binance (${basisTxt}) · `
     + `¼ Kelly, taruhan minimal dipegang ketat · jeda ${Math.round(cfg.cooldown_after_loss / 60)} mnt setelah kalah · `
-    + `maks ${cfg.max_bets_per_round || 1} taruhan uang asli/ronde gabungan semua aset.`;
+    + `maks ${cfg.max_bets_per_round || 1} taruhan uang asli per waktu selesai, gabungan semua market.`;
 }
 
 // ---------- uang asli ----------
@@ -846,21 +916,23 @@ function renderAccount(a) {
 const LIVE_MODE_TXT = { nyata: "💰 ASLI", simulasi: "🧪 SIM", off: "⏹ OFF" };
 function renderLive() {
   const body = $("liveBody"); if (!body) return;
-  const a = S.account || {}, by = a.by_asset || {};
+  const a = S.account || {}, by = a.by_market || {};
+  const curKey = S.state ? `${S.state.asset}-${S.state.tf || "5m"}` : null;
   const list = (S.assets && S.assets.length) ? S.assets
-    : [{ asset: (S.state && S.state.asset) || "BTC", mode: S.state && S.state.edge ? S.state.edge.mode : null }];
-  const names = list.map((x) => x.asset).concat(Object.keys(by).filter((k) => !list.some((x) => x.asset === k)));
+    : [{ key: curKey || "BTC-5m", label: (curKey || "BTC-5m").replace("-", " "),
+         mode: S.state && S.state.edge ? S.state.edge.mode : null }];
+  const names = list.map((x) => x.key).concat(Object.keys(by).filter((k) => !list.some((x) => x.key === k)));
   body.replaceChildren();
   const row = (cells) => { const tr = document.createElement("tr"); tr.append(...cells); body.append(tr); return tr; };
   const pnlTd = (v) => el("td", "r num " + (v > 0 ? "pos" : v < 0 ? "neg" : ""), smoney(v ?? 0));
   for (const name of names) {
-    const s = by[name] || {}, info = list.find((x) => x.asset === name) || {};
+    const s = by[name] || {}, info = list.find((x) => x.key === name) || {};
     const done = (s.wins || 0) + (s.losses || 0);
     const mode = el("td"); mode.append(el("span", "badge " + (info.mode === "nyata" ? "ok" : ""), LIVE_MODE_TXT[info.mode] || "–"));
-    const tr = row([el("td", null, name), mode, el("td", "r num", String(s.bets || 0) + (s.open_amount ? ` (+${money(s.open_amount)} terbuka)` : "")),
+    const tr = row([el("td", null, info.label || name.replace("-", " ")), mode, el("td", "r num", String(s.bets || 0) + (s.open_amount ? ` (+${money(s.open_amount)} terbuka)` : "")),
       el("td", "r num", `${s.wins || 0}/${s.losses || 0}`), el("td", "r num", done ? pct(s.wins / done, 0) : "–"),
       pnlTd(s.pnl_today), pnlTd(s.pnl_total), el("td", "small", info.edge_reason || "–")]);
-    if (name === S.asset) tr.style.background = "var(--surface-2)";
+    if (name === curKey) tr.style.background = "var(--surface-2)";
   }
   const tot = row([el("td", null, "Semua"), el("td"), el("td", "r num", String(a.bets_total ?? 0)),
     el("td", "r num", `${a.wins ?? 0}/${a.losses ?? 0}`), el("td", "r num", a.bets_total ? pct((a.wins || 0) / a.bets_total, 0) : "–"),
@@ -871,7 +943,7 @@ function renderBets(bets) {
   const body = $("betBody"); body.replaceChildren();
   for (const b of bets) {
     const tr = document.createElement("tr");
-    tr.append(el("td", "num", "#" + b.id), el("td", null, b.aset || "BTC"), el("td", "num", hms(b.ronde_mulai_epoch, false)),
+    tr.append(el("td", "num", "#" + b.id), el("td", null, `${b.aset || "BTC"} ${tfOf(b.durasi)}`), el("td", "num", hms(b.ronde_mulai_epoch, false)),
       el("td", null, (b.sisi === "NAIK" ? "▲ " : "▼ ") + b.sisi), el("td", "r num", money(b.jumlah)),
       el("td", "r num", money(b.untuk_dimenangkan)), el("td", "r num", pct(b.jumlah / b.untuk_dimenangkan)));
     const stc = el("td", b.status === "MENANG" ? "res-win" : b.status === "KALAH" ? "res-loss" : null,
@@ -1032,7 +1104,8 @@ function draw() {
     ctx.fillText(v.toLocaleString("en-US", { maximumFractionDigits: step < 1 ? 2 : 0 }), L + pw + 6, y);
   }
   ctx.textBaseline = "alphabetic"; ctx.textAlign = "center";
-  for (let t = x0; t <= x1; t += 60) ctx.fillText(hms(t, false), Math.min(Math.max(X(t), L + 16), L + pw - 16), H - 6);
+  const tick = x1 - x0 <= 300 ? 60 : x1 - x0 <= 900 ? 180 : 600;
+  for (let t = x0; t <= x1; t += tick) ctx.fillText(hms(t, false), Math.min(Math.max(X(t), L + 16), L + pw - 16), H - 6);
   ctx.textAlign = "left";
   // kerucut gerak wajar
   if (price && cone > 0 && now < x1) {

@@ -12,6 +12,8 @@ import time
 import urllib.error
 import urllib.request
 
+from .rounds import tf_of
+
 MODE_TXT = {"nyata": "💰 ASLI", "simulasi": "🧪 SIM", "off": "⏹ OFF"}
 
 
@@ -54,7 +56,7 @@ def format_status(data: dict, now: float | None = None) -> str:
     now = now if now is not None else time.time()
     zone = data.get("zone_offset_minutes")
     zone_txt = f" (UTC{'+' if (zone or 0) >= 0 else '−'}{abs(zone or 0) / 60:g})" if zone is not None else ""
-    lines = [f"STATUS LIVE bot 5 menit · {_clock(now, zone)}{zone_txt}"]
+    lines = [f"STATUS LIVE bot · {_clock(now, zone)}{zone_txt}"]
 
     auto = data.get("auto") or {}
     if auto:
@@ -73,7 +75,7 @@ def format_status(data: dict, now: float | None = None) -> str:
     lines.append(f"Pengaturan: taruhan {_money(st.get('taruhan_min'))}–{_money(st.get('taruhan_maks'))} · "
                  + (f"batas rugi harian {_money(limit)} (sisa {_money(acc.get('loss_room_today'))})"
                     if limit else "tanpa batas rugi harian")
-                 + (f" · maks {edge['max_bets_per_round']} taruhan/ronde" if edge.get("max_bets_per_round") else ""))
+                 + (f" · maks {edge['max_bets_per_round']} taruhan per waktu selesai" if edge.get("max_bets_per_round") else ""))
     if acc.get("stop_today"):
         lines.append("⛔ Batas rugi harian tercapai: bot berhenti membeli sampai besok.")
 
@@ -82,11 +84,15 @@ def format_status(data: dict, now: float | None = None) -> str:
                                      "mode": (data.get("edge") or {}).get("mode"), "edge_reason": None}]
     left = (data.get("round") or {}).get("left")
     lines += ["", "Ronde berjalan" + (f": sisa {left:.0f} dtk" if left is not None else ""),
-              f"{'Aset':<5} {'Mode':<9} {'Harga':>12} {'Target':>12}  {'Unggul':<12} Edge scan sekarang"]
+              f"{'Market':<8} {'Sisa':>5} {'Mode':<9} {'Harga':>12} {'Target':>12}  {'Unggul':<12} "
+              "Edge scan sekarang"]
     for a in assets:
         p = a.get("p_up")
         lead = "–" if p is None else (f"▲ NAIK {p:.0%}" if p >= 0.5 else f"▼ TURUN {1 - p:.0%}")
-        lines.append(f"{a.get('asset', '?'):<5} {MODE_TXT.get(a.get('mode'), str(a.get('mode'))):<9} "
+        rest = a.get("left")
+        rest_txt = "–" if rest is None else (f"{rest:.0f}d" if rest < 120 else f"{rest / 60:.0f}m")
+        lines.append(f"{a.get('label') or a.get('asset', '?'):<8} {rest_txt:>5} "
+                     f"{MODE_TXT.get(a.get('mode'), str(a.get('mode'))):<9} "
                      f"{_money(a.get('price')):>12} {_money(a.get('strike')):>12}  {lead:<12} "
                      f"{a.get('edge_reason') or '–'}")
 
@@ -94,10 +100,13 @@ def format_status(data: dict, now: float | None = None) -> str:
                   f"total {_money(acc.get('pnl_total'), True)} · {acc.get('wins', 0)} menang / "
                   f"{acc.get('losses', 0)} kalah"
                   + (f" · terbuka {_money(acc.get('open_amount'))}" if acc.get("open_amount") else "")]
-    by_asset = acc.get("by_asset") or {}
-    for name in [a.get("asset") for a in assets] + sorted(set(by_asset) - {a.get("asset") for a in assets}):
-        s = by_asset.get(name) or {}
-        lines.append(f"  {name:<4} {s.get('bets', 0):>3} taruhan  {s.get('wins', 0)}/{s.get('losses', 0)}  "
+    # Per market (aset + durasi) bila tersedia; data lama: per aset.
+    groups = acc.get("by_market") or acc.get("by_asset") or {}
+    shown = [a.get("key") if acc.get("by_market") else a.get("asset") for a in assets]
+    shown = [k for k in dict.fromkeys(shown) if k]
+    for name in shown + sorted(set(groups) - set(shown)):
+        s = groups.get(name) or {}
+        lines.append(f"  {name.replace('-', ' '):<8} {s.get('bets', 0):>3} taruhan  {s.get('wins', 0)}/{s.get('losses', 0)}  "
                      f"hari ini {_money(s.get('pnl_today', 0.0), True):>8}  total {_money(s.get('pnl_total', 0.0), True)}"
                      + (f"  (terbuka {_money(s.get('open_amount'))})" if s.get("open_amount") else ""))
 
@@ -107,7 +116,8 @@ def format_status(data: dict, now: float | None = None) -> str:
         status = b.get("status")
         mark = {"MENANG": "✓ MENANG", "KALAH": "✗ KALAH"}.get(status, "⏳ terbuka")
         side = b.get("sisi", "")
-        lines.append(f"  #{b.get('id'):<3} {b.get('aset', 'BTC'):<4} "
+        market = f"{b.get('aset', 'BTC')} {tf_of(int(b.get('durasi') or 300))}"
+        lines.append(f"  #{b.get('id'):<3} {market:<8} "
                      f"{_clock(b.get('ronde_mulai_epoch', 0), zone, '%d-%m %H:%M')}  "
                      f"{'▲' if side == 'NAIK' else '▼'} {side:<5} {_money(b.get('jumlah')):>7} → "
                      f"{_money(b.get('untuk_dimenangkan')):<8} {mark:<10} "

@@ -13,8 +13,9 @@ Rute:
   GET  /api/journal.csv  unduh jurnal sinyal
   GET  /healthz          cek hidup tanpa password: 200 "ok", atau 503 bila loop bot macet
 
-Multi-aset: tambahkan ?aset=ETH (atau BNB/BTC) untuk memilih aset; bawaan aset pertama.
-Catatan taruhan uang asli, pengaturan modal dan tombol auto-tembak dipakai bersama semua aset.
+Multi-market: ?aset=ETH memilih aset (bawaan durasi terpendek), ?aset=ETH&durasi=15m memilih
+market tertentu (durasi 5m/15m/1h); bawaan market pertama. Catatan taruhan uang asli, pengaturan
+modal dan tombol auto-tembak dipakai bersama semua market.
 
 Semua rute kecuali /healthz dilindungi password (HTTP Basic, user "admin").
 """
@@ -37,6 +38,7 @@ from .backtest import load_closes, simulate, summarize
 from .binance import BinanceRest
 from .config import Settings
 from .engine import BotEngine
+from .rounds import parse_durations
 
 USERNAME = "admin"
 
@@ -92,34 +94,50 @@ class Dashboard:
                  backtest: "BacktestWorker | dict[str, BacktestWorker] | None" = None,
                  zone_offset_minutes: int | None = None) -> None:
         if isinstance(engines, BotEngine):
-            engines = {engines.asset: engines}
+            engines = {engines.market: engines}
         if not engines:
             raise ValueError("minimal satu engine")
-        self.engines: dict[str, BotEngine] = dict(engines)
-        self.engine = next(iter(self.engines.values()))      # engine utama (aset pertama)
+        # Kunci = market ('BTC-5m', 'ETH-15m', ...), apa pun kunci yang diberikan.
+        self.engines: dict[str, BotEngine] = {eng.market: eng for eng in engines.values()}
+        self.engine = next(iter(self.engines.values()))      # engine utama (market pertama)
         self.password = password
         if isinstance(backtest, BacktestWorker):
-            backtest = {self.engine.asset: backtest}
+            backtest = {self.engine.market: backtest}
         self.backtests: dict[str, BacktestWorker] = dict(backtest or {})
         self.zone_offset_minutes = zone_offset_minutes
         self._page: bytes | None = None
 
     @property
     def backtest(self) -> BacktestWorker | None:
-        return self.backtests.get(self.engine.asset)
+        return self.backtests.get(self.engine.market)
 
     def pick(self, path: str, payload: dict | None = None) -> BotEngine:
-        """Engine untuk aset di ?aset=... (atau kolom "aset" di body); bawaan engine utama."""
+        """Engine untuk ?aset=ETH&durasi=15m (atau ?pasar=ETH-15m, atau kolom yang sama di body).
+
+        Hanya aset: durasi terpendek aset itu. Hanya durasi: aset utama. Kosong: engine utama."""
         query = parse_qs(path.split("?", 1)[1]) if "?" in path else {}
-        name = ((query.get("aset") or [""])[0] or str((payload or {}).get("aset") or "")).strip().upper()
-        if not name:
+
+        def arg(name: str) -> str:
+            return ((query.get(name) or [""])[0] or str((payload or {}).get(name) or "")).strip()
+
+        asset, tf = arg("aset").upper(), arg("durasi")
+        market = arg("pasar")
+        if market:
+            asset, _, tf = market.replace(" ", "-").partition("-")
+            asset = asset.upper()
+        if not asset and not tf:
             return self.engine
-        if name not in self.engines:
-            raise ValueError(f"aset {name} tidak aktif (aktif: {', '.join(self.engines)})")
-        return self.engines[name]
+        if tf:
+            tf = parse_durations(tf)[0]
+        found = [e for e in self.engines.values() if (not asset or e.asset == asset) and (not tf or e.tf == tf)]
+        if not found:
+            want = " ".join(x for x in (asset, tf) if x)
+            raise ValueError(f"market {want} tidak aktif (aktif: {', '.join(self.engines)})")
+        found.sort(key=lambda e: (e.asset != self.engine.asset, e.cfg.round_seconds))
+        return found[0]
 
     def assets(self) -> list[dict]:
-        """Ringkasan singkat semua aset untuk tab di dashboard."""
+        """Ringkasan singkat semua market (aset x durasi) untuk tab di dashboard."""
         out = []
         now = time.time()
         for name, eng in self.engines.items():
@@ -127,7 +145,12 @@ class Dashboard:
             dec = st.get("decision") or {}
             edge = dict(eng.edge_status)
             out.append({
-                "asset": name,
+                "key": name,
+                "asset": eng.asset,
+                "tf": eng.tf,
+                "label": eng.label,
+                "round_seconds": eng.cfg.round_seconds,
+                "left": (st.get("round") or {}).get("left"),
                 "price": st.get("price"),
                 "strike": st.get("strike"),
                 "p_up": st.get("p_up"),
@@ -142,17 +165,17 @@ class Dashboard:
         return out
 
     def health(self, stale_after: float = 30.0, startup_grace: float = 180.0) -> tuple[bool, str]:
-        """Sehat bila loop tiap aset berdetak < 30 dtk lalu (masa mulai 3 menit dimaklumi)."""
+        """Sehat bila loop tiap market berdetak < 30 dtk lalu (masa mulai 3 menit dimaklumi)."""
         now = time.time()
         late = []
-        for name, eng in self.engines.items():
+        for eng in self.engines.values():
             if not eng.last_step_wall:
                 if now - eng.started_at > startup_grace:
-                    late.append(f"{name} belum jalan")
+                    late.append(f"{eng.label} belum jalan")
                 continue
             age = now - eng.last_step_wall
             if age > stale_after:
-                late.append(f"{name} macet {age:.0f} dtk")
+                late.append(f"{eng.label} macet {age:.0f} dtk")
         if late:
             return False, "macet: " + ", ".join(late)
         if any(not eng.last_step_wall for eng in self.engines.values()):
@@ -181,7 +204,7 @@ class Dashboard:
     def full_state(self, engine: BotEngine | None = None) -> dict:
         engine = engine or self.engine
         data = engine.snapshot(full=True)
-        worker = self.backtests.get(engine.asset)
+        worker = self.backtests.get(engine.market)
         data["backtest"] = worker.summary if worker else None
         data["backtest_status"] = worker.status if worker else "mati"
         data["zone_offset_minutes"] = self.zone_offset_minutes
@@ -249,7 +272,7 @@ class Dashboard:
                 elif path == "/api/journal.csv":
                     jp = engine.journal.path
                     body = open(jp, "rb").read() if jp and os.path.exists(jp) else b""
-                    name = f"jurnal_sinyal_{engine.asset.lower()}.csv"
+                    name = f"jurnal_sinyal_{engine.asset.lower()}_{engine.tf}.csv"
                     self._send(200, body, "text/csv; charset=utf-8",
                                {"Content-Disposition": f'attachment; filename="{name}"'})
                 else:
@@ -353,11 +376,12 @@ def serve(engines: "BotEngine | dict[str, BotEngine]", host: str = "127.0.0.1", 
         password = secrets.token_urlsafe(12)
         generated = True
     if isinstance(engines, BotEngine):
-        engines = {engines.asset: engines}
+        engines = {engines.market: engines}
+    engines = {eng.market: eng for eng in engines.values()}
     workers: dict[str, BacktestWorker] = {}
     for i, (name, eng) in enumerate(engines.items()):
         eng.zone_offset_minutes = zone_offset_minutes
-        if backtest_days > 0:   # backtest tiap aset bergantian supaya tidak membebani VPS bersamaan
+        if backtest_days > 0:   # backtest tiap market bergantian supaya tidak membebani VPS bersamaan
             workers[name] = BacktestWorker(eng.cfg, days=backtest_days, delay=20.0 + 180.0 * i)
     dash = Dashboard(engines, password, workers, zone_offset_minutes)
     server = ThreadingHTTPServer((host, port), dash.make_handler())
@@ -368,7 +392,7 @@ def serve(engines: "BotEngine | dict[str, BotEngine]", host: str = "127.0.0.1", 
         print(f"Password dibuat otomatis (simpan!): {password}")
         print("Atur sendiri lewat variabel BOT_DASHBOARD_PASSWORD atau opsi --password.")
     for name, eng in engines.items():
-        eng.add_listener(lambda e, name=name: print(f"[{name} {e['type']}] {e['message']}", flush=True)
+        eng.add_listener(lambda e, name=eng.label: print(f"[{name} {e['type']}] {e['message']}", flush=True)
                          if e["type"] in ("auto", "bet", "warning", "settle", "strike") else None)
         eng.start()
     for worker in workers.values():

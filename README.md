@@ -198,8 +198,8 @@ Aturan pengaman karena BTC, ETH dan BNB biasanya bergerak searah:
 
 - **Satu saldo uang asli** untuk semua aset. Batas rugi harian dan taruhan min/maks juga dipakai bersama.
   Kolom **Aset** ada di tabel taruhan, dan Telegram menyebut asetnya (mis. "ETH 5 Menit").
-- **Maksimal 1 taruhan uang asli per ronde, gabungan semua aset.** Aset yang menemukan peluang
-  duluan yang menembak.
+- **Maksimal 1 taruhan uang asli per waktu selesai, gabungan semua market.** Market yang menemukan
+  peluang duluan yang menembak (lihat juga bagian 15 menit & 1 jam di bawah).
 - **Jeda 30 menit setelah kalah berlaku untuk semua aset** (uang asli).
 - **Uang asli per aset:** bawaannya hanya BTC. ETH dan BNB berjalan di **simulasi** dengan pembukuan
   sendiri (`data/simulasi-eth`, `data/simulasi-bnb`; BTC tetap `data/simulasi`). Simulasi tidak
@@ -224,6 +224,36 @@ sed -i 's/^BOT_EDGE_NYATA_ASET=.*/BOT_EDGE_NYATA_ASET=BTC,ETH/' /etc/btc5m-bot.e
 ```
 Backtest dan riset di README ini dibuat untuk BTC. Perilaku ETH/BNB (volatilitas, likuiditas order
 book, pemain lain) bisa berbeda, jadi nilai dari simulasinya dulu.
+
+## Market 15 menit dan 1 jam
+
+Selain 5 menit, bot bisa memantau market **15 menit** dan **1 jam** untuk BTC, ETH dan BNB (9 market).
+Ronde sejajar jam UTC: 15 menit di :00/:15/:30/:45, 1 jam tiap pergantian jam. Tiap market punya
+engine sendiri (target, model peluang, Edge scan), sedangkan harga live dipakai bersama per aset.
+Di dashboard, pilih aset lewat tab atas lalu durasi lewat tombol **5 menit / 15 menit / 1 jam** di
+bawahnya; tiap tombol menunjukkan sisa waktu dan sisi unggul. Tabel **Live per market** menampilkan
+hasil uang asli tiap aset & durasi, dan Telegram menyebut durasinya (mis. "BTC 15 Menit").
+
+```bash
+BOT_DURASI=5m,15m,1h              # durasi yang dipantau (hanya 5 menit: BOT_DURASI=5m)
+BOT_EDGE_NYATA_ASET=BTC,ETH,BNB   # nama aset = semua durasinya boleh uang asli
+# per market juga bisa, mis. hanya 5 menit yang uang asli:
+# BOT_EDGE_NYATA_ASET=BTC-5M,ETH-5M,BNB-5M
+```
+
+Aturan Edge scan sama untuk semua durasi: pindai di 3 menit terakhir ronde, taruhan min/maks,
+batas rugi harian dan jeda 30 menit setelah kalah dipakai bersama. **Batas 1 taruhan dihitung per
+waktu selesai**: ronde 5m, 15m dan 1h yang berakhir di detik yang sama (mis. 13:00) memakai harga
+akhir yang sama, jadi dihitung satu taruhan. Karena itu menambah 15m/1h **tidak menambah jumlah
+taruhan per waktu**; bot hanya punya lebih banyak market untuk dipilih.
+
+Cek market (tanpa order): `btc5m-api-cek --aset BTC --durasi 15m` atau `--durasi 1h`. Jika market
+tidak ditemukan, mungkin durasi itu belum ada di Binance untuk aset tersebut; bot tetap jalan dan
+hanya menulis "market/token ronde ini belum ditemukan" untuk market itu. ID topik bisa diisi manual:
+`BINANCE_PREDICTION_TOPIC_ID_BTC_15M=...`, `BINANCE_PREDICTION_TOPIC_ID_ETH_1H=...`, dst.
+
+Belum ada riwayat live untuk 15m/1h. Hasilnya bisa berbeda dari 5 menit (likuiditas, biaya market,
+pemain lain), jadi pantau kolomnya di tabel Live per market.
 
 ## Cara kerja
 

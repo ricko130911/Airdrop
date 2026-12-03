@@ -6,6 +6,38 @@ import math
 from datetime import datetime, timedelta, timezone
 
 ROUND_SECONDS = 300
+# Durasi market yang didukung (ronde sejajar jam UTC: 5m di :00/:05/..., 15m di :00/:15/..., 1h tiap jam).
+DURATIONS = {"5m": 300, "15m": 900, "1h": 3600}
+DURATION_LABEL = {"5m": "5 Menit", "15m": "15 Menit", "1h": "1 Jam"}
+
+
+def tf_of(seconds: int) -> str:
+    """300 -> '5m', 900 -> '15m', 3600 -> '1h' (lainnya: '<n>s')."""
+    for name, sec in DURATIONS.items():
+        if sec == int(seconds):
+            return name
+    return f"{int(seconds)}s"
+
+
+def tf_label(seconds: int) -> str:
+    """300 -> '5 Menit', 3600 -> '1 Jam'."""
+    return DURATION_LABEL.get(tf_of(seconds), f"{int(seconds) // 60} Menit")
+
+
+def parse_durations(text: str | None, fallback: str = "5m") -> list[str]:
+    """'5m, 15m,1H,60m' -> ['5m', '15m', '1h'] (urutan dipertahankan, tanpa duplikat)."""
+    alias = {"5": "5m", "5m": "5m", "5min": "5m", "15": "15m", "15m": "15m", "15min": "15m",
+             "1h": "1h", "60": "1h", "60m": "1h", "1j": "1h", "1jam": "1h", "60min": "1h"}
+    out: list[str] = []
+    for part in (text or "").replace(" ", ",").split(","):
+        key = part.strip().lower()
+        if not key:
+            continue
+        if key not in alias:
+            raise ValueError(f"durasi {part.strip()} belum didukung (pilihan: 5m, 15m, 1h)")
+        if alias[key] not in out:
+            out.append(alias[key])
+    return out or [fallback]
 
 
 def round_bounds(ts: float, length: int = ROUND_SECONDS) -> tuple[int, int]:

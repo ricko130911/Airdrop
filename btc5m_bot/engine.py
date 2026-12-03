@@ -27,7 +27,7 @@ except Exception:  # pragma: no cover
     AutoTrader = None  # type: ignore[assignment,misc]
 from .model import PriceHistory, VolEstimator, expected_move_usd, prob_up
 from .notify import Notifier
-from .rounds import round_bounds
+from .rounds import round_bounds, tf_label, tf_of
 from .strategy import NAIK, TEMBAK, TURUN, Decision, decide, fmt_prob
 
 JOURNAL_FIELDS = [
@@ -92,7 +92,12 @@ class RoundState:
             limit = abs(self.strike_api) * 0.0005
             return "beda" if ours is not None and abs(ours - self.strike_api) > limit else "resmi"
         if self.strike_rest is not None and self.strike_ws is not None:
-            return "cocok" if abs(self.strike_rest - self.strike_ws) < 0.005 else "beda"
+            diff = abs(self.strike_rest - self.strike_ws)
+            if diff < 0.005:
+                return "cocok"
+            # Selisih sangat kecil (<= 0,05% harga, mis. BTC 54rb: $27) antara dua perkiraan internal
+            # wajar (transaksi vs order book), bukan tanda salah target.
+            return "dekat" if diff <= abs(self.strike_ws) * 0.0005 else "beda"
         return "satu sumber" if self.strike is not None else "menunggu"
 
 
@@ -128,6 +133,9 @@ class BotEngine:
                  ledger: Ledger | None = None, trader: "AutoTrader | None" = None) -> None:
         self.cfg = cfg
         self.asset = asset_of(cfg.symbol)
+        self.tf = tf_of(cfg.round_seconds)                  # '5m' / '15m' / '1h'
+        self.market = f"{self.asset}-{self.tf}"             # kunci market, mis. 'BTC-15m'
+        self.label = f"{self.asset} {self.tf}"              # untuk pesan, mis. 'BTC 15m'
         # Engine utama: mengukur ping & mengklaim kemenangan (posisi wallet berlaku untuk semua aset).
         self.primary = True
         self.primary_engine: "BotEngine | None" = None
@@ -149,6 +157,8 @@ class BotEngine:
         # Pembukuan terpisah untuk simulasi Edge scan, satu per aset (tidak menyentuh saldo asli),
         # supaya hasil tiap aset bisa dinilai sendiri-sendiri sebelum memakai uang asli.
         sim_name = "simulasi" if self.asset == "BTC" else f"simulasi-{self.asset.lower()}"
+        if self.tf != "5m":
+            sim_name = f"simulasi-{self.asset.lower()}-{self.tf}"
         self.sim_ledger = Ledger(os.path.join(data_dir, sim_name) if data_dir else None)
         self.sim_ledger.settings = self.ledger.settings
         self.edge = EdgeSettings.from_env()
@@ -205,7 +215,8 @@ class BotEngine:
         now_s = int(self.clock.now())
         start, _ = round_bounds(now_s, self.cfg.round_seconds)
         try:
-            rows = self.rest.klines_1s(self.cfg.symbol, now_s - self.cfg.guard_lookback - 300, now_s)
+            rows = self.rest.klines_1s(self.cfg.symbol,
+                                       min(now_s - self.cfg.guard_lookback - 300, start - 5), now_s)
         except BinanceError as exc:
             rows = []
             self.emit("warning", f"Gagal ambil data awal: {exc}")
@@ -246,8 +257,10 @@ class BotEngine:
             signals[start] = row
         self._journal_signals = signals
 
-    def _load_recent_rounds(self, now_s: int, count: int = 24) -> None:
+    def _load_recent_rounds(self, now_s: int, count: int | None = None) -> None:
         length = self.cfg.round_seconds
+        if count is None:
+            count = 24 if length <= 300 else (12 if length <= 900 else 8)
         current, _ = round_bounds(now_s, length)
         starts = [current - length * k for k in range(count, 0, -1)]
         try:
@@ -281,6 +294,7 @@ class BotEngine:
         length = self.cfg.round_seconds
         starts = sorted({b["ronde_mulai_epoch"] for b in self.ledger.bets + self.sim_ledger.bets
                          if b["status"] == "TERBUKA" and b.get("aset", "BTC") == self.asset
+                         and int(b.get("durasi") or 300) == length
                          and b["ronde_mulai_epoch"] + length <= now_s - 2})
         for start in starts:
             row = next((h for h in self.history if h["start"] == start), None)
@@ -294,10 +308,11 @@ class BotEngine:
 
     def _settle_bets(self, start: int, strike: float, final: float) -> None:
         for kind, ledger in (("nyata", self.ledger), ("simulasi", self.sim_ledger)):
-            for bet in ledger.settle_round(start, strike, final, asset=self.asset):
+            for bet in ledger.settle_round(start, strike, final, asset=self.asset,
+                                           duration=self.cfg.round_seconds):
                 sign = "+" if bet["pnl"] >= 0 else "-"
                 label = "🧪 Hasil simulasi" if kind == "simulasi" else "Taruhan"
-                self.emit("bet", f"{label} {self.asset} {bet['sisi']} ${bet['jumlah']:,.2f} -> {bet['status']} "
+                self.emit("bet", f"{label} {self.label} {bet['sisi']} ${bet['jumlah']:,.2f} -> {bet['status']} "
                                  f"({sign}${abs(bet['pnl']):,.2f}).", bet=bet, ledger=kind)
                 tg = self.telegram
                 if tg is not None and kind == "nyata":      # Telegram: hanya taruhan uang asli
@@ -331,7 +346,8 @@ class BotEngine:
                 side = self.state["decision"]["side"]
             else:
                 raise ValueError("pilih sisi NAIK atau TURUN")
-        bet = self.ledger.add_bet(start, side, amount, payout, now=self.clock.now(), asset=self.asset)
+        bet = self.ledger.add_bet(start, side, amount, payout, now=self.clock.now(), asset=self.asset,
+                                  duration=self.cfg.round_seconds)
         price = bet["jumlah"] / bet["untuk_dimenangkan"]
         self.emit("bet", f"Taruhan dicatat: {bet['sisi']} ${bet['jumlah']:,.2f}, menang jadi "
                          f"${bet['untuk_dimenangkan']:,.2f} (harga {price:.1%}).", bet=bet)
@@ -441,11 +457,14 @@ class BotEngine:
 
     def edge_mode(self) -> str:
         """'nyata' hanya bila BOT_EDGE_NYATA=ya, BOT_AUTO_MODE=nyata DAN aset ini ada di
-        BOT_EDGE_NYATA_ASET (bawaan hanya BTC); selain itu simulasi."""
+        BOT_EDGE_NYATA_ASET (bawaan hanya BTC); selain itu simulasi.
+
+        Isi daftar boleh nama aset ('BTC' = semua durasi) atau market tertentu ('BTC-15M')."""
         trader = self.trader
         if trader is None or trader.settings.mode == "off":
             return "off"
-        live = self.edge.live and trader.settings.mode == "nyata" and self.asset in self.edge.live_assets
+        allowed = self.asset in self.edge.live_assets or self.market.upper() in self.edge.live_assets
+        live = self.edge.live and trader.settings.mode == "nyata" and allowed
         return "nyata" if live else "simulasi"
 
     def _edge_scan(self, checks: list) -> None:
@@ -496,11 +515,12 @@ class BotEngine:
             self._edge_shoot(rs, view, verdict, ask, raw_book, left, mode, ledger, status, checks)
             return
         with ledger.shot_lock:
-            taken = ledger.bets_in_round(rs.start)
+            taken = ledger.bets_ending_at(rs.end)
             if len(taken) >= self.edge.max_bets_per_round:
-                names = ", ".join(sorted({b.get("aset", "BTC") for b in taken}))
-                status["reason"] = (f"batas {self.edge.max_bets_per_round} taruhan per ronde tercapai "
-                                    f"({names}); aset bergerak searah")
+                names = ", ".join(sorted({f"{b.get('aset', 'BTC')} {tf_of(int(b.get('durasi') or 300))}"
+                                          for b in taken}))
+                status["reason"] = (f"batas {self.edge.max_bets_per_round} taruhan per waktu selesai "
+                                    f"tercapai ({names}); market yang selesai bersamaan bergerak searah")
                 self.edge_status = status
                 return
             self._edge_shoot(rs, view, verdict, ask, raw_book, left, mode, ledger, status, checks)
@@ -524,7 +544,7 @@ class BotEngine:
         result = trader.execute(view.side, stake, verdict.limit_price, rs.start, rs.end, mode=mode,
                                 min_stake=st.taruhan_min)
         stake = float(result.get("stake") or stake)
-        head = (f"EDGE {self.asset} {view.side}: app {ask:.0%} vs model {view.p_side:.1%} (stres {view.p_stress:.1%}), "
+        head = (f"EDGE {self.label} {view.side}: app {ask:.0%} vs model {view.p_side:.1%} (stres {view.p_stress:.1%}), "
                 f"selisih {verdict.edge * 100:+.1f} poin, sisa {left:.0f} dtk, {why}.")
         label = {"TERKIRIM": "🤖 ORDER DIKIRIM", "SIMULASI": "🧪 SIMULASI", "DILEWATI": "⏭ DILEWATI",
                  "GAGAL": "❌ GAGAL"}.get(result["status"], result["status"])
@@ -533,22 +553,23 @@ class BotEngine:
             rs.edge_done = True
             if result["status"] == "SIMULASI":
                 self.sim_ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
-                                        source="simulasi-edge", asset=self.asset)
+                                        source="simulasi-edge", asset=self.asset,
+                                        duration=self.cfg.round_seconds)
             else:
                 bet = self.ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
                                           source="edge", order_id=str(result.get("order_id") or ""),
-                                          asset=self.asset)
+                                          asset=self.asset, duration=self.cfg.round_seconds)
                 now = time.time()
                 info = {"side": view.side, "start": rs.start, "end": rs.end, "p": view.p_side,
                         "edge": verdict.edge, "left": left, "price": view.price, "strike": view.strike}
                 checks.append([bet["id"], result.get("order_id"), now + 90, now + 2, info])
             self.emit("bet", f"{'🧪 Simulasi' if result['status'] == 'SIMULASI' else 'Taruhan'} dicatat: "
-                             f"{self.asset} {view.side} ${stake:,.2f} -> menang jadi ${result['shares']:,.2f}.")
+                             f"{self.label} {view.side} ${stake:,.2f} -> menang jadi ${result['shares']:,.2f}.")
         elif result["status"] == "GAGAL":
             rs.edge_done = True   # jangan ulangi order gagal terus-menerus di ronde yang sama
             if self.telegram is not None and mode == "nyata":
                 self.telegram.send(self.telegram.fmt_fail(view.side, rs.start, stake, result["reason"],
-                                                          asset=self.asset))
+                                                          asset=self.asset, duration=self.cfg.round_seconds))
 
     def _auto_execute(self, rs: RoundState, side: str, stake: float, max_price: float,
                       checks: list) -> None:
@@ -574,7 +595,7 @@ class BotEngine:
         if result["status"] == "TERKIRIM" and result.get("shares"):
             bet = self.ledger.add_bet(rs.start, side, stake, result["shares"], now=self.clock.now(),
                                       source="otomatis", order_id=str(result.get("order_id") or ""),
-                                      asset=self.asset)
+                                      asset=self.asset, duration=self.cfg.round_seconds)
             now = time.time()
             info = {"side": side, "start": rs.start, "end": rs.end,
                     "p": rs.signal.prob if rs.signal else None, "edge": None,
@@ -589,6 +610,7 @@ class BotEngine:
         trader = self.trader
         tg = self.telegram
         bet = self.ledger.get(bet_id)
+        duration = int((bet or {}).get("durasi") or self.cfg.round_seconds)
         status = trader.order_status(str(order_id)) if (trader and order_id) else None
         if status and status["state"] == "TERISI":
             checks.remove(item)
@@ -598,7 +620,7 @@ class BotEngine:
             if tg is not None and bet:
                 acc = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
                 tg.send(tg.fmt_buy(bet["sisi"], int(info.get("start") or bet["ronde_mulai_epoch"]),
-                                   int(info.get("end") or bet["ronde_mulai_epoch"] + 300), bet["jumlah"],
+                                   int(info.get("end") or bet["ronde_mulai_epoch"] + duration), bet["jumlah"],
                                    bet["untuk_dimenangkan"], info.get("p"), info.get("edge"), info.get("left"),
                                    info.get("price"), info.get("strike"), balance=acc["balance"],
                                    today=acc["pnl_today"], asset=bet.get("aset", self.asset)))
@@ -609,14 +631,14 @@ class BotEngine:
             if tg is not None and bet:
                 tg.send(tg.fmt_fail(bet["sisi"], bet["ronde_mulai_epoch"], bet["jumlah"],
                                     f"Binance menolak order (status {status['raw_status']}). Uang tidak terpakai.",
-                                    asset=bet.get("aset", self.asset)))
+                                    asset=bet.get("aset", self.asset), duration=duration))
         elif time.time() > deadline:
             checks.remove(item)
             self.emit("warning", f"Status order #{bet_id} belum jelas setelah 90 detik; cek riwayat order di app.")
             if tg is not None and bet:
                 tg.send(tg.fmt_fail(bet["sisi"], bet["ronde_mulai_epoch"], bet["jumlah"],
                                     "Status order belum jelas setelah 90 detik; cek riwayat order di app.",
-                                    asset=bet.get("aset", self.asset)))
+                                    asset=bet.get("aset", self.asset), duration=duration))
         else:
             item[3] = time.time() + 3
 
@@ -779,7 +801,9 @@ class BotEngine:
                 self.emit("warning", f"Gagal ambil harga target dari REST: {exc}")
         if rs.strike_api is not None and rs.strike_ws is not None and not rs.basis_recorded:
             rs.basis_recorded = True
-            self.basis.append((rs.start, rs.strike_api - rs.strike_ws))
+            # basis bisa dipakai bersama semua durasi satu aset: jangan catat detik yang sama dua kali
+            if not any(start == rs.start for start, _ in self.basis):
+                self.basis.append((rs.start, rs.strike_api - rs.strike_ws))
         strike = rs.strike
         if strike is not None and strike != rs.announced_strike:
             rs.announced_strike = strike
@@ -789,15 +813,15 @@ class BotEngine:
                                 f"(sumber: {rs.strike_source}, {rs.strike_check}).",
                       strike=strike, source=rs.strike_source, check=rs.strike_check)
             rs.announced_check = rs.strike_check
-        elif rs.strike_check != rs.announced_check and rs.strike_check in ("cocok", "beda", "resmi"):
+        elif rs.strike_check != rs.announced_check and rs.strike_check in ("cocok", "dekat", "beda", "resmi"):
             rs.announced_check = rs.strike_check
             if rs.strike_check == "resmi":
                 self.emit("strike", f"Target resmi dari API Binance: {strike:,.2f} ✓", strike=strike,
                           source=rs.strike_source, check="resmi")
-            elif rs.strike_check == "cocok":
+            elif rs.strike_check in ("cocok", "dekat"):
                 self.emit("strike", f"Target terkonfirmasi 2 sumber ({rs.strike_source}): "
                                     f"{strike:,.2f} ✓", strike=strike, source=rs.strike_source,
-                          check="cocok")
+                          check=rs.strike_check)
             else:
                 self.emit("warning", self._strike_diff_text(rs))
 
@@ -823,7 +847,7 @@ class BotEngine:
             stake_txt = (f"Taruhan ${rs.signal_stake:,.0f}: 'Untuk Dimenangkan' minimal ${min_payout:,.2f}. "
                          if rs.signal_stake > 0 else "Batas rugi harian/saldo habis: jangan bertaruh. ")
             msg = (f"TEMBAK {decision.side} (sisa {left:.0f} dtk). Peluang model {fmt_prob(decision.prob)}. "
-                   f"{self.asset} {price:,.2f} vs target {strike:,.2f} ({price - strike:+,.2f}). "
+                   f"{self.label} {price:,.2f} vs target {strike:,.2f} ({price - strike:+,.2f}). "
                    f"Beli hanya jika peluang {decision.side} di app <= {decision.max_price:.1%}. {stake_txt}")
             self.emit("signal", msg.strip(), side=decision.side, prob=decision.prob, left=left,
                       price=price, strike=strike, max_price=decision.max_price,
@@ -934,6 +958,10 @@ class BotEngine:
                 data["config"] = self.cfg.to_dict()
         data["asset"] = self.asset
         data["symbol"] = self.cfg.symbol
+        data["tf"] = self.tf
+        data["market"] = self.market
+        data["round_seconds"] = self.cfg.round_seconds
+        data["tf_label"] = tf_label(self.cfg.round_seconds)
         data["account"] = self.account(with_recent=full)
         data["auto"] = self.trader.status() if self.trader is not None else None
         sim = self.sim_ledger.summary(self.zone_offset_minutes, now=self.clock.now())

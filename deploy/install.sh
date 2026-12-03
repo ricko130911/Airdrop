@@ -100,6 +100,18 @@ BOT_EDGE_NYATA_ASET=BTC
 BOT_MAX_TARUHAN_PER_RONDE=1
 ENVASSET
 fi
+if ! grep -q 'BOT_DURASI' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVDUR'
+
+# --- Durasi market: 5 menit, 15 menit, 1 jam ---
+# Tiap aset x durasi dipantau sendiri; pilih durasi lewat tombol di bawah tab aset di dashboard.
+# Hanya 5 menit saja: BOT_DURASI=5m
+BOT_DURASI=5m,15m,1h
+# Uang asli mengikuti BOT_EDGE_NYATA_ASET: nama aset (mis. BTC) = semua durasi aset itu; bisa juga
+# per market, mis. BOT_EDGE_NYATA_ASET=BTC-5M,ETH-5M,BNB-5M (semua 15m & 1h jadi simulasi).
+# Batas taruhan per ronde dihitung per WAKTU SELESAI: 5m/15m/1h yang berakhir bersamaan = satu.
+ENVDUR
+fi
 chmod 600 "$ENV_FILE"
 PASS="$(grep '^BOT_DASHBOARD_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)"
 

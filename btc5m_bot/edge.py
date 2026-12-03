@@ -44,7 +44,8 @@ class EdgeSettings:
     scan_every: float = 1.0
     # Aset yang boleh memakai uang asli (selain itu simulasi). Bawaan hanya BTC.
     live_assets: tuple[str, ...] = ("BTC",)
-    # Maksimal taruhan uang asli per ronde, gabungan semua aset (BTC/ETH/BNB bergerak searah).
+    # Maksimal taruhan uang asli per waktu selesai, gabungan semua market (5m/15m/1h yang berakhir
+    # bersamaan, BTC/ETH/BNB: semuanya bergerak searah).
     max_bets_per_round: int = 1
 
     @classmethod

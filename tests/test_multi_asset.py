@@ -110,7 +110,8 @@ def test_one_real_bet_per_round_across_assets(fake_api, tmp_path):
     eng.ledger.add_bet(ROUND, "NAIK", 10, 11, now=clock.t, source="edge", asset="ETH")
     eng._edge_scan(checks=[])
     assert fake_api.orders == []
-    assert "batas 1 taruhan per ronde" in eng.edge_status["reason"] and "ETH" in eng.edge_status["reason"]
+    assert "batas 1 taruhan per waktu selesai" in eng.edge_status["reason"]
+    assert "ETH 5m" in eng.edge_status["reason"]
     eng.edge.max_bets_per_round = 2                                   # bisa dinaikkan lewat env
     checks = []
     eng._edge_scan(checks=checks)
@@ -208,7 +209,7 @@ def test_summary_by_asset(tmp_path):
 def test_page_shows_only_live(multi_dashboard):
     base, _, _ = multi_dashboard
     page = _req(base + "/", "rahasia").read().decode()
-    assert "Live per aset" in page and "Taruhan live" in page
+    assert "Live per market" in page and "Taruhan live" in page
     for gone in ("simCard", "Saldo simulasi", "Statistik sinyal", "btTxt"):
         assert gone not in page
 
