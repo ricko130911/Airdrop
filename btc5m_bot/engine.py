@@ -801,7 +801,7 @@ class BotEngine:
                 self.emit("warning", f"Gagal ambil harga target dari REST: {exc}")
         if rs.strike_api is not None and rs.strike_ws is not None and not rs.basis_recorded:
             rs.basis_recorded = True
-            # basis bisa dipakai bersama semua durasi satu aset: jangan catat detik yang sama dua kali
+            # jangan catat detik yang sama dua kali
             if not any(start == rs.start for start, _ in self.basis):
                 self.basis.append((rs.start, rs.strike_api - rs.strike_ws))
         strike = rs.strike

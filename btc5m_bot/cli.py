@@ -302,9 +302,8 @@ def main(argv: list[str] | None = None) -> int:
                 eng = BotEngine(replace(cfg, symbol=symbol, round_seconds=DURATIONS[tf]), use_ws=not args.rest,
                                 journal_path=journal, notifier=Notifier(bell=False, telegram=False),
                                 ledger=ledger, rest=rest, clock=clock, feed=feed)
-                if feed is not None:
-                    # selisih Chainlink-Binance sama untuk semua durasi satu aset: pakai bersama
-                    eng.basis = engines[f"{asset}-{durations[0]}"].basis
+                # Catatan selisih target resmi - BID (basis) TIDAK dipakai bersama: sumber harga resmi
+                # bisa beda per durasi (mis. BTC 5m/15m Chainlink, BTC 1h Binance BTCUSDT).
                 feed = eng.feed
                 eng.trader = build_from_env(os.path.join(data_dir, "auto.json"),
                                             log=lambda kind, msg, eng=eng: eng.emit(kind, msg),
