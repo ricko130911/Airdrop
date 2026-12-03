@@ -1,0 +1,115 @@
+"""Perintah `status` (btc5m-live di VPS): ringkasan LIVE uang asli dari dashboard yang sedang berjalan.
+
+Membaca /api/state dashboard lokal (password dari /etc/btc5m-bot.env), tanpa menyentuh API Binance
+dan tanpa pernah menampilkan API key, secret atau password.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import time
+import urllib.error
+import urllib.request
+
+MODE_TXT = {"nyata": "💰 ASLI", "simulasi": "🧪 SIM", "off": "⏹ OFF"}
+
+
+class StatusError(Exception):
+    pass
+
+
+def fetch_state(url: str, password: str, timeout: float = 8.0) -> dict:
+    """Ambil /api/state dari dashboard (tanpa proxy: dashboard ada di mesin yang sama)."""
+    req = urllib.request.Request(url.rstrip("/") + "/api/state")
+    token = base64.b64encode(f"admin:{password}".encode()).decode()
+    req.add_header("Authorization", f"Basic {token}")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            raise StatusError("password dashboard ditolak (cek BOT_DASHBOARD_PASSWORD di file env)") from None
+        raise StatusError(f"dashboard menjawab error {exc.code}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise StatusError(f"dashboard tidak terjangkau di {url} ({exc.__class__.__name__}); "
+                          "cek: systemctl status btc5m-bot") from None
+
+
+def _money(v: float | None, sign: bool = False) -> str:
+    if v is None:
+        return "–"
+    s = f"${abs(v):,.2f}"
+    if v < 0:
+        return "−" + s
+    return ("+" + s) if sign and v > 0 else s
+
+
+def _clock(ts: float, offset_min: int | None, fmt: str = "%H:%M:%S") -> str:
+    return time.strftime(fmt, time.gmtime(ts + (offset_min or 0) * 60))
+
+
+def format_status(data: dict, now: float | None = None) -> str:
+    now = now if now is not None else time.time()
+    zone = data.get("zone_offset_minutes")
+    zone_txt = f" (UTC{'+' if (zone or 0) >= 0 else '−'}{abs(zone or 0) / 60:g})" if zone is not None else ""
+    lines = [f"STATUS LIVE bot 5 menit · {_clock(now, zone)}{zone_txt}"]
+
+    auto = data.get("auto") or {}
+    if auto:
+        lines.append(f"Auto-tembak: {'ON' if auto.get('enabled') else 'OFF'} · mode {auto.get('mode')} · "
+                     f"wallet {auto.get('wallet') or '–'}"
+                     + ("" if auto.get("ready") else " · API belum siap"))
+        if auto.get("last_error"):
+            lines.append(f"  error terakhir: {auto['last_error']}")
+    else:
+        lines.append("Auto-tembak: tidak aktif (API key / BOT_AUTO_MODE belum diisi)")
+
+    acc = data.get("account") or {}
+    st = acc.get("settings") or {}
+    edge = (data.get("edge") or {}).get("settings") or {}
+    limit = st.get("batas_rugi_harian")
+    lines.append(f"Pengaturan: taruhan {_money(st.get('taruhan_min'))}–{_money(st.get('taruhan_maks'))} · "
+                 + (f"batas rugi harian {_money(limit)} (sisa {_money(acc.get('loss_room_today'))})"
+                    if limit else "tanpa batas rugi harian")
+                 + (f" · maks {edge['max_bets_per_round']} taruhan/ronde" if edge.get("max_bets_per_round") else ""))
+    if acc.get("stop_today"):
+        lines.append("⛔ Batas rugi harian tercapai: bot berhenti membeli sampai besok.")
+
+    assets = data.get("assets") or [{"asset": data.get("asset", "BTC"), "price": data.get("price"),
+                                     "strike": data.get("strike"), "p_up": data.get("p_up"),
+                                     "mode": (data.get("edge") or {}).get("mode"), "edge_reason": None}]
+    left = (data.get("round") or {}).get("left")
+    lines += ["", "Ronde berjalan" + (f": sisa {left:.0f} dtk" if left is not None else ""),
+              f"{'Aset':<5} {'Mode':<9} {'Harga':>12} {'Target':>12}  {'Unggul':<12} Edge scan sekarang"]
+    for a in assets:
+        p = a.get("p_up")
+        lead = "–" if p is None else (f"▲ NAIK {p:.0%}" if p >= 0.5 else f"▼ TURUN {1 - p:.0%}")
+        lines.append(f"{a.get('asset', '?'):<5} {MODE_TXT.get(a.get('mode'), str(a.get('mode'))):<9} "
+                     f"{_money(a.get('price')):>12} {_money(a.get('strike')):>12}  {lead:<12} "
+                     f"{a.get('edge_reason') or '–'}")
+
+    lines += ["", f"UANG ASLI: saldo {_money(acc.get('balance'))} · hari ini {_money(acc.get('pnl_today'), True)} · "
+                  f"total {_money(acc.get('pnl_total'), True)} · {acc.get('wins', 0)} menang / "
+                  f"{acc.get('losses', 0)} kalah"
+                  + (f" · terbuka {_money(acc.get('open_amount'))}" if acc.get("open_amount") else "")]
+    by_asset = acc.get("by_asset") or {}
+    for name in [a.get("asset") for a in assets] + sorted(set(by_asset) - {a.get("asset") for a in assets}):
+        s = by_asset.get(name) or {}
+        lines.append(f"  {name:<4} {s.get('bets', 0):>3} taruhan  {s.get('wins', 0)}/{s.get('losses', 0)}  "
+                     f"hari ini {_money(s.get('pnl_today', 0.0), True):>8}  total {_money(s.get('pnl_total', 0.0), True)}"
+                     + (f"  (terbuka {_money(s.get('open_amount'))})" if s.get("open_amount") else ""))
+
+    recent = [b for b in (acc.get("recent") or [])][:10]
+    lines += ["", "Taruhan live terakhir:" if recent else "Belum ada taruhan live."]
+    for b in recent:
+        status = b.get("status")
+        mark = {"MENANG": "✓ MENANG", "KALAH": "✗ KALAH"}.get(status, "⏳ terbuka")
+        side = b.get("sisi", "")
+        lines.append(f"  #{b.get('id'):<3} {b.get('aset', 'BTC'):<4} "
+                     f"{_clock(b.get('ronde_mulai_epoch', 0), zone, '%d-%m %H:%M')}  "
+                     f"{'▲' if side == 'NAIK' else '▼'} {side:<5} {_money(b.get('jumlah')):>7} → "
+                     f"{_money(b.get('untuk_dimenangkan')):<8} {mark:<10} "
+                     + (_money(b.get("pnl"), True) if b.get("pnl") is not None else ""))
+    return "\n".join(lines)

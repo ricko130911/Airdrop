@@ -33,7 +33,8 @@ Di akhir, layar menampilkan alamat dashboard, user `admin`, dan password-nya.
 
 | Perlu | Perintah |
 |---|---|
-| Lihat log bot | `journalctl -u btc5m-bot -f` |
+| **Cek LIVE uang asli** | `btc5m-live` (sekali) atau `btc5m-live --pantau` (diperbarui tiap 5 detik, Ctrl+C keluar) |
+| Lihat log bot (order, hasil, peringatan) | `journalctl -u btc5m-bot -f` |
 | Restart bot | `systemctl restart btc5m-bot` |
 | Update ke versi terbaru | jalankan ulang perintah instal (password & jurnal tetap) |
 | Lihat password dashboard | `cat /etc/btc5m-bot.env` |
@@ -45,14 +46,17 @@ lama pernah terlihat di screenshot. Lebih aman lagi pakai SSH key.
 ### Isi dashboard
 
 - **Hitung mundur** ronde (berubah kuning di jendela tembak, merah di detik terakhir).
-- **Harga BTC live**, harga yang perlu dikalahkan (dengan tanda ✓ jika REST dan WebSocket cocok),
+- **Harga live**, harga yang perlu dikalahkan (dengan tanda ✓ jika REST dan WebSocket cocok),
   selisih, dan gerak wajar sisa waktu.
 - **Kartu sinyal**: MENUNGGU → SIAGA → **TEMBAK NAIK/TURUN** atau **BATAL**, plus batas harga maksimal
   yang layak dibeli. Bunyi alarm, getar dan notifikasi HP (tekan "Aktifkan suara & notifikasi").
 - **Peluang Naik/Turun**, **penjaga lonjakan** (jarak ke target vs lonjakan terbesar).
 - **Grafik harga ronde**: garis target, zona naik/turun, kerucut gerak wajar, jendela tembak.
-- **Statistik sinyal** dari jurnal (tetap tersimpan walau restart) + **backtest otomatis 2 hari**.
-- **Riwayat ronde**: target, harga akhir, hasil, dan sinyal bot. Cocokkan dengan tab "Lampau" di app.
+- **Tab BTC / ETH / BNB** dengan harga, sisi unggul dan mode (💰 ASLI / 🧪 SIM) tiap aset.
+- **Live per aset**: hasil uang asli tiap aset (taruhan, menang/kalah, win rate, hari ini, total) dan
+  alasan Edge scan saat ini. Hanya hasil live; simulasi tidak ditampilkan.
+- **Riwayat ronde**: target, harga akhir, hasil, dan **taruhan live** bot di ronde itu. Cocokkan dengan
+  tab "Lampau" di app.
 - **Koreksi target manual** jika angka di app berbeda, dan unduh jurnal CSV.
 
 Warna NAIK (hijau-toska) dan TURUN (merah) sudah dicek aman untuk buta warna dan selalu disertai
@@ -153,8 +157,9 @@ Jadi tembak detik akhir hampir tidak pernah bisa terisi. Edge scan mencari pelua
   **Taruhan minimal dipegang ketat:** jika likuiditas, saldo atau sisa batas rugi harian hanya cukup untuk
   kurang dari minimal, tembakan dilewati (bot tidak membeli lebih kecil).
 - **Disiplin:** maksimal 1 tembakan per ronde, jeda 30 menit setelah kalah, batas rugi harian.
-- **Simulasi dulu:** bawaannya simulasi dengan pembukuan terpisah (`data/simulasi`), terlihat di kartu
-  **Edge scan** di dashboard. Uang asli hanya jika `BOT_EDGE_NYATA=ya` **dan** `BOT_AUTO_MODE=nyata`.
+- **Simulasi dulu:** bawaannya simulasi dengan pembukuan terpisah (`data/simulasi`). Dashboard hanya
+  menampilkan hasil **live** (uang asli); aset yang masih simulasi ditandai 🧪 SIM di tabnya. Uang asli
+  hanya jika `BOT_EDGE_NYATA=ya` **dan** `BOT_AUTO_MODE=nyata`.
 
 Pindah ke uang asli setelah hasil simulasi meyakinkan:
 ```bash
@@ -183,7 +188,8 @@ Aturan pengaman karena BTC, ETH dan BNB biasanya bergerak searah:
 - **Jeda 30 menit setelah kalah berlaku untuk semua aset** (uang asli).
 - **Uang asli per aset:** bawaannya hanya BTC. ETH dan BNB berjalan di **simulasi** dengan pembukuan
   sendiri (`data/simulasi-eth`, `data/simulasi-bnb`; BTC tetap `data/simulasi`). Simulasi tidak
-  dibatasi oleh aset lain, supaya hasil tiap aset bisa dinilai jujur.
+  dibatasi oleh aset lain. Dashboard tidak menampilkan simulasi; kartu **Live per aset** menampilkan
+  hasil uang asli tiap aset, dan kolom **Taruhan live** di riwayat ronde menandai ronde yang dibeli.
 
 Pengaturan di `/etc/btc5m-bot.env` (installer menambahkannya otomatis):
 

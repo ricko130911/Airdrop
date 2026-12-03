@@ -334,17 +334,17 @@
       </div>
     </section>
 
-    <!-- stats -->
-    <section class="card span-12" aria-label="Statistik">
-      <h2>Statistik sinyal <span class="sub">dari jurnal bot (bertahan walau restart)</span></h2>
-      <div class="tiles">
-        <div class="tile"><span>Sinyal</span><b class="num" id="stSignals">0</b></div>
-        <div class="tile"><span>Menang</span><b class="num" id="stWins">0</b></div>
-        <div class="tile"><span>Kalah</span><b class="num" id="stLosses">0</b></div>
-        <div class="tile"><span>Win rate</span><b class="num" id="stRate">–</b></div>
-        <div class="tile"><span>Dibatalkan</span><b class="num" id="stCancel">0</b></div>
+    <!-- live per aset -->
+    <section class="card span-12" aria-label="Live per aset">
+      <h2>Live per aset <span class="sub">hasil uang asli tiap aset · satu saldo bersama</span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Aset</th><th>Mode</th><th class="r">Taruhan</th><th class="r">Menang/kalah</th><th class="r">Win rate</th>
+            <th class="r">Hari ini</th><th class="r">Total</th><th>Edge scan sekarang</th></tr></thead>
+          <tbody id="liveBody"></tbody>
+        </table>
       </div>
-      <div class="bt" id="btTxt">Backtest otomatis sedang disiapkan…</div>
+      <div class="small" id="edgeRules" style="margin-top:10px"></div>
     </section>
 
     <!-- uang asli -->
@@ -391,31 +391,12 @@
       </details>
     </section>
 
-    <!-- simulasi edge -->
-    <section class="card span-12" aria-label="Simulasi Edge scan" id="simCard" hidden>
-      <h2>Edge scan <span class="assetName">BTC</span> <span class="sub" id="simSub">simulasi — uang tiruan, saldo asli tidak tersentuh</span></h2>
-      <div class="tiles">
-        <div class="tile"><span>Saldo simulasi</span><b class="num" id="simBalance">–</b></div>
-        <div class="tile"><span>Hari ini</span><b class="num" id="simToday">–</b></div>
-        <div class="tile"><span>Total untung/rugi</span><b class="num" id="simTotal">–</b></div>
-        <div class="tile"><span>Tembakan (menang/kalah)</span><b class="num" id="simCount">–</b></div>
-        <div class="tile"><span>ROI</span><b class="num" id="simRoi">–</b></div>
-      </div>
-      <div class="small" id="simRules" style="margin-top:10px"></div>
-      <div class="table-wrap" style="margin-top:10px; max-height:300px">
-        <table>
-          <thead><tr><th>#</th><th>Ronde</th><th>Sisi</th><th class="r">Taruhan</th><th class="r">Menang jadi</th><th class="r">Harga</th><th>Status</th><th class="r">Untung/rugi</th></tr></thead>
-          <tbody id="simBody"></tbody>
-        </table>
-      </div>
-    </section>
-
     <!-- history -->
     <section class="card span-7" aria-label="Riwayat ronde">
       <h2>Riwayat ronde <span class="sub">cocokkan dengan tab "Lampau" di app</span></h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Ronde</th><th>Hasil</th><th class="r">Target</th><th class="r">Akhir</th><th>Sinyal bot</th></tr></thead>
+          <thead><tr><th>Ronde</th><th>Hasil</th><th class="r">Target</th><th class="r">Akhir</th><th>Taruhan live</th></tr></thead>
           <tbody id="histBody"></tbody>
         </table>
       </div>
@@ -495,7 +476,6 @@ async function loadFull() {
   renderHistory();
   renderFeed(d.events || [], true);
   renderConfig(d.config || {});
-  renderBacktest(d.backtest, d.backtest_status);
   renderAccount(d.account);
   const sinceStart = d.round ? (d.t - d.round.start) : 999;
   const prevSignal = S.history[0] && S.history[0].signal && S.history[0].start === (d.round ? d.round.start - 300 : -1);
@@ -568,6 +548,7 @@ function renderTabs(list) {
     }
     b.title = a.edge_reason ? `Edge scan: ${a.edge_reason}` : a.asset;
   }
+  renderLive();
 }
 function switchAsset(name) {
   if (!name || name === S.asset) return;
@@ -635,7 +616,6 @@ function applyState(d) {
   }
   renderGuard(d);
   renderSignal(d);
-  renderStats(d.stats || {});
 }
 
 function renderTelegram(t) {
@@ -714,24 +694,6 @@ function renderSignal(d) {
   if (advice) { adv.replaceChildren(el("b", null, advice)); } else if (adv.dataset.default) { adv.textContent = adv.dataset.default; }
 }
 
-function renderStats(s) {
-  $("stSignals").textContent = s.signals ?? 0; $("stWins").textContent = s.wins ?? 0;
-  $("stLosses").textContent = s.losses ?? 0; $("stCancel").textContent = s.cancelled ?? 0;
-  $("stRate").textContent = s.win_rate == null ? "–" : pct(s.win_rate, 1);
-}
-
-function renderBacktest(bt, status) {
-  const box = $("btTxt");
-  if (!bt) { box.textContent = `Backtest otomatis: ${status || "menunggu"}…`; return; }
-  box.replaceChildren(
-    document.createTextNode(`Backtest ${bt.days} hari terakhir (aturan yang sama): `),
-    el("b", "num", `${bt.signals} sinyal`), document.createTextNode(" dari "), el("b", "num", `${bt.rounds} ronde`),
-    document.createTextNode(" · "), el("b", "num", `${bt.wins} menang / ${bt.losses} kalah`),
-    document.createTextNode(" · impas konservatif "), el("b", "num", pct(bt.safe_breakeven, 2)),
-    document.createTextNode(" (peluang di app harus di bawah angka ini). Rata-rata tembak di sisa "),
-    el("b", "num", `${bt.avg_left.toFixed(1)} dtk`), document.createTextNode("."));
-}
-
 function renderHistory() {
   const body = $("histBody"); body.replaceChildren();
   for (const h of S.history.slice(0, 40)) {
@@ -746,10 +708,14 @@ function renderHistory() {
     tr.append(el("td", "r num", usd(h.strike)));
     tr.append(el("td", "r num", usd(h.final)));
     const sg = el("td");
-    if (h.signal) {
-      const win = h.signal.result === "MENANG";
-      sg.append(el("span", win ? "res-win" : "res-loss",
-        `${h.signal.side === "NAIK" ? "▲" : "▼"} ${h.signal.side} ${pct(h.signal.prob)} → ${win ? "✓ MENANG" : "✗ KALAH"}${h.signal.cancelled ? " (batal)" : ""}`));
+    const asset = S.asset || (S.state && S.state.asset) || "BTC";
+    const bets = ((S.account && S.account.recent) || []).filter((b) => b.ronde_mulai_epoch === h.start && (b.aset || "BTC") === asset);
+    if (bets.length) {
+      for (const b of bets) {
+        const cls = b.status === "MENANG" ? "res-win" : b.status === "KALAH" ? "res-loss" : null;
+        const res = b.status === "MENANG" ? `✓ ${smoney(b.pnl)}` : b.status === "KALAH" ? `✗ ${smoney(b.pnl)}` : "⏳ terbuka";
+        sg.append(el("div", cls, `💰 ${b.sisi === "NAIK" ? "▲" : "▼"} ${b.sisi} ${money(b.jumlah)} → ${res}`));
+      }
     } else { sg.append(el("span", null, "–")); sg.style.color = "var(--text-muted)"; }
     tr.append(sg); body.append(tr);
   }
@@ -824,9 +790,9 @@ $("autoToggle").onclick = async () => {
 // ---------- edge scan ----------
 const EDGE_MODE_TXT = { off: "mati", simulasi: "SIMULASI", nyata: "UANG ASLI" };
 function renderEdge(e) {
-  const line = $("edgeLine"), card = $("simCard");
-  if (!e || !e.enabled) { line.hidden = true; card.hidden = true; return; }
-  line.hidden = false; card.hidden = false;
+  const line = $("edgeLine");
+  if (!e || !e.enabled) { line.hidden = true; return; }
+  line.hidden = false;
   const adv = $("advice");
   const edgeTxt = "Strategi Edge scan: 3 menit terakhir tiap ronde, bot membandingkan harga jual di app dengan peluang model "
     + "dan hanya membeli saat app jelas lebih murah (selisih ≥ 3 poin, lolos uji stres). Kartu TEMBAK di atas tetap tampil sebagai info.";
@@ -845,38 +811,15 @@ function renderEdge(e) {
   } else {
     box.textContent = st.reason || "menunggu data…";
   }
-  const sim = e.sim || {}, cfg = e.settings || {};
-  $("simSub").textContent = e.mode === "nyata" ? "UANG ASLI aktif — hasil simulasi lama tetap ditampilkan"
-                                                 : "simulasi — uang tiruan, saldo asli tidak tersentuh";
-  $("simBalance").textContent = money(sim.balance);
-  const td = $("simToday"); td.textContent = smoney(sim.pnl_today); td.className = "num " + (sim.pnl_today > 0 ? "pos" : sim.pnl_today < 0 ? "neg" : "");
-  const tt = $("simTotal"); tt.textContent = smoney(sim.pnl_total); tt.className = "num " + (sim.pnl_total > 0 ? "pos" : sim.pnl_total < 0 ? "neg" : "");
-  $("simCount").textContent = `${sim.bets_total ?? 0} (${sim.wins ?? 0}/${sim.losses ?? 0})`;
-  $("simRoi").textContent = sim.roi == null ? "–" : (sim.roi >= 0 ? "+" : "") + (sim.roi * 100).toFixed(2) + "%";
+  const cfg = e.settings || {};
   const bs = e.basis || {};
-  const basisTxt = bs.last == null ? "belum terukur (asumsi $5)"
+  const basisTxt = bs.last == null ? "belum terukur"
     : `terakhir ${bs.last >= 0 ? "+" : "−"}$${Math.abs(bs.last).toFixed(2)}, terbesar 2 jam $${Number(bs.buffer).toFixed(2)}`;
-  $("simRules").textContent = `Aturan: pindai sisa ${cfg.start_left}–${cfg.end_left} dtk · peluang ≥ ${pct(cfg.min_prob, 0)} · `
+  $("edgeRules").textContent = `Aturan Edge scan: pindai sisa ${cfg.start_left}–${cfg.end_left} dtk · peluang ≥ ${pct(cfg.min_prob, 0)} · `
     + `selisih ${Math.round(cfg.min_edge * 100)}–${Math.round(cfg.max_edge * 100)} poin · uji stres ×${cfg.stress} `
     + `+ geser harga sebesar selisih Chainlink−Binance (${basisTxt}) · `
-    + `¼ Kelly · jeda ${Math.round(cfg.cooldown_after_loss / 60)} mnt setelah kalah · maks 1 tembakan/ronde.`;
-  if (sim.recent) {
-    const body = $("simBody"); body.replaceChildren();
-    for (const b of sim.recent) {
-      const tr = document.createElement("tr");
-      tr.append(el("td", "num", "#" + b.id), el("td", "num", hms(b.ronde_mulai_epoch, false)),
-        el("td", null, (b.sisi === "NAIK" ? "▲ " : "▼ ") + b.sisi), el("td", "r num", money(b.jumlah)),
-        el("td", "r num", money(b.untuk_dimenangkan)), el("td", "r num", pct(b.jumlah / b.untuk_dimenangkan)),
-        el("td", b.status === "MENANG" ? "res-win" : b.status === "KALAH" ? "res-loss" : null,
-          b.status === "MENANG" ? "✓ MENANG" : b.status === "KALAH" ? "✗ KALAH" : "⏳ terbuka"),
-        el("td", "r num " + (b.pnl > 0 ? "pos" : b.pnl < 0 ? "neg" : ""), b.pnl == null ? "–" : smoney(b.pnl)));
-      body.append(tr);
-    }
-    if (!sim.recent.length) {
-      const tr = document.createElement("tr"); const td = el("td", null, "Belum ada tembakan. Bot menunggu selisih harga yang layak.");
-      td.colSpan = 8; td.style.color = "var(--text-muted)"; tr.append(td); body.append(tr);
-    }
-  }
+    + `¼ Kelly, taruhan minimal dipegang ketat · jeda ${Math.round(cfg.cooldown_after_loss / 60)} mnt setelah kalah · `
+    + `maks ${cfg.max_bets_per_round || 1} taruhan uang asli/ronde gabungan semua aset.`;
 }
 
 // ---------- uang asli ----------
@@ -897,7 +840,32 @@ function renderAccount(a) {
   if (!S.acFormTouched && st.modal_awal != null) {
     $("acModal").value = st.modal_awal; $("acMin").value = st.taruhan_min; $("acMax").value = st.taruhan_maks; $("acLimit").value = st.batas_rugi_harian;
   }
-  if (a.recent) renderBets(a.recent);
+  if (a.recent) { renderBets(a.recent); renderHistory(); }
+  renderLive();
+}
+const LIVE_MODE_TXT = { nyata: "💰 ASLI", simulasi: "🧪 SIM", off: "⏹ OFF" };
+function renderLive() {
+  const body = $("liveBody"); if (!body) return;
+  const a = S.account || {}, by = a.by_asset || {};
+  const list = (S.assets && S.assets.length) ? S.assets
+    : [{ asset: (S.state && S.state.asset) || "BTC", mode: S.state && S.state.edge ? S.state.edge.mode : null }];
+  const names = list.map((x) => x.asset).concat(Object.keys(by).filter((k) => !list.some((x) => x.asset === k)));
+  body.replaceChildren();
+  const row = (cells) => { const tr = document.createElement("tr"); tr.append(...cells); body.append(tr); return tr; };
+  const pnlTd = (v) => el("td", "r num " + (v > 0 ? "pos" : v < 0 ? "neg" : ""), smoney(v ?? 0));
+  for (const name of names) {
+    const s = by[name] || {}, info = list.find((x) => x.asset === name) || {};
+    const done = (s.wins || 0) + (s.losses || 0);
+    const mode = el("td"); mode.append(el("span", "badge " + (info.mode === "nyata" ? "ok" : ""), LIVE_MODE_TXT[info.mode] || "–"));
+    const tr = row([el("td", null, name), mode, el("td", "r num", String(s.bets || 0) + (s.open_amount ? ` (+${money(s.open_amount)} terbuka)` : "")),
+      el("td", "r num", `${s.wins || 0}/${s.losses || 0}`), el("td", "r num", done ? pct(s.wins / done, 0) : "–"),
+      pnlTd(s.pnl_today), pnlTd(s.pnl_total), el("td", "small", info.edge_reason || "–")]);
+    if (name === S.asset) tr.style.background = "var(--surface-2)";
+  }
+  const tot = row([el("td", null, "Semua"), el("td"), el("td", "r num", String(a.bets_total ?? 0)),
+    el("td", "r num", `${a.wins ?? 0}/${a.losses ?? 0}`), el("td", "r num", a.bets_total ? pct((a.wins || 0) / a.bets_total, 0) : "–"),
+    pnlTd(a.pnl_today), pnlTd(a.pnl_total), el("td", "small", a.stop_today ? "⛔ batas rugi harian tercapai" : "")]);
+  tot.style.fontWeight = "700";
 }
 function renderBets(bets) {
   const body = $("betBody"); body.replaceChildren();
@@ -1144,7 +1112,6 @@ function frame() {
 window.addEventListener("resize", draw);
 loadFull().catch((e) => setConn(false, "error halaman: " + e.message)).finally(connect);
 requestAnimationFrame(frame);
-setInterval(() => fetch(api("/api/state"), { cache: "no-store" }).then((r) => r.json()).then((d) => renderBacktest(d.backtest, d.backtest_status)).catch(() => {}), 60000);
 </script>
 </body>
 </html>

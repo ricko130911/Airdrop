@@ -221,6 +221,19 @@ class Ledger:
         wins = sum(1 for b in done if b["status"] == WIN)
         staked = sum(b["jumlah"] for b in done)
         loss_room = s.batas_rugi_harian + min(pnl_today, 0.0) if s.batas_rugi_harian > 0 else balance
+        by_asset: dict[str, dict] = {}
+        for b in bets:
+            a = by_asset.setdefault(b.get("aset") or "BTC", {"bets": 0, "wins": 0, "losses": 0, "pnl_total": 0.0,
+                                                             "pnl_today": 0.0, "open_amount": 0.0, "staked": 0.0})
+            if b["status"] == OPEN:
+                a["open_amount"] = round(a["open_amount"] + b["jumlah"], 2)
+                continue
+            a["bets"] += 1
+            a["wins" if b["status"] == WIN else "losses"] += 1
+            a["pnl_total"] = round(a["pnl_total"] + b["pnl"], 2)
+            a["staked"] = round(a["staked"] + b["jumlah"], 2)
+            if b["waktu"] >= day_start:
+                a["pnl_today"] = round(a["pnl_today"] + b["pnl"], 2)
         return {
             "settings": asdict(s),
             "balance": balance,
@@ -235,6 +248,7 @@ class Ledger:
             "loss_room_today": round(max(loss_room, 0.0), 2),
             "stop_today": s.batas_rugi_harian > 0 and -pnl_today >= s.batas_rugi_harian,
             "recent": sorted(bets, key=lambda b: b["id"], reverse=True)[:30],
+            "by_asset": by_asset,
         }
 
 

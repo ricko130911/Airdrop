@@ -212,3 +212,40 @@ def test_execute_never_buys_below_minimum(fake_api):
     fake_api.liquidity = 40.0
     res = trader.execute("NAIK", 15, 0.85, ROUND, ROUND + 300, min_stake=10)
     assert res["status"] == "TERKIRIM" and res["stake"] == 15
+
+
+# ------------------------------------------------------------------ hanya live: ringkasan per aset & btc5m-live
+def test_summary_by_asset(tmp_path):
+    led = Ledger(str(tmp_path))
+    a = led.add_bet(ROUND, "NAIK", 10, 12, now=ROUND + 10, asset="BTC")
+    led.add_bet(ROUND, "TURUN", 15, 18, now=ROUND + 10, asset="ETH")
+    led.add_bet(ROUND + 300, "NAIK", 12, 14, now=ROUND + 310, asset="ETH")
+    led.settle_round(ROUND, 100.0, 101.0)                               # NAIK menang, TURUN kalah
+    by = led.summary(now=ROUND + 400)["by_asset"]
+    assert by["BTC"] == {"bets": 1, "wins": 1, "losses": 0, "pnl_total": 2.0, "pnl_today": 2.0,
+                         "open_amount": 0.0, "staked": 10.0}
+    assert by["ETH"]["losses"] == 1 and by["ETH"]["pnl_total"] == -15.0 and by["ETH"]["open_amount"] == 12.0
+    assert a["aset"] == "BTC"
+
+
+def test_page_shows_only_live(multi_dashboard):
+    base, _, _ = multi_dashboard
+    page = _req(base + "/", "rahasia").read().decode()
+    assert "Live per aset" in page and "Taruhan live" in page
+    for gone in ("simCard", "Saldo simulasi", "Statistik sinyal", "btTxt"):
+        assert gone not in page
+
+
+def test_status_command_prints_live_summary(multi_dashboard, capsys):
+    from btc5m_bot.cli import main
+
+    base, engines, shared = multi_dashboard
+    shared.add_bet(ROUND, "NAIK", 12, 14, source="edge", asset="ETH")
+    shared.settle_round(ROUND, 100.0, 101.0, asset="ETH")
+    assert main(["status", "--url", base, "--password", "rahasia", "--env-file", "/tidak/ada"]) == 0
+    out = capsys.readouterr().out
+    assert "STATUS LIVE" in out and "Auto-tembak: tidak aktif" in out
+    assert "BTC" in out and "ETH" in out and "+$2.00" in out and "✓ MENANG" in out
+    assert "rahasia" not in out
+    assert main(["status", "--url", base, "--password", "salah", "--env-file", "/tidak/ada"]) == 1
+    assert "password dashboard ditolak" in capsys.readouterr().out

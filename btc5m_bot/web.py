@@ -347,7 +347,7 @@ def serve(engines: "BotEngine | dict[str, BotEngine]", host: str = "127.0.0.1", 
         print("Atur sendiri lewat variabel BOT_DASHBOARD_PASSWORD atau opsi --password.")
     for name, eng in engines.items():
         eng.add_listener(lambda e, name=name: print(f"[{name} {e['type']}] {e['message']}", flush=True)
-                         if e["type"] in ("signal", "cancel", "warning", "settle", "strike") else None)
+                         if e["type"] in ("auto", "bet", "warning", "settle", "strike") else None)
         eng.start()
     for worker in workers.values():
         worker.start()

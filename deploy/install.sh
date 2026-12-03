@@ -142,6 +142,12 @@ cat > /usr/local/bin/btc5m-api-cek <<CEK
 cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot api-cek --zona "$ZONA" --env-file "$ENV_FILE" "\$@"
 CEK
 chmod 755 /usr/local/bin/btc5m-api-cek
+cat > /usr/local/bin/btc5m-live <<LIVE
+#!/usr/bin/env bash
+# Cek LIVE uang asli: mode tiap aset, Edge scan sekarang, saldo & taruhan terakhir. Opsi: --pantau
+cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot status --url "http://127.0.0.1:$PORT" --env-file "$ENV_FILE" "\$@"
+LIVE
+chmod 755 /usr/local/bin/btc5m-live
 cat > /usr/local/bin/btc5m-telegram-tes <<TGT
 #!/usr/bin/env bash
 # Kirim pesan contoh ke Telegram (cek TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID di $ENV_FILE).

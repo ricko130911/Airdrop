@@ -108,8 +108,8 @@ def build_parser() -> argparse.ArgumentParser:
     web.add_argument("--jurnal", default="data/jurnal_sinyal.csv", help="file CSV catatan sinyal")
     web.add_argument("--rest", action="store_true", help="pakai REST polling saja (tanpa WebSocket)")
     web.add_argument("--telegram", action="store_true", help="kirim sinyal juga ke Telegram")
-    web.add_argument("--backtest-hari", type=float, default=2.0,
-                     help="backtest otomatis di dashboard, N hari (0 = mati; bawaan 2)")
+    web.add_argument("--backtest-hari", type=float, default=0.0,
+                     help="backtest otomatis di latar, N hari (bawaan 0 = mati; dashboard hanya menampilkan live)")
     web.add_argument("--aset", default=None,
                      help="aset yang dijalankan, mis. BTC,ETH,BNB (bawaan: variabel BOT_ASSETS, atau "
                           "aset dari --simbol)")
@@ -137,6 +137,12 @@ def build_parser() -> argparse.ArgumentParser:
                      help="sisi order tes (bawaan: sisi yang sedang unggul)")
     api.add_argument("--book", action="store_true",
                      help="tampilkan order book NAIK & TURUN ronde berjalan (data mentah) lalu selesai")
+
+    stt = sub.add_parser("status", help="cek LIVE: mode tiap aset, Edge scan sekarang, saldo & taruhan uang asli")
+    stt.add_argument("--url", default="http://127.0.0.1:8080", help="alamat dashboard lokal (bawaan port 8080)")
+    stt.add_argument("--env-file", default=ENV_FILE, help=f"file berisi BOT_DASHBOARD_PASSWORD (bawaan {ENV_FILE})")
+    stt.add_argument("--password", default=None, help="password dashboard (bawaan: dari file env)")
+    stt.add_argument("--pantau", action="store_true", help="tampilkan terus, diperbarui tiap 5 detik (Ctrl+C keluar)")
 
     tg = sub.add_parser("telegram-tes", help="kirim pesan contoh ke Telegram untuk menguji token & chat id")
     tg.add_argument("--zona", default="+7", help="zona waktu, mis. +7 untuk WIB")
@@ -225,7 +231,7 @@ def diagnose_env_file(path: str, names: tuple[str, ...] = ("BINANCE_API_KEY", "B
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    zone = parse_zone(args.zona)
+    zone = parse_zone(getattr(args, "zona", None))
 
     if args.cmd == "live":
         from .live import run_live
@@ -303,6 +309,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "cek":
         return _cek(args, zone)
 
+    if args.cmd == "status":
+        return _status(args)
+
     if args.cmd == "telegram-tes":
         load_env_file(args.env_file)
         return _telegram_tes(args, zone)
@@ -373,6 +382,36 @@ def _cek(args: argparse.Namespace, zone) -> int:
     if clock.synced and abs(clock.offset) >= 1.0:
         print(f"\n[peringatan] jam perangkat ini selisih {clock.offset:+.1f} detik dari server Binance.")
     return 0
+
+
+def _status(args: argparse.Namespace) -> int:
+    import os
+    import time
+
+    from .status import StatusError, fetch_state, format_status
+
+    load_env_file(args.env_file)
+    password = args.password or os.environ.get("BOT_DASHBOARD_PASSWORD", "").strip()
+    if not password:
+        print(f"Password dashboard tidak ditemukan di {args.env_file}. Jalankan sebagai root, atau pakai --password.")
+        return 1
+    while True:
+        try:
+            text = format_status(fetch_state(args.url, password))
+        except StatusError as exc:
+            text = f"[GAGAL] {exc}"
+            if not args.pantau:
+                print(text)
+                return 1
+        if args.pantau:
+            print("\033[2J\033[H" + text + "\n\n(diperbarui tiap 5 detik · Ctrl+C untuk keluar)", flush=True)
+            try:
+                time.sleep(5)
+            except KeyboardInterrupt:
+                return 0
+        else:
+            print(text)
+            return 0
 
 
 def _api_cek(args: argparse.Namespace, zone) -> int:
