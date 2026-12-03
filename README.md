@@ -33,12 +33,27 @@ Di akhir, layar menampilkan alamat dashboard, user `admin`, dan password-nya.
 
 | Perlu | Perintah |
 |---|---|
+| **Cek VPS & bot sehat?** | `btc5m-cek` (server, layanan, dashboard, data tiap aset, auto-tembak, Telegram, log 1 jam) |
 | **Cek LIVE uang asli** | `btc5m-live` (sekali) atau `btc5m-live --pantau` (diperbarui tiap 5 detik, Ctrl+C keluar) |
 | Lihat log bot (order, hasil, peringatan) | `journalctl -u btc5m-bot -f` |
 | Restart bot | `systemctl restart btc5m-bot` |
 | Update ke versi terbaru | jalankan ulang perintah instal (password & jurnal tetap) |
 | Lihat password dashboard | `cat /etc/btc5m-bot.env` |
 | Notifikasi Telegram | isi `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID` (tanpa `#`) di `/etc/btc5m-bot.env`, tes dengan `btc5m-telegram-tes`, lalu `systemctl restart btc5m-bot`. Hanya order live uang asli yang dikirim: beli (terisi), menang/kalah, order gagal |
+
+### Cek apakah VPS / bot mati
+
+1. **Tanpa login (dari HP):** buka `https://IP-DENGAN-STRIP.sslip.io/healthz`. Jawaban `ok` = VPS, HTTPS
+   dan bot hidup. `macet: ...` = bot hidup tapi loop-nya berhenti (jalankan `systemctl restart btc5m-bot`).
+   Halaman tidak terbuka sama sekali = VPS mati atau HTTPS bermasalah → cek panel Vultr.
+2. **Panel Vultr:** status server harus **Running**. Jika macet, tekan **Restart**. Bot menyala sendiri
+   setelah VPS hidup (layanan systemd aktif otomatis, dan dimulai ulang 5 detik setelah crash).
+3. **Lewat Termux (SSH):** `btc5m-cek` memeriksa semuanya dan menulis **KESIMPULAN** di akhir.
+4. **Peringatan otomatis saat VPS mati:** VPS yang mati tidak bisa mengirim pesan sendiri, jadi pakai
+   pemantau dari luar, mis. UptimeRobot (gratis): buat monitor **HTTP(s) - Keyword**, URL
+   `https://IP-DENGAN-STRIP.sslip.io/healthz`, kata kunci `ok`, interval 5 menit, lalu hubungkan ke
+   aplikasi/e-mail/Telegram di menu *Alert Contacts*. `/healthz` tidak butuh password dan tidak
+   membocorkan data.
 
 **Keamanan:** setelah instal, segera ganti password root VPS dengan `passwd`, apalagi jika password
 lama pernah terlihat di screenshot. Lebih aman lagi pakai SSH key.

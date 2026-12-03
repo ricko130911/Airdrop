@@ -166,6 +166,7 @@ class BotEngine:
         self.stats = {"rounds": 0, "signals": 0, "wins": 0, "losses": 0, "cancelled": 0}
         self.state: dict = {}
         self.started_at = time.time()
+        self.last_step_wall = 0.0        # detak loop utama (untuk /healthz dan btc5m-cek)
         self.rounds_settled = 0
         self.ping: dict = {}
         self._journal_signals: dict[int, dict] = {}
@@ -672,6 +673,7 @@ class BotEngine:
 
     # ------------------------------------------------------------------ inti
     def step(self) -> None:
+        self.last_step_wall = time.time()
         cfg = self.cfg
         self.clock.maybe_resync()
         now = self.clock.now()

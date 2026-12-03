@@ -1,8 +1,6 @@
 """Uji multi-aset (BTC/ETH/BNB): pembukuan bersama, batas per ronde, uang asli per aset, dashboard."""
 import json
-import threading
 import urllib.error
-from http.server import ThreadingHTTPServer
 
 import pytest
 
@@ -10,7 +8,6 @@ from btc5m_bot.edge import EdgeSettings
 from btc5m_bot.engine import asset_of
 from btc5m_bot.ledger import Ledger
 from btc5m_bot.telegram import Telegram
-from btc5m_bot.web import Dashboard
 
 from test_engine_web import ROUND, _req, make_engine, wiggle
 
@@ -137,26 +134,6 @@ def test_real_loss_pauses_all_assets(fake_api, tmp_path):
 
 
 # ------------------------------------------------------------------ dashboard multi-aset
-@pytest.fixture()
-def multi_dashboard(tmp_path):
-    shared = Ledger(str(tmp_path))
-    engines = {}
-    for asset, base in (("BTC", 60000.0), ("ETH", 3500.0)):
-        eng, clock = make_engine(lambda t, base=base: base + wiggle(t) * base / 60000, ROUND + 5,
-                                 tmp_path, symbol=f"{asset}USDT")
-        eng.ledger = shared
-        eng.primary = not engines
-        eng.bootstrap()
-        eng.step()
-        engines[asset] = eng
-    dash = Dashboard(engines, "rahasia", backtest=None, zone_offset_minutes=420)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), dash.make_handler())
-    server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_address[1]}", engines, shared
-    server.shutdown()
-
-
 def test_dashboard_switches_asset(multi_dashboard):
     base, engines, _ = multi_dashboard
     btc = json.loads(_req(base + "/api/state", "rahasia").read())

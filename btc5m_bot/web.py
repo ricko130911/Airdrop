@@ -11,7 +11,7 @@ Rute:
   POST /api/akun         pengaturan modal {"modal_awal", "taruhan_min", "taruhan_maks", "batas_rugi_harian"}
   GET  /api/taruhan.csv  unduh catatan taruhan
   GET  /api/journal.csv  unduh jurnal sinyal
-  GET  /healthz          cek hidup (tanpa password)
+  GET  /healthz          cek hidup tanpa password: 200 "ok", atau 503 bila loop bot macet
 
 Multi-aset: tambahkan ?aset=ETH (atau BNB/BTC) untuk memilih aset; bawaan aset pertama.
 Catatan taruhan uang asli, pengaturan modal dan tombol auto-tembak dipakai bersama semua aset.
@@ -121,6 +121,7 @@ class Dashboard:
     def assets(self) -> list[dict]:
         """Ringkasan singkat semua aset untuk tab di dashboard."""
         out = []
+        now = time.time()
         for name, eng in self.engines.items():
             st = eng.state
             dec = st.get("decision") or {}
@@ -135,8 +136,28 @@ class Dashboard:
                 "edge_reason": edge.get("reason"),
                 "edge_ok": edge.get("ok"),
                 "ready": bool(st),
+                "ws": st.get("ws"),
+                "age": (now - eng.last_step_wall) if eng.last_step_wall else None,
             })
         return out
+
+    def health(self, stale_after: float = 30.0, startup_grace: float = 180.0) -> tuple[bool, str]:
+        """Sehat bila loop tiap aset berdetak < 30 dtk lalu (masa mulai 3 menit dimaklumi)."""
+        now = time.time()
+        late = []
+        for name, eng in self.engines.items():
+            if not eng.last_step_wall:
+                if now - eng.started_at > startup_grace:
+                    late.append(f"{name} belum jalan")
+                continue
+            age = now - eng.last_step_wall
+            if age > stale_after:
+                late.append(f"{name} macet {age:.0f} dtk")
+        if late:
+            return False, "macet: " + ", ".join(late)
+        if any(not eng.last_step_wall for eng in self.engines.values()):
+            return True, "ok (memulai)"
+        return True, "ok"
 
     def sync_account_settings(self) -> None:
         """Pengaturan modal dipakai bersama; salin ke pembukuan simulasi tiap aset."""
@@ -204,7 +225,8 @@ class Dashboard:
             def do_GET(self) -> None:
                 path = self.path.split("?", 1)[0]
                 if path == "/healthz":
-                    self._send(200, b"ok", "text/plain")
+                    healthy, text = app.health()
+                    self._send(200 if healthy else 503, text.encode(), "text/plain; charset=utf-8")
                     return
                 if not self._authorized():
                     return

@@ -144,6 +144,12 @@ def build_parser() -> argparse.ArgumentParser:
     stt.add_argument("--password", default=None, help="password dashboard (bawaan: dari file env)")
     stt.add_argument("--pantau", action="store_true", help="tampilkan terus, diperbarui tiap 5 detik (Ctrl+C keluar)")
 
+    hv = sub.add_parser("cek-vps", help="cek kesehatan VPS & bot: server, layanan, dashboard, data, Telegram, log")
+    hv.add_argument("--url", default="http://127.0.0.1:8080", help="alamat dashboard lokal (bawaan port 8080)")
+    hv.add_argument("--env-file", default=ENV_FILE, help=f"file berisi BOT_DASHBOARD_PASSWORD (bawaan {ENV_FILE})")
+    hv.add_argument("--password", default=None, help="password dashboard (bawaan: dari file env)")
+    hv.add_argument("--zona", default="+7", help="zona waktu, mis. +7 untuk WIB")
+
     tg = sub.add_parser("telegram-tes", help="kirim pesan contoh ke Telegram untuk menguji token & chat id")
     tg.add_argument("--zona", default="+7", help="zona waktu, mis. +7 untuk WIB")
     tg.add_argument("--env-file", default=ENV_FILE, help=f"file variabel lingkungan (bawaan {ENV_FILE})")
@@ -312,6 +318,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "status":
         return _status(args)
 
+    if args.cmd == "cek-vps":
+        return _cek_vps(args, zone)
+
     if args.cmd == "telegram-tes":
         load_env_file(args.env_file)
         return _telegram_tes(args, zone)
@@ -382,6 +391,37 @@ def _cek(args: argparse.Namespace, zone) -> int:
     if clock.synced and abs(clock.offset) >= 1.0:
         print(f"\n[peringatan] jam perangkat ini selisih {clock.offset:+.1f} detik dari server Binance.")
     return 0
+
+
+def _cek_vps(args: argparse.Namespace, zone) -> int:
+    import os
+    import time
+    from datetime import datetime
+
+    from . import health
+    from .status import StatusError, fetch_state
+
+    load_env_file(args.env_file)
+    password = args.password or os.environ.get("BOT_DASHBOARD_PASSWORD", "").strip()
+    stamp = datetime.fromtimestamp(time.time(), zone).strftime("%d-%m %H:%M:%S") if zone else time.ctime()
+    print(f"CEK VPS & BOT · {stamp}")
+    rows = [("Server", *health.check_server()),
+            ("Layanan bot", *health.check_service(health.SERVICE)),
+            ("Caddy HTTPS", *health.check_service("caddy"))]
+    rows += health.check_dashboard(args.url, health.public_domain())
+    if password:
+        try:
+            rows += health.check_bot(fetch_state(args.url, password))
+        except StatusError as exc:
+            rows.append(("Data bot", health.FAIL, str(exc)))
+    else:
+        rows.append(("Data bot", health.WARN, f"password dashboard tidak terbaca dari {args.env_file} "
+                                              "(jalankan sebagai root)"))
+    log = health.check_log()
+    if log is not None:
+        rows.append(("Log 1 jam", *log))
+    print(health.format_rows(rows))
+    return 1 if any(status == health.FAIL for _, status, _ in rows) else 0
 
 
 def _status(args: argparse.Namespace) -> int:
