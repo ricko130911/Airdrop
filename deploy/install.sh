@@ -100,6 +100,17 @@ BOT_EDGE_NYATA_ASET=BTC
 BOT_MAX_TARUHAN_PER_RONDE=1
 ENVASSET
 fi
+if ! grep -q 'BOT_SLIPPAGE_MAKS_BPS' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVORDER'
+
+# --- Order uang asli (FOK: terisi penuh atau batal) ---
+# Toleransi harga mulai dari BOT_SLIPPAGE_BPS (1%), dinaikkan otomatis sampai harga batas layak
+# Edge scan, paling besar nilai ini (500 = 5%). Bot tidak pernah membeli lebih mahal dari batas layak.
+BOT_SLIPPAGE_MAKS_BPS=500
+# Order yang FAILED dicoba ulang sekian kali di ronde yang sama bila peluang masih lolos (0 = tidak).
+BOT_ORDER_ULANG=1
+ENVORDER
+fi
 if ! grep -q 'BOT_DURASI' "$ENV_FILE"; then
   cat >> "$ENV_FILE" <<'ENVDUR'
 

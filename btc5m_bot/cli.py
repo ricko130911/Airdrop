@@ -285,6 +285,9 @@ def main(argv: list[str] | None = None) -> int:
         ledger = Ledger(data_dir)
         switch = AutoSwitch(os.path.join(data_dir, "auto.json"))
         telegram = Telegram.from_env(offset, on_error=None)
+        from .orderlog import OrderLog
+
+        order_log = OrderLog(os.path.join(data_dir, "order_live.csv"))
         engines: dict[str, BotEngine] = {}
         for asset in assets:
             symbol = f"{asset}USDT"
@@ -309,6 +312,7 @@ def main(argv: list[str] | None = None) -> int:
                                             log=lambda kind, msg, eng=eng: eng.emit(kind, msg),
                                             asset=asset, switch=switch, round_seconds=DURATIONS[tf])
                 eng.telegram = telegram
+                eng.order_log = order_log
                 eng.primary = not engines
                 eng.primary_engine = next(iter(engines.values()), None)
                 engines[eng.market] = eng

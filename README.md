@@ -157,6 +157,21 @@ Catatan:
 - Opsi lain: `BOT_SLIPPAGE_BPS` (bawaan 100 = 1%), `BINANCE_FUNDING_SOURCE` (`MPC` = Binance Wallet,
   `CEX` = saldo exchange), `BINANCE_ACCOUNT_TYPE` (`SPOT`/`FUNDING`).
 
+### Order gagal (status FAILED)
+
+Order dikirim sebagai MARKET **FOK**: terisi penuh di harga yang diterima, atau batal seluruhnya.
+Jika order book berubah antara quote dan eksekusi (biasanya karena pemain lain mengambil harga murah
+lebih dulu), Binance membatalkan order dengan status FAILED tanpa alasan. Uang tidak terpakai.
+
+- **Toleransi harga otomatis.** Bot mulai dari `BOT_SLIPPAGE_BPS` (1%), lalu menaikkannya sampai
+  harga terburuk sama dengan **harga batas layak** Edge scan, maksimal `BOT_SLIPPAGE_MAKS_BPS`
+  (bawaan 500 = 5%). Selisih minimal 3 poin terhadap model tetap terjaga. Market sendiri memakai 10%.
+- **Coba ulang 1x** (`BOT_ORDER_ULANG=1`). Jika order FAILED saat ronde masih berjalan, bot memindai
+  lagi dan menembak sekali lagi hanya bila semua syarat masih lolos. Telegram "Order gagal" hanya
+  dikirim untuk kegagalan akhir.
+- **Catatan order** di `data/order_live.csv` (terisi/gagal, harga quote, harga terburuk, toleransi,
+  lama proses). Ringkasannya tampil di `btc5m-live` dan di kartu Live per market.
+
 ## Strategi Edge scan (bawaan)
 
 Data order book asli menunjukkan bahwa di 20 detik terakhir, sisi yang hampir pasti menang **tidak punya

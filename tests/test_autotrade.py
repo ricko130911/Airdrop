@@ -14,6 +14,8 @@ pytest.importorskip("binance_sdk_w3w_prediction")
 from btc5m_bot.autotrade import (AutoSettings, AutoTrader, PredictionAPI, looks_like_btc_5m,  # noqa: E402
                                  outcome_side, to_wei)
 
+from btc5m_bot.orderlog import OrderLog  # noqa: E402
+from btc5m_bot.telegram import Telegram  # noqa: E402
 from test_engine_web import ROUND, make_engine, run_until, wiggle  # noqa: E402
 
 KEY, SECRET = "kunci-uji", "rahasia-uji"
@@ -29,6 +31,8 @@ class FakePrediction:
         self.book_works = True
         self.calls = []
         self.orders = []
+        self.quotes = []           # slippageBps tiap quote
+        self.history_status = "FILLED"
 
     def handle(self, method, path, query):
         self.calls.append((method, path, query))
@@ -86,8 +90,11 @@ class FakePrediction:
             self.last_fee_rate = query.get("feeRateBps")
             amount = Decimal(query["amountIn"])
             out = amount / Decimal(str(self.price))
+            slip = int(query["slippageBps"])
+            self.quotes.append(slip)
+            # toleransi berlaku pada jumlah lembar (seperti API asli): minReceive = out * (1 - slippage)
             return {"quoteId": "q-1", "amountIn": str(amount), "amountOut": str(int(out)),
-                    "minReceive": str(int(out * Decimal("0.995"))), "feeAmount": "0"}
+                    "minReceive": str(int(out * (1 - Decimal(slip) / 10000))), "feeAmount": "0"}
         if path == f"{P}/trade/place-order-bundle":
             assert query["quoteId"] == "q-1" and query["timeInForce"] == "FOK"
             assert query["orderType"] == "MARKET" and query["walletId"] == "w-77"
@@ -95,8 +102,12 @@ class FakePrediction:
             self.orders.append(query)
             return {"orderId": f"o-{len(self.orders)}"}
         if path == f"{P}/order/history":
-            return {"orders": [{"orderId": "o-1", "status": "FILLED", "filledUsdtAmount": "20",
-                                "filledShareQty": "20.3"}]}
+            filled = self.history_status == "FILLED"
+            return {"orders": [{"orderId": f"o-{i + 1}", "status": self.history_status,
+                                "filledUsdtAmount": "20" if filled else "0",
+                                "filledShareQty": "20.3" if filled else "0",
+                                "createTime": 1796190450000, "terminalTime": 1796190452500}
+                               for i in range(max(len(self.orders), 1))][::-1]}
         if path == f"{P}/position/list":
             return {"positions": [{"tokenId": "111", "canClaim": True}]}
         if path == f"{P}/batch-redeem":
@@ -194,9 +205,9 @@ def test_live_order_signed_and_sent(fake_api, wrap):
     assert res["status"] == "TERKIRIM", res["reason"]
     assert res["order_id"] == "o-1"
     assert res["price"] == pytest.approx(0.98, abs=1e-6)
-    assert res["worst_price"] == pytest.approx(0.98 / 0.995, abs=1e-4)
+    assert res["worst_price"] == pytest.approx(0.98 / 0.99, abs=1e-4)   # toleransi 1% pada lembar
     order = fake_api.orders[0]
-    assert order["slippageBps"] == "100" and order["fundingSource"] == "MPC"
+    assert order["slippageBps"] == "100" and order["fundingSource"] == "MPC"   # ruang ke 99% < 1%
     quote = next(q for m, p, q in fake_api.calls if p.endswith("get-quote"))
     assert quote["tokenId"] == "222"                    # TURUN = Down
     assert quote["amountIn"] == str(20 * 10**18)
@@ -639,3 +650,69 @@ def test_snapshot_reports_telegram_status(fake_api, tmp_path):
     from btc5m_bot.telegram import Telegram
     eng.telegram = Telegram("1:x", "5", zone_offset_minutes=420)
     assert eng.snapshot()["telegram"]["enabled"] is True
+
+
+def test_slippage_widens_up_to_limit_price(fake_api):
+    """Order FOK 1% sering FAILED; toleransi dinaikkan sampai harga terburuk = batas layak (maks 5%)."""
+    fake_api.price = 0.90
+    trader = make_trader(fake_api)
+    res = trader.execute("NAIK", 20, 0.93, ROUND, ROUND + 300)
+    assert res["status"] == "TERKIRIM", res["reason"]
+    room = int((1 - 0.90 / 0.93) * 10_000) - 5                        # 317 bps
+    assert fake_api.quotes == [100, room] and res["slippage_bps"] == room
+    assert fake_api.orders[0]["slippageBps"] == str(room)
+    assert res["worst_price"] <= 0.93 and res["worst_price"] == pytest.approx(0.90 / (1 - room / 10_000), abs=1e-4)
+    # ruang besar: dibatasi BOT_SLIPPAGE_MAKS_BPS (bawaan 500)
+    fake_api.quotes.clear()
+    res = trader.execute("NAIK", 20, 0.99, ROUND, ROUND + 300)
+    assert fake_api.quotes == [100, 500] and res["slippage_bps"] == 500
+    # ruang kurang dari 1%: tetap 1%, dan dilewati bila harga terburuk melewati batas
+    fake_api.quotes.clear()
+    res = trader.execute("NAIK", 20, 0.905, ROUND, ROUND + 300)
+    assert fake_api.quotes == [100] and res["status"] == "DILEWATI" and "harga terburuk" in res["reason"]
+
+
+def test_failed_order_retried_once_then_reported(fake_api, tmp_path):
+    eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
+    sent = []
+    eng.telegram = Telegram("token", "1", zone_offset_minutes=420)
+    eng.telegram.send = sent.append                                 # tanpa jaringan
+    fake_api.history_status = "FAILED"
+    checks = []
+    eng._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 1 and len(checks) == 1 and checks[0][4]["try"] == 1
+    eng._check_order(checks[0], checks)
+    assert eng.ledger.bets == [] and sent == []                     # dicoba ulang: belum ke Telegram
+    assert eng.current.edge_done is False and eng.current.order_retries == 1
+    eng._edge_scan(checks=checks)                                   # peluang masih ada -> order ke-2
+    assert len(fake_api.orders) == 2 and checks[0][4]["try"] == 2
+    eng._check_order(checks[0], checks)
+    assert len(sent) == 1 and "sudah dicoba 2x" in sent[0] and "Uang tidak terpakai" in sent[0]
+    eng._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 2                                # tidak ada percobaan ke-3
+    log = eng.order_log.summary()
+    assert log["total"] == 2 and log["failed"] == 2 and log["fail_rate"] == 1.0
+    assert log["by_market"]["BTC 5m"]["failed"] == 2
+    row = log["recent_failed"][0]
+    assert row["status_binance"] == "FAILED" and row["percobaan"] == 2 and row["detik_proses"] == "2.5"
+    again = OrderLog(eng.order_log.path)                            # tersimpan di CSV
+    assert len(again.rows) == 2 and again.rows[0]["hasil"] == "GAGAL"
+
+
+def test_filled_order_logged(fake_api, tmp_path):
+    eng, _ = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
+    checks = []
+    eng._edge_scan(checks=checks)
+    eng._check_order(checks[0], checks)
+    log = eng.order_log.summary()
+    assert log["filled"] == 1 and log["failed"] == 0 and eng.ledger.bets[0]["status"] == "TERBUKA"
+
+
+def test_status_shows_order_stats():
+    from btc5m_bot.status import format_status
+
+    data = {"orders": {"total": 4, "filled": 3, "failed": 1, "unclear": 0, "fail_rate": 0.25,
+                       "by_market": {"ETH 1h": {"total": 2, "failed": 1}, "BTC 5m": {"total": 2, "failed": 0}}},
+            "account": {}}
+    out = format_status(data, now=ROUND)
+    assert "4 dikirim · 3 terisi · 1 gagal (25%)" in out and "gagal per market: ETH 1h 1/2" in out

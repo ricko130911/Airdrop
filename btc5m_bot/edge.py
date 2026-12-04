@@ -47,6 +47,9 @@ class EdgeSettings:
     # Maksimal taruhan uang asli per waktu selesai, gabungan semua market (5m/15m/1h yang berakhir
     # bersamaan, BTC/ETH/BNB: semuanya bergerak searah).
     max_bets_per_round: int = 1
+    # Order uang asli yang FAILED (tidak terisi) boleh dicoba ulang sekian kali di ronde yang sama,
+    # hanya bila peluang masih lolos semua syarat saat dipindai ulang.
+    order_retries: int = 1
 
     @classmethod
     def from_env(cls) -> "EdgeSettings":
@@ -74,6 +77,7 @@ class EdgeSettings:
                               (os.environ.get("BOT_EDGE_NYATA_ASET", "") or "BTC").replace(" ", ",").split(",")
                               if a.strip()),
             max_bets_per_round=max(1, int(num("BOT_MAX_TARUHAN_PER_RONDE", d.max_bets_per_round))),
+            order_retries=max(0, int(num("BOT_ORDER_ULANG", d.order_retries))),
         )
 
     def to_dict(self) -> dict:

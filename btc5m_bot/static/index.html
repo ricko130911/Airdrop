@@ -354,6 +354,7 @@
           <tbody id="liveBody"></tbody>
         </table>
       </div>
+      <div class="small" id="orderStats" style="margin-top:10px"></div>
       <div class="small" id="edgeRules" style="margin-top:10px"></div>
     </section>
 
@@ -497,6 +498,7 @@ async function loadFull() {
   renderHistory();
   renderFeed(d.events || [], true);
   renderConfig(d.config || {});
+  renderOrders(d.orders);
   renderAccount(d.account);
   const sinceStart = d.round ? (d.t - d.round.start) : 999;
   const prevSignal = S.history[0] && S.history[0].signal && S.history[0].start === (d.round ? 2 * d.round.start - d.round.end : -1);
@@ -804,6 +806,15 @@ function renderFeed(events, reset) {
   while (feed.children.length > 40) feed.lastChild.remove();
 }
 
+function renderOrders(o) {
+  const box = $("orderStats"); if (!box) return;
+  if (!o || !o.total) { box.textContent = "Order live: belum ada order tercatat."; return; }
+  const bad = Object.entries(o.by_market || {}).filter(([, c]) => c.failed).map(([m, c]) => `${m} ${c.failed}/${c.total}`);
+  box.textContent = `Order live: ${o.total} dikirim · ${o.filled} terisi · ${o.failed} gagal`
+    + (o.fail_rate != null ? ` (${pct(o.fail_rate, 0)})` : "") + (o.unclear ? ` · ${o.unclear} belum jelas` : "")
+    + (bad.length ? ` · gagal per market: ${bad.join(", ")}` : "")
+    + (o.failed ? " · order gagal tidak memakai uang; bot mencoba ulang 1x bila peluang masih ada." : "");
+}
 function renderConfig(c) {
   S.cfg = c;
   const box = $("cfg"); box.replaceChildren();

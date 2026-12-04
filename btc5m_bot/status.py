@@ -110,6 +110,17 @@ def format_status(data: dict, now: float | None = None) -> str:
                      f"hari ini {_money(s.get('pnl_today', 0.0), True):>8}  total {_money(s.get('pnl_total', 0.0), True)}"
                      + (f"  (terbuka {_money(s.get('open_amount'))})" if s.get("open_amount") else ""))
 
+    orders = data.get("orders") or {}
+    if orders.get("total"):
+        rate = orders.get("fail_rate")
+        lines.append(f"Order live (sejak dicatat): {orders['total']} dikirim · {orders.get('filled', 0)} terisi · "
+                     f"{orders.get('failed', 0)} gagal" + (f" ({rate:.0%})" if rate is not None else "")
+                     + (f" · {orders['unclear']} belum jelas" if orders.get("unclear") else ""))
+        bad = {m: c for m, c in (orders.get("by_market") or {}).items() if c.get("failed")}
+        if bad:
+            lines.append("  gagal per market: " + ", ".join(f"{m} {c['failed']}/{c['total']}"
+                                                             for m, c in sorted(bad.items())))
+
     recent = [b for b in (acc.get("recent") or [])][:10]
     lines += ["", "Taruhan live terakhir:" if recent else "Belum ada taruhan live."]
     for b in recent:

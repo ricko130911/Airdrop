@@ -320,7 +320,10 @@ def parse_round_market(detail: dict, topic_id: int) -> RoundMarket:
 @dataclass
 class AutoSettings:
     mode: str = "off"              # off | simulasi | nyata
-    slippage_bps: int = 100        # toleransi slippage 1%
+    slippage_bps: int = 100        # toleransi slippage minimal 1%
+    # Toleransi dinaikkan otomatis sampai harga terburuk = harga batas layak (edge tetap terjaga),
+    # paling besar nilai ini. 1% saja membuat order FOK sering FAILED saat order book bergerak.
+    max_slippage_bps: int = 500
     funding_source: str = "MPC"    # MPC (dompet Binance Wallet) | CEX (saldo exchange)
     account_type: str = "SPOT"     # SPOT | FUNDING
     topic_id: int | None = None    # paksa topik (salah satu ronde dalam seri 5 menit aset ini)
@@ -348,6 +351,7 @@ class AutoSettings:
         return cls(
             mode=mode,
             slippage_bps=int(os.environ.get("BOT_SLIPPAGE_BPS", "100") or 100),
+            max_slippage_bps=int(os.environ.get("BOT_SLIPPAGE_MAKS_BPS", "500") or 500),
             funding_source=(os.environ.get("BINANCE_FUNDING_SOURCE", "MPC").strip().upper() or "MPC"),
             account_type=(os.environ.get("BINANCE_ACCOUNT_TYPE", "SPOT").strip().upper() or "SPOT"),
             topic_id=int(topic) if topic.isdigit() else None,
@@ -429,6 +433,7 @@ class AutoTrader:
             "last_error": self.last_error,
             "last_result": self.last_result,
             "slippage_bps": self.settings.slippage_bps,
+            "max_slippage_bps": self.settings.max_slippage_bps,
             "funding_source": self.settings.funding_source,
             "asset": self.settings.asset,
             "round_seconds": self.settings.round_seconds,
@@ -641,6 +646,24 @@ class AutoTrader:
             if not shares or not min_shares or not q.get("quoteId"):
                 result["reason"] = "quote tidak lengkap dari API"
                 return self._finish(result)
+            slip = self.settings.slippage_bps
+            # Ruang dari harga quote sampai harga batas layak: pakai sebagai toleransi slippage supaya
+            # order tidak gagal karena order book bergeser sedikit, tetapi tidak pernah lebih mahal
+            # dari batas (edge minimal tetap terpenuhi). Toleransi berlaku pada jumlah lembar:
+            # harga terburuk = harga / (1 - slippage).
+            room = int((1.0 - (stake / shares) / max_price) * 10_000) - 5
+            wide = min(room, self.settings.max_slippage_bps)
+            if wide > slip:
+                try:
+                    q2 = self.api.quote(self.wallet_address or "", token, stake, wide,
+                                        self.settings.funding_source, fee_rate_bps=rm.fee_rate_bps)
+                    s2 = from_wei(q2.get("amountOut"))
+                    m2 = from_wei(q2.get("minReceive")) or s2
+                    if s2 and m2 and q2.get("quoteId") and stake / m2 <= max_price:
+                        q, shares, min_shares, slip = q2, s2, m2, wide
+                except AutoTradeError:
+                    pass                  # tetap pakai quote pertama
+            result["slippage_bps"] = slip
             result["shares"] = shares
             result["price"] = stake / shares
             result["worst_price"] = stake / min_shares
@@ -653,11 +676,11 @@ class AutoTrader:
                 result["reason"] = f"layak di {result['price']:.2%}; mode simulasi, order tidak dikirim"
                 return self._finish(result)
             order = self.api.place(self.wallet_address or "", self.wallet_id or "", str(q["quoteId"]),
-                                   self.settings.slippage_bps, self.settings.account_type,
-                                   self.settings.funding_source)
+                                   slip, self.settings.account_type, self.settings.funding_source)
             result["order_id"] = order.get("orderId")
             result["status"] = "TERKIRIM"
-            result["reason"] = f"order MARKET FOK terkirim di ±{result['price']:.2%}"
+            result["reason"] = (f"order MARKET FOK terkirim di ±{result['price']:.2%} "
+                                f"(terburuk {result['worst_price']:.2%}, toleransi {slip / 100:g}%)")
             return self._finish(result)
         except AutoTradeError as exc:
             result["status"] = "GAGAL"
@@ -701,7 +724,12 @@ class AutoTrader:
                 state = "TERISI"
             else:
                 state = "PROSES"
-            return {"state": state, "usdt": usdt, "shares": shares, "raw_status": raw, "raw": o}
+            took = None
+            created, ended = to_float(o.get("createTime")), to_float(o.get("terminalTime"))
+            if created and ended and ended >= created:
+                took = (ended - created) / (1000.0 if created > 1e11 else 1.0)
+            return {"state": state, "usdt": usdt, "shares": shares, "raw_status": raw, "raw": o,
+                    "seconds": took}
         return None
 
     def redeem_claimable(self) -> list[str]:

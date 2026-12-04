@@ -20,6 +20,7 @@ from .clock import ServerClock
 from .config import Settings
 from .edge import EdgeSettings, EdgeView, assess, kelly_stake
 from .ledger import Ledger, suggest_stake
+from .orderlog import OrderLog
 
 try:  # hanya untuk anotasi tipe
     from .autotrade import AutoTrader
@@ -48,6 +49,7 @@ class RoundState:
     strike_api: float | None = None
     final_api: float | None = None
     edge_done: bool = False
+    order_retries: int = 0          # order Edge scan yang FAILED lalu dicoba ulang di ronde ini
     basis_recorded: bool = False
     signal: Decision | None = None
     signal_left: float = 0.0
@@ -161,6 +163,8 @@ class BotEngine:
             sim_name = f"simulasi-{self.asset.lower()}-{self.tf}"
         self.sim_ledger = Ledger(os.path.join(data_dir, sim_name) if data_dir else None)
         self.sim_ledger.settings = self.ledger.settings
+        # Catatan order uang asli (terisi/gagal); perintah web memakai satu catatan untuk semua market.
+        self.order_log = OrderLog(os.path.join(data_dir, "order_live.csv") if data_dir else None)
         self.edge = EdgeSettings.from_env()
         self.edge_view: EdgeView | None = None
         self.edge_status: dict = {}
@@ -561,7 +565,11 @@ class BotEngine:
                                           asset=self.asset, duration=self.cfg.round_seconds)
                 now = time.time()
                 info = {"side": view.side, "start": rs.start, "end": rs.end, "p": view.p_side,
-                        "edge": verdict.edge, "left": left, "price": view.price, "strike": view.strike}
+                        "edge": verdict.edge, "left": left, "price": view.price, "strike": view.strike,
+                        "stake": stake, "quote_price": result.get("price"),
+                        "worst_price": result.get("worst_price"), "limit": verdict.limit_price,
+                        "slippage_bps": result.get("slippage_bps"), "try": rs.order_retries + 1,
+                        "edge_scan": True}
                 checks.append([bet["id"], result.get("order_id"), now + 90, now + 2, info])
             self.emit("bet", f"{'🧪 Simulasi' if result['status'] == 'SIMULASI' else 'Taruhan'} dicatat: "
                              f"{self.label} {view.side} ${stake:,.2f} -> menang jadi ${result['shares']:,.2f}.")
@@ -599,7 +607,10 @@ class BotEngine:
             now = time.time()
             info = {"side": side, "start": rs.start, "end": rs.end,
                     "p": rs.signal.prob if rs.signal else None, "edge": None,
-                    "left": rs.end - self.clock.now(), "price": rs.signal_price, "strike": rs.strike}
+                    "left": rs.end - self.clock.now(), "price": rs.signal_price, "strike": rs.strike,
+                    "stake": stake, "quote_price": result.get("price"),
+                    "worst_price": result.get("worst_price"), "limit": max_price,
+                    "slippage_bps": result.get("slippage_bps"), "try": 1}
             checks.append([bet["id"], result.get("order_id"), now + 90, now + 2, info])
             self.emit("bet", f"Taruhan otomatis dicatat: {side} ${stake:,.2f} -> menang jadi "
                              f"${result['shares']:,.2f}.", bet=bet)
@@ -616,7 +627,8 @@ class BotEngine:
             checks.remove(item)
             if status.get("usdt") or status.get("shares"):
                 bet = self.ledger.update_bet(bet_id, status.get("usdt"), status.get("shares")) or bet
-            self.emit("bet", f"Order #{bet_id} TERISI ({status['raw_status']}).")
+            self._log_order(info, bet, order_id, "TERISI", status)
+            self.emit("bet", f"Order {self.label} #{bet_id} TERISI ({status['raw_status']}).")
             if tg is not None and bet:
                 acc = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
                 tg.send(tg.fmt_buy(bet["sisi"], int(info.get("start") or bet["ronde_mulai_epoch"]),
@@ -627,20 +639,65 @@ class BotEngine:
         elif status and status["state"] == "GAGAL":
             checks.remove(item)
             self.ledger.delete_bet(bet_id)
-            self.emit("warning", f"Order otomatis tidak terisi ({status['raw_status']}); catatan taruhan dihapus.")
-            if tg is not None and bet:
+            self._log_order(info, bet, order_id, "GAGAL", status)
+            retry = self._retry_after_fail(info)
+            self.emit("warning", f"Order {self.label} #{bet_id} tidak terisi ({status['raw_status']}); catatan "
+                                 f"taruhan dihapus, uang tidak terpakai."
+                                 + (" Dicoba sekali lagi bila peluang masih ada." if retry else ""))
+            # Telegram hanya untuk kegagalan akhir (bukan yang masih akan dicoba ulang).
+            if tg is not None and bet and not retry:
                 tg.send(tg.fmt_fail(bet["sisi"], bet["ronde_mulai_epoch"], bet["jumlah"],
-                                    f"Binance menolak order (status {status['raw_status']}). Uang tidak terpakai.",
-                                    asset=bet.get("aset", self.asset), duration=duration))
+                                    self._fail_text(status, info), asset=bet.get("aset", self.asset),
+                                    duration=duration))
         elif time.time() > deadline:
             checks.remove(item)
-            self.emit("warning", f"Status order #{bet_id} belum jelas setelah 90 detik; cek riwayat order di app.")
+            self._log_order(info, bet, order_id, "TIDAK JELAS", status)
+            self.emit("warning", f"Status order {self.label} #{bet_id} belum jelas setelah 90 detik; "
+                                 "cek riwayat order di app.")
             if tg is not None and bet:
                 tg.send(tg.fmt_fail(bet["sisi"], bet["ronde_mulai_epoch"], bet["jumlah"],
                                     "Status order belum jelas setelah 90 detik; cek riwayat order di app.",
                                     asset=bet.get("aset", self.asset), duration=duration))
         else:
             item[3] = time.time() + 3
+
+    def _retry_after_fail(self, info: dict) -> bool:
+        """Izinkan Edge scan menembak lagi di ronde yang sama setelah order FAILED (maks BOT_ORDER_ULANG)."""
+        rs = self.current
+        if not info.get("edge_scan") or rs is None or rs.start != info.get("start"):
+            return False
+        if rs.order_retries >= self.edge.order_retries:
+            return False
+        if rs.end - self.clock.now() < self.edge.end_left + 2:
+            return False
+        rs.order_retries += 1
+        rs.edge_done = False
+        return True
+
+    @staticmethod
+    def _fail_text(status: dict, info: dict) -> str:
+        tries = int(info.get("try") or 1)
+        parts = [f"Order tidak terisi (status {status.get('raw_status') or '-'})"
+                 + (f", sudah dicoba {tries}x" if tries > 1 else "") + ". Uang tidak terpakai."]
+        if info.get("quote_price") and info.get("worst_price"):
+            parts.append(f"Harga quote {info['quote_price']:.1%}, terburuk yang diterima {info['worst_price']:.1%} "
+                         f"(toleransi {float(info.get('slippage_bps') or 0) / 100:g}%).")
+        parts.append("Binance tidak memberi alasan; biasanya order book sudah berubah (diambil pemain lain) "
+                     "sebelum order dieksekusi.")
+        return " ".join(parts)
+
+    def _log_order(self, info: dict, bet: dict | None, order_id, result: str, status: dict | None) -> None:
+        bet = bet or {}
+        try:
+            self.order_log.add(market=self.label, sisi=bet.get("sisi") or info.get("side"),
+                               jumlah=bet.get("jumlah") or info.get("stake"), harga_quote=info.get("quote_price"),
+                               harga_terburuk=info.get("worst_price"), harga_batas=info.get("limit"),
+                               slippage_bps=info.get("slippage_bps"), sisa_detik=info.get("left"),
+                               percobaan=info.get("try") or 1, order_id=order_id, hasil=result,
+                               status_binance=(status or {}).get("raw_status"),
+                               detik_proses=(status or {}).get("seconds"))
+        except OSError as exc:
+            self.emit("warning", f"Gagal menulis catatan order: {exc}")
 
     def set_auto_enabled(self, value: bool) -> dict:
         if self.trader is None:
@@ -956,6 +1013,7 @@ class BotEngine:
                 data["history"] = list(self.history)[::-1]
                 data["events"] = list(self.events)[::-1][:30]
                 data["config"] = self.cfg.to_dict()
+                data["orders"] = self.order_log.summary()
         data["asset"] = self.asset
         data["symbol"] = self.cfg.symbol
         data["tf"] = self.tf
