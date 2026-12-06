@@ -1,6 +1,6 @@
 import { discoverMarkets, extractStrike, marketType, resolverInfo, bookTop, marketTakerFee, priceSourceOf, durationLabel } from './markets.js';
 import { estimateVolatility, estimateDrift, probabilityUp, probabilityUpTwap, twapZ, brier } from './model.js';
-import { decideOrderBook, decideParimutuel, parimutuelPools, completeSetArb, decideSnipe, feeFor, updateSnipeScan, describeSnipeScan, lockStability } from './strategy.js';
+import { decideOrderBook, decideParimutuel, parimutuelPools, completeSetArb, decideSnipe, decideOpener, feeFor, updateSnipeScan, describeSnipeScan, lockStability } from './strategy.js';
 import { Learner, CHECKPOINTS, RECORD_VERSION, forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -152,8 +152,10 @@ export class Bot {
     const leftOf = (e) => (e.window.endMs - Date.now()) / 1000;
     const byEnd = () => [...this.markets.values()].sort((a, b) => a.window.endMs - b.window.endMs);
     // Mode cepat (poll ~1 detik) selama ada market di/menjelang jendela tembak sniper
-    const watchAt = startAt + this.warmupSec();
-    this.fastMode = this.cfg.strategy === 'sniper' && byEnd().some((e) => leftOf(e) <= watchAt + 3 && leftOf(e) > stopAt - 1);
+    const snipeWatchAt = startAt + this.warmupSec();
+    const opener = this.cfg.strategy === 'sniper' && this.cfg.openerEnabled;
+    const watchAt = opener ? Math.max(snipeWatchAt, this.cfg.openerMaxSec) : snipeWatchAt;
+    this.fastMode = this.cfg.strategy === 'sniper' && byEnd().some((e) => leftOf(e) <= snipeWatchAt + 3 && leftOf(e) > stopAt - 1);
 
     // Order book langsung: ikuti market yang mendekati penutupan, lepaskan yang sudah selesai
     if (this.liveBook) this.syncLiveBook();
@@ -168,6 +170,11 @@ export class Bot {
       if (secondsLeft <= stopAt || secondsLeft > watchAt) continue;
       if (Date.now() < entry.window.startMs) continue;
       if (this.foreignMarkets.has(entry.market.id)) continue;
+      // Zona pembuka (sebelum jendela sniper): cukup dievaluasi tiap OPENER_POLL_MS per market (hemat request)
+      if (secondsLeft > snipeWatchAt) {
+        if (Date.now() - (entry.openerEvalAt ?? 0) < this.cfg.openerPollMs) continue;
+        entry.openerEvalAt = Date.now();
+      }
       // Satu market tidak boleh diproses dua kali bersamaan (tick + pemicu kilat): cegah order dobel
       if (entry.busy) continue;
       entry.busy = true;
@@ -480,9 +487,16 @@ export class Bot {
       entry.lastDecision = 'dijeda';
       return;
     }
+    let addSide = null;
     if (entry.hasPosition || entry.bet) {
-      entry.lastDecision = 'menahan posisi';
-      return;
+      // Posisi kecil dari mode pembuka boleh DITAMBAH satu kali oleh sniper bila arah yang sama sudah pasti
+      const c = this.cfg;
+      const canAdd = this.live && c.strategy === 'sniper' && c.openerEnabled && c.openerAddSnipe && entry.opener && !entry.opener.added && !entry.bet && entry.type !== 'PARIMUTUEL' && secondsLeft <= c.snipeMaxSec + this.warmupSec();
+      if (!canAdd) {
+        entry.lastDecision = 'menahan posisi';
+        return;
+      }
+      addSide = entry.opener.side;
     }
 
     const exposureLeftUsd = this.exposureLeft(entry);
@@ -512,8 +526,12 @@ export class Bot {
 
     if (this.cfg.strategy === 'sniper') {
       // Disimpan untuk pemicu kilat (penjual muncul di antara dua evaluasi)
-      entry.lastEst = { est, pUpRaw, info, at: Date.now() };
-      await this.handleSnipe(entry, secondsLeft, est, pUpRaw, tag, info, exposureLeftUsd);
+      entry.lastEst = { est, pUpRaw, info, at: Date.now(), addSide };
+      const hadOrder = !!entry.order;
+      await this.handleSnipe(entry, secondsLeft, est, pUpRaw, tag, info, exposureLeftUsd, { addSide });
+      if (this.cfg.openerEnabled && !addSide && !hadOrder && !entry.order && !entry.hasPosition && secondsLeft > this.cfg.snipeMaxSec) {
+        await this.handleOpener(entry, secondsLeft, est, pUpRaw, tag, info, exposureLeftUsd);
+      }
       return;
     }
 
@@ -596,7 +614,7 @@ export class Bot {
       // Kurangi saldo lokal segera (saldo asli disegarkan tiap 30 dtk) agar tembakan bersamaan tidak melebihi saldo
       if (Number.isFinite(this.account.available)) this.account.available = Math.max(0, this.account.available - d.quantity * px - entry.paper.fee);
       this.log.info(`${tag} order #${o.id} status=${o.status}`);
-      this.notifyShot(entry, d, px, o.status);
+      if (d.strategy !== 'opener' || this.cfg.openerNotify) this.notifyShot(entry, d, px, o.status);
     } catch (e) {
       this.log.error(`${tag} gagal pasang order: ${e.message}`);
       if (this.isMaintenanceError(e)) this.enterMaintenance(e.message);
@@ -781,7 +799,7 @@ export class Bot {
     this.log.journal(record);
     this.learner.addRecord(record);
     const trade = this.applySettleRecord(record);
-    if (trade && !trade.probe && (this.live || this.cfg.telegramNotifyDry)) await this.notifyResult(entry, trade, outcomeUp, source);
+    if (trade && !trade.probe && (trade.strategy !== 'opener' || this.cfg.openerNotify) && (this.live || this.cfg.telegramNotifyDry)) await this.notifyResult(entry, trade, outcomeUp, source);
     if (trade) this.writeStatus();
     const s = this.stats;
     const tradeNote = trade
@@ -806,8 +824,11 @@ export class Bot {
       let qty = 0;
       let paid = 0;
       let fee = 0;
+      let openerQty = 0;
+      const openerIds = new Set((entry.opener?.orderIds ?? []).map(String));
       for (const t of rows) {
         if (!ids.has(String(t.order_id)) || t.side !== 'bid') continue;
+        if (openerIds.has(String(t.order_id))) openerQty += Number(t.qty) || 0;
         qty += Number(t.qty) || 0;
         paid += Math.abs(Number(t.payment) || 0);
         fee += Math.abs(Number(t.fee) || 0);
@@ -815,7 +836,7 @@ export class Bot {
       if (qty <= 0) {
         if (entry.paper) {
           this.log.info(`[${this.label(entry)}] rekonsiliasi: order TIDAK terisi di Unhedged`);
-          this.notify(`↩️ ${h(this.label(entry))}: order <b>tidak terisi</b> (tidak ada uang terpakai)`);
+          if (entry.paper.strategy !== 'opener' || this.cfg.openerNotify) this.notify(`↩️ ${h(this.label(entry))}: order <b>tidak terisi</b> (tidak ada uang terpakai)`);
         }
         entry.paper = null;
         entry.hasPosition = false;
@@ -827,6 +848,8 @@ export class Bot {
         this.log.info(`[${this.label(entry)}] rekonsiliasi: terisi ${qty} kontrak @ ${price.toFixed(4)} (fee $${fee.toFixed(4)}), perkiraan bot ${entry.paper.quantity} @ ${entry.paper.price}`);
       }
       entry.paper = { ...(entry.paper ?? {}), side, price, quantity: qty, fee, reconciled: true };
+      // Posisi pembuka (+ tambahan sniper): dicatat 'sniper' hanya bila tembakan sniper benar-benar terisi
+      if (entry.opener) entry.paper = { ...entry.paper, side: entry.opener.side, strategy: qty - openerQty > 0 ? 'sniper' : 'opener', openerQty };
       entry.hasPosition = true;
     } catch (e) {
       this.log.warn(`[${this.label(entry)}] rekonsiliasi fill gagal (${e.message}); memakai perkiraan bot`);
@@ -951,10 +974,12 @@ export class Bot {
     let sniperPnl = 0;
     let sniperTrades = 0;
     let sniperWins = 0;
+    let openerPnl = 0;
     for (const t of this.recentTrades) {
       if (new Date(t.ts).toISOString().slice(0, 10) !== day) continue;
       trades++;
       pnl += t.pnl;
+      if (t.strategy === 'opener') openerPnl += t.pnl;
       if (String(t.strategy ?? '').startsWith('sniper')) {
         sniperPnl += t.pnl;
         sniperTrades++;
@@ -963,7 +988,7 @@ export class Bot {
       if (t.won) wins++;
       else if (t.strategy === 'sniper') snipeLosses++;
     }
-    return { day, pnl, trades, wins, snipeLosses, sniperPnl, sniperTrades, sniperWins };
+    return { day, pnl, trades, wins, snipeLosses, sniperPnl, sniperTrades, sniperWins, openerPnl };
   }
 
   /**
@@ -1033,6 +1058,10 @@ export class Bot {
     const sideProb = (p) => (side === 'up' ? p : 1 - p);
     const prob = Math.min(sideProb(est.pUp), sideProb(pUpRaw));
     const ask = entry.book?.[side]?.bestAsk ?? null;
+    if (opts.addSide && side !== opts.addSide) {
+      entry.lastDecision = 'menahan posisi pembuka (arah sekarang berlawanan, tidak ditambah)';
+      return;
+    }
     if (!est.dataOk) {
       entry.scan = updateSnipeScan(entry.scan, { prob: null, side, ask, feeRate: entry.feeRate ?? 0, secondsLeft, code: 'data' });
       entry.lastDecision = `data per detik belum lengkap (${est.knownCount}/${est.elapsed} dtk)`;
@@ -1109,8 +1138,50 @@ export class Bot {
       return;
     }
     entry.scan.fired = true;
+    if (opts.addSide && entry.opener) entry.opener.added = true;
     entry.snipeAttempts = (entry.snipeAttempts ?? 0) + 1;
     await this.placeOrder(entry, d, `${tag} [SNIPER${d.sizing.scaled ? ' +' : ''}${d.fast ? ' ⚡' : ''}]`, info + sizeNote);
+    this.simulateFill(entry, tag);
+  }
+
+  /**
+   * MODE PEMBUKA: sebelum jendela sniper, beli kecil (OPENER_USD) dari penjual yang ada bila model
+   * melihat untung. Belajar sendiri: rentang harga yang terbukti rugi diblokir otomatis.
+   */
+  async handleOpener(entry, secondsLeft, est, pUpRaw, tag, info, exposureLeftUsd) {
+    const c = this.cfg;
+    if (secondsLeft > c.openerMaxSec || entry.type === 'PARIMUTUEL') return;
+    const say = (t) => (entry.lastDecision = `pembuka: ${t}`);
+    if (Date.now() < this.tradingPausedUntil) return;
+    if (!est.dataOk) return say('data per detik belum lengkap');
+    if ((entry.openerAttempts ?? 0) >= c.openerMaxAttempts) return say('sudah dicoba, menunggu jendela sniper');
+    const today = this.todayStats();
+    if (c.dailyProfitTargetUsd > 0 && today.pnl >= c.dailyProfitTargetUsd) return say(`target harian tercapai (+$${today.pnl.toFixed(2)})`);
+    if (c.openerMaxDailyLossUsd > 0 && today.openerPnl <= -c.openerMaxDailyLossUsd) return say(`rem: rugi pembuka hari ini $${(-today.openerPnl).toFixed(2)}, lanjut besok`);
+    if (this.liveBook) {
+      const live = this.liveBook.top(entry.market.id);
+      if (live) {
+        entry.book = live;
+        entry.bookSource = 'gateway';
+      }
+    }
+    const side = est.pUp >= 0.5 ? 'up' : 'down';
+    const sp = (p) => (side === 'up' ? p : 1 - p);
+    const prob = Math.min(sp(est.pUp), sp(pUpRaw));
+    let d = decideOpener({ prob, side, book: entry.book, feeRate: entry.feeRate ?? 0, cfg: c, exposureLeftUsd });
+    if (d.action !== 'buy') return say(d.reason);
+    const verdict = this.learner.openerVerdict(d.price, c.openerLearnTrades);
+    if (verdict.blocked) return say(`dilewati, ${verdict.reason}`);
+    if (entry.bookSource === 'gateway' && c.snipeCapToDepth !== false) {
+      const depth = Math.floor(this.liveBook.depth(entry.market.id, side, d.price));
+      if (depth >= 1 && depth < d.quantity) d = { ...d, quantity: depth, stakeUsd: depth * d.price };
+    }
+    entry.openerAttempts = (entry.openerAttempts ?? 0) + 1;
+    entry.opener ??= { side, orderIds: [], added: false };
+    entry.opener.side = side;
+    say(`BELI ${side.toUpperCase()} @ ${d.price.toFixed(2)} · $${d.stakeUsd.toFixed(2)} · untung ~${(d.ev * 100).toFixed(1)}¢/kontrak`);
+    await this.placeOrder(entry, d, `${tag} [PEMBUKA]`, info);
+    if (entry.order?.id && !entry.order.dry) entry.opener.orderIds.push(entry.order.id);
     this.simulateFill(entry, tag);
   }
 
@@ -1157,7 +1228,8 @@ export class Bot {
   async fastSnipe(entry) {
     const c = this.cfg;
     if (c.strategy !== 'sniper' || !this.liveBook || this.stopping) return;
-    if (this.halted || this.paused || entry.order || entry.hasPosition || entry.bet) return;
+    if (this.halted || this.paused || entry.order || entry.bet) return;
+    if (entry.hasPosition && !(entry.lastEst?.addSide && entry.opener && !entry.opener.added)) return;
     if (this.foreignMarkets.has(entry.market.id)) return;
     const left = (entry.window.endMs - Date.now()) / 1000;
     if (left > c.snipeMaxSec || left <= c.snipeMinSec) return;
@@ -1166,6 +1238,7 @@ export class Bot {
     const book = this.liveBook.top(entry.market.id);
     if (!book) return;
     const side = le.est.pUp >= 0.5 ? 'up' : 'down';
+    if (le.addSide && side !== le.addSide) return;
     const ask = book[side]?.bestAsk ?? null;
     // Hanya bila ada penjual di sisi yang diunggulkan dengan harga yang mungkin ditembak
     if (ask === null || ask > c.snipeMaxPrice || ask < (c.snipeMinPrice ?? 0)) return;
@@ -1178,7 +1251,7 @@ export class Bot {
       entry.book = book;
       entry.bookSource = 'gateway';
       const tag = `[${this.label(entry)} ${Math.round(left)}s]`;
-      await this.handleSnipe(entry, left, le.est, le.pUpRaw, tag, le.info, this.exposureLeft(entry), { fromEvent: true });
+      await this.handleSnipe(entry, left, le.est, le.pUpRaw, tag, le.info, this.exposureLeft(entry), { fromEvent: true, addSide: le.addSide ?? null });
     } finally {
       entry.busy = false;
     }

@@ -224,6 +224,10 @@ export function brierOf(samples, k = 1) {
   return s / samples.length;
 }
 
+export function openerBucket(price) {
+  return price < 0.7 ? '0.50-0.70' : price < 0.85 ? '0.70-0.85' : '0.85+';
+}
+
 export class Learner {
   /**
    * @param {{minCalibrationSamples?:number, minZoneTrades?:number, enabled?:boolean}} opts
@@ -281,6 +285,25 @@ export class Learner {
       const fit = list.length >= this.minCal ? fitTemperature(list) : { k: 1, n: list.length };
       this.fits.set(c, { ...fit, active: list.length >= this.minCal, brierRaw: brierOf(list), brierCal: brierOf(list, fit.k) });
     }
+  }
+
+  /**
+   * Belajar dari hasil mode pembuka: rentang harga yang terbukti rugi (>= minN trade dalam 7 hari
+   * terakhir, total PnL negatif) diblokir sampai datanya membaik / kedaluwarsa.
+   */
+  openerVerdict(price, minN = 20, now = Date.now()) {
+    const b = openerBucket(price);
+    let n = 0;
+    let pnl = 0;
+    let wins = 0;
+    for (const t of this.trades) {
+      if (t.strategy !== 'opener' || openerBucket(t.price) !== b || now - Date.parse(t.ts) > 7 * 86400_000) continue;
+      n++;
+      pnl += t.pnl;
+      if (t.won) wins++;
+    }
+    const blocked = this.enabled && n >= minN && pnl < 0;
+    return { bucket: b, n, pnl, wins, blocked, reason: blocked ? `harga ${b} terbukti rugi (${wins}/${n} menang, $${pnl.toFixed(2)} dalam 7 hari)` : null };
   }
 
   nearestCheckpoint(secondsLeft) {

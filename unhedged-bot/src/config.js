@@ -127,6 +127,20 @@ export function loadConfig() {
     liveBookRestMs: num('LIVEBOOK_REST_MS', 15_000),
     // Mode kilat: jumlah beli dibatasi sebanyak kontrak yang benar-benar dijual (tidak ada sisa order menggantung)
     snipeCapToDepth: bool('SNIPE_CAP_TO_DEPTH', true),
+    // Mode pembuka: beli kecil lebih awal di tiap round bila model melihat untung (default mati)
+    openerEnabled: bool('OPENER_ENABLED', false),
+    openerUsd: num('OPENER_USD', 2),
+    openerMinProb: num('OPENER_MIN_PROB', 0.85),
+    openerMinEdge: num('OPENER_MIN_EDGE', 0.06),
+    openerMinPrice: num('OPENER_MIN_PRICE', 0.5),
+    openerMaxPrice: num('OPENER_MAX_PRICE', 0.92),
+    openerMaxSec: num('OPENER_MAX_SEC', 240),
+    openerPollMs: num('OPENER_POLL_MS', 8000),
+    openerMaxAttempts: num('OPENER_MAX_ATTEMPTS', 2),
+    openerMaxDailyLossUsd: num('OPENER_MAX_DAILY_LOSS_USD', 6),
+    openerLearnTrades: num('OPENER_LEARN_TRADES', 20),
+    openerAddSnipe: bool('OPENER_ADD_SNIPE', true),
+    openerNotify: bool('OPENER_NOTIFY', false),
     snipeMaxLossesPerDay: num('SNIPE_MAX_LOSSES_PER_DAY', 2),
     dailyProfitTargetUsd: num('DAILY_PROFIT_TARGET_USD', 0),
     // Selalu aktif: bila sniper tidak menembak, kirim order percobaan 1 kontrak di detik akhir.
@@ -184,7 +198,12 @@ export function loadConfig() {
     dashboardPublicView: bool('DASHBOARD_PUBLIC_VIEW', true),
   };
   // Order book langsung harus sudah diikuti sebelum jendela tembak dibuka
-  cfg.liveBookLeadSec = Math.min(3600, Math.max(cfg.liveBookLeadSec, cfg.snipeMaxSec + 30));
+  cfg.liveBookLeadSec = Math.min(3600, Math.max(cfg.liveBookLeadSec, cfg.snipeMaxSec + 30, cfg.openerEnabled ? cfg.openerMaxSec + 15 : 0));
+  if (cfg.openerEnabled) {
+    if (!(cfg.openerUsd >= 1)) throw new Error('OPENER_USD minimal 1');
+    if (!(cfg.openerMinEdge >= 0.02)) throw new Error('OPENER_MIN_EDGE minimal 0.02 (di bawah itu fee memakan untung)');
+    if (!(cfg.openerMinPrice < cfg.openerMaxPrice && cfg.openerMaxPrice <= 0.97)) throw new Error('OPENER_MIN_PRICE harus < OPENER_MAX_PRICE <= 0.97');
+  }
   validate(cfg);
   return cfg;
 }

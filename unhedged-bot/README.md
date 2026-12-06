@@ -423,6 +423,22 @@ Kembali ke cara lama: ganti menjadi `BOOK_SOURCE=rest` lalu restart.
 
 Penting: mode kilat tidak bisa menciptakan penjual. Bila order book memang kosong, bot tetap tidak membeli.
 
+## Mode pembuka: beli kecil lebih awal (opsional)
+
+`OPENER_ENABLED=true` menambah satu langkah sebelum jendela sniper: sejak sisa `OPENER_MAX_SEC` (240 dtk) bot
+membeli kecil (`OPENER_USD`, default $2) dari penjual yang ada bila peluang model >= `OPENER_MIN_PROB`, harga di
+`OPENER_MIN_PRICE`-`OPENER_MAX_PRICE`, dan untung setelah fee >= `OPENER_MIN_EDGE`. Satu pembelian per round.
+
+- Bila kemudian arah yang sama menjadi pasti, sniper **menambah** satu kali dengan taruhan besar (syarat sniper
+  tidak berubah). Bila arah berbalik, posisi kecil ditahan dan tidak ditambah.
+- Belajar sendiri: hasil dicatat per rentang harga (0.50-0.70, 0.70-0.85, 0.85+); rentang yang setelah
+  `OPENER_LEARN_TRADES` trade (7 hari terakhir) totalnya rugi diblokir otomatis. Peluang di sisa 150 dan 90 detik
+  ikut dikalibrasi dari hasil nyata.
+- Rem sendiri: `OPENER_MAX_DAILY_LOSS_USD`. Kekalahan pembuka tidak dihitung ke rem sniper.
+- Tidak menjamin beli di setiap round: tanpa penjual di harga yang masih untung, bot tidak membeli.
+- Risiko lebih tinggi daripada sniper (di tengah round arah bisa berbalik). Lihat hasilnya dengan
+  `node src/index.js analyze --live` (strategi `opener`).
+
 ## Radar pasar: di mana masih ada transaksi? (hanya membaca)
 
 ```bash

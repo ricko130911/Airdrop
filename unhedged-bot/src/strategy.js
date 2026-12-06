@@ -299,3 +299,22 @@ export function describeSnipeScan(scan) {
   const status = scan.fired ? 'MENEMBAK' : scan.probe ? 'probe 1 kontrak' : `tidak menembak${top ? ` (paling sering: ${SNIPE_REASON_LABEL[top[0]] ?? top[0]})` : ''}`;
   return `round selesai: ${status} · ${parts.join(' · ')}`;
 }
+
+/**
+ * MODE PEMBUKA: pembelian kecil lebih awal di round (sebelum jendela sniper), hanya dari penjual yang
+ * sudah ada, dan hanya bila peluang model cukup tinggi serta masih untung setelah fee.
+ */
+export function decideOpener({ prob, side, book, feeRate = 0, cfg, exposureLeftUsd }) {
+  if (!Number.isFinite(prob)) return { action: 'skip', code: 'no_prob', reason: 'peluang tidak tersedia' };
+  if (prob < cfg.openerMinProb) return { action: 'skip', code: 'unsure', reason: `arah belum cukup jelas (p=${prob.toFixed(2)} < ${cfg.openerMinProb})` };
+  const ask = book?.[side]?.bestAsk ?? null;
+  if (ask === null) return { action: 'skip', code: 'no_ask', reason: `tidak ada penjual ${side.toUpperCase()}` };
+  if (ask > cfg.openerMaxPrice) return { action: 'skip', code: 'too_pricey', reason: `ask ${ask.toFixed(2)} > maks ${cfg.openerMaxPrice} (bagian sniper)` };
+  if (ask < cfg.openerMinPrice) return { action: 'skip', code: 'suspicious', reason: `ask ${ask.toFixed(2)} < min ${cfg.openerMinPrice}` };
+  const fee = feeFor(ask, feeRate, cfg.feeModel);
+  const ev = prob - ask - fee;
+  if (ev < cfg.openerMinEdge) return { action: 'skip', code: 'thin_ev', reason: `untung tipis (${(ev * 100).toFixed(1)}¢ < ${(cfg.openerMinEdge * 100).toFixed(1)}¢)` };
+  const quantity = Math.floor(Math.min(cfg.openerUsd, Math.max(0, exposureLeftUsd)) / (ask + fee));
+  if (quantity < 1) return { action: 'skip', code: 'size', reason: 'batas exposure tercapai / modal terlalu kecil' };
+  return { action: 'buy', strategy: 'opener', side, prob, price: ask, ask, quantity, stakeUsd: quantity * ask, ev, edgeAtAsk: ev, fillsNow: true };
+}

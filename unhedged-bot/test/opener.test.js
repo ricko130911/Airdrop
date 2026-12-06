@@ -1,0 +1,142 @@
+// Mode pembuka (OPENER_ENABLED): beli kecil lebih awal, sniper boleh menambah bila arah sama sudah pasti.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Bot } from '../src/bot.js';
+import { loadConfig } from '../src/config.js';
+import { decideOpener } from '../src/strategy.js';
+import { Learner } from '../src/analytics.js';
+
+const fx = JSON.parse(fs.readFileSync(new URL('./fixtures/btc-5min.json', import.meta.url)));
+const silent = { info() {}, warn() {}, error() {}, debug() {} };
+const OPEN = { openerEnabled: true, openerUsd: 2, openerMinProb: 0.85, openerMinEdge: 0.06, openerMinPrice: 0.5, openerMaxPrice: 0.92, openerMaxSec: 240, openerPollMs: 0, openerMaxAttempts: 2, openerMaxDailyLossUsd: 6, openerLearnTrades: 20, openerAddSnipe: true, openerNotify: false };
+
+async function setup({ leftSec = 120, ask = '0.80', pUp = 0.93, cfgExtra = {} } = {}) {
+  const m = structuredClone(fx);
+  m.id = 'MKT1';
+  const setLeft = (sec) => {
+    const endMs = Date.now() + sec * 1000;
+    m.endTime = new Date(endMs).toISOString();
+    m.autoResolution.resolverConfig.windowStartTime = new Date(endMs - 300_000).toISOString();
+    return endMs;
+  };
+  setLeft(leftSec);
+  m.orderBookStats = { bestAskByOutcome: { Up: ask }, effectiveBestAskByOutcome: {} };
+  const orders = [];
+  const state = { open: [], fills: [], pUp, zUp: 1.5 };
+  const api = {
+    feed: async () => ({ items: [{ type: 'market', market: m }] }),
+    market: async () => ({ market: m }),
+    placeOrder: async (o) => {
+      orders.push(o);
+      return { order: { id: String(orders.length), status: 'Placed' } };
+    },
+    openOrders: async () => state.open,
+    cancelOrders: async () => ({}),
+    trades: async () => state.fills,
+  };
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-open-'));
+  const cfg = { ...loadConfig(), ...OPEN, dryRun: false, strategy: 'sniper', assets: ['BTC'], logDir, maxOpenExposureUsd: 200, snipeUsd: 30, snipeMaxUsd: 50, snipeLockedUsd: 50, snipeMinPrice: 0.93, telegramNotifyShots: false, ...cfgExtra };
+  const journal = [];
+  const bot = new Bot({ cfg, api, prices: { setAssetSource() {}, series: async () => null, twap: async () => null }, log: { ...silent, journal: (r) => journal.push(r) } });
+  bot.account.available = 1000;
+  bot.lastRisk = Date.now();
+  bot.computeProbability = async (entry) => {
+    entry.strike = { value: 68714.62, final: true, source: 'tes' };
+    return { pUp: state.pUp, zUp: state.zUp, spot: 68800, sigma: 0.001, dataOk: true, knownCount: 30, elapsed: 30 };
+  };
+  await bot.refreshMarkets();
+  const entry = bot.markets.get('MKT1');
+  return { bot, entry, orders, state, m, journal, setLeft };
+}
+
+test('decideOpener: syarat peluang, harga, dan untung setelah fee', () => {
+  const book = (a) => ({ up: { bestAsk: a }, down: { bestAsk: null } });
+  const base = { side: 'up', feeRate: 0.05, cfg: { ...OPEN, feeModel: 'official' }, exposureLeftUsd: 100 };
+  const buy = decideOpener({ ...base, prob: 0.93, book: book(0.8) });
+  assert.deepEqual([buy.action, buy.strategy, buy.quantity, buy.price], ['buy', 'opener', 2, 0.8]);
+  assert.equal(decideOpener({ ...base, prob: 0.8, book: book(0.6) }).code, 'unsure');
+  assert.equal(decideOpener({ ...base, prob: 0.9, book: book(0.86) }).code, 'thin_ev');
+  assert.equal(decideOpener({ ...base, prob: 0.99, book: book(0.95) }).code, 'too_pricey');
+  assert.equal(decideOpener({ ...base, prob: 0.99, book: book(null) }).code, 'no_ask');
+});
+
+test('pembuka: beli $2 lebih awal bila model melihat untung; default (mati) tidak membeli', async () => {
+  const off = await setup({ cfgExtra: { openerEnabled: false } });
+  await off.bot.tick();
+  assert.equal(off.orders.length, 0);
+
+  const { bot, entry, orders, journal } = await setup();
+  await bot.tick();
+  assert.equal(orders.length, 1);
+  assert.deepEqual([orders[0].price, orders[0].quantity, orders[0].outcome], ['0.80', 2, 'out_0']);
+  assert.equal(journal.find((r) => r.kind === 'order').strategy, 'opener');
+  assert.deepEqual(entry.opener.orderIds, ['1']);
+});
+
+test('pembuka terisi -> sniper menambah besar saat arah sama sudah pasti; arah berlawanan tidak ditambah', async () => {
+  const { bot, entry, orders, state, m, setLeft } = await setup();
+  await bot.tick();
+  assert.equal(orders.length, 1);
+  await bot.tick(); // order sudah tidak terbuka = terisi
+  assert.equal(entry.hasPosition, true);
+  await bot.tick();
+  assert.equal(orders.length, 1); // masih di luar jendela sniper: hanya menahan
+
+  // Masuk jendela sniper, arah UP sudah pasti, penjual 0.96
+  entry.window.endMs = setLeft(30);
+  m.orderBookStats = { bestAskByOutcome: { Up: '0.96' }, effectiveBestAskByOutcome: {} };
+  state.pUp = 0.999;
+  state.zUp = 6;
+  entry.zHist = [6, 5, 4, 3, 2, 1].map((s) => ({ at: Date.now() - s * 1000, z: 6 }));
+  await bot.tick();
+  assert.equal(orders.length, 2);
+  assert.equal(orders[1].price, '0.96');
+  assert.ok(orders[1].quantity >= 30);
+  await bot.tick();
+  await bot.tick();
+  assert.equal(orders.length, 2); // hanya satu kali tambah
+
+  // Rekonsiliasi: hanya pembuka yang terisi -> tetap dicatat 'opener'
+  state.fills = [{ order_id: '1', side: 'bid', qty: 2, payment: -1.6, fee: 0.016 }];
+  await bot.reconcileFills(entry);
+  assert.deepEqual([entry.paper.strategy, entry.paper.quantity], ['opener', 2]);
+  state.fills.push({ order_id: '2', side: 'bid', qty: 50, payment: -48, fee: 0.096 });
+  await bot.reconcileFills(entry);
+  assert.deepEqual([entry.paper.strategy, entry.paper.quantity, entry.paper.openerQty], ['sniper', 52, 2]);
+
+  const b = await setup();
+  await b.bot.tick();
+  await b.bot.tick();
+  b.entry.window.endMs = b.setLeft(30);
+  b.m.orderBookStats = { bestAskByOutcome: { Down: '0.96' }, effectiveBestAskByOutcome: {} };
+  b.state.pUp = 0.001;
+  b.state.zUp = -6;
+  b.entry.zHist = [6, 5, 4, 3, 2, 1].map((s) => ({ at: Date.now() - s * 1000, z: -6 }));
+  await b.bot.tick();
+  assert.equal(b.orders.length, 1);
+  assert.match(b.entry.lastDecision, /berlawanan/);
+});
+
+test('pembuka belajar: rentang harga yang terbukti rugi diblokir; rem rugi harian', async () => {
+  const L = new Learner();
+  const now = Date.now();
+  for (let i = 0; i < 20; i++) L.trades.push({ strategy: 'opener', price: 0.8, pnl: i % 2 ? 0.38 : -1.62, won: !!(i % 2), ts: new Date(now - i * 60_000).toISOString() });
+  assert.equal(L.openerVerdict(0.8, 20).blocked, true);
+  assert.equal(L.openerVerdict(0.6, 20).blocked, false); // rentang lain tidak terpengaruh
+  assert.equal(L.openerVerdict(0.8, 20, now + 8 * 86400_000).blocked, false); // data lama kedaluwarsa
+
+  const a = await setup();
+  a.bot.learner.trades.push(...L.trades);
+  await a.bot.tick();
+  assert.equal(a.orders.length, 0);
+  assert.match(a.entry.lastDecision, /terbukti rugi/);
+
+  const b = await setup();
+  b.bot.recentTrades.push({ ts: Date.now(), pnl: -6.5, won: false, strategy: 'opener' });
+  await b.bot.tick();
+  assert.equal(b.orders.length, 0);
+  assert.match(b.entry.lastDecision, /rem: rugi pembuka/);
+});
