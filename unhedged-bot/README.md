@@ -385,6 +385,11 @@ Laporan menghitung: bila bot menembak (syarat sama) di sisa 45-90 atau 90-180 de
 dan PnL-nya; transaksi di harga >= 0.90 menurut sisa waktu dan sisi menang/kalah; serta perkiraan kasar
 peluang memasang order beli yang menunggu di 0.95-0.97.
 
+Setiap transaksi juga dicatat bersama keyakinan bot saat itu (di sisa waktu berapa pun), sehingga laporan bagian 4-5
+menunjukkan **kapan dan di harga berapa semua transaksi nyata terjadi**, lalu menguji beberapa strategi pada
+transaksi itu (sniper sekarang, sniper mulai 3 menit, membeli lebih awal di harga 0.50-0.93 saat bot yakin):
+jumlah beli, persen menang, PnL dan ROI per $10. Angkanya batas atas, karena bot harus lebih cepat dari pembeli lain.
+
 ## Mode kilat: order book langsung (opsional)
 
 Masalah cara lama (`BOOK_SOURCE=rest`): bot membaca order book lewat REST, dan jatah request dibagi antar akun.

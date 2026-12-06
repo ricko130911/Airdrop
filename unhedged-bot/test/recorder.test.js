@@ -87,3 +87,78 @@ test('MarketRecorder: mencatat sampel (dengan keyakinan model) dan transaksi dar
   assert.equal(tRow.taker, 'ask');
   assert.equal(tRow.pr, 0.99);
 });
+
+test('analyzeRecording bagian 4-5: sebaran semua transaksi & uji strategi pada transaksi nyata', () => {
+  const t = (id, ts, left, q, legs, pr = null, pc = null) => ({ k: 't', ts, id, left, q, taker: 'bid', legs, pr, pc });
+  const rows = [
+    // M1: hasil UP
+    t('M1', 1, 200, 10, [{ o: 'UP', p: 0.8 }], 0.97, 0.96), // > 3 menit, favorit UP 0.80 (menang)
+    t('M1', 2, 30, 5, [{ o: 'DOWN', p: 0.04 }, { o: 'UP', p: 0.96 }], 0.995, 0.99), // 4-45 dtk, UP 0.96
+    // M2: hasil DOWN
+    t('M2', 3, 100, 20, [{ o: 'UP', p: 0.95 }], 0.99, 0.985), // 90-180 dtk: favorit UP kalah
+    t('M2', 4, 2, 3, [{ o: 'DOWN', p: 0.99 }]), // < 4 dtk
+    t('M2', 5, 50, 4, [{ o: 'UP', p: 0.6 }]), // tanpa keyakinan model
+  ];
+  const r = analyzeRecording(rows, new Map([['M1', 1], ['M2', 0]]), { ...CFG, snipeMinPrice: 0.93, snipeMaxSec: 45 });
+  assert.equal(r.trades.total, 5);
+  assert.equal(r.trades.withModel, 3);
+  const cell = (key, i) => r.trades.dist.find((d) => d.key === key).cells[i];
+  assert.deepEqual(cell('> 3 menit', 1), { n: 1, favWins: 1 });
+  assert.deepEqual(cell('90-180 dtk', 3), { n: 1, favWins: 0 });
+  assert.deepEqual(cell('4-45 dtk', 3), { n: 1, favWins: 1 });
+  assert.deepEqual(cell('45-90 dtk', 0), { n: 1, favWins: 0 });
+  assert.deepEqual(cell('< 4 dtk', 4), { n: 1, favWins: 1 });
+
+  const [now, early, , mid, , edge] = r.trades.strategies;
+  const cost = (q, p) => q * (p + 0.05 * p * (1 - p));
+  assert.deepEqual([now.shots, now.wins], [1, 1]);
+  assert.ok(Math.abs(now.pnl - (5 - cost(5, 0.96))) < 1e-9); // dibatasi 5 kontrak yang ditransaksikan
+  assert.deepEqual([early.shots, early.wins], [2, 1]);
+  assert.ok(Math.abs(early.pnl - (5 - cost(5, 0.96) - cost(10, 0.95))) < 1e-9); // M2: kalah 10 kontrak ($10)
+  assert.deepEqual([mid.shots, mid.wins], [1, 1]);
+  assert.ok(Math.abs(mid.pnl - (10 - cost(10, 0.8))) < 1e-9);
+  assert.equal(edge.shots, 1); // M2 UP 0.95: untung model hanya ~3 sen
+
+  const text = formatReport(r);
+  assert.match(text, /== 4\. SEMUA transaksi nyata/);
+  assert.match(text, /> 3 menit\s+-\s+1 \(100%\)/);
+  assert.match(text, /Yakin>=0\.95, harga 0\.70-0\.85\s+1\s+100\.0%\s+\+\$1\.92/);
+});
+
+test('MarketRecorder: transaksi di luar jendela sampel tetap dicatat dengan keyakinan model saat itu', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-rec2-'));
+  const file = path.join(d, 'rekaman.jsonl');
+  const endMs = Date.now() + 240_000; // sisa 4 menit: di luar jendela sampel 3 menit
+  const m = structuredClone(fx);
+  m.id = 'MKT2';
+  m.endTime = new Date(endMs).toISOString();
+  m.autoResolution.resolverConfig.windowStartTime = new Date(endMs - 300_000).toISOString();
+  const api = { feed: async () => ({ items: [{ type: 'market', market: m }] }) };
+  const seen = [];
+  const bot = { computeProbability: async (_e, left) => (seen.push(left), { pUp: 0.2, zUp: -1, dataOk: true }), learner: { calibrate: (p) => p } };
+  class FakeWS {
+    constructor() {
+      this.readyState = 0;
+      setTimeout(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      }, 5);
+    }
+    send(s) {
+      const msg = JSON.parse(s);
+      const reply = (obj, ms = 5) => setTimeout(() => this.onmessage?.({ data: JSON.stringify(obj) }), ms);
+      if (msg.method === 'snapshot') reply({ id: msg.id, result: { cur_event_id: 1, orderbooks: [] } });
+      if (msg.method === 'subscribe') reply({ msg: 'trade', market_id: 'MKT2', quantity: '4.00', taker_side: 'bid', legs: [{ outcome: 'out_1', price: 0.78 }] }, 30);
+    }
+    close() {}
+  }
+  const rec = new MarketRecorder({ api, cfg: { ...loadConfig(), assets: ['BTC'] }, bot, prices: null, log: null, file, WebSocketImpl: FakeWS, url: 'wss://test', sampleMs: 40 });
+  await rec.run(400); // antrean kirim gateway dikirim tiap 150 ms
+  const rows = loadRecords(file);
+  assert.equal(rows.filter((r) => r.k === 's').length, 0); // tidak ada sampel (di luar 3 menit terakhir)
+  const tRow = rows.find((r) => r.k === 't');
+  assert.deepEqual(tRow.legs, [{ o: 'DOWN', p: 0.78, ahead: null }]); // book kosong: antrean tidak diketahui
+  assert.equal(tRow.pr, 0.2);
+  assert.equal(tRow.z, -1);
+  assert.ok(seen[0] > 180 && seen[0] <= 240);
+});

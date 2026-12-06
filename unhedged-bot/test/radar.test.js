@@ -102,10 +102,10 @@ test('runRadar: Unhedged sepi -> kesimpulan jujur', async () => {
   assert.match(text, /CTM \(tebak harga, sistem pool\) ==\n\(tidak bisa dibaca: GET \/api\/v1\/ctm\/rounds -> HTTP 404\)/);
 });
 
-test('runRadar: batas halaman tercapai -> laporan jujur menyebut jam yang tercakup', async () => {
+test('runRadar: data terpotong (batas halaman / batas Unhedged) -> laporan jujur menyebut jam yang tercakup', async () => {
   const api = fakeApi();
   const r = await runRadar({ api, hours: 24, now: () => NOW, maxResolvedPages: 1 });
   assert.equal(r.coverage.resolved, 100);
   assert.equal(r.coverage.truncated, true);
-  assert.match(formatRadar(r), /batas halaman tercapai: hanya ~7\.5 jam terakhir yang tercakup/);
+  assert.match(formatRadar(r), /batas data Unhedged: hanya ~7\.5 jam terakhir yang tercakup, bukan 24 jam/);
 });

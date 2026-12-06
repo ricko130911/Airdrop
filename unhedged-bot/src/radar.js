@@ -54,6 +54,7 @@ export async function collectFeed(api, params, { maxPages = 30, since = null } =
   const found = new Map();
   let meta = null;
   let pages = 0;
+  let reachedSince = false; // sudah melihat market yang lebih tua dari jendela (data lengkap sampai awal jendela)
   for (let page = 0; page < maxPages; page++) {
     const res = await api.feed({ ...params, limit: 100, offset: page * 100 });
     pages++;
@@ -66,6 +67,7 @@ export async function collectFeed(api, params, { maxPages = 30, since = null } =
       const t = timeOf(m);
       if (since !== null && t !== null && t < since) {
         older++;
+        reachedSince = true;
         continue;
       }
       found.set(m.id, m);
@@ -73,7 +75,7 @@ export async function collectFeed(api, params, { maxPages = 30, since = null } =
     if (items.length < 100) break;
     if (since !== null && ms.length > 0 && older === ms.length) break;
   }
-  return { markets: [...found.values()], meta, pages };
+  return { markets: [...found.values()], meta, pages, reachedSince };
 }
 
 /** Ambil ronde CTM (tebak harga). Mengembalikan [] bila endpoint tidak tersedia. */
@@ -134,7 +136,8 @@ export async function runRadar({ api, cfg = {}, hours = 24, now = () => Date.now
     resolved: resolved.markets.length,
     // Seberapa jauh ke belakang data market selesai benar-benar tercakup (batas halaman bisa memotongnya)
     hours: resolvedEnds.length ? (t0 - Math.min(...resolvedEnds)) / 3600_000 : 0,
-    truncated: resolved.pages >= maxResolvedPages,
+    // Tidak pernah sampai ke market yang lebih tua dari jendela: batas halaman / batas data Unhedged memotongnya
+    truncated: resolved.markets.length > 0 && !resolved.reachedSince,
   };
 
   const all = new Map();
@@ -210,9 +213,10 @@ export function formatRadar(r) {
   );
   L.push(`Total aktivitas: ${id(r.totals.trades)} transaksi order book · ${id(r.totals.bets)} taruhan pool · volume ${money(r.totals.volume)} · pool ${money(r.totals.pool)}`);
   if (r.coverage) {
+    // Feed Unhedged hanya memberi sekian ratus market selesai terakhir: sebutkan jam yang benar-benar tercakup
     L.push(
       `Market selesai dalam jendela: ${id(r.coverage.resolved)}` +
-        (r.coverage.truncated ? ` (batas halaman tercapai: hanya ~${r.coverage.hours.toFixed(1)} jam terakhir yang tercakup)` : ''),
+        (r.coverage.truncated ? ` (batas data Unhedged: hanya ~${r.coverage.hours.toFixed(1)} jam terakhir yang tercakup, bukan ${r.hours} jam)` : ''),
     );
   }
 

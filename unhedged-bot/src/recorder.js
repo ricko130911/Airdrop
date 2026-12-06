@@ -2,7 +2,7 @@
 //
 // Mencatat ke logs-recorder/rekaman.jsonl:
 //  - k:'t'  setiap transaksi (gateway): sisa detik, harga per leg, jumlah, siapa yang mengambil inisiatif,
-//           antrean order beli di harga itu, dan keyakinan model terakhir untuk market tsb
+//           antrean order beli di harga itu, dan keyakinan model bot saat itu (di sisa waktu berapa pun)
 //  - k:'s'  setiap SAMPLE_MS di HORIZON detik terakhir tiap round: beli termurah (efektif) & order beli
 //           tertinggi UP/DOWN beserta jumlahnya, plus keyakinan model bot (mentah & terkalibrasi) saat itu
 // Laporan (`record-report`) mencocokkan rekaman dengan hasil market dari log bot untuk menghitung apakah
@@ -113,21 +113,40 @@ export class MarketRecorder {
       const ahead = bids ? (bids.get(Number(l.price).toFixed(2)) ?? 0) : null;
       return { o, p: l.price, ahead };
     });
-    const last = m.lastSample;
-    this.write({
-      k: 't',
-      ts: this.now(),
-      id: m.id,
-      a: m.asset,
-      d: m.durationSec,
-      left: this.left(m),
-      q: t.qty,
-      taker: t.takerSide,
-      legs,
-      pr: last && this.now() - last.ts < 15_000 ? last.pr : null,
-      pc: last && this.now() - last.ts < 15_000 ? last.pc : null,
-    });
+    const ts = this.now();
+    const left = this.left(m);
+    const row = { k: 't', ts, id: m.id, a: m.asset, d: m.durationSec, left, q: t.qty, taker: t.takerSide, legs };
     this.counts.trades++;
+    const last = m.lastSample;
+    if (last && ts - last.ts < 15_000) {
+      this.write({ ...row, pr: last.pr, pc: last.pc });
+      return;
+    }
+    // Di luar jendela sampel: hitung keyakinan model saat transaksi ini (setelah round dimulai)
+    if (!this.bot || left <= 0 || left > m.durationSec) {
+      this.write({ ...row, pr: null, pc: null });
+      return;
+    }
+    this.estimate(m, left)
+      .then((e) => this.write({ ...row, pr: r2(e.pr), pc: r2(e.pc), z: r2(e.z) }))
+      .catch(() => this.write({ ...row, pr: null, pc: null }));
+  }
+
+  /** Keyakinan model bot untuk market ini (mentah & terkalibrasi). */
+  async estimate(m, left) {
+    const out = { pr: null, pc: null, z: null, ok: null };
+    try {
+      const est = await this.bot.computeProbability(m.entry, left);
+      if (Number.isFinite(est?.pUp)) {
+        out.pr = est.pUp;
+        out.pc = this.bot.learner?.calibrate ? this.bot.learner.calibrate(out.pr, left) : out.pr;
+        out.z = Number.isFinite(est.zUp) ? est.zUp : est.zUp === Infinity ? 99 : est.zUp === -Infinity ? -99 : null;
+        out.ok = !!est.dataOk;
+      }
+    } catch {
+      /* model gagal: tetap catat order book */
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------ pasar & model
@@ -167,21 +186,7 @@ export class MarketRecorder {
     for (const m of this.markets.values()) {
       const left = (m.endMs - this.now()) / 1000;
       if (left <= 0 || left > this.horizonSec) continue;
-      let pr = null;
-      let pc = null;
-      let z = null;
-      let ok = null;
-      try {
-        const est = await this.bot.computeProbability(m.entry, left);
-        if (Number.isFinite(est?.pUp)) {
-          pr = est.pUp;
-          pc = this.bot.learner?.calibrate ? this.bot.learner.calibrate(pr, left) : pr;
-          z = Number.isFinite(est.zUp) ? est.zUp : est.zUp === Infinity ? 99 : est.zUp === -Infinity ? -99 : null;
-          ok = !!est.dataOk;
-        }
-      } catch {
-        /* model gagal: tetap catat order book */
-      }
+      const { pr, pc, z, ok } = await this.estimate(m, left);
       const row = {
         k: 's',
         ts: this.now(),
@@ -317,7 +322,103 @@ export function analyzeRecording(rows, outcomes, cfg) {
       }
     }
   }
-  return { markets: byMarket.size, taker, tradeBuckets, maker };
+  return { markets: byMarket.size, taker, tradeBuckets, maker, ...analyzeTrades(byMarket, outcomes, cfg, fee) };
+}
+
+const TIME_BUCKETS = [
+  { key: '> 3 menit', min: 180.0001, max: Infinity },
+  { key: '90-180 dtk', min: 90.0001, max: 180 },
+  { key: '45-90 dtk', min: 45.0001, max: 90 },
+  { key: '4-45 dtk', min: 4, max: 45 },
+  { key: '< 4 dtk', min: -Infinity, max: 3.9999 },
+];
+const PRICE_BUCKETS = [
+  { key: '0.50-0.70', min: 0.5, max: 0.6999 },
+  { key: '0.70-0.85', min: 0.7, max: 0.8499 },
+  { key: '0.85-0.93', min: 0.85, max: 0.9299 },
+  { key: '0.93-0.97', min: 0.93, max: 0.97 },
+  { key: '>= 0.98', min: 0.9701, max: 1 },
+];
+const STAKE_USD = 10;
+
+/** Strategi yang diuji pada transaksi nyata (satu pembelian per market, transaksi pertama yang memenuhi syarat). */
+export function tradeStrategies(cfg) {
+  const minProb = cfg.snipeMinProb ?? 0.98;
+  const lo = cfg.snipeMinPrice ?? 0.93;
+  const hi = cfg.snipeMaxPrice ?? 0.97;
+  const ev = cfg.snipeMinEv ?? 0.015;
+  return [
+    { key: `Sniper sekarang: 4-${cfg.snipeMaxSec ?? 45} dtk, yakin>=${minProb}, ${lo}-${hi}`, minLeft: 4, maxLeft: cfg.snipeMaxSec ?? 45, minProb, lo, hi, ev },
+    { key: 'Sniper mulai 3 menit: 4-180 dtk, syarat sama', minLeft: 4, maxLeft: 180, minProb, lo, hi, ev },
+    { key: 'Yakin>=0.97, harga 0.85-0.93', minLeft: 4, maxLeft: Infinity, minProb: 0.97, lo: 0.85, hi: 0.93, ev: 0.03 },
+    { key: 'Yakin>=0.95, harga 0.70-0.85', minLeft: 4, maxLeft: Infinity, minProb: 0.95, lo: 0.7, hi: 0.85, ev: 0.05 },
+    { key: 'Yakin>=0.90, harga 0.50-0.70', minLeft: 4, maxLeft: Infinity, minProb: 0.9, lo: 0.5, hi: 0.7, ev: 0.1 },
+    { key: 'Untung model>=10 sen, harga berapa pun', minLeft: 4, maxLeft: Infinity, minProb: 0, lo: 0.05, hi: 0.97, ev: 0.1 },
+  ];
+}
+
+/**
+ * Bagian 4: semua transaksi nyata dibandingkan dengan keyakinan bot saat itu.
+ * Transaksi outcome O di harga p berarti ada lawan transaksi untuk "beli O di p" pada saat itu,
+ * jadi bot yang sudah siap di harga itu bisa ikut terisi (batas atas: bersaing dengan pembeli lain).
+ */
+function analyzeTrades(byMarket, outcomes, cfg, fee) {
+  const dist = TIME_BUCKETS.map((tb) => ({ key: tb.key, cells: PRICE_BUCKETS.map(() => ({ n: 0, favWins: 0 })), n: 0 }));
+  const strategies = tradeStrategies(cfg).map((st) => ({ ...st, markets: 0, shots: 0, wins: 0, pnl: 0, cost: 0 }));
+  let trades = 0;
+  let withModel = 0;
+  for (const [id, { t }] of byMarket) {
+    const up = outcomes.get(id);
+    const ordered = [...t].sort((a, b) => a.ts - b.ts);
+    if (ordered.length) strategies.forEach((st) => st.markets++);
+    const done = new Set();
+    for (const tr of ordered) {
+      const legs = (tr.legs ?? []).filter((l) => (l.o === 'UP' || l.o === 'DOWN') && Number.isFinite(l.p));
+      if (!legs.length || !Number.isFinite(tr.left) || tr.left < -5) continue;
+      trades++;
+      // Sebaran: harga sisi favorit pasar (>= 0.5) per sisa waktu
+      const l0 = legs[0];
+      const favUp = l0.o === 'UP' ? l0.p >= 0.5 : l0.p < 0.5;
+      const favP = Math.max(l0.p, 1 - l0.p);
+      const tb = dist[TIME_BUCKETS.findIndex((b) => tr.left >= b.min && tr.left <= b.max)];
+      const pi = PRICE_BUCKETS.findIndex((b) => favP >= b.min && favP <= b.max);
+      if (tb) {
+        tb.n++;
+        if (pi >= 0) {
+          tb.cells[pi].n++;
+          if ((favUp ? 1 : 0) === up) tb.cells[pi].favWins++;
+        }
+      }
+      if (tr.pr === null || tr.pc === null || tr.pr === undefined || tr.pc === undefined) continue;
+      withModel++;
+      // Kedua sisi transaksi: beli O di p (atau sisi lawannya di 1 - p)
+      const options = [];
+      for (const l of legs) {
+        options.push({ o: l.o, p: l.p });
+        if (legs.length === 1) options.push({ o: l.o === 'UP' ? 'DOWN' : 'UP', p: Math.round((1 - l.p) * 100) / 100 });
+      }
+      strategies.forEach((st, i) => {
+        if (done.has(i) || tr.left < st.minLeft || tr.left > st.maxLeft) return;
+        for (const { o, p } of options) {
+          const sp = (x) => (o === 'UP' ? x : 1 - x);
+          const prob = Math.min(sp(tr.pr), sp(tr.pc));
+          if (prob < st.minProb || p < st.lo || p > st.hi) continue;
+          const f = fee(p);
+          if (prob - p - f < st.ev) continue;
+          const qty = Math.min(tr.q ?? Infinity, Math.floor(STAKE_USD / (p + f)));
+          if (!(qty >= 1)) continue;
+          const won = (o === 'UP' ? 1 : 0) === up;
+          st.shots++;
+          if (won) st.wins++;
+          st.cost += qty * (p + f);
+          st.pnl += (won ? qty : 0) - qty * (p + f);
+          done.add(i);
+          break;
+        }
+      });
+    }
+  }
+  return { trades: { total: trades, withModel, dist, strategies } };
 }
 
 export function formatReport(r) {
@@ -340,5 +441,27 @@ export function formatReport(r) {
       ` · rata-rata antrean di depan: ${m.n ? Math.round(m.ahead / m.n) : 0} kontrak`,
     'Catatan: angka 3 adalah batas atas (mengabaikan antrean order lain yang terisi lebih dulu).',
   );
+  if (r.trades) lines.push('', ...formatTrades(r.trades, usd, pct));
   return lines.join('\n');
+}
+
+function formatTrades(tr, usd, pct) {
+  const L = [`== 4. SEMUA transaksi nyata: kapan & di harga berapa (${tr.total} transaksi, ${tr.withModel} dengan keyakinan bot) ==`];
+  L.push('Harga sisi favorit pasar · isi kolom: jumlah transaksi (berapa % favorit menang)');
+  L.push('sisa waktu    ' + PRICE_BUCKETS.map((b) => b.key.padStart(15)).join('') + '    total');
+  for (const d of tr.dist) {
+    const cells = d.cells.map((c) => (c.n ? `${c.n} (${Math.round((c.favWins / c.n) * 100)}%)` : '-').padStart(15)).join('');
+    L.push(`${d.key.padEnd(13)}${cells}${String(d.n).padStart(9)}`);
+  }
+  L.push('', `== 5. Uji strategi pada transaksi nyata itu (beli $${STAKE_USD} per market, satu kali per market) ==`);
+  L.push('strategi                                         beli  menang      PnL     ROI  rata2/beli');
+  for (const s of tr.strategies) {
+    const avg = s.shots ? s.pnl / s.shots : 0;
+    L.push(`${s.key.slice(0, 47).padEnd(47)} ${String(s.shots).padStart(5)}  ${pct(s.wins, s.shots).padStart(6)}  ${usd(s.pnl).padStart(8)}  ${pct(s.pnl, s.cost).padStart(6)}  ${usd(avg).padStart(9)}`);
+  }
+  L.push(
+    'Catatan: batas atas. Transaksi itu terjadi dengan pembeli lain; bot hanya terisi bila lebih cepat atau sudah antre',
+    'di harga tersebut. Strategi dengan ROI negatif, atau dengan beli < 20, belum layak dipakai.',
+  );
+  return L;
 }
