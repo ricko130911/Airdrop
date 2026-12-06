@@ -29,7 +29,8 @@ Installer otomatis:
 4. Membuka dashboard di **HTTPS** gratis: `https://IP-DENGAN-STRIP.sslip.io`
    (contoh: `https://45-63-124-219.sslip.io`).
 
-Di akhir, layar menampilkan alamat dashboard, user `admin`, dan password-nya.
+Di akhir, layar menampilkan alamat dashboard, user `admin`, dan password-nya (hanya saat instal pertama;
+saat update password tidak dicetak lagi, jadi output update aman untuk dibagikan).
 
 | Perlu | Perintah |
 |---|---|
@@ -38,7 +39,8 @@ Di akhir, layar menampilkan alamat dashboard, user `admin`, dan password-nya.
 | Lihat log bot (order, hasil, peringatan) | `journalctl -u btc5m-bot -f` |
 | Restart bot | `systemctl restart btc5m-bot` |
 | Update ke versi terbaru | jalankan ulang perintah instal (password & jurnal tetap) |
-| Lihat password dashboard | `cat /etc/btc5m-bot.env` |
+| Lihat password dashboard | `grep ^BOT_DASHBOARD_PASSWORD /etc/btc5m-bot.env` |
+| Ganti password dashboard (acak) | `P=$(openssl rand -base64 24 \| tr -d '/+=' \| cut -c1-16); sed -i "s/^BOT_DASHBOARD_PASSWORD=.*/BOT_DASHBOARD_PASSWORD=$P/" /etc/btc5m-bot.env && systemctl restart btc5m-bot && echo "Password baru: $P"` |
 | Notifikasi Telegram | isi `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID` (tanpa `#`) di `/etc/btc5m-bot.env`, tes dengan `btc5m-telegram-tes`, lalu `systemctl restart btc5m-bot`. Hanya order live uang asli yang dikirim: beli (terisi), menang/kalah, order gagal |
 
 ### Cek apakah VPS / bot mati

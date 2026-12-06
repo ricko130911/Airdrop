@@ -54,9 +54,11 @@ python3 -m venv "$APP_DIR/.venv"
 "$APP_DIR/.venv/bin/pip" install -q -r "$APP_DIR/requirements.txt" -r "$APP_DIR/requirements-auto.txt"
 
 say "[4/7] Password dashboard..."
+NEW_PASS=0
 if [ -f "$ENV_FILE" ] && grep -q '^BOT_DASHBOARD_PASSWORD=' "$ENV_FILE"; then
   echo "Password lama dipakai (ada di $ENV_FILE)."
 else
+  NEW_PASS=1
   PASS="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-16)"
   umask 077
   printf 'BOT_DASHBOARD_PASSWORD=%s\n# TELEGRAM_BOT_TOKEN=\n# TELEGRAM_CHAT_ID=\n' "$PASS" > "$ENV_FILE"
@@ -124,7 +126,13 @@ BOT_DURASI=5m,15m,1h
 ENVDUR
 fi
 chmod 600 "$ENV_FILE"
-PASS="$(grep '^BOT_DASHBOARD_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)"
+# Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering
+# disalin/dibagikan untuk minta bantuan).
+if [ "$NEW_PASS" -eq 1 ]; then
+  PASS_LINE="$(grep '^BOT_DASHBOARD_PASSWORD=' "$ENV_FILE" | cut -d= -f2-)  (simpan baik-baik)"
+else
+  PASS_LINE="tidak berubah (lihat: grep ^BOT_DASHBOARD_PASSWORD $ENV_FILE)"
+fi
 
 say "[5/7] Memasang layanan systemd ($SERVICE)..."
 EXTRA=""
@@ -232,7 +240,7 @@ cat <<DONE
 
   Dashboard : https://$DOMAIN
   User      : admin
-  Password  : $PASS
+  Password  : $PASS_LINE
 
   Log bot   : journalctl -u $SERVICE -f
   Restart   : systemctl restart $SERVICE
