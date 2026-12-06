@@ -29,7 +29,9 @@ export const PROB_BUCKETS = [
   { key: '85-100%', min: 0.85, max: 1.01 },
 ];
 /** Titik waktu (detik tersisa) tempat peluang model dicatat untuk kalibrasi. */
-export const CHECKPOINTS = [150, 90, 45, 20];
+// Titik waktu (detik tersisa) tempat peluang model dicatat & dikalibrasi dari hasil nyata.
+// 600 & 240 dipakai mode pembuka (aktif setelah cukup sampel; sebelum itu peluang mentah yang dipakai).
+export const CHECKPOINTS = [600, 240, 150, 90, 45, 20];
 /** Versi format catatan; catatan lebih lama diabaikan oleh pembelajaran. */
 export const RECORD_VERSION = 2;
 

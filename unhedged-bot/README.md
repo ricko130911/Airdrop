@@ -434,6 +434,8 @@ membeli kecil (`OPENER_USD`, default $2) dari penjual yang ada bila peluang mode
 - Belajar sendiri: hasil dicatat per rentang harga (0.50-0.70, 0.70-0.85, 0.85+); rentang yang setelah
   `OPENER_LEARN_TRADES` trade (7 hari terakhir) totalnya rugi diblokir otomatis. Peluang di sisa 150 dan 90 detik
   ikut dikalibrasi dari hasil nyata.
+- `OPENER_PROB_MODE=cal` memakai peluang yang sudah dikoreksi dari hasil nyata (lebih sering membeli);
+  default `min` memakai yang paling hati-hati. Kalibrasi kini juga dipelajari di sisa 600 & 240 detik.
 - Rem sendiri: `OPENER_MAX_DAILY_LOSS_USD`. Kekalahan pembuka tidak dihitung ke rem sniper.
 - Tidak menjamin beli di setiap round: tanpa penjual di harga yang masih untung, bot tidak membeli.
 - Risiko lebih tinggi daripada sniper (di tengah round arah bisa berbalik). Lihat hasilnya dengan

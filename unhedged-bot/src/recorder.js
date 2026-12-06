@@ -373,12 +373,15 @@ function openerVariants(cfg) {
     ev: cfg.openerMinEdge ?? 0.06,
   };
   return [
-    { key: `PEMBUKA sekarang (yakin>=${o.minProb}, ${o.lo}-${o.hi}, ${Math.round(o.ev * 100)}¢)`, ...o, opener: true },
+    { key: `PEMBUKA sekarang (yakin>=${o.minProb}, ${o.lo}-${o.hi}, ${Math.round(o.ev * 100)}¢${cfg.openerProbMode === 'cal' ? ', kal' : ''})`, ...o, probMode: cfg.openerProbMode === 'cal' ? 'cal' : undefined, opener: true },
     { key: 'Pembuka, yakin>=0.90', ...o, minProb: Math.max(o.minProb, 0.9) },
     { key: 'Pembuka, harga 0.75-0.92', ...o, lo: Math.max(o.lo, 0.75) },
     { key: 'Pembuka, untung>=10 sen', ...o, ev: Math.max(o.ev, 0.1) },
     { key: 'Pembuka, sejak awal round', ...o, maxLeft: Infinity },
     { key: 'Pembuka, terkalibrasi', ...o, probMode: 'cal' },
+    { key: 'Pembuka, mulai 10 menit', ...o, maxLeft: 600 },
+    { key: 'Pembuka, terkalibrasi + mulai 10 menit', ...o, maxLeft: 600, probMode: 'cal' },
+    { key: 'Pembuka, terkalibrasi + sejak awal round', ...o, maxLeft: Infinity, probMode: 'cal' },
   ];
 }
 

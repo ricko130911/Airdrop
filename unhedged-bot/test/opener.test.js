@@ -140,3 +140,19 @@ test('pembuka belajar: rentang harga yang terbukti rugi diblokir; rem rugi haria
   assert.equal(b.orders.length, 0);
   assert.match(b.entry.lastDecision, /rem: rugi pembuka/);
 });
+
+test('OPENER_PROB_MODE=cal memakai peluang terkalibrasi; default min memakai yang paling hati-hati', async () => {
+  // Model mentah 0.84 (di bawah syarat 0.85), kalibrasi dari hasil nyata menaikkannya ke 0.92
+  const run = async (mode) => {
+    const s = await setup({ pUp: 0.84, cfgExtra: { openerProbMode: mode } });
+    s.bot.learner.calibrate = (p) => (p === 0.84 ? 0.92 : p);
+    await s.bot.tick();
+    return s;
+  };
+  const strict = await run('min');
+  assert.equal(strict.orders.length, 0);
+  assert.match(strict.entry.lastDecision, /belum cukup jelas/);
+  const cal = await run('cal');
+  assert.equal(cal.orders.length, 1);
+  assert.equal(cal.orders[0].price, '0.80');
+});

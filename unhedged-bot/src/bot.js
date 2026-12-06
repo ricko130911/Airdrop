@@ -1167,7 +1167,8 @@ export class Bot {
     }
     const side = est.pUp >= 0.5 ? 'up' : 'down';
     const sp = (p) => (side === 'up' ? p : 1 - p);
-    const prob = Math.min(sp(est.pUp), sp(pUpRaw));
+    // min = paling hati-hati (mentah vs terkalibrasi); cal = peluang yang sudah dikoreksi dari hasil nyata
+    const prob = c.openerProbMode === 'cal' ? sp(est.pUp) : Math.min(sp(est.pUp), sp(pUpRaw));
     let d = decideOpener({ prob, side, book: entry.book, feeRate: entry.feeRate ?? 0, cfg: c, exposureLeftUsd });
     if (d.action !== 'buy') return say(d.reason);
     const verdict = this.learner.openerVerdict(d.price, c.openerLearnTrades);
