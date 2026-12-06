@@ -33,6 +33,7 @@ class FakePrediction:
         self.orders = []
         self.quotes = []           # slippageBps tiap quote
         self.history_status = "FILLED"
+        self.min_fill_slip = 0     # quote ditolak "lacks liquidity" bila slippageBps < nilai ini
 
     def handle(self, method, path, query):
         self.calls.append((method, path, query))
@@ -82,6 +83,10 @@ class FakePrediction:
                 {"price": "0.999", "size": "500"}]}          # di atas batas: tidak dihitung
         if path == f"{P}/trade/get-quote":
             if self.liquidity is not None and Decimal(query["amountIn"]) / WEI > Decimal(str(self.liquidity)):
+                return ("ERR", -9000, "The market lacks enough liquidity for this trade. "
+                                      "Please try a smaller amount.")
+            if int(query["slippageBps"]) < self.min_fill_slip:
+                self.quotes.append(int(query["slippageBps"]))
                 return ("ERR", -9000, "The market lacks enough liquidity for this trade. "
                                       "Please try a smaller amount.")
             assert query["side"] == "BUY" and query["orderType"] == "MARKET"
@@ -367,7 +372,9 @@ def test_liquidity_error_retries_smaller(fake_api):
     assert res["status"] == "TERKIRIM", res["reason"]
     assert res["stake"] == pytest.approx(10.0)               # 40 -> 20 -> 10
     amounts = [Decimal(q["amountIn"]) / WEI for m, p, q in fake_api.calls if p.endswith("get-quote")]
-    assert amounts == [40, 20, 10]
+    assert amounts == [40, 40, 20, 20, 10]                   # tiap jumlah: toleransi 1%, lalu lebar
+    slips = [int(q["slippageBps"]) for m, p, q in fake_api.calls if p.endswith("get-quote")]
+    assert slips == [100, 500, 100, 500, 100]
 
 
 def test_thin_liquidity_skips(fake_api):
@@ -666,9 +673,13 @@ def test_slippage_widens_up_to_limit_price(fake_api):
     fake_api.quotes.clear()
     res = trader.execute("NAIK", 20, 0.99, ROUND, ROUND + 300)
     assert fake_api.quotes == [100, 500] and res["slippage_bps"] == 500
-    # ruang kurang dari 1%: tetap 1%, dan dilewati bila harga terburuk melewati batas
+    # ruang kurang dari 1%: toleransi dipersempit supaya harga terburuk tetap <= batas
     fake_api.quotes.clear()
     res = trader.execute("NAIK", 20, 0.905, ROUND, ROUND + 300)
+    assert fake_api.quotes == [100, 50] and res["status"] == "TERKIRIM" and res["worst_price"] <= 0.905
+    # ruang hampir nol: dilewati
+    fake_api.quotes.clear()
+    res = trader.execute("NAIK", 20, 0.9005, ROUND, ROUND + 300)
     assert fake_api.quotes == [100] and res["status"] == "DILEWATI" and "harga terburuk" in res["reason"]
 
 
@@ -716,3 +727,55 @@ def test_status_shows_order_stats():
             "account": {}}
     out = format_status(data, now=ROUND)
     assert "4 dikirim · 3 terisi · 1 gagal (25%)" in out and "gagal per market: ETH 1h 1/2" in out
+
+
+def test_quote_liquidity_error_retried_with_wider_tolerance(fake_api):
+    """Log VPS: 'likuiditas tidak cukup, bahkan untuk $10 (tersedia $395.72 di <= 96.54%)' -> quote 1%
+    ditolak karena lapisan termurah tipis; dengan toleransi sampai harga batas, order bisa dikirim."""
+    fake_api.price = 0.94
+    fake_api.liquidity = 395.72
+    fake_api.min_fill_slip = 150
+    trader = make_trader(fake_api)
+    res = trader.execute("NAIK", 20, 0.9654, ROUND, ROUND + 300)
+    assert res["status"] == "TERKIRIM", res["reason"]
+    wide = int((1 - 0.94 / 0.9654) * 10_000) - 5                     # 258 bps
+    assert fake_api.quotes == [100, wide] and res["stake"] == 20
+    assert res["worst_price"] <= 0.9654 and fake_api.orders[0]["slippageBps"] == str(wide)
+
+
+def test_scan_window_per_duration(tmp_path):
+    from btc5m_bot.edge import EdgeSettings
+
+    s = EdgeSettings()
+    assert [s.for_duration(x).start_left for x in (300, 900, 3600)] == [180, 300, 600]
+    eng, _ = make_engine(lambda t: 60000.0, ROUND, tmp_path, round_seconds=3600)
+    assert eng.edge.start_left == 600
+
+
+def test_one_bet_per_asset_per_end_time_even_with_higher_limit(fake_api, tmp_path):
+    eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
+    eng.edge.max_bets_per_round = 2
+    end = eng.current.end
+    blocker = eng.ledger.add_bet(end - 3600, "NAIK", 10, 11, now=clock.t, source="edge", duration=3600)
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "BTC sudah punya taruhan" in eng.edge_status["reason"]
+    assert eng.edge_misses == {"batas": 1}
+    eng._edge_scan(checks=[])
+    assert eng.edge_misses == {"batas": 1}                          # dihitung sekali per ronde
+    eng.ledger.delete_bet(blocker["id"])
+    eng.ledger.add_bet(end - 300, "NAIK", 10, 11, now=clock.t, source="edge", asset="ETH")
+    eng._edge_scan(checks=[])                                        # aset lain: boleh (batas 2)
+    assert len(fake_api.orders) == 1 and eng.edge_misses["dikirim"] == 1
+
+
+def test_missed_opportunities_counted(fake_api, tmp_path):
+    eng, _ = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
+    fake_api.liquidity = 3.0                                         # < taruhan minimal
+    eng._edge_scan(checks=[])
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and eng.edge_misses == {"ukuran": 1}
+    from btc5m_bot.status import format_status
+
+    out = format_status({"assets": [{"label": "BTC 5m", "asset": "BTC", "misses": eng.edge_misses}],
+                         "account": {}}, now=ROUND)
+    assert "Peluang lolos model" in out and "BTC 5m   taruhan < minimal 1" in out

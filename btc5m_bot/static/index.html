@@ -355,6 +355,7 @@
         </table>
       </div>
       <div class="small" id="orderStats" style="margin-top:10px"></div>
+      <div class="small" id="missStats" style="margin-top:6px"></div>
       <div class="small" id="edgeRules" style="margin-top:10px"></div>
     </section>
 
@@ -579,6 +580,16 @@ function renderTabs(list) {
   }
   renderTfTabs(list, cur, curTf);
   renderLive();
+  renderMisses(list);
+}
+const MISS_TXT = { dikirim: "dikirim", likuiditas: "likuiditas kurang", harga: "harga di atas batas",
+  ukuran: "taruhan < minimal", batas: "batas waktu selesai", error: "error API", lain: "lainnya" };
+function renderMisses(list) {
+  const box = $("missStats"); if (!box) return;
+  const rows = (list || []).filter((a) => a.misses && Object.keys(a.misses).length).map((a) =>
+    `${a.label || a.asset}: ` + Object.entries(a.misses).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${MISS_TXT[k] || k} ${v}`).join(", "));
+  box.textContent = rows.length ? "Peluang lolos model sejak bot mulai (ronde) · " + rows.join(" · ")
+    : "Peluang lolos model sejak bot mulai: belum ada.";
 }
 function renderTfTabs(list, cur, curTf) {
   const nav = $("tfTabs");

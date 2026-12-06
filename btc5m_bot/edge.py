@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 TRUE_WORDS = ("1", "ya", "yes", "true", "on", "nyata")
 
@@ -31,7 +31,12 @@ TRUE_WORDS = ("1", "ya", "yes", "true", "on", "nyata")
 class EdgeSettings:
     enabled: bool = True
     live: bool = False                 # uang asli hanya bila BOT_EDGE_NYATA=ya
-    start_left: float = 180.0          # mulai pindai saat sisa waktu <= ini (detik)
+    start_left: float = 180.0          # mulai pindai saat sisa waktu <= ini (detik), market 5 menit
+    # Market lebih panjang punya jendela lebih panjang (uji stres x1.5 makin ketat saat sisa waktu
+    # panjang, jadi hanya selisih yang kuat yang lolos). Tanpa ini 15m/1h hanya dipindai bersamaan
+    # dengan akhir ronde 5m dan kalah oleh batas taruhan per waktu selesai.
+    start_left_15m: float = 300.0
+    start_left_1h: float = 600.0
     end_left: float = 10.0             # berhenti saat sisa waktu < ini
     min_prob: float = 0.80
     min_edge: float = 0.03
@@ -65,6 +70,8 @@ class EdgeSettings:
             enabled=strategy == "edge",
             live=(os.environ.get("BOT_EDGE_NYATA", "") or "").strip().lower() in TRUE_WORDS,
             start_left=num("BOT_EDGE_START", d.start_left),
+            start_left_15m=num("BOT_EDGE_START_15M", d.start_left_15m),
+            start_left_1h=num("BOT_EDGE_START_1H", d.start_left_1h),
             end_left=num("BOT_EDGE_END", d.end_left),
             min_prob=num("BOT_EDGE_MIN_PROB", d.min_prob),
             min_edge=num("BOT_EDGE_MIN_EDGE", d.min_edge),
@@ -79,6 +86,11 @@ class EdgeSettings:
             max_bets_per_round=max(1, int(num("BOT_MAX_TARUHAN_PER_RONDE", d.max_bets_per_round))),
             order_retries=max(0, int(num("BOT_ORDER_ULANG", d.order_retries))),
         )
+
+    def for_duration(self, round_seconds: int) -> "EdgeSettings":
+        """Pengaturan untuk market berdurasi ``round_seconds`` (jendela pindai menyesuaikan)."""
+        start = {900: self.start_left_15m, 3600: self.start_left_1h}.get(int(round_seconds), self.start_left)
+        return replace(self, start_left=min(float(start), float(round_seconds) - 1.0))
 
     def to_dict(self) -> dict:
         data = asdict(self)

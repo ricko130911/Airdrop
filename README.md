@@ -171,6 +171,21 @@ lebih dulu), Binance membatalkan order dengan status FAILED tanpa alasan. Uang t
   dikirim untuk kegagalan akhir.
 - **Catatan order** di `data/order_live.csv` (terisi/gagal, harga quote, harga terburuk, toleransi,
   lama proses). Ringkasannya tampil di `btc5m-live` dan di kartu Live per market.
+- **Quote "lacks enough liquidity"** sering berarti lapisan termurah order book tipis sehingga order
+  tidak bisa terisi dalam toleransi 1%, padahal masih ada penjual di bawah harga batas. Bot langsung
+  meminta quote lagi dengan toleransi sampai harga batas layak sebelum menyerah.
+
+### Kenapa jarang membeli?
+
+`btc5m-live` dan kartu Live per market menampilkan **"Peluang lolos model sejak bot mulai"**: setiap
+ronde di mana harga app lebih murah dari model (selisih ≥ 3 poin, lolos uji stres) dan hasilnya:
+order dikirim, likuiditas kurang, harga di atas batas, taruhan < minimal, atau batas per waktu
+selesai. Dari situ terlihat pengaturan mana yang paling sering menahan pembelian.
+
+- Jendela pindai: 5m = 180 dtk terakhir, **15m = 300 dtk**, **1h = 600 dtk** (`BOT_EDGE_START`,
+  `BOT_EDGE_START_15M`, `BOT_EDGE_START_1H`). Uji stres ×1.5 makin ketat saat sisa waktu panjang.
+- `BOT_MAX_TARUHAN_PER_RONDE` = batas taruhan per waktu selesai, gabungan semua market. Satu aset
+  tetap maksimal 1 taruhan per waktu selesai (5m/15m/1h satu aset memakai harga akhir yang sama).
 
 ## Strategi Edge scan (bawaan)
 
@@ -213,8 +228,9 @@ Aturan pengaman karena BTC, ETH dan BNB biasanya bergerak searah:
 
 - **Satu saldo uang asli** untuk semua aset. Batas rugi harian dan taruhan min/maks juga dipakai bersama.
   Kolom **Aset** ada di tabel taruhan, dan Telegram menyebut asetnya (mis. "ETH 5 Menit").
-- **Maksimal 1 taruhan uang asli per waktu selesai, gabungan semua market.** Market yang menemukan
-  peluang duluan yang menembak (lihat juga bagian 15 menit & 1 jam di bawah).
+- **Maksimal 1 taruhan uang asli per waktu selesai, gabungan semua market** (bisa dinaikkan dengan
+  `BOT_MAX_TARUHAN_PER_RONDE`; satu aset tetap maksimal 1). Market yang menemukan peluang duluan
+  yang menembak (lihat juga bagian 15 menit & 1 jam di bawah).
 - **Jeda 30 menit setelah kalah berlaku untuk semua aset** (uang asli).
 - **Uang asli per aset:** bawaannya hanya BTC. ETH dan BNB berjalan di **simulasi** dengan pembukuan
   sendiri (`data/simulasi-eth`, `data/simulasi-bnb`; BTC tetap `data/simulasi`). Simulasi tidak
@@ -256,7 +272,7 @@ BOT_EDGE_NYATA_ASET=BTC,ETH,BNB   # nama aset = semua durasinya boleh uang asli
 # BOT_EDGE_NYATA_ASET=BTC-5M,ETH-5M,BNB-5M
 ```
 
-Aturan Edge scan sama untuk semua durasi: pindai di 3 menit terakhir ronde, taruhan min/maks,
+Aturan Edge scan sama untuk semua durasi (jendela pindai: 5m 3 menit, 15m 5 menit, 1h 10 menit terakhir), taruhan min/maks,
 batas rugi harian dan jeda 30 menit setelah kalah dipakai bersama. **Batas 1 taruhan dihitung per
 waktu selesai**: ronde 5m, 15m dan 1h yang berakhir di detik yang sama (mis. 13:00) memakai harga
 akhir yang sama, jadi dihitung satu taruhan. Karena itu menambah 15m/1h **tidak menambah jumlah

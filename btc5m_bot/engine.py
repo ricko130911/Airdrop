@@ -165,7 +165,11 @@ class BotEngine:
         self.sim_ledger.settings = self.ledger.settings
         # Catatan order uang asli (terisi/gagal); perintah web memakai satu catatan untuk semua market.
         self.order_log = OrderLog(os.path.join(data_dir, "order_live.csv") if data_dir else None)
-        self.edge = EdgeSettings.from_env()
+        self.edge = EdgeSettings.from_env().for_duration(cfg.round_seconds)
+        # Peluang yang lolos model (selisih >= minimal) tapi tidak/sudah dibeli, dihitung sekali per ronde
+        # per alasan, sejak bot mulai: untuk menjawab "kenapa jarang membeli".
+        self.edge_misses: dict[str, int] = {}
+        self._miss_seen: set[tuple[int, str]] = set()
         self.edge_view: EdgeView | None = None
         self.edge_status: dict = {}
         # Selisih harga resmi (Chainlink) - BID Binance di awal ronde, 2 jam terakhir.
@@ -520,12 +524,19 @@ class BotEngine:
             return
         with ledger.shot_lock:
             taken = ledger.bets_ending_at(rs.end)
-            if len(taken) >= self.edge.max_bets_per_round:
+            same = [b for b in taken if b.get("aset", "BTC") == self.asset]
+            if len(taken) >= self.edge.max_bets_per_round or same:
                 names = ", ".join(sorted({f"{b.get('aset', 'BTC')} {tf_of(int(b.get('durasi') or 300))}"
                                           for b in taken}))
-                status["reason"] = (f"batas {self.edge.max_bets_per_round} taruhan per waktu selesai "
-                                    f"tercapai ({names}); market yang selesai bersamaan bergerak searah")
+                if same:
+                    # 5m/15m/1h satu aset yang selesai bersamaan memakai harga akhir yang sama: satu taruhan
+                    status["reason"] = (f"{self.asset} sudah punya taruhan yang selesai di waktu yang sama "
+                                        f"({names}); harga akhirnya sama")
+                else:
+                    status["reason"] = (f"batas {self.edge.max_bets_per_round} taruhan per waktu selesai "
+                                        f"tercapai ({names}); market yang selesai bersamaan bergerak searah")
                 self.edge_status = status
+                self._miss(rs, "batas")
                 return
             self._edge_shoot(rs, view, verdict, ask, raw_book, left, mode, ledger, status, checks)
 
@@ -544,9 +555,11 @@ class BotEngine:
         if stake <= 0:
             status["reason"] = why
             self.edge_status = status
+            self._miss(rs, "ukuran")
             return
         result = trader.execute(view.side, stake, verdict.limit_price, rs.start, rs.end, mode=mode,
                                 min_stake=st.taruhan_min)
+        self._miss(rs, miss_kind(result))
         stake = float(result.get("stake") or stake)
         head = (f"EDGE {self.label} {view.side}: app {ask:.0%} vs model {view.p_side:.1%} (stres {view.p_stress:.1%}), "
                 f"selisih {verdict.edge * 100:+.1f} poin, sisa {left:.0f} dtk, {why}.")
@@ -578,6 +591,16 @@ class BotEngine:
             if self.telegram is not None and mode == "nyata":
                 self.telegram.send(self.telegram.fmt_fail(view.side, rs.start, stake, result["reason"],
                                                           asset=self.asset, duration=self.cfg.round_seconds))
+
+    def _miss(self, rs: RoundState, kind: str) -> None:
+        """Catat hasil satu peluang yang lolos model: sekali per ronde per jenis."""
+        key = (rs.start, kind)
+        if key in self._miss_seen:
+            return
+        self._miss_seen.add(key)
+        self.edge_misses[kind] = self.edge_misses.get(kind, 0) + 1
+        if len(self._miss_seen) > 500:
+            self._miss_seen = {k for k in self._miss_seen if k[0] >= rs.start - 6 * 3600}
 
     def _auto_execute(self, rs: RoundState, side: str, stake: float, max_price: float,
                       checks: list) -> None:
@@ -1036,6 +1059,21 @@ class BotEngine:
             ping["stream"] = self.feed.latency_ms
         data["ping"] = ping
         return data
+
+
+def miss_kind(result: dict) -> str:
+    """Jenis hasil peluang yang lolos model (label teksnya di status.py & dashboard)."""
+    status = result.get("status")
+    if status in ("TERKIRIM", "SIMULASI"):
+        return "dikirim"
+    if status == "GAGAL":
+        return "error"
+    text = str(result.get("reason") or "").lower()
+    if "likuiditas" in text or "tidak ada penjual" in text:
+        return "likuiditas"
+    if "harga terburuk" in text or "harga jual termurah" in text:
+        return "harga"
+    return "lain"
 
 
 def asset_of(symbol: str) -> str:

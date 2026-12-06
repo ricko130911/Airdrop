@@ -151,6 +151,7 @@ class Dashboard:
                 "label": eng.label,
                 "round_seconds": eng.cfg.round_seconds,
                 "left": (st.get("round") or {}).get("left"),
+                "misses": dict(eng.edge_misses),
                 "price": st.get("price"),
                 "strike": st.get("strike"),
                 "p_up": st.get("p_up"),

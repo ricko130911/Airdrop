@@ -52,6 +52,10 @@ def _clock(ts: float, offset_min: int | None, fmt: str = "%H:%M:%S") -> str:
     return time.strftime(fmt, time.gmtime(ts + (offset_min or 0) * 60))
 
 
+MISS_TXT = {"dikirim": "order dikirim", "likuiditas": "likuiditas kurang", "harga": "harga di atas batas",
+            "ukuran": "taruhan < minimal", "batas": "batas waktu selesai", "error": "error API", "lain": "lainnya"}
+
+
 def format_status(data: dict, now: float | None = None) -> str:
     now = now if now is not None else time.time()
     zone = data.get("zone_offset_minutes")
@@ -95,6 +99,13 @@ def format_status(data: dict, now: float | None = None) -> str:
                      f"{MODE_TXT.get(a.get('mode'), str(a.get('mode'))):<9} "
                      f"{_money(a.get('price')):>12} {_money(a.get('strike')):>12}  {lead:<12} "
                      f"{a.get('edge_reason') or '–'}")
+
+    seen = [(a.get("label") or a.get("asset", "?"), a.get("misses") or {}) for a in assets if a.get("misses")]
+    if seen:
+        lines += ["", "Peluang lolos model sejak bot mulai (jumlah ronde per hasil):"]
+        for name, misses in seen:
+            parts = ", ".join(f"{MISS_TXT.get(k, k)} {v}" for k, v in sorted(misses.items(), key=lambda x: -x[1]))
+            lines.append(f"  {name:<8} {parts}")
 
     lines += ["", f"UANG ASLI: saldo {_money(acc.get('balance'))} · hari ini {_money(acc.get('pnl_today'), True)} · "
                   f"total {_money(acc.get('pnl_total'), True)} · {acc.get('wins', 0)} menang / "

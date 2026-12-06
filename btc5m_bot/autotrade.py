@@ -625,17 +625,28 @@ class AutoTrader:
                                             + (f" (minimal ${floor:,.2f})" if floor > self.settings.min_order else ""))
                     return self._finish(result)
             q = None
+            base = self.settings.slippage_bps
+            # Quote "lacks enough liquidity" sering berarti order tidak bisa terisi DALAM toleransi 1%
+            # (lapisan termurah order book tipis), padahal masih banyak penjual di bawah harga batas.
+            # Coba lagi dengan toleransi sampai harga batas layak (dihitung dari harga jual termurah).
+            best = (result.get("book") or {}).get("best_ask")
+            wide0 = self.settings.max_slippage_bps
+            if best:
+                wide0 = min(wide0, int((1.0 - best / max_price) * 10_000) - 5)
+            q_slip = base
             tries = [amount, amount / 2, amount / 4]
             for attempt in [round(a, 2) for a in tries if round(a, 2) >= floor]:
-                try:
-                    q = self.api.quote(self.wallet_address or "", token, attempt,
-                                       self.settings.slippage_bps, self.settings.funding_source,
-                                       fee_rate_bps=rm.fee_rate_bps)
-                    amount = attempt
+                for slip_try in ([base, wide0] if wide0 > base else [base]):
+                    try:
+                        q = self.api.quote(self.wallet_address or "", token, attempt, slip_try,
+                                           self.settings.funding_source, fee_rate_bps=rm.fee_rate_bps)
+                        amount, q_slip = attempt, slip_try
+                        break
+                    except AutoTradeError as exc:
+                        if not is_liquidity_error(exc):
+                            raise
+                if q is not None:
                     break
-                except AutoTradeError as exc:
-                    if not is_liquidity_error(exc):
-                        raise
             if q is None:
                 result["reason"] = (f"likuiditas tidak cukup, bahkan untuk ${max(min(tries[-1], amount), floor):,.2f}"
                                     + (f" (tersedia ${liquidity:,.2f} di <= {max_price:.2%})" if liquidity else ""))
@@ -646,14 +657,14 @@ class AutoTrader:
             if not shares or not min_shares or not q.get("quoteId"):
                 result["reason"] = "quote tidak lengkap dari API"
                 return self._finish(result)
-            slip = self.settings.slippage_bps
+            slip = q_slip
             # Ruang dari harga quote sampai harga batas layak: pakai sebagai toleransi slippage supaya
             # order tidak gagal karena order book bergeser sedikit, tetapi tidak pernah lebih mahal
             # dari batas (edge minimal tetap terpenuhi). Toleransi berlaku pada jumlah lembar:
-            # harga terburuk = harga / (1 - slippage).
+            # harga terburuk = harga / (1 - slippage). Dipersempit bila quote lebar melewati batas.
             room = int((1.0 - (stake / shares) / max_price) * 10_000) - 5
             wide = min(room, self.settings.max_slippage_bps)
-            if wide > slip:
+            if wide >= 10 and (wide > slip or (wide < slip and stake / min_shares > max_price)):
                 try:
                     q2 = self.api.quote(self.wallet_address or "", token, stake, wide,
                                         self.settings.funding_source, fee_rate_bps=rm.fee_rate_bps)
