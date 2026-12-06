@@ -15,9 +15,12 @@ export class Bot {
   /**
    * @param {{cfg:any, api: import('./api.js').UnhedgedApi, prices: import('./prices.js').PriceFeed, log:any}} deps
    */
-  constructor({ cfg, api, prices, log, notifier = null, latency = null }) {
+  constructor({ cfg, api, prices, log, notifier = null, latency = null, liveBook = null }) {
     this.tg = notifier; // notifikasi Telegram (opsional)
     this.latency = latency; // pengukur ping VPS -> Unhedged (opsional)
+    // Order book langsung dari WebSocket gateway (BOOK_SOURCE=gateway). null = REST seperti biasa.
+    this.liveBook = liveBook;
+    if (liveBook) liveBook.onChange = (id, kind) => this.onBookChange(id, kind);
     this.lastErrorNotify = 0;
     this.remNotifiedDay = null;
     this.cfg = cfg;
@@ -98,7 +101,8 @@ export class Bot {
         (c.strategy === 'sniper'
           ? `sniper: taruhan $${c.snipeUsd}–$${c.snipeMaxUsd} (terkunci $${c.snipeLockedUsd}) | yakin >= ${(c.snipeMinProb * 100).toFixed(1)}%` +
             `${c.snipeCheapPrice > 0 ? ` (ask < ${c.snipeCheapPrice}: >= ${(c.snipeCheapMinProb * 100).toFixed(1)}%)` : ''} | jendela sisa ${c.snipeMaxSec}→${c.snipeMinSec} dtk`
-          : `maxOrder=$${c.maxOrderUsd} | minEdge=${c.minEdge} | trade saat sisa<=${c.tradeWhenSecondsLeft}s`),
+          : `maxOrder=$${c.maxOrderUsd} | minEdge=${c.minEdge} | trade saat sisa<=${c.tradeWhenSecondsLeft}s`) +
+        ` | order book: ${this.liveBook ? 'LANGSUNG (WebSocket gateway, mode kilat)' : 'REST'}`,
     );
     if (this.live) {
       const me = await this.api.me().catch((e) => {
@@ -117,7 +121,8 @@ export class Bot {
       this.notify(
         `🤖 <b>Unhedged bot aktif</b> · ${this.live ? 'LIVE' : 'SIMULASI'}\n` +
           (this.live ? `Akun ${h(this.account.username ?? '-')} · saldo ${usd(this.account.available)}\n` : '') +
-          (c.strategy === 'sniper' ? `Sniper ${usd(c.snipeUsd)}–${usd(c.snipeMaxUsd)} per tembakan · market ${c.marketDurations.map((d) => (d >= 3600 ? d / 3600 + 'j' : d / 60 + 'm')).join('/')}` : `Strategi ${h(c.strategy)}`),
+          (c.strategy === 'sniper' ? `Sniper ${usd(c.snipeUsd)}–${usd(c.snipeMaxUsd)} per tembakan · market ${c.marketDurations.map((d) => (d >= 3600 ? d / 3600 + 'j' : d / 60 + 'm')).join('/')}` : `Strategi ${h(c.strategy)}`) +
+          (this.liveBook ? '\n⚡ Mode kilat: order book langsung (WebSocket)' : ''),
       );
     }
     while (!this.stopping) {
@@ -150,6 +155,9 @@ export class Bot {
     const watchAt = startAt + this.warmupSec();
     this.fastMode = this.cfg.strategy === 'sniper' && byEnd().some((e) => leftOf(e) <= watchAt + 3 && leftOf(e) > stopAt - 1);
 
+    // Order book langsung: ikuti market yang mendekati penutupan, lepaskan yang sudah selesai
+    if (this.liveBook) this.syncLiveBook();
+
     // 1) PRIORITAS: market di jendela trading diproses lebih dulu, sebelum pekerjaan lain
     //    (discovery, harga dashboard, settle) supaya tembakan tidak terlambat.
     if (this.live) await this.syncOrders();
@@ -160,10 +168,20 @@ export class Bot {
       if (secondsLeft <= stopAt || secondsLeft > watchAt) continue;
       if (Date.now() < entry.window.startMs) continue;
       if (this.foreignMarkets.has(entry.market.id)) continue;
+      // Satu market tidak boleh diproses dua kali bersamaan (tick + pemicu kilat): cegah order dobel
+      if (entry.busy) continue;
+      entry.busy = true;
       try {
         await this.handleMarket(entry, secondsLeft);
       } catch (e) {
         this.log.error(`[${this.label(entry)}] gagal memproses market ${entry.market.id}: ${e.message}`);
+      } finally {
+        entry.busy = false;
+      }
+      // Penjual muncul saat market sedang diproses: evaluasi ulang segera dengan book terbaru
+      if (entry.retrigger) {
+        entry.retrigger = false;
+        await this.fastSnipe(entry).catch((e) => this.log.debug(`[${this.label(entry)}] tembak kilat gagal: ${e.message}`));
       }
     }
 
@@ -317,16 +335,27 @@ export class Bot {
 
   // ------------------------------------------------------------------ per market
 
-  /** Ambil data market terbaru (harga acuan resmi + order book teratas). */
+  /**
+   * Ambil data market terbaru (harga acuan resmi + order book teratas).
+   * Mode kilat: order book dari gateway (langsung). REST hanya dipanggil bila harga acuan belum final,
+   * book gateway belum siap, atau sesekali (LIVEBOOK_REST_MS) untuk data lain, agar jatah request hemat.
+   */
   async refreshMarketDetail(entry) {
-    try {
-      const res = await this.api.market(entry.market.id);
-      const mk = res?.market ?? res;
-      if (mk && mk.id === entry.market.id) entry.market = { ...entry.market, ...mk };
-    } catch (e) {
-      this.log.debug(`[${this.label(entry)}] gagal ambil detail market: ${e.message}`);
+    const live = this.liveBook?.top(entry.market.id) ?? null;
+    const needRest = !live || !entry.strike?.final || Date.now() - (entry.restAt ?? 0) >= (this.cfg.liveBookRestMs ?? 15_000);
+    if (needRest) {
+      entry.restAt = Date.now();
+      try {
+        const res = await this.api.market(entry.market.id);
+        const mk = res?.market ?? res;
+        if (mk && mk.id === entry.market.id) entry.market = { ...entry.market, ...mk };
+      } catch (e) {
+        this.log.debug(`[${this.label(entry)}] gagal ambil detail market: ${e.message}`);
+      }
     }
-    entry.book = bookTop(entry.market, entry.sides);
+    const fresh = this.liveBook?.top(entry.market.id) ?? null;
+    entry.book = fresh ?? bookTop(entry.market, entry.sides);
+    entry.bookSource = fresh ? 'gateway' : 'rest';
     entry.feeRate = this.cfg.feeRate ?? marketTakerFee(entry.market);
   }
 
@@ -456,9 +485,7 @@ export class Bot {
       return;
     }
 
-    let exposureLeftUsd = this.cfg.maxOpenExposureUsd - this.exposureUsd() + (entry.order ? entry.order.price * entry.order.quantity : 0);
-    // Live: jangan pernah memesan melebihi saldo tersedia (sisakan 2% untuk fee & pembulatan)
-    if (this.live && Number.isFinite(this.account.available)) exposureLeftUsd = Math.min(exposureLeftUsd, this.account.available * 0.98);
+    const exposureLeftUsd = this.exposureLeft(entry);
     const bankroll = this.bankroll ?? 0;
     const twapInfo = est.knownCount ? ` twap60=${fmt(est.knownAvg, 4)}(${est.knownCount}s)` : '';
     const calInfo = Math.abs(est.pUp - pUpRaw) > 0.005 ? ` (mentah ${fmt(pUpRaw)})` : '';
@@ -484,6 +511,8 @@ export class Bot {
     }
 
     if (this.cfg.strategy === 'sniper') {
+      // Disimpan untuk pemicu kilat (penjual muncul di antara dua evaluasi)
+      entry.lastEst = { est, pUpRaw, info, at: Date.now() };
       await this.handleSnipe(entry, secondsLeft, est, pUpRaw, tag, info, exposureLeftUsd);
       return;
     }
@@ -820,7 +849,7 @@ export class Bot {
     const left = Math.max(0, Math.round((entry.window.endMs - Date.now()) / 1000));
     const prob = Number.isFinite(d.prob) ? ` · yakin ${(d.prob * 100).toFixed(1)}%` : '';
     this.notify(
-      `🎯 <b>TEMBAK ${h(this.label(entry))} ${d.side.toUpperCase()}</b>${this.live ? '' : ' [SIMULASI]'}\n` +
+      `🎯 <b>TEMBAK ${h(this.label(entry))} ${d.side.toUpperCase()}</b>${d.fast ? ' ⚡' : ''}${this.live ? '' : ' [SIMULASI]'}\n` +
         `${d.quantity} kontrak @ ${price.toFixed(2)} = ${usd(cost)}\n` +
         `Sisa ${left} dtk${prob}${status ? ` · ${h(status)}` : ''}`,
     );
@@ -941,7 +970,7 @@ export class Bot {
    * Strategi SNIPER: tembak di detik-detik terakhir hanya bila hasil hampir pasti,
    * data per detik lengkap, ada penjual, dan masih untung setelah fee.
    */
-  async handleSnipe(entry, secondsLeft, est, pUpRaw, tag, info, exposureLeftUsd) {
+  async handleSnipe(entry, secondsLeft, est, pUpRaw, tag, info, exposureLeftUsd, opts = {}) {
     // Order sniper yang tidak langsung terisi tidak dikejar: batalkan, lalu PASTIKAN tidak ada yang
     // terisi (penuh/sebagian) sebelum boleh menembak lagi. Tanpa ini satu market bisa terbeli berkali-kali.
     if (entry.order) {
@@ -968,7 +997,8 @@ export class Bot {
     // Riwayat jarak aman (z UP) untuk konfirmasi "arah tidak berbalik"
     const nowMs = Date.now();
     entry.zHist = (entry.zHist ?? []).filter((x) => nowMs - x.at < 30_000);
-    entry.zHist.push({ at: nowMs, z: typeof est.zUp === 'number' && !Number.isNaN(est.zUp) ? est.zUp : null });
+    // Pemicu kilat memakai estimasi tick terakhir: jangan dicatat ulang sebagai pengamatan baru
+    if (!opts.fromEvent) entry.zHist.push({ at: nowMs, z: typeof est.zUp === 'number' && !Number.isNaN(est.zUp) ? est.zUp : null });
     if (secondsLeft > this.cfg.snipeMaxSec) {
       entry.lastDecision = `mengamati arah harga (jendela tembak mulai sisa ${this.cfg.snipeMaxSec} dtk)`;
       return;
@@ -989,6 +1019,14 @@ export class Bot {
     if (this.cfg.dailyProfitTargetUsd > 0 && today.pnl >= this.cfg.dailyProfitTargetUsd) {
       entry.lastDecision = `target harian tercapai (+$${today.pnl.toFixed(2)})`;
       return;
+    }
+    // Mode kilat: pakai order book langsung yang paling baru (bisa berubah selama menghitung peluang)
+    if (this.liveBook) {
+      const live = this.liveBook.top(entry.market.id);
+      if (live) {
+        entry.book = live;
+        entry.bookSource = 'gateway';
+      }
     }
     // Pakai peluang yang paling konservatif antara model mentah & terkalibrasi
     const side = est.pUp >= 0.5 ? 'up' : 'down';
@@ -1036,6 +1074,13 @@ export class Bot {
       }
     }
     if (d.action === 'buy' && trend) d = { ...d, trend: { zStart: trend.zStart, zNow: trend.zNow, sec: this.cfg.snipeShrinkSec } };
+    // Mode kilat: beli sebanyak yang benar-benar dijual saja, agar tidak ada sisa order beli menggantung
+    // (sisa order yang menunggu bisa diambil penjual yang lebih tahu arah harga)
+    if (d.action === 'buy' && entry.bookSource === 'gateway' && this.cfg.snipeCapToDepth !== false) {
+      const depth = Math.floor(this.liveBook.depth(entry.market.id, side, d.price));
+      if (depth >= 1 && depth < d.quantity) d = { ...d, quantity: depth, stakeUsd: depth * d.price, depthCapped: { wanted: d.quantity, available: depth } };
+    }
+    if (d.action === 'buy' && opts.fromEvent) d = { ...d, fast: true };
     let sizeNote = '';
     if (d.action === 'buy') {
       const zShow = sizeZ ?? lockZ;
@@ -1047,6 +1092,7 @@ export class Bot {
       else if (!trust.trusted) sizeNote = ` · taruhan minimum $${d.stakeUsd.toFixed(2)} (belum terbukti: ${trust.reason})`;
       else if (today.snipeLosses) sizeNote = ` · taruhan minimum $${d.stakeUsd.toFixed(2)} (sudah kalah hari ini)`;
       else sizeNote = ` · taruhan $${d.stakeUsd.toFixed(2)}`;
+      if (d.depthCapped) sizeNote += ` · dibatasi ${d.depthCapped.available} kontrak (yang dijual hanya segitu)`;
     }
     entry.scan = updateSnipeScan(entry.scan, { prob, side, ask, feeRate: entry.feeRate ?? 0, secondsLeft, code: d.action === 'buy' ? null : d.code, minProb: this.cfg.snipeMinProb });
     entry.lastDecision =
@@ -1064,8 +1110,78 @@ export class Bot {
     }
     entry.scan.fired = true;
     entry.snipeAttempts = (entry.snipeAttempts ?? 0) + 1;
-    await this.placeOrder(entry, d, `${tag} [SNIPER${d.sizing.scaled ? ' +' : ''}]`, info + sizeNote);
+    await this.placeOrder(entry, d, `${tag} [SNIPER${d.sizing.scaled ? ' +' : ''}${d.fast ? ' ⚡' : ''}]`, info + sizeNote);
     this.simulateFill(entry, tag);
+  }
+
+  /** Sisa batas exposure (live: juga dibatasi saldo tersedia, sisakan 2% untuk fee & pembulatan). */
+  exposureLeft(entry) {
+    let left = this.cfg.maxOpenExposureUsd - this.exposureUsd() + (entry.order ? entry.order.price * entry.order.quantity : 0);
+    if (this.live && Number.isFinite(this.account.available)) left = Math.min(left, this.account.available * 0.98);
+    return left;
+  }
+
+  /** Ikuti order book market yang mendekati penutupan; lepaskan yang sudah selesai. */
+  syncLiveBook() {
+    const lb = this.liveBook;
+    const lead = this.cfg.liveBookLeadSec ?? 120;
+    const now = Date.now();
+    for (const e of this.markets.values()) {
+      const id = e.market.id;
+      const left = (e.window.endMs - now) / 1000;
+      if (e.type === 'PARIMUTUEL') continue;
+      if (left <= lead && left > -5) {
+        if (!lb.isTracked(id)) lb.track(id, { upId: e.sides.up.engineId ?? 'out_0', downId: e.sides.down.engineId ?? 'out_1' });
+        // Snapshot segar tepat sebelum jendela tembak dibuka
+        if (!e.liveRefreshed && left <= this.cfg.snipeMaxSec + 10) {
+          e.liveRefreshed = true;
+          lb.refresh(id);
+        }
+      } else if (left <= -5 && lb.isTracked(id)) lb.untrack(id);
+    }
+    for (const id of [...lb.markets.keys()]) if (!this.markets.has(id)) lb.untrack(id);
+  }
+
+  /** Dipanggil LiveBook setiap ada perubahan order book (seketika, tanpa menunggu tick). */
+  onBookChange(id, kind) {
+    if (kind === 'trade' || this.stopping) return;
+    const entry = this.markets.get(id);
+    if (!entry) return;
+    this.fastSnipe(entry).catch((e) => this.log.debug(`[${this.label(entry)}] tembak kilat gagal: ${e.message}`));
+  }
+
+  /**
+   * TEMBAK KILAT: penjual muncul di jendela tembak -> evaluasi saat itu juga dengan order book langsung
+   * dan peluang dari evaluasi terakhir (maks ~2,5 dtk). Semua syarat & pengaman sniper tetap sama.
+   */
+  async fastSnipe(entry) {
+    const c = this.cfg;
+    if (c.strategy !== 'sniper' || !this.liveBook || this.stopping) return;
+    if (this.halted || this.paused || entry.order || entry.hasPosition || entry.bet) return;
+    if (this.foreignMarkets.has(entry.market.id)) return;
+    const left = (entry.window.endMs - Date.now()) / 1000;
+    if (left > c.snipeMaxSec || left <= c.snipeMinSec) return;
+    const le = entry.lastEst;
+    if (!le || Date.now() - le.at > 2500) return; // tunggu evaluasi peluang berikutnya
+    const book = this.liveBook.top(entry.market.id);
+    if (!book) return;
+    const side = le.est.pUp >= 0.5 ? 'up' : 'down';
+    const ask = book[side]?.bestAsk ?? null;
+    // Hanya bila ada penjual di sisi yang diunggulkan dengan harga yang mungkin ditembak
+    if (ask === null || ask > c.snipeMaxPrice || ask < (c.snipeMinPrice ?? 0)) return;
+    if (entry.busy) {
+      entry.retrigger = true;
+      return;
+    }
+    entry.busy = true;
+    try {
+      entry.book = book;
+      entry.bookSource = 'gateway';
+      const tag = `[${this.label(entry)} ${Math.round(left)}s]`;
+      await this.handleSnipe(entry, left, le.est, le.pUpRaw, tag, le.info, this.exposureLeft(entry), { fromEvent: true });
+    } finally {
+      entry.busy = false;
+    }
   }
 
   /**
@@ -1188,6 +1304,7 @@ export class Bot {
         strikeSource: e.strike?.source ?? null,
         twapKnown: e.lastEval?.knownCount ? { avg: e.lastEval.knownAvg, count: e.lastEval.knownCount } : null,
         book: e.book ?? null,
+        bookSource: e.bookSource ?? null,
         feeRate: e.feeRate ?? null,
         arb: e.arb ?? null,
         pUp: e.lastEval?.pUp ?? null,
@@ -1223,6 +1340,7 @@ export class Bot {
       exposureUsd: this.exposureUsd(),
       config: {
         strategy: c.strategy,
+        bookSource: this.liveBook ? 'gateway' : 'rest',
         snipe:
           c.strategy === 'sniper'
             ? {
@@ -1270,6 +1388,7 @@ export class Bot {
         ping: this.latency?.snapshot?.() ?? null,
         api: this.api?.timing ?? null,
       },
+      liveBook: this.liveBook ? this.liveBook.status() : null,
       markets,
       prices,
       history: this.history.slice(-200),

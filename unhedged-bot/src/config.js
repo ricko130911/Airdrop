@@ -118,6 +118,15 @@ export function loadConfig() {
     // Pengaman hanya berlaku bila jarak aman sekarang < nilai ini (di atasnya hasil praktis pasti)
     snipeShrinkMaxZ: num('SNIPE_SHRINK_MAX_Z', 5),
     snipePollMs: num('SNIPE_POLL_MS', 1000),
+    // Sumber order book: 'rest' (default, seperti sebelumnya) atau 'gateway' = MODE KILAT:
+    // order book langsung dari WebSocket gateway Unhedged, penjual terlihat seketika & bot langsung menembak.
+    bookSource: str('BOOK_SOURCE', 'rest').toLowerCase(),
+    // Mode kilat: mulai mengikuti order book market sekian detik sebelum tutup
+    liveBookLeadSec: num('LIVEBOOK_LEAD_SEC', 120),
+    // Mode kilat: data market lewat REST tetap diambil sesekali (ms) untuk harga acuan & status
+    liveBookRestMs: num('LIVEBOOK_REST_MS', 15_000),
+    // Mode kilat: jumlah beli dibatasi sebanyak kontrak yang benar-benar dijual (tidak ada sisa order menggantung)
+    snipeCapToDepth: bool('SNIPE_CAP_TO_DEPTH', true),
     snipeMaxLossesPerDay: num('SNIPE_MAX_LOSSES_PER_DAY', 2),
     dailyProfitTargetUsd: num('DAILY_PROFIT_TARGET_USD', 0),
     // Selalu aktif: bila sniper tidak menembak, kirim order percobaan 1 kontrak di detik akhir.
@@ -174,6 +183,8 @@ export function loadConfig() {
     // true = halaman utama bisa dilihat tanpa login (mis. Smart TV); tombol kontrol tetap di /admin
     dashboardPublicView: bool('DASHBOARD_PUBLIC_VIEW', true),
   };
+  // Order book langsung harus sudah diikuti sebelum jendela tembak dibuka
+  cfg.liveBookLeadSec = Math.min(3600, Math.max(cfg.liveBookLeadSec, cfg.snipeMaxSec + 30));
   validate(cfg);
   return cfg;
 }
@@ -204,5 +215,7 @@ function validate(cfg) {
   if (!(cfg.snipeShrinkTol > 0 && cfg.snipeShrinkTol <= 1)) errs.push('SNIPE_SHRINK_TOL harus di (0, 1]');
   if (cfg.snipeLockConfirmSec < 0 || cfg.snipeLockConfirmSec > 20) errs.push('SNIPE_LOCK_CONFIRM_SEC harus di antara 0 dan 20');
   if (!(cfg.snipeKellyFraction > 0 && cfg.snipeKellyFraction <= 0.5)) errs.push('SNIPE_KELLY_FRACTION harus di (0, 0.5]');
+  if (!['rest', 'gateway'].includes(cfg.bookSource)) errs.push("BOOK_SOURCE harus 'rest' atau 'gateway'");
+  if (cfg.bookSource === 'gateway' && !(cfg.liveBookRestMs >= 2000)) errs.push('LIVEBOOK_REST_MS harus >= 2000');
   if (errs.length) throw new Error('Konfigurasi tidak valid:\n - ' + errs.join('\n - '));
 }

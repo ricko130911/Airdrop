@@ -5,10 +5,12 @@ import { UnhedgedApi } from './api.js';
 import { PriceFeed } from './prices.js';
 import { Telegram, escapeHtml } from './notify.js';
 import { LatencyMonitor } from './latency.js';
+import { LiveBook } from './livebook.js';
 import { SummaryWatcher, discoverAccounts } from './summary.js';
 import { UsdIdrRate } from './fx.js';
 import { watchOrderBook } from './bookwatch.js';
 import { MarketRecorder, analyzeRecording, formatReport } from './recorder.js';
+import { runRadar, formatRadar } from './radar.js';
 import { forEachRecord, isSettleRecord } from './analytics.js';
 import { Bot } from './bot.js';
 import { startDashboard } from './dashboard/server.js';
@@ -31,6 +33,7 @@ Perintah:
                                Pantau order book & transaksi LANGSUNG lewat WebSocket gateway (hanya membaca)
   node src/index.js record [jam]   Rekam transaksi, order book & keyakinan model selama N jam (hanya membaca)
   node src/index.js record-report  Laporan rekaman: untung/rugi bila menembak lebih awal, transaksi >= 0.90
+  node src/index.js radar [jam]    Peta aktivitas SEMUA market Unhedged + CTM (default 24 jam terakhir, hanya membaca)
   node src/index.js status     Tampilkan saldo, equity, order terbuka, dan posisi (butuh API key)
 
 Konfigurasi lewat file .env (salin dari .env.example).`;
@@ -45,7 +48,7 @@ async function main() {
   const cfg = loadConfig();
   // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
   // Proses pendukung memakai folder log sendiri agar tidak bercampur dengan log akun
-  const logDir = { summary: 'logs-summary', record: 'logs-recorder' }[cmd] ?? cfg.logDir;
+  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar' }[cmd] ?? cfg.logDir;
   const log = createLogger({ level: cfg.logLevel, dir: logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
@@ -82,6 +85,15 @@ async function main() {
     console.log(formatReport(analyzeRecording(rows, outcomes, cfg)));
     return;
   }
+  if (cmd === 'radar') {
+    // node src/index.js radar [jam]  -> di mana masih ada transaksi di Unhedged? (hanya membaca)
+    const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 24);
+    // Pelan (2 request/detik) agar tidak mengganggu jatah request bot yang sedang berjalan di IP yang sama
+    const slowApi = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, logger: log, publicRps: Math.min(2, cfg.publicRps) });
+    console.log(`Memindai semua market Unhedged ${hours} jam terakhir (hanya membaca, sekitar 30-60 detik)...`);
+    console.log(formatRadar(await runRadar({ api: slowApi, cfg, hours })));
+    return;
+  }
   if (cmd === 'orderbook') {
     // node src/index.js orderbook [detik] [ASET]  -> pantau order book langsung (hanya membaca)
     const args = process.argv.slice(3);
@@ -104,7 +116,17 @@ async function main() {
   else if (cfg.telegramBotToken) log.warn('TELEGRAM_CHAT_ID kosong: jalankan `node src/index.js telegram` untuk mengisinya');
   const latency = new LatencyMonitor({ url: cfg.apiBaseUrl, intervalMs: cfg.latencyIntervalMs, log });
   latency.start();
-  const bot = new Bot({ cfg, api, prices, log, notifier, latency });
+  // MODE KILAT (BOOK_SOURCE=gateway): order book langsung dari WebSocket gateway
+  let liveBook = null;
+  if (cfg.bookSource === 'gateway') {
+    if (typeof globalThis.WebSocket !== 'function') log.warn('BOOK_SOURCE=gateway butuh Node 22 atau lebih baru (WebSocket). Memakai REST.');
+    else {
+      liveBook = new LiveBook({ log });
+      liveBook.start();
+      log.info('Mode kilat aktif: order book dibaca langsung dari WebSocket gateway Unhedged');
+    }
+  }
+  const bot = new Bot({ cfg, api, prices, log, notifier, latency, liveBook });
 
   let stopping = false;
   const shutdown = async (sig) => {
@@ -112,6 +134,7 @@ async function main() {
     stopping = true;
     log.info(`${sig} diterima, berhenti...`);
     await bot.stop().catch((e) => log.error(e.message));
+    liveBook?.stop();
     await notifier.flush().catch(() => {});
     process.exit(0);
   };

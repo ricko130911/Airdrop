@@ -352,7 +352,8 @@ pm2 start ecosystem.config.cjs && pm2 restart ecosystem.config.cjs --update-env 
 
 - Tiap akun punya saldo, rem harian, statistik, dan dashboard sendiri. Pesan Telegram diberi label `[akun2]`.
 - Batas request publik Unhedged (600/menit) berlaku **per IP**, jadi `ecosystem.config.cjs` membagi
-  jatahnya otomatis (`PUBLIC_RPS`): 1 akun = 9/dtk, 2 akun = 4/dtk, 3 akun = 3/dtk.
+  jatahnya otomatis (`PUBLIC_RPS`): 1 akun = 9/dtk, 2 akun = 4/dtk, 3 akun = 3/dtk, 4 akun = 2/dtk.
+  Makin banyak akun, makin jarang tiap market terbaca lewat REST; **mode kilat** (di bawah) tidak terkena batas ini.
 - Semua akun menembak market yang sama dan berebut penjual yang sama: akun kedua biasanya hanya
   mendapat sisa kontrak yang tidak diambil akun pertama.
 - Laporan per akun: `ENV_FILE=.env.akun2 node src/index.js analyze --live`.
@@ -383,6 +384,51 @@ pm2 delete unhedged-recorder                                                   #
 Laporan menghitung: bila bot menembak (syarat sama) di sisa 45-90 atau 90-180 detik, berapa tembakan, menang,
 dan PnL-nya; transaksi di harga >= 0.90 menurut sisa waktu dan sisi menang/kalah; serta perkiraan kasar
 peluang memasang order beli yang menunggu di 0.95-0.97.
+
+## Mode kilat: order book langsung (opsional)
+
+Masalah cara lama (`BOOK_SOURCE=rest`): bot membaca order book lewat REST, dan jatah request dibagi antar akun.
+Dengan 4 akun tiap akun hanya boleh 2 request/detik, sehingga di awal jam (12 market sekaligus di jendela tembak)
+tiap market baru terbaca ~6 detik sekali. Penjual yang muncul sering sudah diambil orang lain sebelum order bot
+tiba: order terkirim tetapi tidak terisi.
+
+`BOOK_SOURCE=gateway` (mode kilat) membaca order book **langsung** dari WebSocket gateway Unhedged
+(`wss://market-gateway.unhedged.gg/ws`, sama seperti situs Unhedged):
+
+- Setiap perubahan order book langsung dievaluasi: begitu penjual muncul di harga yang lolos syarat sniper,
+  bot menembak saat itu juga (ditandai ⚡ di log, Telegram, dan dashboard), tanpa menunggu tick berikutnya.
+- Syarat sniper **tidak berubah**: peluang minimal, rentang harga, EV, pengaman harga berbalik, batas percobaan,
+  rem harian, dan target harian tetap sama. Yang berubah hanya seberapa cepat bot melihat penjual.
+- Bot membeli paling banyak sejumlah kontrak yang benar-benar dijual saat itu (`SNIPE_CAP_TO_DEPTH=true`),
+  jadi tidak ada sisa order yang menggantung lalu dibatalkan.
+- Satu market tidak bisa ditembak dua kali bersamaan (evaluasi tick dan event WebSocket dikunci per market).
+- Request REST berkurang: harga acuan dan status market dicek setiap `LIVEBOOK_REST_MS` (15 dtk).
+- Bila WebSocket terputus atau data belum siap, bot otomatis memakai REST seperti biasa lalu menyambung ulang.
+- Dashboard: bar ping menampilkan `⚡ order book langsung: tersambung (x/y market)` dan kolom Ask diberi ⚡.
+
+Uji dulu di satu akun:
+
+```bash
+grep -q '^BOOK_SOURCE=' .env.akun4 && sed -i 's/^BOOK_SOURCE=.*/BOOK_SOURCE=gateway/' .env.akun4 || echo 'BOOK_SOURCE=gateway' >> .env.akun4
+pm2 restart unhedged-bot-akun4
+pm2 logs unhedged-bot-akun4 --lines 30     # cari "Mode kilat aktif" dan "Order book langsung (gateway) tersambung"
+```
+
+Kembali ke cara lama: ganti menjadi `BOOK_SOURCE=rest` lalu restart.
+
+Penting: mode kilat tidak bisa menciptakan penjual. Bila order book memang kosong, bot tetap tidak membeli.
+
+## Radar pasar: di mana masih ada transaksi? (hanya membaca)
+
+```bash
+node src/index.js radar        # 24 jam terakhir
+node src/index.js radar 72     # 72 jam terakhir
+```
+
+Memindai **semua** market Unhedged (semua kategori, order book maupun sistem pool) dan ronde CTM, lalu
+menampilkan: aktivitas per kategori, seri market paling ramai, transaksi di seri crypto Up/Down yang diikuti
+bot, pool CTM, dan kesimpulan. Tidak membeli apa pun dan memakai jatah request yang kecil (sekitar 30-60 detik).
+Hasil dipakai untuk memutuskan arah: tetap di crypto Up/Down, pindah ke market lain yang ramai, atau menunggu.
 
 ## Pengaturan penting (`.env`)
 
@@ -419,7 +465,11 @@ peluang memasang order beli yang menunggu di 0.95-0.97.
 | `SNIPE_SHRINK_SEC` / `SNIPE_SHRINK_TOL` / `SNIPE_SHRINK_MAX_Z` | `3` / `0.9` / `5` | Lama pengamatan, batas penyusutan, dan jarak aman maksimum tempat pengaman berlaku |
 | `LATENCY_INTERVAL_MS` | `15000` | Seberapa sering ping VPS → Unhedged diukur (tampil di bar paling atas dashboard) |
 | `SNIPE_MAX_LOSSES_PER_DAY` | `2` | Rem: berhenti sampai besok setelah kalah sebanyak ini |
-| `DAILY_PROFIT_TARGET_USD` | `0` | Berhenti setelah untung harian mencapai angka ini (0 = tanpa target) |
+| `DAILY_PROFIT_TARGET_USD` | `0` | Berhenti menembak setelah untung hari ini (hari UTC, berganti 07:00 WIB) mencapai angka ini (0 = tanpa target) |
+| `BOOK_SOURCE` | `rest` | `rest` = cara lama, `gateway` = mode kilat: order book langsung lewat WebSocket, tembak seketika |
+| `LIVEBOOK_LEAD_SEC` | `120` | Mode kilat: mulai memantau order book sekian detik sebelum market tutup |
+| `LIVEBOOK_REST_MS` | `15000` | Mode kilat: seberapa sering data REST (harga acuan, status market) tetap dicek |
+| `SNIPE_CAP_TO_DEPTH` | `true` | Mode kilat: beli paling banyak sejumlah kontrak yang benar-benar dijual |
 | `FEE_MODEL` | `official` | `official` = rumus resmi Unhedged: harga × (1−harga) × koefisien. `flat`/`risk` = perkiraan lama |
 | `ADAPTIVE` | `true` | Kalibrasi peluang otomatis + blokir zona yang terbukti rugi |
 | `ADAPTIVE_MIN_TRADES` | `25` | Minimal trade per zona sebelum zona boleh diblokir |
@@ -462,8 +512,10 @@ tidak menemukan market:
 
 ```
 src/
-  index.js     CLI: run / discover / status
+  index.js     CLI: run / discover / status / radar / ...
   bot.js       Loop utama, eksekusi order, manajemen risiko, evaluasi
+  livebook.js  Mode kilat: order book langsung dari WebSocket gateway (fallback otomatis ke REST)
+  radar.js     Peta aktivitas semua market Unhedged + CTM (hanya membaca)
   model.js     Model probabilitas (TWAP 60 detik), volatilitas, drift, Kelly
   analytics.js Pembelajaran: kalibrasi peluang, zona rugi, ringkasan hasil
   strategy.js  Keputusan beli/lewati (fungsi murni)

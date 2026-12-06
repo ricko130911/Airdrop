@@ -152,6 +152,8 @@ function renderLatency(s) {
   if (a && isNum(a.avgMs)) parts.push(`respons API ${ms(a.avgMs)}`);
   if (p?.address) parts.push(p.address);
   if (p?.at) parts.push(`diukur ${Math.max(0, Math.round((s.now - p.at) / 1000))} dtk lalu`);
+  const lb = s.liveBook;
+  if (lb) parts.push(lb.connected ? `⚡ order book langsung: tersambung (${lb.ready}/${lb.markets} market)` : '⚡ order book langsung: terputus, sementara memakai REST');
   $('#pingDetail').textContent = parts.join(' · ');
 }
 
@@ -331,7 +333,7 @@ function bookRow(m) {
     const prob = isNum(m.pUp) ? (side === 'up' ? m.pUp : 1 - m.pUp) : null;
     const edge = isNum(ask) && isNum(prob) ? prob - ask - feeOf(ask) : null;
     const edgeTxt = isNum(edge) ? `${edge >= 0 ? '+' : '−'}${Math.abs(edge * 100).toFixed(1)}¢` : '';
-    return `<div><div class="k"><i class="sw sw-${side}" style="width:8px;height:8px"></i> Ask ${esc(label)}</div>
+    return `<div><div class="k"><i class="sw sw-${side}" style="width:8px;height:8px"></i> Ask ${esc(label)}${m.bookSource === 'gateway' ? ' ⚡' : ''}</div>
       <div class="v">${isNum(ask) ? ask.toFixed(2) : '—'} ${edgeTxt ? `<span class="edge ${edge >= 0 ? 'pos' : 'neg'}">${edgeTxt}</span>` : ''}</div></div>`;
   };
   const arb = m.arb ? `<div class="arb">◆ Arbitrase: UP+DOWN = $${m.arb.costPerSet.toFixed(3)} · untung ~$${m.arb.profitPerSet.toFixed(3)}/set</div>` : '';
