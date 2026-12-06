@@ -354,6 +354,31 @@ export function tradeStrategies(cfg) {
     { key: 'Yakin>=0.95, harga 0.70-0.85', minLeft: 4, maxLeft: Infinity, minProb: 0.95, lo: 0.7, hi: 0.85, ev: 0.05 },
     { key: 'Yakin>=0.90, harga 0.50-0.70', minLeft: 4, maxLeft: Infinity, minProb: 0.9, lo: 0.5, hi: 0.7, ev: 0.1 },
     { key: 'Untung model>=10 sen, harga berapa pun', minLeft: 4, maxLeft: Infinity, minProb: 0, lo: 0.05, hi: 0.97, ev: 0.1 },
+    // Mode pembuka (OPENER_*): setelan sekarang dan beberapa variasinya
+    ...openerVariants(cfg),
+    // Sniper lebih awal memakai peluang terkalibrasi (bukan yang paling konservatif)
+    { key: 'Sniper 4-180 dtk, peluang terkalibrasi', minLeft: 4, maxLeft: 180, minProb, lo, hi, ev, probMode: 'cal' },
+    // Ikuti favorit pasar di harga tinggi bila bot searah (tanpa syarat untung model)
+    { key: 'Ikuti favorit 0.93-0.97, 45-180 dtk, bot>=0.80', minLeft: 45, maxLeft: 180, minProb: 0.8, lo: 0.93, hi: 0.97, ev: -1 },
+  ];
+}
+
+function openerVariants(cfg) {
+  const o = {
+    minLeft: cfg.snipeMaxSec ?? 45,
+    maxLeft: cfg.openerMaxSec ?? 240,
+    minProb: cfg.openerMinProb ?? 0.85,
+    lo: cfg.openerMinPrice ?? 0.5,
+    hi: cfg.openerMaxPrice ?? 0.92,
+    ev: cfg.openerMinEdge ?? 0.06,
+  };
+  return [
+    { key: `PEMBUKA sekarang (yakin>=${o.minProb}, ${o.lo}-${o.hi}, ${Math.round(o.ev * 100)}¢)`, ...o, opener: true },
+    { key: 'Pembuka, yakin>=0.90', ...o, minProb: Math.max(o.minProb, 0.9) },
+    { key: 'Pembuka, harga 0.75-0.92', ...o, lo: Math.max(o.lo, 0.75) },
+    { key: 'Pembuka, untung>=10 sen', ...o, ev: Math.max(o.ev, 0.1) },
+    { key: 'Pembuka, sejak awal round', ...o, maxLeft: Infinity },
+    { key: 'Pembuka, terkalibrasi', ...o, probMode: 'cal' },
   ];
 }
 
@@ -364,7 +389,7 @@ export function tradeStrategies(cfg) {
  */
 function analyzeTrades(byMarket, outcomes, cfg, fee) {
   const dist = TIME_BUCKETS.map((tb) => ({ key: tb.key, cells: PRICE_BUCKETS.map(() => ({ n: 0, favWins: 0 })), n: 0 }));
-  const strategies = tradeStrategies(cfg).map((st) => ({ ...st, markets: 0, shots: 0, wins: 0, pnl: 0, cost: 0 }));
+  const strategies = tradeStrategies(cfg).map((st) => ({ ...st, markets: 0, shots: 0, wins: 0, pnl: 0, cost: 0, byAsset: {} }));
   let trades = 0;
   let withModel = 0;
   for (const [id, { t }] of byMarket) {
@@ -401,7 +426,7 @@ function analyzeTrades(byMarket, outcomes, cfg, fee) {
         if (done.has(i) || tr.left < st.minLeft || tr.left > st.maxLeft) return;
         for (const { o, p } of options) {
           const sp = (x) => (o === 'UP' ? x : 1 - x);
-          const prob = Math.min(sp(tr.pr), sp(tr.pc));
+          const prob = st.probMode === 'cal' ? sp(tr.pc) : Math.min(sp(tr.pr), sp(tr.pc));
           if (prob < st.minProb || p < st.lo || p > st.hi) continue;
           const f = fee(p);
           if (prob - p - f < st.ev) continue;
@@ -412,6 +437,11 @@ function analyzeTrades(byMarket, outcomes, cfg, fee) {
           if (won) st.wins++;
           st.cost += qty * (p + f);
           st.pnl += (won ? qty : 0) - qty * (p + f);
+          const ba = (st.byAsset[tr.a ?? '?'] ??= { shots: 0, wins: 0, pnl: 0, cost: 0 });
+          ba.shots++;
+          if (won) ba.wins++;
+          ba.cost += qty * (p + f);
+          ba.pnl += (won ? qty : 0) - qty * (p + f);
           done.add(i);
           break;
         }
@@ -454,10 +484,14 @@ function formatTrades(tr, usd, pct) {
     L.push(`${d.key.padEnd(13)}${cells}${String(d.n).padStart(9)}`);
   }
   L.push('', `== 5. Uji strategi pada transaksi nyata itu (beli $${STAKE_USD} per market, satu kali per market) ==`);
-  L.push('strategi                                         beli  menang      PnL     ROI  rata2/beli');
+  L.push('strategi                                           beli  menang      PnL     ROI  rata2/beli');
   for (const s of tr.strategies) {
     const avg = s.shots ? s.pnl / s.shots : 0;
-    L.push(`${s.key.slice(0, 47).padEnd(47)} ${String(s.shots).padStart(5)}  ${pct(s.wins, s.shots).padStart(6)}  ${usd(s.pnl).padStart(8)}  ${pct(s.pnl, s.cost).padStart(6)}  ${usd(avg).padStart(9)}`);
+    L.push(`${s.key.slice(0, 49).padEnd(49)} ${String(s.shots).padStart(5)}  ${pct(s.wins, s.shots).padStart(6)}  ${usd(s.pnl).padStart(8)}  ${pct(s.pnl, s.cost).padStart(6)}  ${usd(avg).padStart(9)}`);
+  }
+  const op = tr.strategies.find((x) => x.opener);
+  if (op?.shots) {
+    L.push(`Pembuka sekarang per aset: ` + Object.entries(op.byAsset).map(([a, b]) => `${a} ${b.wins}/${b.shots} menang ${usd(b.pnl)} (ROI ${pct(b.pnl, b.cost)})`).join(' · '));
   }
   L.push(
     'Catatan: batas atas. Transaksi itu terjadi dengan pembeli lain; bot hanya terisi bila lebih cepat atau sudah antre',

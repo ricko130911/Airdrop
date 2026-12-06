@@ -162,3 +162,20 @@ test('MarketRecorder: transaksi di luar jendela sampel tetap dicatat dengan keya
   assert.equal(tRow.z, -1);
   assert.ok(seen[0] > 180 && seen[0] <= 240);
 });
+
+test('analyzeRecording: setelan mode pembuka ikut diuji, termasuk per aset', () => {
+  const t = (id, a, ts, left, legs, pr, pc) => ({ k: 't', ts, id, a, left, q: 10, taker: 'bid', legs, pr, pc });
+  const rows = [
+    t('M1', 'CC', 1, 200, [{ o: 'UP', p: 0.8 }], 0.9, 0.95), // pembuka: yakin 0.90 vs 0.80 -> beli, menang
+    t('M2', 'SOL', 2, 220, [{ o: 'UP', p: 0.83 }], 0.92, 0.97), // beli, kalah
+    t('M3', 'BTC', 3, 300, [{ o: 'UP', p: 0.8 }], 0.95, 0.95), // > OPENER_MAX_SEC 240: tidak dibeli oleh setelan sekarang
+  ];
+  const cfg = { ...CFG, snipeMinPrice: 0.93, snipeMaxSec: 45, openerMinProb: 0.85, openerMinPrice: 0.5, openerMaxPrice: 0.92, openerMinEdge: 0.06, openerMaxSec: 240 };
+  const r = analyzeRecording(rows, new Map([['M1', 1], ['M2', 0], ['M3', 1]]), cfg);
+  const op = r.trades.strategies.find((s) => s.opener);
+  assert.deepEqual([op.shots, op.wins], [2, 1]);
+  assert.deepEqual(Object.keys(op.byAsset).sort(), ['CC', 'SOL']);
+  const early = r.trades.strategies.find((s) => s.key === 'Pembuka, sejak awal round');
+  assert.equal(early.shots, 3);
+  assert.match(formatReport(r), /Pembuka sekarang per aset: CC 1\/1 menang/);
+});
