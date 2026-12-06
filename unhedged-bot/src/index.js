@@ -89,8 +89,9 @@ async function main() {
     // node src/index.js radar [jam]  -> di mana masih ada transaksi di Unhedged? (hanya membaca)
     const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 24);
     // Pelan (2 request/detik) agar tidak mengganggu jatah request bot yang sedang berjalan di IP yang sama
-    const slowApi = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, logger: log, publicRps: Math.min(2, cfg.publicRps) });
-    console.log(`Memindai semua market Unhedged ${hours} jam terakhir (hanya membaca, sekitar 30-60 detik)...`);
+    // 1 request/detik: 4 bot (masing-masing 2/dtk) + radar tetap di bawah batas 600/menit per IP
+    const slowApi = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, logger: log, publicRps: 1 });
+    console.log(`Memindai semua market Unhedged ${hours} jam terakhir (hanya membaca, sekitar 1 menit)...`);
     console.log(formatRadar(await runRadar({ api: slowApi, cfg, hours })));
     return;
   }

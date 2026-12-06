@@ -427,7 +427,8 @@ node src/index.js radar 72     # 72 jam terakhir
 
 Memindai **semua** market Unhedged (semua kategori, order book maupun sistem pool) dan ronde CTM, lalu
 menampilkan: aktivitas per kategori, seri market paling ramai, transaksi di seri crypto Up/Down yang diikuti
-bot, pool CTM, dan kesimpulan. Tidak membeli apa pun dan memakai jatah request yang kecil (sekitar 30-60 detik).
+bot, pool CTM, dan kesimpulan. Tidak membeli apa pun dan hanya memakai 1 request/detik (sekitar 1 menit), jadi aman
+dijalankan saat bot sedang berjalan.
 Hasil dipakai untuk memutuskan arah: tetap di crypto Up/Down, pindah ke market lain yang ramai, atau menunggu.
 
 ## Pengaturan penting (`.env`)
