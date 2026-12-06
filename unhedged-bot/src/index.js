@@ -6,7 +6,7 @@ import { PriceFeed } from './prices.js';
 import { Telegram, escapeHtml } from './notify.js';
 import { LatencyMonitor } from './latency.js';
 import { LiveBook } from './livebook.js';
-import { SummaryWatcher, discoverAccounts } from './summary.js';
+import { SummaryWatcher, discoverAccounts, collectResults, formatResults } from './summary.js';
 import { UsdIdrRate } from './fx.js';
 import { watchOrderBook } from './bookwatch.js';
 import { MarketRecorder, analyzeRecording, formatReport } from './recorder.js';
@@ -33,6 +33,7 @@ Perintah:
                                Pantau order book & transaksi LANGSUNG lewat WebSocket gateway (hanya membaca)
   node src/index.js record [jam]   Rekam transaksi, order book & keyakinan model selama N jam (hanya membaca)
   node src/index.js record-report  Laporan rekaman: untung/rugi bila menembak lebih awal, transaksi >= 0.90
+  node src/index.js hasil [jam]    Untung/rugi uang asli per akun & strategi (pembuka/sniper), default 24 jam
   node src/index.js radar [jam]    Peta aktivitas SEMUA market Unhedged + CTM (default 24 jam terakhir, hanya membaca)
   node src/index.js status     Tampilkan saldo, equity, order terbuka, dan posisi (butuh API key)
 
@@ -48,7 +49,7 @@ async function main() {
   const cfg = loadConfig();
   // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
   // Proses pendukung memakai folder log sendiri agar tidak bercampur dengan log akun
-  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar' }[cmd] ?? cfg.logDir;
+  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar' }[cmd] ?? cfg.logDir;
   const log = createLogger({ level: cfg.logLevel, dir: logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
@@ -83,6 +84,12 @@ async function main() {
     }
     console.log(`Rekaman: ${rows.length} baris dari ${file}`);
     console.log(formatReport(analyzeRecording(rows, outcomes, cfg)));
+    return;
+  }
+  if (cmd === 'hasil') {
+    // node src/index.js hasil [jam]  -> untung/rugi uang asli per akun & strategi (hanya membaca log)
+    const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 24);
+    console.log(formatResults(collectResults(process.cwd(), Date.now() - hours * 3600_000), hours));
     return;
   }
   if (cmd === 'radar') {

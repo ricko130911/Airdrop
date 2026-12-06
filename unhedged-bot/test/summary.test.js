@@ -91,3 +91,24 @@ test('Bot.writeStatus: status.json berisi saldo, hari ini, dan total', () => {
   assert.equal(st.today.sniperTrades, 1);
   assert.ok(st.today.sniperPnl > 0.8);
 });
+
+test('collectResults/formatResults: hasil uang asli per akun & strategi', async () => {
+  const { collectResults, formatResults } = await import('../src/summary.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-hasil-'));
+  fs.writeFileSync(path.join(dir, '.env'), 'ACCOUNT_NAME=Akun1\n');
+  fs.writeFileSync(path.join(dir, '.env.akun2'), 'ACCOUNT_NAME=Akun2\n');
+  fs.mkdirSync(path.join(dir, 'logs'));
+  const now = Date.now();
+  const rec = (strategy, side, outcomeUp, ageMs, live = true) =>
+    JSON.stringify({ kind: 'settle', v: 2, live, ts: new Date(now - ageMs).toISOString(), marketId: 'm' + Math.random(), asset: 'CC', outcomeUp, paper: { side, price: 0.8, quantity: 2, fee: 0.02, strategy } });
+  fs.writeFileSync(
+    path.join(dir, 'logs', 'decisions.jsonl'),
+    [rec('opener', 'up', 1, 1000), rec('opener', 'up', 0, 2000), rec('sniper', 'down', 0, 3000), rec('opener', 'up', 1, 3000, false), rec('opener', 'up', 1, 30 * 3600_000)].join('\n') + '\n',
+  );
+  const rows = collectResults(dir, now - 24 * 3600_000);
+  assert.equal(rows.length, 2);
+  assert.deepEqual([rows[0].by.opener.n, rows[0].by.opener.wins, rows[0].by.sniper.n], [2, 1, 1]);
+  const text = formatResults(rows, 24);
+  assert.match(text, /Akun1\s+pembuka 1\/2 menang -\$1\.24 · sniper 1\/1 menang \+\$0\.38 · total -\$0\.86/);
+  assert.match(text, /Akun2\s+belum ada posisi/);
+});

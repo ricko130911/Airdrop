@@ -124,7 +124,8 @@ test('LiveBook: koneksi putus -> tidak dipakai (bot kembali ke REST), lalu sambu
   await sleep(2);
   assert.equal(lb.top('M1'), null);
   assert.equal(lb.status().connected, false);
-  await sleep(80);
+  // Tunggu sambung ulang (beri waktu lebih saat mesin sibuk menjalankan tes lain)
+  for (let i = 0; i < 50 && !lb.isReady('M1'); i++) await sleep(10);
   assert.equal(gw.sockets.length, 2);
   assert.ok(lb.isReady('M1'));
   assert.equal(lb.status().reconnects, 1);

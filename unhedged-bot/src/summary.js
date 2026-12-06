@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { isSettleRecord, tradesFromRecords } from './analytics.js';
+import { isSettleRecord, tradesFromRecords, forEachRecord } from './analytics.js';
 import { durationLabel } from './markets.js';
 import { escapeHtml as h } from './notify.js';
 import { formatIdr } from './fx.js';
@@ -222,4 +222,47 @@ export class SummaryWatcher {
   stop() {
     clearInterval(this.timer);
   }
+}
+
+/**
+ * Hasil uang asli per akun & per strategi (opener / sniper / ...) sejak `sinceMs`.
+ * Hanya membaca log decisions.jsonl tiap akun.
+ */
+export function collectResults(dir, sinceMs) {
+  return discoverAccounts(dir).map((a) => {
+    const by = {};
+    forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
+      if (!isSettleRecord(r) || !r.live || !(Date.parse(r.ts) >= sinceMs)) return;
+      for (const t of tradesFromRecords([r])) {
+        const k = t.probe ? 'probe' : t.strategy;
+        const s = (by[k] ??= { n: 0, wins: 0, pnl: 0, cost: 0 });
+        s.n++;
+        if (t.won) s.wins++;
+        s.pnl += t.pnl;
+        s.cost += t.cost;
+      }
+    });
+    return { name: a.name, by };
+  });
+}
+
+export function formatResults(rows, hours) {
+  const usd = (x) => `${x < 0 ? '-' : '+'}$${Math.abs(x).toFixed(2)}`;
+  const label = { opener: 'pembuka', sniper: 'sniper' };
+  const L = [`HASIL UANG ASLI ${hours} jam terakhir (per akun & strategi)`];
+  const all = {};
+  for (const a of rows) {
+    const parts = Object.entries(a.by).map(([k, s]) => {
+      const t = (all[k] ??= { n: 0, wins: 0, pnl: 0 });
+      t.n += s.n;
+      t.wins += s.wins;
+      t.pnl += s.pnl;
+      return `${label[k] ?? k} ${s.wins}/${s.n} menang ${usd(s.pnl)}`;
+    });
+    const tot = Object.values(a.by).reduce((x, s) => x + s.pnl, 0);
+    L.push(`${a.name.padEnd(8)} ${parts.length ? parts.join(' · ') + ` · total ${usd(tot)}` : 'belum ada posisi'}`);
+  }
+  const grand = Object.values(all).reduce((x, s) => x + s.pnl, 0);
+  L.push(`${'SEMUA'.padEnd(8)} ${Object.entries(all).map(([k, s]) => `${label[k] ?? k} ${s.wins}/${s.n} ${usd(s.pnl)}`).join(' · ') || '-'} · total ${usd(grand)}`);
+  return L.join('\n');
 }
