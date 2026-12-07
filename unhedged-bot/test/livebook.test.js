@@ -217,3 +217,38 @@ test('LiveBook: gateway mati lama -> dicatat tiap 5 menit (dulu diam), lalu "ter
   assert.equal(lb.status().downSince, null);
   lb.stop();
 });
+
+test('LiveBook: sambung ulang yang menggantung dibatalkan setelah 15 dtk lalu dicoba lagi (dulu macet selamanya)', async () => {
+  let mode = 'hang';
+  let t = 1_000_000;
+  const sockets = [];
+  class WS {
+    constructor() {
+      this.readyState = 0;
+      this.closed = false;
+      sockets.push(this);
+      if (mode === 'open')
+        setTimeout(() => {
+          this.readyState = 1;
+          this.onopen?.();
+        }, 1);
+      // mode 'hang': tidak pernah terbuka, tidak pernah gagal
+    }
+    send() {}
+    close() {
+      this.closed = true; // socket menggantung: onclose tidak pernah datang
+    }
+  }
+  const lb = new LiveBook({ WebSocketImpl: WS, url: 'wss://t', now: () => t, reconnectMs: 5, housekeepMs: 5, connectTimeoutMs: 15_000 });
+  lb.start();
+  await sleep(40);
+  assert.equal(sockets.length, 1); // belum 15 dtk: tetap menunggu
+  assert.equal(lb.connected, false);
+  mode = 'open';
+  t += 16_000;
+  for (let i = 0; i < 200 && !lb.connected; i++) await sleep(5);
+  assert.ok(lb.connected);
+  assert.equal(sockets[0].closed, true);
+  assert.equal(sockets.length, 2);
+  lb.stop();
+});

@@ -20,8 +20,8 @@ export class LiveBook {
    * @param {{url?:string, WebSocketImpl?:any, log?:any, now?:()=>number, sendGapMs?:number, resnapshotMs?:number,
    *          snapshotTimeoutMs?:number, retryMs?:number, housekeepMs?:number, reconnectMs?:number, onChange?:(marketId:string, kind:string, extra?:any)=>void}} [o]
    */
-  constructor({ url = GATEWAY_URL, WebSocketImpl = globalThis.WebSocket, log = null, now = () => Date.now(), sendGapMs = 100, resnapshotMs = 60_000, snapshotTimeoutMs = 10_000, retryMs = 5000, housekeepMs = 1000, reconnectMs = 1000, onChange = null } = {}) {
-    Object.assign(this, { url, WebSocketImpl, log, now, sendGapMs, resnapshotMs, snapshotTimeoutMs, retryMs, housekeepMs, reconnectMs, onChange });
+  constructor({ url = GATEWAY_URL, WebSocketImpl = globalThis.WebSocket, log = null, now = () => Date.now(), sendGapMs = 100, resnapshotMs = 60_000, snapshotTimeoutMs = 10_000, retryMs = 5000, housekeepMs = 1000, reconnectMs = 1000, connectTimeoutMs = 15_000, onChange = null } = {}) {
+    Object.assign(this, { url, WebSocketImpl, log, now, sendGapMs, resnapshotMs, snapshotTimeoutMs, retryMs, housekeepMs, reconnectMs, connectTimeoutMs, onChange });
     this.markets = new Map(); // marketId -> state
     this.queue = []; // pesan yang menunggu dikirim (dijaga lajunya)
     this.pending = new Map(); // id request -> {kind, id}
@@ -34,6 +34,8 @@ export class LiveBook {
     this.reconnects = 0;
     this.lastMsgAt = null;
     this.lastError = null;
+    this.connectingSince = null; // percobaan sambung yang sedang berjalan
+    this.reconnectTimer = null;
     this.downSince = null; // sejak kapan gateway tidak tersambung (null = tersambung)
     this.downLogAt = 0;
     this.downLogEveryMs = 5 * 60_000;
@@ -56,6 +58,8 @@ export class LiveBook {
 
   stop() {
     this.stopped = true;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
     this.timers.forEach(clearInterval);
     this.timers = [];
     try {
@@ -69,6 +73,8 @@ export class LiveBook {
 
   connect() {
     if (this.stopped) return;
+    this.reconnectTimer = null;
+    this.connectingSince = this.now();
     let ws;
     try {
       ws = new this.WebSocketImpl(this.url);
@@ -81,6 +87,7 @@ export class LiveBook {
     ws.onopen = () => {
       if (ws !== this.ws) return;
       this.connected = true;
+      this.connectingSince = null;
       this.connectedAt = this.now();
       this.backoff = this.reconnectMs;
       const downMin = this.downSince !== null && this.reconnects > 0 ? (this.connectedAt - this.downSince) / 60_000 : null;
@@ -127,7 +134,7 @@ export class LiveBook {
   }
 
   scheduleReconnect() {
-    if (this.stopped) return;
+    if (this.stopped || this.reconnectTimer) return;
     // Sambung ulang yang terus gagal dulu tidak tercatat sama sekali: sekarang dicatat tiap 5 menit
     const now = this.now();
     if (this.downSince === null) this.downSince = now;
@@ -143,6 +150,7 @@ export class LiveBook {
       this.connect();
     }, this.backoff);
     t.unref?.();
+    this.reconnectTimer = t;
     this.backoff = Math.min(30_000, this.backoff * 2);
   }
 
@@ -221,7 +229,26 @@ export class LiveBook {
   }
 
   housekeeping() {
-    if (!this.connected) return;
+    if (!this.connected) {
+      // Penjaga: percobaan sambung yang menggantung (tidak terbuka & tidak gagal) dulu membuat bot
+      // menunggu selamanya tanpa log. Sekarang dibatalkan setelah connectTimeoutMs lalu dicoba lagi.
+      if (this.stopped || this.reconnectTimer) return;
+      const now = this.now();
+      if (this.connectingSince === null) this.scheduleReconnect();
+      else if (now - this.connectingSince > this.connectTimeoutMs) {
+        const old = this.ws;
+        this.ws = null;
+        this.connectingSince = null;
+        try {
+          old?.close();
+        } catch {
+          /* abaikan */
+        }
+        this.lastError = `sambung ulang tidak dijawab dalam ${Math.round(this.connectTimeoutMs / 1000)} dtk`;
+        this.scheduleReconnect();
+      }
+      return;
+    }
     const t = this.now();
     for (const m of this.markets.values()) {
       if (m.pendingSnapshot && t - m.snapReqAt > this.snapshotTimeoutMs + this.queue.length * this.sendGapMs) {
