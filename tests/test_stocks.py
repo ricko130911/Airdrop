@@ -219,27 +219,41 @@ def test_small_disabled_and_simulation(fake_api, tmp_path):
     assert eng.sim_ledger.bets[0]["sumber"] == "simulasi-edge-kecil" and fake_api.orders == []
 
 
-def test_small_loss_only_pauses_small_shots(tmp_path):
+def test_small_loss_pauses_only_that_asset(tmp_path):
     from btc5m_bot.ledger import Ledger
 
     led = Ledger(str(tmp_path))
-    led.add_bet(ROUND, "NAIK", 2, 2.05, source="edge-kecil")
+    led.update_settings(taruhan_min=2, taruhan_maks=20)
+    led.add_bet(ROUND, "NAIK", 2, 2.05, source="edge-kecil", asset="BNB")
     led.settle_round(ROUND, 100.0, 99.0)
-    assert led.last_loss == 0.0 and led.last_loss_small > 0
-    led.add_bet(ROUND + 300, "NAIK", 10, 12, source="edge")
+    assert led.last_loss == 0.0 and led.last_loss_asset.get("BNB", 0) > 0
+    led.add_bet(ROUND + 300, "NAIK", 1.95, 2.61, source="edge", asset="ETH")      # taruhan minimal (normal)
     led.settle_round(ROUND + 300, 100.0, 99.0)
+    assert led.last_loss == 0.0 and led.last_loss_asset.get("ETH", 0) > 0
+    led.add_bet(ROUND + 600, "NAIK", 10, 12, source="edge")                       # kalah besar
+    led.settle_round(ROUND + 600, 100.0, 99.0)
     assert led.last_loss > 0
 
 
-def test_small_loss_cooldown_keeps_normal_tier(fake_api, edge_live):
+def test_small_loss_pause_keeps_other_assets(fake_api, edge_live):
     eng, _ = edge_live
-    eng.ledger.last_loss_small = time.time()
-    fake_api.price = 0.985
-    eng._edge_scan(checks=[])                                    # kecil dijeda
-    assert fake_api.orders == []
-    fake_api.price = 0.90
-    eng._edge_scan(checks=[])                                    # normal tetap jalan
+    eng.ledger.last_loss_asset["BNB"] = time.time()              # BNB dijeda, BTC tetap jalan
+    eng._edge_scan(checks=[])
     assert len(fake_api.orders) == 1
+    eng.current.edge_done = False
+    eng.ledger.last_loss_asset["BTC"] = time.time()
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1 and "jeda BTC setelah kalah taruhan kecil" in eng.edge_status["reason"]
+
+
+def test_telegram_loss_pause_scope():
+    from btc5m_bot.telegram import Telegram
+
+    tg = Telegram("t", "c")
+    bet = {"status": "KALAH", "sisi": "NAIK", "ronde_mulai_epoch": ROUND, "pnl": -1.95, "jumlah": 1.95,
+           "aset": "BNB", "durasi": 3600, "harga_akhir": 99.0, "target": 100.0}
+    assert "untuk BNB saja" in tg.fmt_result(bet, None, cooldown_minutes=30, pause_asset="BNB")
+    assert "(semua market)" in tg.fmt_result(bet, None, cooldown_minutes=30)
 
 
 def test_small_stake_helper():

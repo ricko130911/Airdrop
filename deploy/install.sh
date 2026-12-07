@@ -110,7 +110,7 @@ if ! grep -q 'BOT_SLIPPAGE_MAKS_BPS' "$ENV_FILE"; then
 # Edge scan, paling besar nilai ini (500 = 5%). Bot tidak pernah membeli lebih mahal dari batas layak.
 BOT_SLIPPAGE_MAKS_BPS=500
 # Order yang FAILED dicoba ulang sekian kali di ronde yang sama bila peluang masih lolos (0 = tidak).
-BOT_ORDER_ULANG=1
+BOT_ORDER_ULANG=2
 ENVORDER
 fi
 if ! grep -q 'BOT_DURASI' "$ENV_FILE"; then
@@ -163,6 +163,11 @@ if led.settings.taruhan_min > 2:
 PYMIG
   fi
   echo "BOT_MIGRASI_TARUHAN_MIN_2=selesai" >> "$ENV_FILE"
+fi
+# Sekali saja: coba ulang order FAILED 2x (dulu 1x). Order gagal tidak memakai uang.
+if ! grep -q 'BOT_MIGRASI_ORDER_ULANG_2' "$ENV_FILE"; then
+  sed -i 's/^BOT_ORDER_ULANG=1$/BOT_ORDER_ULANG=2/' "$ENV_FILE"
+  echo "BOT_MIGRASI_ORDER_ULANG_2=selesai" >> "$ENV_FILE"
 fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering

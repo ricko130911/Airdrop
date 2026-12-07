@@ -146,7 +146,7 @@ class Telegram:
         return "\n".join(lines)
 
     def fmt_result(self, bet: dict, summary: dict | None, simulated: bool = False,
-                   cooldown_minutes: float | None = None) -> str:
+                   cooldown_minutes: float | None = None, pause_asset: str | None = None) -> str:
         won = bet.get("status") == "MENANG"
         side = str(bet.get("sisi"))
         start = int(bet.get("ronde_mulai_epoch") or 0)
@@ -175,7 +175,11 @@ class Telegram:
             if not won and summary.get("stop_today"):
                 lines.append("⛔ <b>Batas rugi harian tercapai</b> — bot berhenti menembak hari ini.")
         if not won and cooldown_minutes:
-            lines.append(f"⏸ Jeda {cooldown_minutes:.0f} menit sebelum menembak lagi.")
+            if pause_asset:
+                lines.append(f"⏸ Jeda {cooldown_minutes:.0f} menit untuk {_e(pause_asset.upper())} saja "
+                             "(taruhan kecil); market lain tetap jalan.")
+            else:
+                lines.append(f"⏸ Jeda {cooldown_minutes:.0f} menit sebelum menembak lagi (semua market).")
         return "\n".join(line for line in lines if line)
 
     def fmt_fail(self, side: str, round_start: int, amount: float, reason: str, asset: str = "BTC",

@@ -69,8 +69,8 @@ class Ledger:
         self.lock = threading.Lock()
         self.bets: list[dict] = []
         self.settings = AccountSettings()
-        self.last_loss = 0.0          # waktu kekalahan terakhir (jeda bersama semua aset)
-        self.last_loss_small = 0.0    # kekalahan tembakan kecil: hanya menjeda tembakan kecil
+        self.last_loss = 0.0          # kekalahan BESAR terakhir: jeda bersama semua market
+        self.last_loss_asset: dict[str, float] = {}   # kekalahan taruhan kecil/minimal: jeda aset itu saja
         # Dipegang selama cek batas per ronde -> kirim order -> catat, supaya dua aset tidak
         # menembak bersamaan melewati batas.
         self.shot_lock = threading.Lock()
@@ -166,6 +166,10 @@ class Ledger:
                     return dict(bet)
         return None
 
+    def is_minimal(self, bet: dict) -> bool:
+        """Taruhan kecil: tembakan kecil, atau jumlahnya sekitar taruhan minimal (<= 1,25x)."""
+        return is_small(bet) or float(bet.get("jumlah") or 0.0) <= self.settings.taruhan_min * 1.25 + 1e-9
+
     def recent_record(self, asset: str, n: int = 10) -> tuple[int, int]:
         """(jumlah, kalah) dari ``n`` taruhan selesai terakhir untuk satu aset (semua durasi)."""
         with self.lock:
@@ -220,8 +224,8 @@ class Ledger:
                 bet["pnl"] = round(bet["untuk_dimenangkan"] - bet["jumlah"], 2) if won else -bet["jumlah"]
                 bet["target"], bet["harga_akhir"] = strike, final
                 if not won:
-                    if is_small(bet):
-                        self.last_loss_small = time.time()
+                    if self.is_minimal(bet):
+                        self.last_loss_asset[str(bet.get("aset") or "BTC").upper()] = time.time()
                     else:
                         self.last_loss = time.time()
                 settled.append(dict(bet))

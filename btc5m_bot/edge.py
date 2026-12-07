@@ -59,7 +59,7 @@ class EdgeSettings:
     max_bets_per_round: int = 1
     # Order uang asli yang FAILED (tidak terisi) boleh dicoba ulang sekian kali di ronde yang sama,
     # hanya bila peluang masih lolos semua syarat saat dipindai ulang.
-    order_retries: int = 1
+    order_retries: int = 2
     # Tembakan kecil (taruhan minimal) saat arah hampir pasti tapi selisih kecil.
     small_enabled: bool = True
     small_min_prob: float = 0.90

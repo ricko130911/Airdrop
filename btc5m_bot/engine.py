@@ -367,7 +367,8 @@ class BotEngine:
                 if tg is not None and kind == "nyata":      # Telegram: hanya taruhan uang asli
                     summary = ledger.summary(self.zone_offset_minutes, now=self.clock.now())
                     cooldown = self.edge.cooldown_after_loss / 60 if self.edge.enabled else None
-                    tg.send(tg.fmt_result(bet, summary, cooldown_minutes=cooldown))
+                    scope = self.asset if ledger.is_minimal(bet) else None
+                    tg.send(tg.fmt_result(bet, summary, cooldown_minutes=cooldown, pause_asset=scope))
 
     def account(self, with_recent: bool = False) -> dict:
         data = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
@@ -641,13 +642,19 @@ class BotEngine:
             self.edge_status = status
             return
         ledger = self.ledger if mode == "nyata" else self.sim_ledger
-        # Uang asli: jeda bersama semua aset (satu dompet). Simulasi: per aset.
+        # Kalah BESAR: jeda bersama semua market (satu dompet). Kalah taruhan kecil/minimal: hanya aset
+        # itu yang dijeda, market lain tetap jalan.
         cool = ledger.last_loss + self.edge.cooldown_after_loss - time.time()
         if cool > 0:
-            status["reason"] = f"jeda setelah kalah, {cool / 60:.0f} menit lagi"
+            status["reason"] = f"jeda setelah kalah besar, {cool / 60:.0f} menit lagi (semua market)"
             self.edge_status = status
             return
-        small_cool = ledger.last_loss_small + self.edge.cooldown_after_loss - time.time()
+        cool = ledger.last_loss_asset.get(self.asset, 0.0) + self.edge.cooldown_after_loss - time.time()
+        if cool > 0:
+            status["reason"] = (f"jeda {self.asset} setelah kalah taruhan kecil, {cool / 60:.0f} menit lagi "
+                                "(market lain tetap jalan)")
+            self.edge_status = status
+            return
         left = rs.end - self.clock.now()
         status.update({"side": view.side, "p": view.p_side, "p_stress": view.p_stress, "left": left})
         if left > self.edge.start_left or left < self.edge.end_left:
@@ -675,7 +682,7 @@ class BotEngine:
         ask = book["best_ask"]
         verdict = assess(view, ask, self.edge)
         tier = "normal" if verdict.ok and verdict.limit_price is not None else None
-        if tier is None and not rs.small_done and small_cool <= 0:
+        if tier is None and not rs.small_done:
             small = assess_small(view, ask, self.edge)
             if small.ok and small.limit_price is not None:
                 verdict, tier = small, "kecil"

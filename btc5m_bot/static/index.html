@@ -968,7 +968,7 @@ function renderEdge(e) {
     + `selisih ${Math.round(cfg.min_edge * 100)}–${Math.round(cfg.max_edge * 100)} poin · uji stres ×${cfg.stress} `
     + `+ geser harga (${basisTxt}) · `
     + `¼ Kelly, taruhan minimal dipegang ketat · taruhan di atas minimal hanya bila arah pasti (uji stres ≥ ${pct(cfg.sure_start ?? 0.9, 0)}, `
-    + `penuh di ≥ ${pct(cfg.sure_full ?? 0.97, 0)}) · jeda ${Math.round(cfg.cooldown_after_loss / 60)} mnt setelah kalah · `
+    + `penuh di ≥ ${pct(cfg.sure_full ?? 0.97, 0)}) · jeda ${Math.round(cfg.cooldown_after_loss / 60)} mnt setelah kalah besar (kalah taruhan kecil: hanya aset itu) · `
     + `maks ${cfg.max_bets_per_round || 1} taruhan uang asli per waktu selesai, gabungan semua market.`
     + (cfg.small_enabled ? ` Tembakan kecil: peluang ≥ ${pct(cfg.small_min_prob, 0)} & selisih ≥ ${Math.round(cfg.small_min_edge * 100)} poin `
       + `→ beli sebesar taruhan minimal (maks ${cfg.small_max_per_end} per waktu selesai); bila selisih lalu ≥ ${Math.round(cfg.min_edge * 100)} poin, `

@@ -18,6 +18,7 @@ def test_asset_of_symbol():
 
 def test_ledger_settles_per_asset_and_counts_round(tmp_path):
     led = Ledger(str(tmp_path))
+    led.update_settings(taruhan_min=2, taruhan_maks=40)            # $10 = bukan taruhan minimal
     led.add_bet(ROUND, "NAIK", 10, 12, asset="BTC")
     led.add_bet(ROUND, "TURUN", 10, 12, asset="ETH")
     assert len(led.bets_in_round(ROUND)) == 2

@@ -684,7 +684,11 @@ def test_slippage_widens_up_to_limit_price(fake_api):
 
 
 def test_failed_order_retried_once_then_reported(fake_api, tmp_path):
+    from dataclasses import replace
+
     eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
+    assert eng.edge.order_retries == 2                              # bawaan: coba ulang 2x
+    eng.edge = replace(eng.edge, order_retries=1)
     sent = []
     eng.telegram = Telegram("token", "1", zone_offset_minutes=420)
     eng.telegram.send = sent.append                                 # tanpa jaringan

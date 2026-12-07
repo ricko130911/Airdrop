@@ -163,13 +163,15 @@ Catatan:
 
 Order dikirim sebagai MARKET **FOK**: terisi penuh di harga yang diterima, atau batal seluruhnya.
 Jika order book berubah antara quote dan eksekusi (biasanya karena pemain lain mengambil harga murah
-lebih dulu), Binance membatalkan order dengan status FAILED tanpa alasan. Uang tidak terpakai.
+lebih dulu), Binance membatalkan order dengan status FAILED. Alasan dari riwayat order hanya
+"Failed to execute the market order" (vendor PREDICT_FUN), dengan status akhir ±10–15 detik setelah
+dikirim. Uang tidak terpakai.
 
 - **Toleransi harga otomatis.** Bot mulai dari `BOT_SLIPPAGE_BPS` (1%), lalu menaikkannya sampai
   harga terburuk sama dengan **harga batas layak** Edge scan, maksimal `BOT_SLIPPAGE_MAKS_BPS`
   (bawaan 500 = 5%). Selisih minimal 3 poin terhadap model tetap terjaga. Market sendiri memakai 10%.
-- **Coba ulang 1x** (`BOT_ORDER_ULANG=1`). Jika order FAILED saat ronde masih berjalan, bot memindai
-  lagi dan menembak sekali lagi hanya bila semua syarat masih lolos. Telegram "Order gagal" hanya
+- **Coba ulang 2x** (`BOT_ORDER_ULANG=2`). Jika order FAILED saat ronde masih berjalan, bot memindai
+  lagi dan menembak lagi hanya bila semua syarat masih lolos. Telegram "Order gagal" hanya
   dikirim untuk kegagalan akhir.
 - **Catatan order** di `data/order_live.csv` (terisi/gagal, harga quote, harga terburuk, toleransi,
   lama proses, dan kolom **detail** dari riwayat order Binance: persen terisi, biaya, dan kolom alasan
@@ -213,8 +215,9 @@ Jadi tembak detik akhir hampir tidak pernah bisa terisi. Edge scan mencari pelua
   sisa batas rugi harian, saldo dan likuiditas order book. Keunggulan yang terlalu kecil dilewati.
   **Taruhan minimal dipegang ketat:** jika likuiditas, saldo atau sisa batas rugi harian hanya cukup untuk
   kurang dari minimal, tembakan dilewati (bot tidak membeli lebih kecil).
-- **Disiplin:** maksimal 1 tembakan normal per aset per waktu selesai, jeda 30 menit setelah kalah
-  (taruhan normal), batas rugi harian.
+- **Disiplin:** maksimal 1 tembakan normal per aset per waktu selesai, batas rugi harian, dan jeda
+  30 menit setelah kalah. **Kalah besar** menjeda semua market. **Kalah taruhan kecil** (tembakan kecil
+  atau ≤ 1,25× taruhan minimal) hanya menjeda aset itu; market lain tetap jalan.
 - **Simulasi dulu:** bawaannya simulasi dengan pembukuan terpisah (`data/simulasi`). Dashboard hanya
   menampilkan hasil **live** (uang asli); aset yang masih simulasi ditandai 🧪 SIM di tabnya. Uang asli
   hanya jika `BOT_EDGE_NYATA=ya` **dan** `BOT_AUTO_MODE=nyata`.
@@ -241,7 +244,7 @@ sampai syarat normal (≥ 3 poin, peluang ≥ 80%), bot **menambah** di sisi yan
 
 - Satu aset maksimal 1 tembakan kecil + 1 tambahan per waktu selesai; gabungan semua market maksimal
   `BOT_MAX_KECIL_PER_WAKTU` (4) tembakan kecil per waktu selesai.
-- Kalah di tembakan kecil hanya menjeda tembakan kecil 30 menit; taruhan normal jalan terus.
+- Kalah di taruhan kecil hanya menjeda aset itu 30 menit; aset lain tetap jalan.
 - Uji stres, target resmi API, harga live WebSocket dan batas rugi harian tetap berlaku. **Sisa batas
   rugi harian dihitung seolah semua taruhan yang masih terbuka kalah**, jadi beberapa taruhan bersamaan
   tidak bisa melewati batas rugi harian.
@@ -289,7 +292,8 @@ Aturan pengaman karena BTC, ETH dan BNB biasanya bergerak searah:
 - **Maksimal 1 taruhan uang asli per waktu selesai, gabungan semua market** (bisa dinaikkan dengan
   `BOT_MAX_TARUHAN_PER_RONDE`; satu aset tetap maksimal 1). Market yang menemukan peluang duluan
   yang menembak (lihat juga bagian 15 menit & 1 jam di bawah).
-- **Jeda 30 menit setelah kalah berlaku untuk semua aset** (uang asli).
+- **Jeda 30 menit setelah kalah besar berlaku untuk semua aset** (uang asli). Kalah taruhan kecil
+  hanya menjeda aset itu.
 - **Uang asli per aset:** bawaannya hanya BTC. ETH dan BNB berjalan di **simulasi** dengan pembukuan
   sendiri (`data/simulasi-eth`, `data/simulasi-bnb`; BTC tetap `data/simulasi`). Simulasi tidak
   dibatasi oleh aset lain. Dashboard tidak menampilkan simulasi; kartu **Live per aset** menampilkan
