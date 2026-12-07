@@ -162,12 +162,14 @@ function sniperStats(st) {
   const by = st.byStrategy ?? {};
   const a = by.sniper ?? { trades: 0, wins: 0, pnl: 0 };
   const b = by['sniper-probe'] ?? { trades: 0, wins: 0, pnl: 0 };
+  const o = by.opener ?? { trades: 0, wins: 0, pnl: 0 };
   return {
-    trades: a.trades + b.trades,
-    wins: a.wins + b.wins,
-    pnl: a.pnl + b.pnl,
+    trades: a.trades + b.trades + o.trades,
+    wins: a.wins + b.wins + o.wins,
+    pnl: a.pnl + b.pnl + o.pnl,
     shots: a,
     probes: b,
+    opener: o,
     legacy: by.model ?? { trades: 0, wins: 0, pnl: 0 },
   };
 }
@@ -178,14 +180,14 @@ function renderKpis(s) {
   if (s.config.snipe) {
     // Mode sniper: kartu utama HANYA hasil sniper; strategi lama disebut sebagai catatan
     const sn = sniperStats(st);
-    $('#pnlLabel').textContent = live ? 'PnL Sniper (live)' : 'PnL Sniper';
+    $('#pnlLabel').textContent = live ? 'PnL Bot (live)' : 'PnL Bot';
     $('#kpiPnl').textContent = money(sn.pnl, { sign: true });
-    const today = st.today ? ` · hari ini ${money(st.today.sniperPnl ?? 0, { sign: true })}` : '';
+    const today = st.today ? ` · hari ini ${money(st.today.botPnl ?? st.today.sniperPnl ?? 0, { sign: true })}` : '';
     $('#kpiPnlFoot').innerHTML =
-      deltaHtml(sn.pnl, `${sn.shots.trades} tembakan + ${sn.probes.trades} probe${today}`) +
+      deltaHtml(sn.pnl, `${sn.shots.trades} sniper + ${sn.opener.trades} pembuka${sn.probes.trades ? ` + ${sn.probes.trades} probe` : ''}${today}`) +
       (sn.legacy.trades ? `<div class="legacy-note">Strategi lama (tidak dihitung): ${money(sn.legacy.pnl, { sign: true })} dari ${sn.legacy.trades} trade</div>` : '');
     $('#kpiWin').textContent = sn.trades ? pct(sn.wins / sn.trades) : '—';
-    $('#kpiWinFoot').textContent = sn.trades ? `${sn.wins} menang dari ${sn.trades} (sniper)` : 'belum ada tembakan';
+    $('#kpiWinFoot').textContent = sn.trades ? `${sn.wins} menang dari ${sn.trades} (sniper + pembuka)` : 'belum ada posisi';
   } else {
     const pnl = live && isNum(s.account.dayPnl) ? s.account.dayPnl : st.pnl;
     $('#pnlLabel').textContent = live ? 'PnL Hari Ini' : 'PnL Simulasi';
@@ -518,7 +520,7 @@ function renderParams(s) {
         ],
         ['Rem harian', `${t ? t.snipeLosses : 0} / ${sn.maxLossesPerDay} kalah`],
         ['Target harian', sn.dailyTarget > 0 ? money(sn.dailyTarget) : 'tidak ada'],
-        ['Hari ini', t ? `${t.sniperTrades ?? 0} trade sniper · ${money(t.sniperPnl ?? 0, { sign: true })}` : '—'],
+        ['Hari ini', t ? `${t.botTrades ?? t.sniperTrades ?? 0} posisi · ${money(t.botPnl ?? t.sniperPnl ?? 0, { sign: true })}${t.openerPnl ? ` (pembuka ${money(t.openerPnl, { sign: true })})` : ''}` : '—'],
         ['Aset', c.assets.join(' · ')],
         ['Market', (c.durations ?? [300]).map(durLabel).join(' · ')],
       ]

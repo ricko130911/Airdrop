@@ -125,3 +125,19 @@ test('collectResults/formatResults: hasil uang asli per akun & strategi', async 
   assert.match(text, /order dikirim di 2 round \(pembuka\)/);
   assert.match(text, /tidak ada order dikirim/);
 });
+
+test('Ringkasan gabungan: hari ini memakai botPnl (sniper + pembuka) dan menandai posisi pembuka', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-sum-op-'));
+  const logDir = path.join(dir, 'logs');
+  fs.mkdirSync(logDir);
+  fs.writeFileSync(path.join(logDir, 'decisions.jsonl'), '');
+  const sent = [];
+  const w = new SummaryWatcher({ accounts: [{ name: 'Akun1', logDir }], notifier: { send: (m) => sent.push(m) }, waitMs: 0 });
+  fs.writeFileSync(path.join(logDir, 'status.json'), JSON.stringify({ balance: 100, today: { sniperPnl: 1.9, sniperTrades: 1, botPnl: 2.28, botTrades: 2, botWins: 2 }, total: { pnl: 2.28, w: 2, n: 2 } }));
+  const rec = { kind: 'settle', v: RECORD_VERSION, live: true, ts: new Date().toISOString(), marketId: 'X', asset: 'CC', endMs: Date.now(), durationSec: 300, outcomeUp: 1, paper: { side: 'up', price: 0.8, quantity: 2, fee: 0.02, strategy: 'opener' } };
+  fs.appendFileSync(path.join(logDir, 'decisions.jsonl'), JSON.stringify(rec) + '\n');
+  w.poll();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /CC UP 🟦 · 2 @ 0\.80/);
+  assert.match(sent[0], /Hari ini: <b>\+\$2\.28<\/b> · 2 tembakan/);
+});

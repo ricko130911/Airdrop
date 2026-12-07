@@ -156,3 +156,34 @@ test('OPENER_PROB_MODE=cal memakai peluang terkalibrasi; default min memakai yan
   assert.equal(cal.orders.length, 1);
   assert.equal(cal.orders[0].price, '0.80');
 });
+
+test('Telegram: pembelian pembuka dikirim (🟦 PEMBUKA), PnL hari ini & total ikut menghitung pembuka', async () => {
+  const s = await setup({ cfgExtra: { telegramNotifyShots: true, openerNotify: true, accountName: 'Akun4' } });
+  const msgs = [];
+  s.bot.tg = { send: (m) => msgs.push(m) };
+  await s.bot.tick();
+  assert.equal(s.orders.length, 1);
+  assert.match(msgs[0], /\[Akun4\].*🟦 <b>PEMBUKA BTC.* UP<\/b>/s);
+  assert.match(msgs[0], /2 kontrak @ 0\.80/);
+
+  // Hasil: pembuka menang -> hari ini & total memakai semua posisi bot
+  const now = new Date().toISOString();
+  s.bot.recentTrades.push({ ts: now, pnl: 0.38, won: true, strategy: 'opener' }, { ts: now, pnl: 1.9, won: true, strategy: 'sniper' });
+  s.bot.stratStats.opener = { trades: 1, wins: 1, pnl: 0.38, cost: 1.62 };
+  s.bot.stratStats.sniper = { trades: 1, wins: 1, pnl: 1.9, cost: 48 };
+  const t = s.bot.todayStats();
+  assert.deepEqual([t.botTrades, Math.round(t.botPnl * 100)], [2, 228]);
+  assert.deepEqual(s.bot.botTotals(), { pnl: 2.28, n: 2, w: 2 });
+  s.bot.writeStatus();
+  const st = JSON.parse(fs.readFileSync(path.join(s.bot.cfg.logDir, 'status.json'), 'utf8'));
+  assert.equal(st.today.botTrades, 2);
+  assert.equal(st.total.n, 2);
+
+  // Rem pembuka: satu peringatan Telegram, lalu diam
+  s.bot.recentTrades.push({ ts: now, pnl: -7, won: false, strategy: 'opener' });
+  s.entry.order = null;
+  s.entry.openerAttempts = 0;
+  await s.bot.handleOpener(s.entry, 120, { pUp: 0.93, dataOk: true }, 0.93, '[t]', '', 100);
+  await s.bot.handleOpener(s.entry, 110, { pUp: 0.93, dataOk: true }, 0.93, '[t]', '', 100);
+  assert.equal(msgs.filter((m) => /Rem pembuka aktif/.test(m)).length, 1);
+});

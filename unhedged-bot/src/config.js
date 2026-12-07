@@ -141,7 +141,7 @@ export function loadConfig() {
     openerMaxDailyLossUsd: num('OPENER_MAX_DAILY_LOSS_USD', 6),
     openerLearnTrades: num('OPENER_LEARN_TRADES', 20),
     openerAddSnipe: bool('OPENER_ADD_SNIPE', true),
-    openerNotify: bool('OPENER_NOTIFY', false),
+    openerNotify: bool('OPENER_NOTIFY', true),
     snipeMaxLossesPerDay: num('SNIPE_MAX_LOSSES_PER_DAY', 2),
     dailyProfitTargetUsd: num('DAILY_PROFIT_TARGET_USD', 0),
     // Selalu aktif: bila sniper tidak menembak, kirim order percobaan 1 kontrak di detik akhir.

@@ -436,6 +436,9 @@ membeli kecil (`OPENER_USD`, default $2) dari penjual yang ada bila peluang mode
   ikut dikalibrasi dari hasil nyata.
 - `OPENER_PROB_MODE=cal` memakai peluang yang sudah dikoreksi dari hasil nyata (lebih sering membeli);
   default `min` memakai yang paling hati-hati. Kalibrasi kini juga dipelajari di sisa 600 & 240 detik.
+- Telegram: tiap pembelian pembuka dikirim sebagai 🟦 PEMBUKA (matikan dengan `OPENER_NOTIFY=false`). PnL "hari ini" &
+  "total" di Telegram, ringkasan gabungan, dan dashboard menghitung sniper + pembuka. Rem pembuka dan rentang harga
+  yang diblokir karena terbukti rugi juga dikabarkan lewat Telegram.
 - Rem sendiri: `OPENER_MAX_DAILY_LOSS_USD`. Kekalahan pembuka tidak dihitung ke rem sniper.
 - Tidak menjamin beli di setiap round: tanpa penjual di harga yang masih untung, bot tidak membeli.
 - Risiko lebih tinggi daripada sniper (di tengah round arah bisa berbalik). Lihat hasilnya dengan

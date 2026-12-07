@@ -122,7 +122,7 @@ export class SummaryWatcher {
           // Round baru: ambil kurs terbaru sekarang, siap dipakai saat ringkasan dikirim
           this.fx?.refresh?.()?.catch?.(() => {});
         }
-        b.items.push({ account: a.name, asset: r.asset, durationSec: r.durationSec ?? 300, side: t.side, won: t.won, pnl: t.pnl, quantity: t.quantity, price: t.price });
+        b.items.push({ account: a.name, asset: r.asset, durationSec: r.durationSec ?? 300, side: t.side, won: t.won, pnl: t.pnl, quantity: t.quantity, price: t.price, strategy: t.strategy, opener: (r.paper?.openerQty ?? 0) > 0 });
         this.batches.set(key, b);
       }
     }
@@ -153,10 +153,11 @@ export class SummaryWatcher {
     const lines = ['📊 <b>RINGKASAN SEMUA AKUN</b>', `🕒 Round berakhir ${wib(b.endMs)} WIB`, '', '🎯 <b>Hasil round ini</b>'];
     for (const x of items) {
       lines.push(
-        `${x.won ? '✅' : '❌'} <b>${h(x.account)}</b> · ${h(label(x))} ${x.side.toUpperCase()} · ${Math.round(x.quantity)} @ ${x.price.toFixed(2)} → <b>${usd(x.pnl, true)}</b>`,
+        `${x.won ? '✅' : '❌'} <b>${h(x.account)}</b> · ${h(label(x))} ${x.side.toUpperCase()}${x.strategy === 'opener' ? ' 🟦' : x.opener ? ' 🟦+🎯' : ''} · ${Math.round(x.quantity)} @ ${x.price.toFixed(2)} → <b>${usd(x.pnl, true)}</b>`,
       );
     }
     // "Hari ini" bot berganti setiap 00:00 UTC = 07:00 WIB
+    if (items.some((x) => x.strategy === 'opener' || x.opener)) lines.push('<i>🟦 = pembuka $2 · 🟦+🎯 = pembuka lalu ditambah sniper</i>');
     lines.push(`💵 Total round: <b>${usd(roundPnl, true)}</b>`, '', LINE, '👤 <b>PER AKUN</b> · hari ini mulai 07:00 WIB', '');
     const all = { today: 0, shots: 0, wins: 0, total: 0, w: 0, n: 0, saldo: 0, saldoKnown: false };
     for (const a of this.accounts) {
@@ -166,9 +167,10 @@ export class SummaryWatcher {
         continue;
       }
       const t = s.today ?? {};
-      const tPnl = t.sniperPnl ?? 0;
-      const tN = t.sniperTrades ?? 0;
-      const tW = t.sniperWins ?? Math.max(0, tN - (t.snipeLosses ?? 0));
+      // botPnl = sniper + pembuka (versi bot lama hanya menulis sniperPnl)
+      const tPnl = t.botPnl ?? t.sniperPnl ?? 0;
+      const tN = t.botTrades ?? t.sniperTrades ?? 0;
+      const tW = t.botWins ?? t.sniperWins ?? Math.max(0, tN - (t.snipeLosses ?? 0));
       const w = s.total?.w ?? 0;
       const n = s.total?.n ?? 0;
       all.today += tPnl;

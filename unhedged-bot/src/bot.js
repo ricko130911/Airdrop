@@ -11,6 +11,9 @@ const fmt = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(x) 
 const usd = (x, sign = false) =>
   Number.isFinite(x) ? `${x < 0 ? '−' : sign && x > 0 ? '+' : ''}$${Math.abs(x).toFixed(2)}` : '-';
 
+/** Strategi yang dihitung sebagai hasil bot (bukan strategi lama 'model'). */
+const BOT_STRATEGIES = ['sniper', 'sniper-probe', 'opener'];
+
 export class Bot {
   /**
    * @param {{cfg:any, api: import('./api.js').UnhedgedApi, prices: import('./prices.js').PriceFeed, log:any}} deps
@@ -871,11 +874,18 @@ export class Bot {
     const cost = d.quantity * price;
     const left = Math.max(0, Math.round((entry.window.endMs - Date.now()) / 1000));
     const prob = Number.isFinite(d.prob) ? ` · yakin ${(d.prob * 100).toFixed(1)}%` : '';
+    const head = d.strategy === 'opener' ? '🟦 <b>PEMBUKA' : entry.opener ? '🎯 <b>TAMBAH (sniper)' : '🎯 <b>TEMBAK';
     this.notify(
-      `🎯 <b>TEMBAK ${h(this.label(entry))} ${d.side.toUpperCase()}</b>${d.fast ? ' ⚡' : ''}${this.live ? '' : ' [SIMULASI]'}\n` +
+      `${head} ${h(this.label(entry))} ${d.side.toUpperCase()}</b>${d.fast ? ' ⚡' : ''}${this.live ? '' : ' [SIMULASI]'}\n` +
         `${d.quantity} kontrak @ ${price.toFixed(2)} = ${usd(cost)}\n` +
         `Sisa ${left} dtk${prob}${status ? ` · ${h(status)}` : ''}`,
     );
+  }
+
+  /** Total semua posisi bot (sniper + probe + pembuka), untuk Telegram & ringkasan gabungan. */
+  botTotals() {
+    const by = this.stratStats;
+    return BOT_STRATEGIES.reduce((a, k) => ({ pnl: a.pnl + (by[k]?.pnl ?? 0), n: a.n + (by[k]?.trades ?? 0), w: a.w + (by[k]?.wins ?? 0) }), { pnl: 0, n: 0, w: 0 });
   }
 
   /** Total sniper akun ini (tembakan + probe). */
@@ -901,7 +911,7 @@ export class Bot {
         at: Date.now(),
         balance: Number.isFinite(this.account.available) ? this.account.available : null,
         today: this.todayStats(),
-        total: this.sniperTotals(),
+        total: this.botTotals(),
       };
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file + '.tmp', JSON.stringify(st));
@@ -915,13 +925,14 @@ export class Bot {
     if (this.live) await this.refreshRisk().catch(() => {}); // saldo terbaru
     if (this.cfg.telegramNotifyResults === false) return;
     const today = this.todayStats();
-    const tot = this.sniperTotals();
+    const tot = this.botTotals();
     const cost = trade.quantity * trade.price;
+    const kind = trade.strategy === 'opener' ? ' · pembuka' : entry.opener ? ' · pembuka + sniper' : '';
     this.notify(
-      `${trade.won ? '✅ <b>MENANG</b>' : '❌ <b>KALAH</b>'} — ${h(this.label(entry))} ${trade.side.toUpperCase()}${this.live ? '' : ' [SIMULASI]'}\n` +
+      `${trade.won ? '✅ <b>MENANG</b>' : '❌ <b>KALAH</b>'} — ${h(this.label(entry))} ${trade.side.toUpperCase()}${kind}${this.live ? '' : ' [SIMULASI]'}\n` +
         `${Math.round(trade.quantity)} kontrak @ ${trade.price.toFixed(2)} (${usd(cost)}) → <b>${usd(trade.pnl, true)}</b>\n` +
         `Hasil: ${outcomeUp ? 'UP' : 'DOWN'}${source && source !== 'unhedged' ? ` (${h(source)})` : ''}\n` +
-        `Hari ini: ${usd(today.sniperPnl, true)} (${today.sniperTrades} tembakan)\n` +
+        `Hari ini: ${usd(today.botPnl, true)} (${today.botTrades} posisi, pembuka ${usd(today.openerPnl, true)})\n` +
         `Total: ${usd(tot.pnl, true)} · menang ${tot.w}/${tot.n}` +
         (this.live && Number.isFinite(this.account.available) ? `\nSaldo: ${usd(this.account.available)}` : ''),
     );
@@ -975,11 +986,20 @@ export class Bot {
     let sniperTrades = 0;
     let sniperWins = 0;
     let openerPnl = 0;
+    // Semua posisi bot (sniper + pembuka): dipakai untuk PnL di Telegram, ringkasan gabungan & dashboard
+    let botPnl = 0;
+    let botTrades = 0;
+    let botWins = 0;
     for (const t of this.recentTrades) {
       if (new Date(t.ts).toISOString().slice(0, 10) !== day) continue;
       trades++;
       pnl += t.pnl;
       if (t.strategy === 'opener') openerPnl += t.pnl;
+      if (BOT_STRATEGIES.includes(t.strategy)) {
+        botPnl += t.pnl;
+        botTrades++;
+        if (t.won) botWins++;
+      }
       if (String(t.strategy ?? '').startsWith('sniper')) {
         sniperPnl += t.pnl;
         sniperTrades++;
@@ -988,7 +1008,7 @@ export class Bot {
       if (t.won) wins++;
       else if (t.strategy === 'sniper') snipeLosses++;
     }
-    return { day, pnl, trades, wins, snipeLosses, sniperPnl, sniperTrades, sniperWins, openerPnl };
+    return { day, pnl, trades, wins, snipeLosses, sniperPnl, sniperTrades, sniperWins, openerPnl, botPnl, botTrades, botWins };
   }
 
   /**
@@ -1157,7 +1177,14 @@ export class Bot {
     if ((entry.openerAttempts ?? 0) >= c.openerMaxAttempts) return say('sudah dicoba, menunggu jendela sniper');
     const today = this.todayStats();
     if (c.dailyProfitTargetUsd > 0 && today.pnl >= c.dailyProfitTargetUsd) return say(`target harian tercapai (+$${today.pnl.toFixed(2)})`);
-    if (c.openerMaxDailyLossUsd > 0 && today.openerPnl <= -c.openerMaxDailyLossUsd) return say(`rem: rugi pembuka hari ini $${(-today.openerPnl).toFixed(2)}, lanjut besok`);
+    if (c.openerMaxDailyLossUsd > 0 && today.openerPnl <= -c.openerMaxDailyLossUsd) {
+      if (this.openerRemDay !== today.day) {
+        this.openerRemDay = today.day;
+        this.log.warn(`Rem pembuka aktif: rugi pembuka hari ini $${(-today.openerPnl).toFixed(2)} >= $${c.openerMaxDailyLossUsd}. Pembelian kecil berhenti sampai 07:00 WIB; sniper tetap jalan.`);
+        this.notify(`🛑 <b>Rem pembuka aktif</b>: rugi pembuka hari ini ${usd(today.openerPnl, true)}. Pembelian kecil berhenti sampai 07:00 WIB, sniper tetap jalan.`);
+      }
+      return say(`rem: rugi pembuka hari ini $${(-today.openerPnl).toFixed(2)}, lanjut besok`);
+    }
     if (this.liveBook) {
       const live = this.liveBook.top(entry.market.id);
       if (live) {
@@ -1172,7 +1199,16 @@ export class Bot {
     let d = decideOpener({ prob, side, book: entry.book, feeRate: entry.feeRate ?? 0, cfg: c, exposureLeftUsd });
     if (d.action !== 'buy') return say(d.reason);
     const verdict = this.learner.openerVerdict(d.price, c.openerLearnTrades);
-    if (verdict.blocked) return say(`dilewati, ${verdict.reason}`);
+    if (verdict.blocked) {
+      const key = `${today.day}:${verdict.bucket}`;
+      this.openerBlockLogged ??= new Set();
+      if (!this.openerBlockLogged.has(key)) {
+        this.openerBlockLogged.add(key);
+        this.log.warn(`Bot belajar: pembuka di ${verdict.reason}; rentang ini dilewati sampai hasilnya membaik`);
+        this.notify(`🧠 <b>Bot belajar</b>: pembuka di ${h(verdict.reason)}. Rentang harga ini dilewati sampai hasilnya membaik.`);
+      }
+      return say(`dilewati, ${verdict.reason}`);
+    }
     if (entry.bookSource === 'gateway' && c.snipeCapToDepth !== false) {
       const depth = Math.floor(this.liveBook.depth(entry.market.id, side, d.price));
       if (depth >= 1 && depth < d.quantity) d = { ...d, quantity: depth, stakeUsd: depth * d.price };
