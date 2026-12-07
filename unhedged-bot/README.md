@@ -414,6 +414,9 @@ tiba: order terkirim tetapi tidak terisi.
 - Bot membeli paling banyak sejumlah kontrak yang benar-benar dijual saat itu (`SNIPE_CAP_TO_DEPTH=true`),
   jadi tidak ada sisa order yang menggantung lalu dibatalkan.
 - Satu market tidak bisa ditembak dua kali bersamaan (evaluasi tick dan event WebSocket dikunci per market).
+- Bila gateway terputus, bot tetap trading memakai REST dan terus mencoba menyambung ulang. Selama terputus,
+  log mencatat `masih terputus sejak ...` tiap 5 menit beserta error terakhir. Bila terputus lebih dari
+  `GATEWAY_ALERT_MIN` menit (default 5), Telegram mendapat satu peringatan, lalu satu pesan saat tersambung lagi.
 - Request REST berkurang: harga acuan dan status market dicek setiap `LIVEBOOK_REST_MS` (15 dtk).
 - Bila WebSocket terputus atau data belum siap, bot otomatis memakai REST seperti biasa lalu menyambung ulang.
 - Dashboard: bar ping menampilkan `⚡ order book langsung: tersambung (x/y market)` dan kolom Ask diberi ⚡.

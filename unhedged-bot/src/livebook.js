@@ -34,6 +34,9 @@ export class LiveBook {
     this.reconnects = 0;
     this.lastMsgAt = null;
     this.lastError = null;
+    this.downSince = null; // sejak kapan gateway tidak tersambung (null = tersambung)
+    this.downLogAt = 0;
+    this.downLogEveryMs = 5 * 60_000;
     this.counts = { events: 0, trades: 0, snapshots: 0 };
     this.timers = [];
   }
@@ -80,18 +83,24 @@ export class LiveBook {
       this.connected = true;
       this.connectedAt = this.now();
       this.backoff = this.reconnectMs;
-      this.log?.info?.(`Order book langsung (gateway) tersambung${this.markets.size ? `, berlangganan ${this.markets.size} market` : ''}`);
+      const downMin = this.downSince !== null && this.reconnects > 0 ? (this.connectedAt - this.downSince) / 60_000 : null;
+      this.downSince = null;
+      this.log?.info?.(
+        `Order book langsung (gateway) tersambung${downMin !== null ? ` kembali setelah terputus ${downMin.toFixed(1)} menit` : ''}${this.markets.size ? `, berlangganan ${this.markets.size} market` : ''}`,
+      );
       for (const m of this.markets.values()) this.subscribe(m);
     };
     ws.onmessage = (e) => {
       if (ws === this.ws) this.onMessage(e);
     };
+    let wsError = null;
     ws.onerror = (e) => {
-      this.lastError = e?.message ?? 'error WebSocket';
+      wsError = e?.message || e?.error?.message || null;
+      this.lastError = wsError ?? 'error WebSocket';
     };
     ws.onclose = (e) => {
       if (ws !== this.ws) return;
-      this.dropConnection(`koneksi ditutup (kode ${e?.code ?? '?'}${e?.reason ? ' ' + e.reason : ''})`);
+      this.dropConnection(`koneksi ditutup (kode ${e?.code ?? '?'}${e?.reason ? ' ' + e.reason : ''})${wsError ? ': ' + wsError : ''}`);
     };
   }
 
@@ -109,12 +118,26 @@ export class LiveBook {
     }
     if (this.stopped) return;
     this.lastError = reason;
-    if (wasConnected) this.log?.warn?.(`Order book langsung terputus: ${reason}. Sementara memakai REST, sambung ulang ${this.backoff / 1000} dtk lagi`);
+    if (wasConnected) {
+      this.downSince = this.now();
+      this.downLogAt = this.downSince;
+      this.log?.warn?.(`Order book langsung terputus: ${reason}. Sementara memakai REST, sambung ulang ${this.backoff / 1000} dtk lagi`);
+    }
     this.scheduleReconnect();
   }
 
   scheduleReconnect() {
     if (this.stopped) return;
+    // Sambung ulang yang terus gagal dulu tidak tercatat sama sekali: sekarang dicatat tiap 5 menit
+    const now = this.now();
+    if (this.downSince === null) this.downSince = now;
+    if (now - this.downLogAt >= this.downLogEveryMs && now - this.downSince >= this.downLogEveryMs) {
+      this.downLogAt = now;
+      this.log?.warn?.(
+        `Order book langsung masih terputus sejak ${new Date(this.downSince).toISOString().slice(11, 19)} UTC ` +
+          `(${this.reconnects} percobaan sambung ulang, error terakhir: ${this.lastError ?? '-'}). Bot tetap trading memakai REST`,
+      );
+    }
     const t = setTimeout(() => {
       this.reconnects++;
       this.connect();
@@ -334,6 +357,7 @@ export class LiveBook {
       markets: ms.length,
       ready: ms.filter((m) => m.ready).length,
       reconnects: this.reconnects,
+      downSince: this.downSince,
       lastMsgAt: this.lastMsgAt,
       events: this.counts.events,
       trades: this.counts.trades,

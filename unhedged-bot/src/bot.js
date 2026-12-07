@@ -166,7 +166,10 @@ export class Bot {
     this.fastMode = this.cfg.strategy === 'sniper' && byEnd().some((e) => leftOf(e) <= snipeWatchAt + 3 && leftOf(e) > stopAt - 1);
 
     // Order book langsung: ikuti market yang mendekati penutupan, lepaskan yang sudah selesai
-    if (this.liveBook) this.syncLiveBook();
+    if (this.liveBook) {
+      this.syncLiveBook();
+      this.checkLiveBookHealth();
+    }
     // PnL resmi Unhedged hari ini (tiap ~2 menit, di latar belakang: tidak menahan tembakan)
     if (this.live) this.refreshOfficialToday().catch(() => {});
 
@@ -1362,6 +1365,31 @@ export class Bot {
       } else if (left <= -5 && lb.isTracked(id)) lb.untrack(id);
     }
     for (const id of [...lb.markets.keys()]) if (!this.markets.has(id)) lb.untrack(id);
+  }
+
+  /**
+   * Satu pesan Telegram bila order book langsung (gateway) terputus lebih dari GATEWAY_ALERT_MIN menit,
+   * dan satu pesan saat tersambung lagi. Selama terputus bot tetap trading memakai REST.
+   */
+  checkLiveBookHealth(now = Date.now()) {
+    const lb = this.liveBook;
+    const minutes = this.cfg.gatewayAlertMin ?? 5;
+    if (!lb || !(minutes > 0)) return;
+    const since = lb.connected ? null : lb.downSince;
+    if (since !== null && since !== undefined && !this.gatewayAlertSince && now - since >= minutes * 60_000) {
+      this.gatewayAlertSince = since;
+      const at = new Date(since + 7 * 3600_000).toISOString().slice(11, 16);
+      this.log.warn(`Order book langsung (gateway) terputus sejak ${at} WIB: ${lb.lastError ?? '-'}`);
+      this.notify(
+        `⚠️ <b>Order book langsung terputus</b> sejak ${at} WIB (${Math.round((now - since) / 60_000)} menit)\n` +
+          `Error: <code>${h(String(lb.lastError ?? '-')).slice(0, 200)}</code>\n` +
+          'Bot tetap trading memakai REST (lebih lambat). Pesan berikutnya dikirim saat tersambung lagi.',
+      );
+    } else if (lb.connected && this.gatewayAlertSince) {
+      const mins = Math.round((now - this.gatewayAlertSince) / 60_000);
+      this.gatewayAlertSince = null;
+      this.notify(`✅ <b>Order book langsung tersambung lagi</b> (terputus ±${mins} menit). Mode kilat aktif kembali.`);
+    }
   }
 
   /** Dipanggil LiveBook setiap ada perubahan order book (seketika, tanpa menunggu tick). */

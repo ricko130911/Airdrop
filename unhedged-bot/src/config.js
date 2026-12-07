@@ -123,6 +123,7 @@ export function loadConfig() {
     bookSource: str('BOOK_SOURCE', 'rest').toLowerCase(),
     // Mode kilat: mulai mengikuti order book market sekian detik sebelum tutup
     liveBookLeadSec: num('LIVEBOOK_LEAD_SEC', 120),
+    gatewayAlertMin: num('GATEWAY_ALERT_MIN', 5), // Telegram bila order book langsung terputus > N menit (0 = mati)
     // Mode kilat: data market lewat REST tetap diambil sesekali (ms) untuk harga acuan & status
     liveBookRestMs: num('LIVEBOOK_REST_MS', 15_000),
     // Mode kilat: jumlah beli dibatasi sebanyak kontrak yang benar-benar dijual (tidak ada sisa order menggantung)

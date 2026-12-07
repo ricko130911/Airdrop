@@ -169,3 +169,51 @@ test('LiveBook: market belum ada di katalog gateway dicoba lagi; untrack mengiri
   assert.equal(lb.top('M2'), null);
   lb.stop();
 });
+
+test('LiveBook: gateway mati lama -> dicatat tiap 5 menit (dulu diam), lalu "tersambung kembali"', async () => {
+  let mode = 'open';
+  let t = Date.parse('2026-12-07T07:04:41Z');
+  const logs = [];
+  class WS {
+    constructor() {
+      this.readyState = 0;
+      WS.last = this;
+      setTimeout(() => {
+        if (mode === 'open') {
+          this.readyState = 1;
+          this.onopen?.();
+        } else {
+          this.onerror?.({ message: 'Unexpected server response: 502' });
+          this.onclose?.({ code: 1006 });
+        }
+      }, 1);
+    }
+    send() {}
+    close(code = 1012, reason = 'market gateway stopped; reconnect required') {
+      this.readyState = 3;
+      this.onclose?.({ code, reason });
+    }
+  }
+  const log = { info: (m) => logs.push('I ' + m), warn: (m) => logs.push('W ' + m), debug() {} };
+  const lb = new LiveBook({ WebSocketImpl: WS, url: 'wss://t', now: () => t, reconnectMs: 5, housekeepMs: 60_000, log });
+  lb.start();
+  for (let i = 0; i < 100 && !lb.connected; i++) await sleep(5);
+  assert.ok(lb.connected);
+  mode = 'fail';
+  WS.last.close();
+  assert.match(logs.at(-1), /terputus: koneksi ditutup \(kode 1012 market gateway stopped/);
+  assert.equal(lb.status().downSince, t);
+  const quiet = logs.length;
+  await sleep(30);
+  assert.equal(logs.length, quiet); // < 5 menit: belum ada catatan tambahan
+  t += 6 * 60_000;
+  for (let i = 0; i < 100 && !logs.some((l) => /masih terputus/.test(l)); i++) await sleep(5);
+  assert.match(logs.find((l) => /masih terputus/.test(l)), /sejak 07:04:41 UTC \(\d+ percobaan sambung ulang, error terakhir: koneksi ditutup \(kode 1006\): Unexpected server response: 502\)/);
+  mode = 'open';
+  t += 60_000;
+  for (let i = 0; i < 200 && !lb.connected; i++) await sleep(5);
+  assert.ok(lb.connected);
+  assert.match(logs.at(-1), /tersambung kembali setelah terputus 7\.0 menit/);
+  assert.equal(lb.status().downSince, null);
+  lb.stop();
+});
