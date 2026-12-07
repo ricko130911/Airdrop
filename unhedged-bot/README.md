@@ -129,6 +129,8 @@ pool dan hanya bertaruh bila expected value ≥ `MIN_EDGE`.
    ringkasan, dan `hasil` sama dengan website, termasuk bila di market yang sama Anda juga membeli manual.
    Butuh scope `portfolio:read`. Bila riwayat resmi belum muncul (±1 menit) atau tidak bisa dibaca, bot memakai
    hitungan fill-nya sendiri dan menulis peringatan di log.
+   Telegram dan ringkasan gabungan juga menampilkan **Resmi Unhedged hari ini** (semua market akun yang selesai
+   sejak 07:00 WIB, termasuk pembelian yang bukan dari bot) beserta selisihnya: `di luar bot +$X`.
 6. Setelah ±50 tembakan live dengan hasil mirip simulasi, naikkan bertahap (misalnya `SNIPE_USD=3`,
    `SNIPE_LOCKED_USD=6`, `SNIPE_MAX_USD=10`).
 
@@ -468,7 +470,10 @@ node src/index.js cocokkan 12     # 12 jam terakhir
 
 Per akun: total untung/rugi menurut **Riwayat Pasar Unhedged** vs menurut catatan bot, lalu daftar market yang
 berbeda: jumlah saham/biaya berbeda (mis. ada beli manual di website), ada di Unhedged tapi tidak tercatat bot,
-atau dicatat bot tapi tidak ada di Unhedged. Memakai `UNHEDGED_API_KEY` tiap akun (scope `portfolio:read`).
+atau dicatat bot tapi tidak ada di Unhedged. Untuk market yang tidak tercatat bot ditulis apakah bot pernah mengirim
+order ke sana; `DI LUAR BOT` = bot tidak pernah order di market itu (dibeli program/orang lain). Bila market yang
+sama dibeli di luar bot di semua akun sekaligus, muncul `PERHATIAN`. Memakai `UNHEDGED_API_KEY` tiap akun
+(scope `portfolio:read`).
 
 ## Radar pasar: di mana masih ada transaksi? (hanya membaca)
 

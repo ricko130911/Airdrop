@@ -159,7 +159,8 @@ export class SummaryWatcher {
     // "Hari ini" bot berganti setiap 00:00 UTC = 07:00 WIB
     if (items.some((x) => x.strategy === 'opener' || x.opener)) lines.push('<i>🟦 = pembuka $2 · 🟦+🎯 = pembuka lalu ditambah sniper</i>');
     lines.push(`💵 Total round: <b>${usd(roundPnl, true)}</b>`, '', LINE, '👤 <b>PER AKUN</b> · hari ini mulai 07:00 WIB', '');
-    const all = { today: 0, shots: 0, wins: 0, total: 0, w: 0, n: 0, saldo: 0, saldoKnown: false };
+    const all = { today: 0, shots: 0, wins: 0, total: 0, w: 0, n: 0, saldo: 0, saldoKnown: false, off: 0, offN: 0, offKnown: false };
+    const day = new Date().toISOString().slice(0, 10);
     for (const a of this.accounts) {
       const s = this.statusOf(a);
       if (!s) {
@@ -184,9 +185,17 @@ export class SummaryWatcher {
         all.saldoKnown = true;
       }
       const dot = tN === 0 ? '⚪' : tPnl < 0 ? '🔴' : '🟢';
+      // Angka resmi Unhedged hari ini (semua posisi akun, termasuk pembelian di luar bot)
+      const off = s.official?.day === day ? s.official : null;
+      if (off) {
+        all.off += off.pnl;
+        all.offN += off.n;
+        all.offKnown = true;
+      }
       lines.push(
         `${dot} <b>${h(a.name)}</b> · saldo <b>${usd(s.balance)}</b>`,
-        `├ Hari ini: <b>${usd(tPnl, true)}</b> · ${tN} tembakan · win ${winPct(tW, tN)}`,
+        `├ Hari ini${off ? ' (bot)' : ''}: <b>${usd(tPnl, true)}</b> · ${tN} tembakan · win ${winPct(tW, tN)}`,
+        ...(off ? [`├ Resmi Unhedged: <b>${usd(off.pnl, true)}</b> (${off.n} market)${Math.abs(off.pnl - tPnl) >= 0.01 ? ` · di luar bot ${usd(off.pnl - tPnl, true)}` : ''}`] : []),
         `└ Total: <b>${usd(s.total?.pnl ?? 0, true)}</b> · win ${winPct(w, n)} (${w}/${n})`,
         '',
       );
@@ -194,7 +203,8 @@ export class SummaryWatcher {
     lines.push(
       LINE,
       '🏆 <b>SEMUA AKUN</b>',
-      `├ Hari ini: <b>${usd(all.today, true)}</b>${this.idr(all.today, true)} · ${all.shots} tembakan · win ${winPct(all.wins, all.shots)}`,
+      `├ Hari ini${all.offKnown ? ' (bot)' : ''}: <b>${usd(all.today, true)}</b>${this.idr(all.today, true)} · ${all.shots} tembakan · win ${winPct(all.wins, all.shots)}`,
+      ...(all.offKnown ? [`├ Resmi Unhedged hari ini: <b>${usd(all.off, true)}</b>${this.idr(all.off, true)} (${all.offN} market)`] : []),
       `├ Total: <b>${usd(all.total, true)}</b>${this.idr(all.total, true)} · win ${winPct(all.w, all.n)} (${all.w}/${all.n})`,
       `└ Saldo: <b>${all.saldoKnown ? usd(all.saldo) : '-'}</b>${all.saldoKnown ? this.idr(all.saldo) : ''}`,
     );

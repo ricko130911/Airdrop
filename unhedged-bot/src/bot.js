@@ -5,6 +5,7 @@ import { Learner, CHECKPOINTS, RECORD_VERSION, forEachRecord, isSettleRecord, tr
 import path from 'node:path';
 import fs from 'node:fs';
 import { escapeHtml as h } from './notify.js';
+import { officialHistory } from './reconcile.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmt = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(x) ? '-' : x.toFixed(d));
@@ -51,6 +52,7 @@ export class Bot {
     this.history = []; // market yang sudah selesai (untuk dashboard, dibatasi 500 terakhir)
     // Trade 48 jam terakhir untuk statistik "hari ini" & rem harian (TIDAK boleh memakai history yang dibatasi)
     this.recentTrades = [];
+    this.official = null; // PnL resmi Unhedged hari ini (semua posisi akun, termasuk di luar bot)
     this.account = { available: null, total: null, lockedEngine: null, username: null };
     this.lastPriceRefresh = 0;
     this.stratStats = {}; // statistik per strategi (sniper, sniper-probe, model)
@@ -165,6 +167,8 @@ export class Bot {
 
     // Order book langsung: ikuti market yang mendekati penutupan, lepaskan yang sudah selesai
     if (this.liveBook) this.syncLiveBook();
+    // PnL resmi Unhedged hari ini (tiap ~2 menit, di latar belakang: tidak menahan tembakan)
+    if (this.live) this.refreshOfficialToday().catch(() => {});
 
     // 1) PRIORITAS: market di jendela trading diproses lebih dulu, sebelum pekerjaan lain
     //    (discovery, harga dashboard, settle) supaya tembakan tidak terlambat.
@@ -821,6 +825,7 @@ export class Bot {
     this.log.journal(record);
     this.learner.addRecord(record);
     const trade = this.applySettleRecord(record);
+    if (trade && this.live) await this.refreshOfficialToday(true).catch(() => {});
     if (trade && !trade.probe && (trade.strategy !== 'opener' || this.cfg.openerNotify) && (this.live || this.cfg.telegramNotifyDry)) await this.notifyResult(entry, trade, outcomeUp, source);
     if (trade) this.writeStatus();
     const s = this.stats;
@@ -928,6 +933,44 @@ export class Bot {
     }
   }
 
+  /**
+   * PnL RESMI akun hari ini (mulai 00:00 UTC = 07:00 WIB) dari riwayat posisi Unhedged: semua market yang
+   * selesai hari ini, termasuk pembelian yang bukan dari bot. Sama dengan menjumlah Riwayat Pasar di website.
+   */
+  async refreshOfficialToday(force = false) {
+    if (!this.live || typeof this.api.history !== 'function' || this.officialBusy) return this.official;
+    if (!force && this.officialAt && Date.now() - this.officialAt < 120_000) return this.official;
+    this.officialBusy = true;
+    this.officialAt = Date.now();
+    try {
+      const day = new Date().toISOString().slice(0, 10);
+      const rows = await officialHistory(this.api, { sinceMs: Date.parse(day + 'T00:00:00Z'), untilMs: Date.now() + 60_000 });
+      let pnl = 0;
+      let wins = 0;
+      for (const o of rows.values()) {
+        pnl += o.pnl;
+        if (o.pnl > 0) wins++;
+      }
+      this.official = { day, pnl: Math.round(pnl * 1e6) / 1e6, n: rows.size, wins, at: Date.now() };
+    } catch (e) {
+      if (!this.officialWarned) {
+        this.officialWarned = true;
+        this.log.warn(`Riwayat posisi resmi (portfolio/me/history) gagal dibaca: ${e.message}. Pastikan API key punya izin portfolio:read.`);
+      }
+    } finally {
+      this.officialBusy = false;
+    }
+    return this.official;
+  }
+
+  /** Baris "Resmi Unhedged hari ini" (null bila belum ada data hari ini). */
+  officialLine(botPnl) {
+    const o = this.official;
+    if (!o || o.day !== new Date().toISOString().slice(0, 10)) return null;
+    const outside = o.pnl - botPnl;
+    return `Resmi Unhedged hari ini: <b>${usd(o.pnl, true)}</b> (${o.n} market)` + (Math.abs(outside) >= 0.01 ? ` · di luar bot ${usd(outside, true)}` : '');
+  }
+
   /** Kirim notifikasi Telegram (bila dikonfigurasi). Tidak pernah melempar error. */
   notify(html) {
     try {
@@ -981,6 +1024,7 @@ export class Bot {
         balance: Number.isFinite(this.account.available) ? this.account.available : null,
         today: this.todayStats(),
         total: this.botTotals(),
+        official: this.official,
       };
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file + '.tmp', JSON.stringify(st));
@@ -1001,7 +1045,8 @@ export class Bot {
       `${trade.won ? '✅ <b>MENANG</b>' : '❌ <b>KALAH</b>'} — ${h(this.label(entry))} ${trade.side.toUpperCase()}${kind}${this.live ? '' : ' [SIMULASI]'}\n` +
         `${fmtQty(trade.quantity)} saham @ ${trade.price.toFixed(2)} (biaya ${usd(cost)}) → <b>${usd(trade.pnl, true)}</b>\n` +
         `Hasil: ${outcomeUp ? 'UP' : 'DOWN'}${source && source !== 'unhedged' ? ` (${h(source)})` : ''}\n` +
-        `Hari ini: ${usd(today.botPnl, true)} (${today.botTrades} posisi, pembuka ${usd(today.openerPnl, true)})\n` +
+        `Hari ini${this.officialLine(today.botPnl) ? ' (bot)' : ''}: ${usd(today.botPnl, true)} (${today.botTrades} posisi, pembuka ${usd(today.openerPnl, true)})\n` +
+        (this.officialLine(today.botPnl) ? `${this.officialLine(today.botPnl)}\n` : '') +
         `Total: ${usd(tot.pnl, true)} · menang ${tot.w}/${tot.n}` +
         (this.live && Number.isFinite(this.account.available) ? `\nSaldo: ${usd(this.account.available)}` : ''),
     );

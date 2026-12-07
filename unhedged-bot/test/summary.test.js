@@ -141,3 +141,23 @@ test('Ringkasan gabungan: hari ini memakai botPnl (sniper + pembuka) dan menanda
   assert.match(sent[0], /CC UP 🟦 · 2 @ 0\.80/);
   assert.match(sent[0], /Hari ini: <b>\+\$2\.28<\/b> · 2 tembakan/);
 });
+
+test('Ringkasan gabungan: baris "Resmi Unhedged" (semua posisi akun, termasuk di luar bot) bila tersedia', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-sum-off-'));
+  const logDir = path.join(dir, 'logs');
+  fs.mkdirSync(logDir);
+  fs.writeFileSync(path.join(logDir, 'decisions.jsonl'), '');
+  const sent = [];
+  const w = new SummaryWatcher({ accounts: [{ name: 'Akun1', logDir }], notifier: { send: (m) => sent.push(m) }, waitMs: 0 });
+  const day = new Date().toISOString().slice(0, 10);
+  fs.writeFileSync(
+    path.join(logDir, 'status.json'),
+    JSON.stringify({ balance: 100, today: { botPnl: 6.29, botTrades: 30, botWins: 27 }, total: { pnl: 6.29, w: 27, n: 30 }, official: { day, pnl: 15.61, n: 78, wins: 70 } }),
+  );
+  const rec = { kind: 'settle', v: RECORD_VERSION, live: true, ts: new Date().toISOString(), marketId: 'X', asset: 'CC', endMs: Date.now(), durationSec: 300, outcomeUp: 1, paper: { side: 'up', price: 0.8, quantity: 2, fee: 0.02, strategy: 'opener' } };
+  fs.appendFileSync(path.join(logDir, 'decisions.jsonl'), JSON.stringify(rec) + '\n');
+  w.poll();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /├ Hari ini \(bot\): <b>\+\$6\.29<\/b> · 30 tembakan[^\n]*\n├ Resmi Unhedged: <b>\+\$15\.61<\/b> \(78 market\) · di luar bot \+\$9\.32/);
+  assert.match(sent[0], /├ Resmi Unhedged hari ini: <b>\+\$15\.61<\/b> \(78 market\)/);
+});

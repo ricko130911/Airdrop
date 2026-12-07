@@ -94,12 +94,17 @@ test('settle: memakai biaya & pembayaran resmi Unhedged (termasuk beli manual di
   assert.ok(res, s.msgs.join('\n'));
   assert.match(res, /4\.50 saham @ 0\.80 \(biaya \$3\.62\) → <b>\+\$0\.88<\/b>/);
   assert.equal(s.bot.botTotals().pnl, 0.88);
+  // Baris resmi hari ini: semua posisi akun (di sini juga market LAIN yang bukan dari bot)
+  assert.match(res, /Hari ini \(bot\): \+\$0\.88[^\n]*\nResmi Unhedged hari ini: <b>[−-]\$49\.12<\/b> \(2 market\) · di luar bot [−-]\$50\.00/);
+  s.bot.writeStatus();
+  const st = JSON.parse(fs.readFileSync(path.join(s.bot.cfg.logDir, 'status.json'), 'utf8'));
+  assert.deepEqual([st.official.pnl, st.official.n], [-49.12, 2]);
 });
 
 test('settle: riwayat resmi belum muncul -> tunggu, lalu pakai fill bot; API gagal -> langsung pakai fill bot', async () => {
   let n = 0;
-  const s = await boughtAndResolved(() => async () => {
-    n++;
+  const s = await boughtAndResolved(() => async (q) => {
+    if (q.marketId) n++;
     return { positions: [] };
   });
   for (let i = 0; i < 12; i++) assert.equal(await s.bot.settle(s.entry), false);
@@ -150,7 +155,8 @@ test('cocokkan: selisih catatan bot vs Riwayat Pasar per market', async () => {
   assert.deepEqual(r.diffs.map((d) => d.kind).sort(), ['beda', 'hanya-bot', 'hanya-resmi']);
   const txt = formatCompare([r, { name: 'Akun2', error: 'HTTP 403' }], 12);
   assert.match(txt, /CC DOWN: Unhedged 5\.84 saham, biaya \$3\.77 → \+\$2\.07 \| bot 3 @ 0\.58 → \+\$1\.26/);
-  assert.match(txt, /SOL Up or Down.*tidak tercatat bot/);
+  assert.match(txt, /SOL Up or Down.*Unhedged 3 saham, biaya \$2\.00 → -\$2\.00 · bot TIDAK pernah order di market ini/);
+  assert.match(txt, /DI LUAR BOT: 1 market \(bot tidak pernah order di sana\), biaya \$2\.00 → -\$2\.00/);
   assert.match(txt, /dicatat bot 2 @ 0\.80.*tidak ada di Unhedged/);
   assert.match(txt, /Akun2: tidak bisa dibaca \(HTTP 403\)/);
 });

@@ -54,9 +54,19 @@ export function botResults(logDir, { sinceMs, untilMs }) {
   return out;
 }
 
+/** Market yang pernah dikirimi order oleh bot (catatan 'order'). */
+export function botOrderMarkets(logDir, sinceMs) {
+  const out = new Set();
+  forEachRecord(path.join(logDir, 'decisions.jsonl'), (r) => {
+    if (r.kind === 'order' && r.marketId && r.live !== false && !(Date.parse(r.ts) < sinceMs)) out.add(r.marketId);
+  });
+  return out;
+}
+
 export async function compareAccount({ name, api, logDir, sinceMs, untilMs }) {
   const off = await officialHistory(api, { sinceMs, untilMs });
   const bot = botResults(logDir, { sinceMs, untilMs });
+  const ordered = botOrderMarkets(logDir, sinceMs - 3 * 3600_000);
   const nearEdge = (at) => at !== null && (at - sinceMs < BOUNDARY_MS || untilMs - at < BOUNDARY_MS);
   const diffs = [];
   for (const id of new Set([...off.keys(), ...bot.keys()])) {
@@ -64,12 +74,19 @@ export async function compareAccount({ name, api, logDir, sinceMs, untilMs }) {
     const b = bot.get(id);
     if (o && b) {
       if (Math.abs(o.pnl - b.pnl) >= 0.01) diffs.push({ kind: 'beda', o, b });
-    } else if (o && !nearEdge(o.at)) diffs.push({ kind: 'hanya-resmi', o });
+    } else if (o && !nearEdge(o.at)) diffs.push({ kind: 'hanya-resmi', o, botOrdered: ordered.has(id) });
     else if (b && !nearEdge(b.at)) diffs.push({ kind: 'hanya-bot', b });
   }
   diffs.sort((x, y) => (y.o?.at ?? y.b?.at ?? 0) - (x.o?.at ?? x.b?.at ?? 0));
   const sum = (m) => [...m.values()].reduce((s, x) => s + x.pnl, 0);
-  return { name, official: { n: off.size, pnl: sum(off) }, bot: { n: bot.size, pnl: sum(bot) }, diffs };
+  const outside = diffs.filter((d) => d.kind === 'hanya-resmi' && !d.botOrdered);
+  return {
+    name,
+    official: { n: off.size, pnl: sum(off) },
+    bot: { n: bot.size, pnl: sum(bot) },
+    outside: { n: outside.length, cost: outside.reduce((s, d) => s + d.o.cost, 0), pnl: outside.reduce((s, d) => s + d.o.pnl, 0), ids: outside.map((d) => d.o.marketId) },
+    diffs,
+  };
 }
 
 const usd = (x) => `${x < 0 ? '-' : '+'}$${Math.abs(x).toFixed(2)}`;
@@ -89,6 +106,7 @@ export function formatCompare(results, hours) {
       `${r.name}: Unhedged ${usd(r.official.pnl)} (${r.official.n} market) · catatan bot ${usd(r.bot.pnl)} (${r.bot.n} market)` +
         (Math.abs(gap) >= 0.01 ? ` · selisih ${usd(gap)}` : ' · SAMA'),
     );
+    if (r.outside?.n) L.push(`  DI LUAR BOT: ${r.outside.n} market (bot tidak pernah order di sana), biaya $${r.outside.cost.toFixed(2)} → ${usd(r.outside.pnl)}`);
     for (const d of r.diffs.slice(0, 12)) {
       if (d.kind === 'beda') {
         L.push(
@@ -96,13 +114,30 @@ export function formatCompare(results, hours) {
             ` | bot ${qty(d.b.quantity)} @ ${d.b.price.toFixed(2)} → ${usd(d.b.pnl)}`,
         );
       } else if (d.kind === 'hanya-resmi') {
-        L.push(`  ${wib(d.o.at)} WIB ${d.o.question.slice(0, 32)}: ada di Unhedged (biaya $${d.o.cost.toFixed(2)} → ${usd(d.o.pnl)}), tidak tercatat bot (beli manual / bot restart?)`);
+        L.push(
+          `  ${wib(d.o.at)} WIB ${d.o.question.slice(0, 32)}: Unhedged ${qty(d.o.shares)} saham, biaya $${d.o.cost.toFixed(2)} → ${usd(d.o.pnl)} · ` +
+            (d.botOrdered ? 'bot order di sini tapi tercatat tidak terisi' : 'bot TIDAK pernah order di market ini'),
+        );
       } else {
         L.push(`  ${wib(d.b.at)} WIB ${d.b.asset} ${d.b.side.toUpperCase()}: dicatat bot ${qty(d.b.quantity)} @ ${d.b.price.toFixed(2)} → ${usd(d.b.pnl)}, tidak ada di Unhedged (order tidak terisi?)`);
       }
     }
     if (r.diffs.length > 12) L.push(`  ... dan ${r.diffs.length - 12} market lain`);
   }
-  L.push('', 'Mulai versi ini, hasil yang dikirim ke Telegram memakai angka resmi Unhedged (biaya & pembayaran dari Riwayat Pasar).');
+  // Pembelian di luar bot yang muncul di SEMUA akun pada market yang sama = satu sumber yang membeli di semua akun
+  const ok = results.filter((r) => !r.error && r.outside);
+  if (ok.length > 1) {
+    const sets = ok.map((r) => new Set(r.outside.ids));
+    const common = [...sets[0]].filter((id) => sets.every((s) => s.has(id)));
+    if (common.length) {
+      L.push(
+        '',
+        `PERHATIAN: ${common.length} market dibeli DI LUAR bot di semua ${ok.length} akun sekaligus (market & nominal sama).`,
+        'Bot ini hanya membeli saham bulat lewat order Limit, tidak pernah membeli dengan nominal dolar.',
+        'Cek: apakah ada program/bot lain, fitur otomatis, atau orang lain yang memakai API key / login akun ini?',
+      );
+    }
+  }
+  L.push('', 'Hasil yang dikirim ke Telegram memakai angka resmi Unhedged untuk market yang dibeli bot, plus baris "Resmi Unhedged hari ini" untuk semua posisi akun.');
   return L.join('\n');
 }
