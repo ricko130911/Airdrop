@@ -65,6 +65,10 @@ class EdgeSettings:
     small_min_prob: float = 0.90
     small_min_edge: float = 0.01
     small_max_per_end: int = 4         # maks tembakan kecil uang asli per waktu selesai, semua market
+    # Taruhan besar hanya bila arah PASTI: di atas taruhan minimal baru boleh bila peluang uji stres
+    # >= sure_start, naik bertahap sampai taruhan maksimal di >= sure_full.
+    sure_start: float = 0.90
+    sure_full: float = 0.97
 
     @classmethod
     def from_env(cls) -> "EdgeSettings":
@@ -99,6 +103,8 @@ class EdgeSettings:
             small_min_prob=num("BOT_EDGE_KECIL_MIN_PROB", d.small_min_prob),
             small_min_edge=num("BOT_EDGE_KECIL_MIN_EDGE", d.small_min_edge),
             small_max_per_end=max(0, int(num("BOT_MAX_KECIL_PER_WAKTU", d.small_max_per_end))),
+            sure_start=num("BOT_PASTI_MULAI", d.sure_start),
+            sure_full=num("BOT_PASTI_PENUH", d.sure_full),
         )
 
     def for_duration(self, round_seconds: int) -> "EdgeSettings":
@@ -190,6 +196,20 @@ def kelly_fraction_binary(p: float, price: float) -> float:
     if not 0 < price < 1:
         return 0.0
     return max(0.0, (p - price) / (1.0 - price))
+
+
+def sure_cap(p_stress: float | None, stake_min: float, stake_max: float, s: EdgeSettings) -> float:
+    """Taruhan maksimal menurut seberapa PASTI arahnya (peluang uji stres, volatilitas x1,5).
+
+    Di bawah ``sure_start`` (90%): hanya taruhan minimal. Naik lurus sampai taruhan maksimal di
+    ``sure_full`` (97%). Contoh $2–$20: uji stres 88% -> $2, 93% -> ±$9,7, 97% -> $20."""
+    if p_stress is None or stake_max <= stake_min:
+        return stake_min if p_stress is None else stake_max
+    if s.sure_full <= s.sure_start:
+        frac = 1.0 if p_stress >= s.sure_start else 0.0
+    else:
+        frac = min(max((p_stress - s.sure_start) / (s.sure_full - s.sure_start), 0.0), 1.0)
+    return math.floor((stake_min + (stake_max - stake_min) * frac) * 100) / 100
 
 
 def kelly_stake(p: float, price: float, bankroll: float, s: EdgeSettings, stake_min: float,

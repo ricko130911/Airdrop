@@ -492,3 +492,41 @@ def test_frozen_official_price_skips_edge_scan(tmp_path):
     eng.anchors.append((ROUND, OFFICIAL, TOKEN * 1.001))
     eng._edge_scan(checks=[])
     assert "tidak bergerak" in eng.edge_status["reason"]
+
+
+# ---------------------------------------------------------------------------------- taruhan besar hanya bila pasti
+def test_sure_cap_helper():
+    from btc5m_bot.edge import EdgeSettings, sure_cap
+
+    s = EdgeSettings()
+    assert sure_cap(0.85, 2, 20, s) == 2.0                       # kasus BNB: model 88%, belum pasti
+    assert sure_cap(0.90, 2, 20, s) == 2.0
+    assert sure_cap(0.935, 2, 20, s) == pytest.approx(11.0, abs=0.01)
+    assert sure_cap(0.97, 2, 20, s) == 20.0 and sure_cap(0.995, 2, 20, s) == 20.0
+    assert sure_cap(None, 2, 20, s) == 2.0
+
+
+def test_uncertain_direction_bets_only_minimum(fake_api, edge_live):
+    eng, clock = edge_live
+    eng.edge = replace(eng.edge, sure_start=0.9999, sure_full=1.0)   # uji stres < 99,99%: belum pasti
+    eng._edge_scan(checks=[])                                    # app 90¢ vs model ~99%: Kelly besar
+    assert len(fake_api.orders) == 1
+    bet = eng.ledger.summary(420, now=clock.t)["recent"][0]
+    assert bet["jumlah"] == 2.0 and bet["sumber"] == "edge"
+
+
+def test_uncertain_direction_skips_when_min_profit_needs_bigger_stake(fake_api, edge_live):
+    eng, _ = edge_live
+    eng.ledger.update_settings(untung_min=0.40)
+    eng.edge = replace(eng.edge, sure_start=0.9999, sure_full=1.0)
+    eng._edge_scan(checks=[])                                    # $2 di 90¢ hanya untung $0,22
+    assert fake_api.orders == [] and eng.edge_misses.get("untung") == 1
+
+
+def test_telegram_buy_shows_stress_probability():
+    from btc5m_bot.telegram import Telegram
+
+    tg = Telegram("t", "c")
+    text = tg.fmt_buy("NAIK", ROUND, ROUND + 900, 2.0, 2.54, 0.884, 0.114, 96, 457.94, 457.56,
+                      asset="BNB", p_stress=0.83)
+    assert "model 88.4%, uji stres 83.0%" in text

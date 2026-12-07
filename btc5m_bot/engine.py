@@ -18,7 +18,7 @@ from typing import Callable
 from .binance import BinanceError, BinanceRest, PriceFeed
 from .clock import ServerClock
 from .config import Settings
-from .edge import EdgeSettings, EdgeView, assess, assess_small, kelly_stake, precheck
+from .edge import EdgeSettings, EdgeView, assess, assess_small, kelly_stake, precheck, sure_cap
 from .ledger import Ledger, is_small, suggest_stake
 from .orderlog import OrderLog
 
@@ -701,8 +701,13 @@ class BotEngine:
             self.edge_status = status
             self._miss(rs, "ukuran")
             return
+        sure = sure_cap(view.p_stress, st.taruhan_min, st.taruhan_maks, self.edge)
+        if stake > sure:
+            stake = max(sure, st.taruhan_min)
+            why = f"{why}; arah belum pasti (uji stres {view.p_stress:.0%}) -> maks ${stake:,.2f}"
         rm = (getattr(trader, "markets", None) or {}).get(rs.start)
-        cap = min(st.taruhan_maks, acc["available"], loss_room if loss_room is not None else math.inf,
+        cap = min(st.taruhan_maks, max(sure, st.taruhan_min), acc["available"],
+                  loss_room if loss_room is not None else math.inf,
                   liquidity * 0.9 if liquidity is not None else math.inf)
         stake, note = profit_stake(stake, ask, st.untung_min, cap,
                                    fee_bps=(rm.fee_rate_bps if rm is not None else None) or 0)
@@ -740,6 +745,7 @@ class BotEngine:
                                           asset=self.asset, duration=self.cfg.round_seconds)
                 now = time.time()
                 info = {"side": view.side, "start": rs.start, "end": rs.end, "p": view.p_side,
+                        "p_stress": view.p_stress,
                         "edge": verdict.edge, "left": left, "price": view.price, "strike": view.strike,
                         "stake": stake, "quote_price": result.get("price"),
                         "worst_price": result.get("worst_price"), "limit": verdict.limit_price,
@@ -825,7 +831,8 @@ class BotEngine:
                                    int(info.get("end") or bet["ronde_mulai_epoch"] + duration), bet["jumlah"],
                                    bet["untuk_dimenangkan"], info.get("p"), info.get("edge"), info.get("left"),
                                    info.get("price"), info.get("strike"), balance=acc["balance"],
-                                   today=acc["pnl_today"], asset=bet.get("aset", self.asset)))
+                                   today=acc["pnl_today"], asset=bet.get("aset", self.asset),
+                                   p_stress=info.get("p_stress")))
         elif status and status["state"] == "GAGAL":
             checks.remove(item)
             self.ledger.delete_bet(bet_id)

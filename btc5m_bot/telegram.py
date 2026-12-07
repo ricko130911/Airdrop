@@ -123,7 +123,8 @@ class Telegram:
     def fmt_buy(self, side: str, round_start: int, round_end: int, amount: float, payout: float,
                 p_model: float | None = None, edge: float | None = None, left: float | None = None,
                 price: float | None = None, strike: float | None = None, simulated: bool = False,
-                balance: float | None = None, today: float | None = None, asset: str = "BTC") -> str:
+                balance: float | None = None, today: float | None = None, asset: str = "BTC",
+                p_stress: float | None = None) -> str:
         head = "🧪 <b>SIMULASI BELI</b>" if simulated else "🟢 <b>BELI</b>"
         market = f"{_e(asset.upper())} {tf_label(round_end - round_start)}"
         asset = _e(asset.upper())
@@ -132,7 +133,8 @@ class Telegram:
                  + (f" · sisa {left:.0f} dtk" if left is not None else ""),
                  f"💵 Taruhan    <code>{money(amount)}</code>",
                  f"🎯 Harga beli <code>{pct(amount / payout if payout else None)}</code>"
-                 + (f"  (model {pct(p_model)})" if p_model is not None else "")]
+                 + (f"  (model {pct(p_model)}" + (f", uji stres {pct(p_stress)}" if p_stress is not None else "")
+                    + ")" if p_model is not None else "")]
         if edge is not None:
             lines.append(f"📈 Selisih    <code>{edge * 100:+.1f} poin</code>")
         lines.append(f"🏆 Jika menang <code>{money(payout)}</code>  (<b>{money(payout - amount, True)}</b>)")

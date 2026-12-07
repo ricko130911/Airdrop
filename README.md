@@ -201,6 +201,10 @@ Jadi tembak detik akhir hampir tidak pernah bisa terisi. Edge scan mencari pelua
 - **Beli hanya jika:** peluang model ≥ 80%, harga jual termurah di app ≤ peluang − 3 poin (tetapi selisih
   > 25 poin dianggap data salah), **uji stres** (volatilitas ×1,5) masih ≥ harga, BTC tidak sedang
   bergerak cepat ke arah target, target resmi API tersedia, dan harga live dari WebSocket.
+- **Taruhan besar hanya bila arah pasti:** di atas taruhan minimal baru boleh bila peluang **uji stres**
+  (volatilitas ×1,5) ≥ 90%, lalu naik bertahap sampai taruhan maksimal di ≥ 97%. Contoh taruhan
+  $2–$20: uji stres 88% → $2, 93% → ±$9,70, 97% → $20. Atur dengan `BOT_PASTI_MULAI` (0.90) dan
+  `BOT_PASTI_PENUH` (0.97). Telegram menampilkan "model X%, uji stres Y%".
 - **Ukuran taruhan:** ¼ Kelly dari saldo, dibatasi taruhan min/maks (atur di dashboard, mis. $10–$20),
   sisa batas rugi harian, saldo dan likuiditas order book. Keunggulan yang terlalu kecil dilewati.
   **Taruhan minimal dipegang ketat:** jika likuiditas, saldo atau sisa batas rugi harian hanya cukup untuk
