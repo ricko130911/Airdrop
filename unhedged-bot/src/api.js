@@ -167,10 +167,10 @@ export class UnhedgedApi {
   }
 
   /** Riwayat fill milik akun (order:read). Satu baris = satu leg order. */
-  async trades({ marketId, startTime } = {}) {
+  async trades({ marketId, startTime, maxPages = 10 } = {}) {
     const all = [];
     let cursor;
-    for (let page = 0; page < 10; page++) {
+    for (let page = 0; page < maxPages; page++) {
       const res = await this.request('GET', '/api/v1/trades', { query: { marketId, startTime, limit: 500, cursor }, auth: true });
       all.push(...(res?.trades ?? []));
       cursor = res?.nextCursor;

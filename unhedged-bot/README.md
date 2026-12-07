@@ -475,6 +475,22 @@ order ke sana; `DI LUAR BOT` = bot tidak pernah order di market itu (dibeli prog
 sama dibeli di luar bot di semua akun sekaligus, muncul `PERHATIAN`. Memakai `UNHEDGED_API_KEY` tiap akun
 (scope `portfolio:read`).
 
+## XP musim & hadiah level (hanya membaca)
+
+```bash
+node src/index.js xp
+```
+
+Unhedged memberi **10 XP untuk setiap $1 fee** yang dibayar (beli & jual yang tereksekusi di order book). XP musim
+mulai dari 0 setiap bulan (UTC). Perintah ini menghitung fee asli tiap akun dari `GET /api/v1/trades` sejak awal
+bulan, lalu menampilkan XP, level, hadiah yang sudah didapat, kekurangan ke level berikutnya, laju XP per hari,
+perkiraan tanggal tercapai, dan perkiraan level di akhir bulan. Angka website bisa sedikit berbeda (kredit fee,
+market yang dibatalkan).
+
+Setiap level mengembalikan tepat **50% fee** (Level 1: fee $20 → $10; Level 2: fee $60 → total $30; dst). Jadi
+bertransaksi hanya demi XP tetap rugi; XP hanyalah bonus dari transaksi yang memang untung. Bot tidak diubah untuk
+mengejar XP.
+
 ## Radar pasar: di mana masih ada transaksi? (hanya membaca)
 
 ```bash
