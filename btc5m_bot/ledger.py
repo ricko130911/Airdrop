@@ -166,6 +166,14 @@ class Ledger:
                     return dict(bet)
         return None
 
+    def recent_record(self, asset: str, n: int = 10) -> tuple[int, int]:
+        """(jumlah, kalah) dari ``n`` taruhan selesai terakhir untuk satu aset (semua durasi)."""
+        with self.lock:
+            done = [b for b in self.bets if b["status"] in (WIN, LOSS)
+                    and str(b.get("aset") or "BTC").upper() == asset.upper()]
+        last = sorted(done, key=lambda b: b["id"])[-n:] if n > 0 else []
+        return len(last), sum(1 for b in last if b["status"] == LOSS)
+
     def bets_ending_at(self, round_end: int) -> list[dict]:
         """Taruhan (semua aset & durasi) yang rondenya berakhir di detik ini — untuk batas korelasi:
         5m, 15m dan 1h yang berakhir bersamaan pada dasarnya taruhan yang sama."""

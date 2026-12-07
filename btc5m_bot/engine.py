@@ -6,6 +6,7 @@ Dipakai bersama oleh mode terminal (``live``) dan dashboard web (``web``).
 from __future__ import annotations
 
 import csv
+import json
 import math
 import os
 import queue
@@ -210,6 +211,10 @@ class BotEngine:
         # (awal ronde, harga resmi, harga sumber live) tiap ronde: untuk mengukur seberapa cocok
         # gerak harga sumber live (token Binance) dengan gerak harga resmi market.
         self.anchors: deque[tuple[int, float, float]] = deque(maxlen=48)
+        # Disimpan ke disk supaya bukti "token searah harga resmi" tidak hilang saat bot di-restart/update.
+        self.anchor_path = (os.path.join(data_dir, f"jejak-{self.asset.lower()}-{self.tf}.json")
+                            if data_dir and self.relative else None)
+        self._load_anchors()
         self.lock = threading.RLock()
         self.listeners: list[Listener] = []
         self.current: RoundState | None = None
@@ -506,6 +511,39 @@ class BotEngine:
 
     TRACK_MIN_ROUNDS = 8
 
+    def _load_anchors(self) -> None:
+        if not self.anchor_path or not os.path.exists(self.anchor_path):
+            return
+        try:
+            with open(self.anchor_path, encoding="utf-8") as fh:
+                rows = json.load(fh)
+            for r in rows[-self.anchors.maxlen:]:
+                self.anchors.append((int(r[0]), float(r[1]), float(r[2])))
+        except (OSError, ValueError, TypeError, IndexError):
+            self.anchors.clear()
+
+    def _save_anchors(self) -> None:
+        if not self.anchor_path:
+            return
+        tmp = f"{self.anchor_path}.tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump([list(a) for a in self.anchors], fh)
+            os.replace(tmp, self.anchor_path)
+        except OSError as exc:
+            self.emit("warning", f"Gagal menyimpan jejak harga {self.label}: {exc}")
+
+    def record_limit(self) -> str:
+        """Uang asli: aset yang sering kalah akhir-akhir ini hanya boleh taruhan minimal."""
+        n, most = self.edge.record_window, self.edge.record_max_losses
+        if n <= 0:
+            return ""
+        count, losses = self.ledger.recent_record(self.asset, n)
+        if losses <= most:
+            return ""
+        return (f"rekor {self.asset}: {losses} kalah dari {count} taruhan terakhir -> hanya taruhan minimal "
+                f"(normal lagi bila <= {most} kalah dari {n} terakhir)")
+
     def official_frozen(self) -> bool:
         """Aset relatif: harga resmi (Chainlink saham/emas) TIDAK bergerak sama sekali di ronde sebelumnya.
 
@@ -561,16 +599,19 @@ class BotEngine:
         return "nyata" if live else "simulasi"
 
     def mode_note(self) -> str:
-        """Penjelasan singkat bila market saham/komoditas masih simulasi walau diizinkan uang asli."""
+        """Penjelasan singkat: market saham/komoditas masih simulasi walau diizinkan uang asli, atau
+        aset dibatasi taruhan minimal karena rekornya buruk."""
         trader = self.trader
-        if not self.relative or trader is None or trader.settings.mode != "nyata" or not self.edge.live:
+        if trader is None or trader.settings.mode != "nyata" or not self.edge.live:
             return ""
+        if not self.relative:
+            return self.record_limit() if self.edge_mode() == "nyata" else ""
         wanted = self.edge.live_assets
         if not (self.asset in wanted or self.market.upper() in wanted or self.group.upper() in wanted
                 or "SEMUA" in wanted):
             return ""
         if self.tracking_ok():
-            return ""
+            return self.record_limit() if self.edge_mode() == "nyata" else ""
         t = self.tracking()
         return (f"uang asli menunggu bukti harga token cocok dengan harga resmi: {t['agree']}/{t['clear']} "
                 f"ronde searah (butuh >= {self.TRACK_MIN_ROUNDS} ronde, >= 90%)")
@@ -702,9 +743,12 @@ class BotEngine:
             self._miss(rs, "ukuran")
             return
         sure = sure_cap(view.p_stress, st.taruhan_min, st.taruhan_maks, self.edge)
+        record = self.record_limit() if mode == "nyata" else ""
+        if record:
+            sure = st.taruhan_min
         if stake > sure:
             stake = max(sure, st.taruhan_min)
-            why = f"{why}; arah belum pasti (uji stres {view.p_stress:.0%}) -> maks ${stake:,.2f}"
+            why = f"{why}; " + (record or f"arah belum pasti (uji stres {view.p_stress:.0%}) -> maks ${stake:,.2f}")
         rm = (getattr(trader, "markets", None) or {}).get(rs.start)
         cap = min(st.taruhan_maks, max(sure, st.taruhan_min), acc["available"],
                   loss_room if loss_room is not None else math.inf,
@@ -1076,6 +1120,7 @@ class BotEngine:
         if rs.strike_api is not None and proxy and now >= rs.start + 5 \
                 and not any(a[0] == rs.start for a in self.anchors):
             self.anchors.append((rs.start, rs.strike_api, proxy))
+            self._save_anchors()
         strike = rs.strike
         if strike is not None and strike != rs.announced_strike:
             rs.announced_strike = strike

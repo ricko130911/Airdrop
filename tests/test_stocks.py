@@ -530,3 +530,34 @@ def test_telegram_buy_shows_stress_probability():
     text = tg.fmt_buy("NAIK", ROUND, ROUND + 900, 2.0, 2.54, 0.884, 0.114, 96, 457.94, 457.56,
                       asset="BNB", p_stress=0.83)
     assert "model 88.4%, uji stres 83.0%" in text
+
+
+# ---------------------------------------------------------------------------------- rekor per aset
+def test_bad_record_limits_asset_to_minimum(fake_api, edge_live):
+    eng, clock = edge_live
+    led = eng.ledger
+    for k, final in enumerate((99.0, 99.0, 101.0)):              # 2 kalah, 1 menang (BTC)
+        start = ROUND - 3600 + k * 300
+        led.add_bet(start, "NAIK", 20, 25, now=clock.t - 4000, source="edge")
+        led.settle_round(start, 100.0, final)
+    led.last_loss = 0.0                                          # tanpa jeda 30 menit
+    assert led.recent_record("BTC", 10) == (3, 2) and led.recent_record("ETH", 10) == (0, 0)
+    assert "rekor BTC: 2 kalah dari 3" in eng.record_limit()
+    assert "rekor BTC" in eng.mode_note()
+    eng._edge_scan(checks=[])                                    # app 90¢ vs model ~99%: normalnya besar
+    bet = led.summary(420, now=clock.t)["recent"][0]
+    assert len(fake_api.orders) == 1 and bet["jumlah"] == 2.0
+    eng.edge = replace(eng.edge, record_window=0)                # dimatikan
+    assert eng.record_limit() == ""
+
+
+def test_tracking_anchors_survive_restart(tmp_path):
+    eng, _ = _stock_engine(tmp_path)
+    assert eng.anchor_path and eng.anchor_path.endswith("jejak-nvda-15m.json")
+    for k in range(3):
+        eng.anchors.append((ROUND - 900 * (3 - k), OFFICIAL + k, TOKEN + k))
+    eng._save_anchors()
+    again, _ = _stock_engine(tmp_path)
+    assert list(again.anchors)[:3] == list(eng.anchors)[:3]
+    btc, _ = make_engine(lambda t: 60000.0, ROUND - 10, tmp_path / "btc")
+    assert btc.anchor_path is None                               # kripto tidak perlu jejak

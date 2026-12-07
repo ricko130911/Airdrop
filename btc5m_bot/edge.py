@@ -69,6 +69,10 @@ class EdgeSettings:
     # >= sure_start, naik bertahap sampai taruhan maksimal di >= sure_full.
     sure_start: float = 0.90
     sure_full: float = 0.97
+    # Rekor per aset (uang asli): lebih dari record_max_losses kalah di record_window taruhan terakhir
+    # aset itu -> hanya taruhan minimal sampai rekornya membaik.
+    record_window: int = 10
+    record_max_losses: int = 1
 
     @classmethod
     def from_env(cls) -> "EdgeSettings":
@@ -105,6 +109,8 @@ class EdgeSettings:
             small_max_per_end=max(0, int(num("BOT_MAX_KECIL_PER_WAKTU", d.small_max_per_end))),
             sure_start=num("BOT_PASTI_MULAI", d.sure_start),
             sure_full=num("BOT_PASTI_PENUH", d.sure_full),
+            record_window=max(0, int(num("BOT_REKOR_TARUHAN", d.record_window))),
+            record_max_losses=max(0, int(num("BOT_REKOR_MAKS_KALAH", d.record_max_losses))),
         )
 
     def for_duration(self, round_seconds: int) -> "EdgeSettings":

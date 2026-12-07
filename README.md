@@ -205,6 +205,10 @@ Jadi tembak detik akhir hampir tidak pernah bisa terisi. Edge scan mencari pelua
   (volatilitas ×1,5) ≥ 90%, lalu naik bertahap sampai taruhan maksimal di ≥ 97%. Contoh taruhan
   $2–$20: uji stres 88% → $2, 93% → ±$9,70, 97% → $20. Atur dengan `BOT_PASTI_MULAI` (0.90) dan
   `BOT_PASTI_PENUH` (0.97). Telegram menampilkan "model X%, uji stres Y%".
+- **Aset yang sering kalah hanya taruhan minimal:** bila satu aset kalah lebih dari 1 kali di 10 taruhan
+  uang asli terakhirnya (semua durasi), aset itu hanya boleh taruhan minimal sampai rekornya membaik.
+  Dashboard dan `btc5m-live` menulis "rekor BNB: 3 kalah dari 10 taruhan terakhir". Atur dengan
+  `BOT_REKOR_TARUHAN` (10) dan `BOT_REKOR_MAKS_KALAH` (1); `BOT_REKOR_TARUHAN=0` mematikannya.
 - **Ukuran taruhan:** ¼ Kelly dari saldo, dibatasi taruhan min/maks (atur di dashboard, mis. $10–$20),
   sisa batas rugi harian, saldo dan likuiditas order book. Keunggulan yang terlalu kecil dilewati.
   **Taruhan minimal dipegang ketat:** jika likuiditas, saldo atau sisa batas rugi harian hanya cukup untuk
@@ -356,7 +360,8 @@ perkiraan harga resmi = harga token × (target resmi ÷ harga token di awal rond
 **Uang asli hanya setelah terbukti:** di setiap ronde bot membandingkan gerak harga resmi (target
 ronde berikutnya) dengan gerak token. Uang asli baru dipakai bila **≥ 8 ronde** dengan gerak jelas
 sudah tercatat dan **≥ 90% searah**. Sebelum itu market tetap simulasi, walaupun sudah diizinkan.
-Dashboard dan `btc5m-live` menampilkan "x/y ronde searah".
+Dashboard dan `btc5m-live` menampilkan "x/y ronde searah". Catatannya disimpan di
+`data/jejak-<aset>-15m.json`, jadi tidak hilang saat bot di-restart atau di-update.
 
 ```bash
 BOT_SAHAM=semua                   # tidak = matikan; atau daftar, mis. NVDA,QQQ,SPY,XAU
@@ -373,6 +378,9 @@ btc5m-api-cek --aset NVDA --durasi 15m     # target resmi vs harga token NVDA
 ```
 
 Catatan:
+- **Token yang sepi tidak dipakai.** Token AMZNBUSDT dan MSFTBUSDT hanya ±2.000–3.000 transaksi per hari
+  (NVDA ±280.000), sehingga harganya sering diam. Bila harga WebSocket lebih tua dari 2 menit, market
+  itu menulis "harga live WebSocket tidak tersedia" dan tidak menembak.
 - **Feed resmi diam = tidak menembak.** Bila harga resmi tidak bergerak sama sekali sejak ronde
   sebelumnya (biasanya bursa tutup, sementara token Binance tetap bergerak), ronde itu dilewati.
 - **Minyak (CL) tidak didukung**: tidak ada token minyak di Binance spot.
