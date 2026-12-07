@@ -441,6 +441,16 @@ membeli kecil (`OPENER_USD`, default $2) dari penjual yang ada bila peluang mode
 - Risiko lebih tinggi daripada sniper (di tengah round arah bisa berbalik). Lihat hasilnya dengan
   `node src/index.js analyze --live` (strategi `opener`).
 
+## Cek: apakah bot membeli? (hanya membaca)
+
+```bash
+node src/index.js hasil        # 24 jam terakhir
+node src/index.js hasil 12     # 12 jam terakhir
+```
+
+Per akun: posisi yang terisi per strategi (pembuka/sniper) dengan menang/kalah & untung/rugi, jumlah round yang
+dikirimi order (termasuk yang tidak terisi), dan jam order terakhir (WIB). Posisi baru dihitung setelah round selesai.
+
 ## Radar pasar: di mana masih ada transaksi? (hanya membaca)
 
 ```bash

@@ -103,7 +103,17 @@ test('collectResults/formatResults: hasil uang asli per akun & strategi', async 
     JSON.stringify({ kind: 'settle', v: 2, live, ts: new Date(now - ageMs).toISOString(), marketId: 'm' + Math.random(), asset: 'CC', outcomeUp, paper: { side, price: 0.8, quantity: 2, fee: 0.02, strategy } });
   fs.writeFileSync(
     path.join(dir, 'logs', 'decisions.jsonl'),
-    [rec('opener', 'up', 1, 1000), rec('opener', 'up', 0, 2000), rec('sniper', 'down', 0, 3000), rec('opener', 'up', 1, 3000, false), rec('opener', 'up', 1, 30 * 3600_000)].join('\n') + '\n',
+    [
+      rec('opener', 'up', 1, 1000),
+      rec('opener', 'up', 0, 2000),
+      rec('sniper', 'down', 0, 3000),
+      rec('opener', 'up', 1, 3000, false),
+      rec('opener', 'up', 1, 30 * 3600_000),
+      JSON.stringify({ ts: new Date(now - 5000).toISOString(), kind: 'order', live: true, marketId: 'A', strategy: 'opener' }),
+      JSON.stringify({ ts: new Date(now - 4000).toISOString(), kind: 'order', live: true, marketId: 'A', strategy: 'opener' }),
+      JSON.stringify({ ts: new Date(now - 3000).toISOString(), kind: 'order', live: true, marketId: 'B', strategy: 'opener' }),
+      JSON.stringify({ ts: '2026-12-07T01:00:00.000Z', kind: 'order', live: true, marketId: 'C', strategy: 'sniper' }),
+    ].join('\n') + '\n',
   );
   const rows = collectResults(dir, now - 24 * 3600_000);
   assert.equal(rows.length, 2);
@@ -111,4 +121,7 @@ test('collectResults/formatResults: hasil uang asli per akun & strategi', async 
   const text = formatResults(rows, 24);
   assert.match(text, /Akun1\s+pembuka 1\/2 menang -\$1\.24 · sniper 1\/1 menang \+\$0\.38 · total -\$0\.86/);
   assert.match(text, /Akun2\s+belum ada posisi/);
+  assert.deepEqual(rows[0].sent, { opener: 2, ...(Date.parse('2026-12-07T01:00:00Z') >= now - 24 * 3600_000 ? { sniper: 1 } : {}) });
+  assert.match(text, /order dikirim di 2 round \(pembuka\)/);
+  assert.match(text, /tidak ada order dikirim/);
 });

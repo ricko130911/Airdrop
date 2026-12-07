@@ -115,7 +115,8 @@ test('LiveBook: setiap perubahan memicu onChange seketika; trade dicatat', async
 test('LiveBook: koneksi putus -> tidak dipakai (bot kembali ke REST), lalu sambung ulang & berlangganan lagi', async () => {
   const gw = fakeGateway();
   gw.books.set('M1', EMPTY);
-  const lb = new LiveBook({ WebSocketImpl: gw.WS, url: 'wss://test', sendGapMs: 2, housekeepMs: 20, reconnectMs: 10 });
+  // Jeda sambung ulang 200 ms: cukup lama agar keadaan "terputus" pasti teramati walau mesin sibuk
+  const lb = new LiveBook({ WebSocketImpl: gw.WS, url: 'wss://test', sendGapMs: 2, housekeepMs: 20, reconnectMs: 200 });
   lb.start();
   lb.track('M1');
   await sleep(40);
@@ -125,7 +126,7 @@ test('LiveBook: koneksi putus -> tidak dipakai (bot kembali ke REST), lalu sambu
   assert.equal(lb.top('M1'), null);
   assert.equal(lb.status().connected, false);
   // Tunggu sambung ulang (beri waktu lebih saat mesin sibuk menjalankan tes lain)
-  for (let i = 0; i < 50 && !lb.isReady('M1'); i++) await sleep(10);
+  for (let i = 0; i < 150 && !lb.isReady('M1'); i++) await sleep(10);
   assert.equal(gw.sockets.length, 2);
   assert.ok(lb.isReady('M1'));
   assert.equal(lb.status().reconnects, 1);

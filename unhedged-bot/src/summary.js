@@ -231,7 +231,15 @@ export class SummaryWatcher {
 export function collectResults(dir, sinceMs) {
   return discoverAccounts(dir).map((a) => {
     const by = {};
+    const sent = {}; // strategi -> Set(marketId) yang dikirimi order
+    let lastOrderMs = null;
     forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
+      if (r?.kind === 'order' && r.live && Date.parse(r.ts) >= sinceMs) {
+        const k = r.probe ? 'probe' : (r.strategy ?? 'model');
+        (sent[k] ??= new Set()).add(r.marketId);
+        lastOrderMs = Math.max(lastOrderMs ?? 0, Date.parse(r.ts));
+        return;
+      }
       if (!isSettleRecord(r) || !r.live || !(Date.parse(r.ts) >= sinceMs)) return;
       for (const t of tradesFromRecords([r])) {
         const k = t.probe ? 'probe' : t.strategy;
@@ -242,7 +250,7 @@ export function collectResults(dir, sinceMs) {
         s.cost += t.cost;
       }
     });
-    return { name: a.name, by };
+    return { name: a.name, by, sent: Object.fromEntries(Object.entries(sent).map(([k, v]) => [k, v.size])), lastOrderMs };
   });
 }
 
@@ -261,8 +269,15 @@ export function formatResults(rows, hours) {
     });
     const tot = Object.values(a.by).reduce((x, s) => x + s.pnl, 0);
     L.push(`${a.name.padEnd(8)} ${parts.length ? parts.join(' · ') + ` · total ${usd(tot)}` : 'belum ada posisi'}`);
+    const sent = Object.entries(a.sent ?? {});
+    const wib = (ms) => new Date(ms + 7 * 3600_000).toISOString().slice(5, 16).replace('T', ' ').replace(/^(\d\d)-(\d\d)/, '$2/$1');
+    L.push(
+      `${''.padEnd(8)} ${sent.length ? 'order dikirim di ' + sent.map(([k, n]) => `${n} round (${label[k] ?? k})`).join(', ') : 'tidak ada order dikirim'}` +
+        (a.lastOrderMs ? ` · terakhir ${wib(a.lastOrderMs)} WIB` : ''),
+    );
   }
   const grand = Object.values(all).reduce((x, s) => x + s.pnl, 0);
+  L.push('(posisi dihitung setelah round selesai; order dikirim = termasuk yang tidak terisi)');
   L.push(`${'SEMUA'.padEnd(8)} ${Object.entries(all).map(([k, s]) => `${label[k] ?? k} ${s.wins}/${s.n} ${usd(s.pnl)}`).join(' · ') || '-'} · total ${usd(grand)}`);
   return L.join('\n');
 }
