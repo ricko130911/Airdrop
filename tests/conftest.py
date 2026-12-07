@@ -2,6 +2,19 @@
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _clear_shared_api_cache():
+    """Cache pencarian market bersama (autotrade) dikosongkan tiap tes."""
+    try:
+        from btc5m_bot.autotrade import clear_shared_cache
+    except ImportError:  # pragma: no cover
+        yield
+        return
+    clear_shared_cache()
+    yield
+    clear_shared_cache()
+
+
 @pytest.fixture()
 def fake_api():
     """Server API prediksi Binance tiruan (cek tanda tangan HMAC & parameter order)."""

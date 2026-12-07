@@ -172,7 +172,8 @@ lebih dulu), Binance membatalkan order dengan status FAILED tanpa alasan. Uang t
   lagi dan menembak sekali lagi hanya bila semua syarat masih lolos. Telegram "Order gagal" hanya
   dikirim untuk kegagalan akhir.
 - **Catatan order** di `data/order_live.csv` (terisi/gagal, harga quote, harga terburuk, toleransi,
-  lama proses). Ringkasannya tampil di `btc5m-live` dan di kartu Live per market.
+  lama proses, dan kolom **detail** dari riwayat order Binance: persen terisi, biaya, dan kolom alasan
+  bila ada). Ringkasannya tampil di `btc5m-live` dan di kartu Live per market ("gagal terakhir: ...").
 - **Quote "lacks enough liquidity"** sering berarti lapisan termurah order book tipis sehingga order
   tidak bisa terisi dalam toleransi 1%, padahal masih ada penjual di bawah harga batas. Bot langsung
   meminta quote lagi dengan toleransi sampai harga batas layak sebelum menyerah.
@@ -186,8 +187,9 @@ selesai. Dari situ terlihat pengaturan mana yang paling sering menahan pembelian
 
 - Jendela pindai: 5m = 180 dtk terakhir, **15m = 300 dtk**, **1h = 600 dtk** (`BOT_EDGE_START`,
   `BOT_EDGE_START_15M`, `BOT_EDGE_START_1H`). Uji stres ×1.5 makin ketat saat sisa waktu panjang.
-- `BOT_MAX_TARUHAN_PER_RONDE` = batas taruhan per waktu selesai, gabungan semua market. Satu aset
-  tetap maksimal 1 taruhan per waktu selesai (5m/15m/1h satu aset memakai harga akhir yang sama).
+- `BOT_MAX_TARUHAN_PER_RONDE` = batas taruhan normal per waktu selesai, gabungan semua market. Satu aset
+  tetap maksimal 1 taruhan normal per waktu selesai (5m/15m/1h satu aset memakai harga akhir yang sama),
+  ditambah tembakan kecil $2 (lihat "Tembakan kecil" di bawah).
 
 ## Strategi Edge scan (bawaan)
 
@@ -203,7 +205,8 @@ Jadi tembak detik akhir hampir tidak pernah bisa terisi. Edge scan mencari pelua
   sisa batas rugi harian, saldo dan likuiditas order book. Keunggulan yang terlalu kecil dilewati.
   **Taruhan minimal dipegang ketat:** jika likuiditas, saldo atau sisa batas rugi harian hanya cukup untuk
   kurang dari minimal, tembakan dilewati (bot tidak membeli lebih kecil).
-- **Disiplin:** maksimal 1 tembakan per ronde, jeda 30 menit setelah kalah, batas rugi harian.
+- **Disiplin:** maksimal 1 tembakan normal per aset per waktu selesai, jeda 30 menit setelah kalah
+  (taruhan normal), batas rugi harian.
 - **Simulasi dulu:** bawaannya simulasi dengan pembukuan terpisah (`data/simulasi`). Dashboard hanya
   menampilkan hasil **live** (uang asli); aset yang masih simulasi ditandai 🧪 SIM di tabnya. Uang asli
   hanya jika `BOT_EDGE_NYATA=ya` **dan** `BOT_AUTO_MODE=nyata`.
@@ -219,6 +222,29 @@ Kembali ke simulasi: ganti `ya` menjadi `tidak`. Opsi lanjutan: `BOT_EDGE_MIN_ED
 Ini belum terbukti menguntungkan. Model bisa salah, dan pemain lain di market ini juga cepat.
 Selisih harga yang muncul bisa berarti pasar tahu sesuatu yang tidak dilihat model. Itulah alasan
 simulasi dijalankan dulu.
+
+### Tembakan kecil $2 (lebih sering membeli) dan tambah taruhan
+
+Saat arah **hampir pasti** (peluang model ≥ 90%) tetapi selisih harga hanya 1–3 poin (terlalu kecil
+untuk taruhan normal), bot membeli **taruhan minimal** (bawaan $2). Bila kemudian selisihnya membesar
+sampai syarat normal (≥ 3 poin, peluang ≥ 80%), bot **menambah** di sisi yang sama dengan ukuran ¼ Kelly
+(Telegram: "EDGE TAMBAH"). Bot tidak pernah membeli sisi yang berlawanan di ronde yang sama.
+
+- Satu aset maksimal 1 tembakan kecil + 1 tambahan per waktu selesai; gabungan semua market maksimal
+  `BOT_MAX_KECIL_PER_WAKTU` (4) tembakan kecil per waktu selesai.
+- Kalah di tembakan kecil hanya menjeda tembakan kecil 30 menit; taruhan normal jalan terus.
+- Uji stres, target resmi API, harga live WebSocket dan batas rugi harian tetap berlaku.
+- Installer mengubah taruhan minimal ke **$2** satu kali (bila sebelumnya lebih besar). Bisa diubah
+  lagi di dashboard.
+
+```bash
+BOT_EDGE_KECIL=ya                 # tidak = matikan tembakan kecil
+BOT_MAX_KECIL_PER_WAKTU=4         # batas tembakan kecil per waktu selesai (gabungan)
+# lanjutan: BOT_EDGE_KECIL_MIN_PROB=0.90, BOT_EDGE_KECIL_MIN_EDGE=0.01
+```
+
+Taruhan $2 dengan harga 95¢ hanya untung ±$0,10 bila menang, tetapi rugi $2 bila kalah. Butuh
+lebih dari 19 menang untuk setiap 1 kalah. Pantau hasilnya di tabel Live per market.
 
 ## Multi-aset: BTC, ETH, BNB
 
@@ -287,6 +313,44 @@ hanya menulis "market/token ronde ini belum ditemukan" untuk market itu. ID topi
 
 Belum ada riwayat live untuk 15m/1h. Hasilnya bisa berbeda dari 5 menit (likuiditas, biaya market,
 pemain lain), jadi pantau kolomnya di tabel Live per market.
+
+## Saham & emas 15 menit
+
+Bot juga memantau market 15 menit **saham dan emas** di Binance Wallet: QQQ, SPY, NVDA, AMZN, META,
+TSM, MSFT, SNDK, GOOGL, AVGO, MU, SPCX, SK Hynix dan emas (XAU). Dashboard punya tab grup
+**🪙 Kripto / 📈 Saham / 🥇 Komoditas** di atas, lalu tab aset di bawahnya.
+
+**Sumber harga:** market saham ditenagai predict.fun, dan sumber harga resminya tidak disebut di app.
+Bot memakai **token saham Binance** (NVDABUSDT, QQQBUSDT, ..., emas = PAXGUSDT) sebagai harga live.
+Harga token bisa selisih dari harga resmi (premi, jam pasar), jadi model memakai **gerak relatif**:
+perkiraan harga resmi = harga token × (target resmi ÷ harga token di awal ronde).
+
+**Uang asli hanya setelah terbukti:** di setiap ronde bot membandingkan gerak harga resmi (target
+ronde berikutnya) dengan gerak token. Uang asli baru dipakai bila **≥ 8 ronde** dengan gerak jelas
+sudah tercatat dan **≥ 90% searah**. Sebelum itu market tetap simulasi, walaupun sudah diizinkan.
+Dashboard dan `btc5m-live` menampilkan "x/y ronde searah".
+
+```bash
+BOT_SAHAM=semua                   # tidak = matikan; atau daftar, mis. NVDA,QQQ,SPY,XAU
+BOT_DURASI_SAHAM=15m              # durasi market saham
+BOT_EDGE_NYATA_ASET=BTC,ETH,BNB,SAHAM   # SAHAM / KOMODITAS = satu grup, SEMUA = semua market
+# saham lain: BOT_SAHAM=semua,TSLA (token TSLABUSDT); simbol sendiri: BOT_SIMBOL_TSLA=TSLABUSDT
+```
+
+Cek market dan sumber harga (tanpa order):
+
+```bash
+btc5m-api-cek --durasi 15m --daftar        # semua market 15 menit + sumber harga resminya
+btc5m-api-cek --aset NVDA --durasi 15m     # target resmi vs harga token NVDA
+```
+
+Catatan:
+- **Minyak (CL) tidak didukung**: tidak ada token minyak di Binance spot.
+- **SK Hynix** mengikuti jam bursa Korea; di luar jam itu harganya hampir diam dan market mungkin tidak ada.
+- Saham di luar jam bursa AS bisa bergerak sangat sedikit. Model menganggap peluang tinggi, tetapi
+  harga resmi bisa melompat saat pasar buka. Bukti 90% searah adalah pengaman utamanya.
+- Saham dan emas memakai saldo, batas rugi harian dan batas taruhan per waktu selesai yang sama
+  dengan kripto.
 
 ## Cara kerja
 

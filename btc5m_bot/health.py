@@ -152,6 +152,7 @@ def check_dashboard(url: str, domain: str | None) -> list[tuple[str, str, str]]:
 def check_bot(state: dict, now: float | None = None) -> list[tuple[str, str, str]]:
     now = now if now is not None else time.time()
     rows = []
+    quiet_ok = []
     for a in state.get("assets") or []:
         age = a.get("age")
         name = a.get("label") or a.get("asset", "?")
@@ -166,7 +167,12 @@ def check_bot(state: dict, now: float | None = None) -> list[tuple[str, str, str
         if a.get("ws") is False and status == OK:
             status = WARN
         bits.append(f"mode {a.get('mode')}")
+        if status == OK and a.get("relative"):
+            quiet_ok.append(name)          # saham/komoditas sehat: diringkas jadi satu baris
+            continue
         rows.append((f"Data {name}", status, " · ".join(bits)))
+    if quiet_ok:
+        rows.append(("Data saham/komoditas", OK, f"{len(quiet_ok)} market sehat: " + ", ".join(quiet_ok)))
     if state.get("clock_synced") is False:
         rows.append(("Jam", WARN, "belum sinkron dengan server Binance"))
 

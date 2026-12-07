@@ -263,6 +263,7 @@
       <span class="chip num" id="nowTxt">–</span>
     </div>
   </header>
+  <nav class="tfbar" id="groupTabs" role="tablist" aria-label="Pilih kelompok aset" hidden></nav>
   <nav class="tabs" id="assetTabs" role="tablist" aria-label="Pilih aset" hidden></nav>
   <nav class="tfbar" id="tfTabs" role="tablist" aria-label="Pilih durasi market" hidden></nav>
 
@@ -280,7 +281,7 @@
           <div class="center"><div><div class="time num" id="countdown">--:--</div><div class="lbl">hitung mundur</div></div></div>
         </div>
         <div style="min-width:0">
-          <div class="price-label">Referensi <span class="assetName">BTC</span> sekarang (BID) <span class="badge" id="srcBadge">–</span></div>
+          <div class="price-label"><span id="priceLabel">Referensi <span class="assetName">BTC</span> sekarang (BID)</span> <span class="badge" id="srcBadge">–</span></div>
           <div class="hero-price" id="price">–</div>
           <div class="kv">
             <div><span>Harga yang perlu dikalahkan</span><b class="num" id="strike">–</b></div>
@@ -356,6 +357,7 @@
       </div>
       <div class="small" id="orderStats" style="margin-top:10px"></div>
       <div class="small" id="missStats" style="margin-top:6px"></div>
+      <div class="small" id="simStats" style="margin-top:6px"></div>
       <div class="small" id="edgeRules" style="margin-top:10px"></div>
     </section>
 
@@ -538,11 +540,44 @@ function pushPoint(d) {
 }
 
 // ---------- aset ----------
+const GROUP_TXT = { kripto: "🪙 Kripto", saham: "📈 Saham", komoditas: "🥇 Komoditas" };
+const groupOf = (asset) => { const a = (S.assets || []).find((x) => x.asset === asset); return (a && a.group) || "kripto"; };
+function renderGroups(list, cur) {
+  const nav = $("groupTabs");
+  const groups = [...new Set(list.map((a) => a.group || "kripto"))];
+  if (groups.length < 2) { nav.hidden = true; return; }
+  nav.hidden = false;
+  const curG = groupOf(cur), keys = groups.join(",");
+  if (nav.dataset.keys !== keys) {
+    nav.replaceChildren();
+    for (const g of groups) {
+      const b = el("button", "tf"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.group = g;
+      b.append(el("b", null, GROUP_TXT[g] || g), el("span", "g-count num", ""));
+      b.onclick = () => {
+        const mine = (S.assets || []).filter((x) => (x.group || "kripto") === g);
+        const saved = localStorage.getItem("aset_" + g);
+        const pick = mine.find((x) => x.asset === saved) || mine.find((x) => x.mode === "nyata") || mine[0];
+        if (pick) switchMarket(pick.asset, null);
+      };
+      nav.append(b);
+    }
+    nav.dataset.keys = keys;
+  }
+  for (const g of groups) {
+    const b = nav.querySelector(`[data-group="${g}"]`); if (!b) continue;
+    b.setAttribute("aria-selected", String(g === curG));
+    const mine = list.filter((x) => (x.group || "kripto") === g);
+    const live = mine.filter((x) => x.mode === "nyata").length;
+    b.querySelector(".g-count").textContent = `${new Set(mine.map((x) => x.asset)).size} aset` + (live ? ` · ${live} ASLI` : "");
+  }
+}
 function renderTabs(list) {
   if (!list) return;
   S.assets = list;
   const cur = (S.state && S.state.asset) || S.asset, curTf = (S.state && S.state.tf) || S.tf;
-  const names = [...new Set(list.map((a) => a.asset))];
+  renderGroups(list, cur);
+  const curG = groupOf(cur);
+  const names = [...new Set(list.filter((a) => (a.group || "kripto") === curG).map((a) => a.asset))];
   const nav = $("assetTabs");
   if (names.length < 2) nav.hidden = true;
   else {
@@ -575,15 +610,27 @@ function renderTabs(list) {
         sub.textContent = `${many ? a.tf + " " : ""}${up ? "▲ NAIK" : "▼ TURUN"} ${pct(up ? a.p_up : 1 - a.p_up, 0)}`;
         sub.className = "t-sub " + (up ? "t-up" : "t-down");
       }
-      b.title = a.edge_reason ? `${a.label || name} · Edge scan: ${a.edge_reason}` : (a.label || name);
+      b.title = `${a.title && a.title !== name ? a.title + " · " : ""}${a.label || name}`
+        + (a.note ? ` · ${a.note}` : "") + (a.edge_reason ? ` · Edge scan: ${a.edge_reason}` : "");
     }
   }
   renderTfTabs(list, cur, curTf);
   renderLive();
   renderMisses(list);
+  renderSims(list);
 }
-const MISS_TXT = { dikirim: "dikirim", likuiditas: "likuiditas kurang", harga: "harga di atas batas",
+const MISS_TXT = { dikirim: "dikirim", kecil: "tembakan kecil", likuiditas: "likuiditas kurang", harga: "harga di atas batas",
   ukuran: "taruhan < minimal", batas: "batas waktu selesai", error: "error API", lain: "lainnya" };
+function renderSims(list) {
+  const box = $("simStats"); if (!box) return;
+  const rows = (list || []).filter((a) => a.mode !== "nyata" && ((a.sim && (a.sim.wins || a.sim.losses)) || (a.tracking && a.tracking.clear)))
+    .map((a) => {
+      const s = a.sim || {}, t = a.tracking;
+      const res = (s.wins || s.losses) ? `${s.wins}/${s.losses} ${smoney(s.pnl)}` : "belum ada taruhan";
+      return `${a.label || a.asset}: ${res}` + (t && t.clear ? ` (arah token cocok ${t.agree}/${t.clear})` : "");
+    });
+  box.textContent = rows.length ? "🧪 Simulasi (tanpa uang) · " + rows.join(" · ") : "";
+}
 function renderMisses(list) {
   const box = $("missStats"); if (!box) return;
   const rows = (list || []).filter((a) => a.misses && Object.keys(a.misses).length).map((a) =>
@@ -623,6 +670,7 @@ function renderTfTabs(list, cur, curTf) {
 }
 function switchMarket(asset, tf) {
   if (!asset) return;
+  localStorage.setItem("aset_" + groupOf(asset), asset);
   const curA = (S.state && S.state.asset) || S.asset, curT = (S.state && S.state.tf) || S.tf;
   if (tf == null) tf = S.assets.some((x) => x.asset === asset && x.tf === curT) ? curT : "";
   if (asset === curA && (tf || curT) === curT) return;
@@ -677,6 +725,9 @@ function applyState(d) {
   S.lastPrice = d.price;
   p.textContent = usd(d.price);
   $("srcBadge").textContent = d.source === "ws" ? "WebSocket" : "REST";
+  $("priceLabel").textContent = d.relative
+    ? `Perkiraan harga resmi ${d.asset} (gerak token ${d.symbol}${d.proxy_price != null ? " " + usd(d.proxy_price) : ""})`
+    : `Referensi ${d.asset} sekarang (BID)`;
   $("strike").textContent = usd(d.strike);
   $("diff").textContent = signed(d.diff);
   $("move").textContent = d.move == null ? "–" : "±" + usd(d.move, d.price != null && d.price < 10000 ? 2 : 0);
@@ -824,6 +875,7 @@ function renderOrders(o) {
   box.textContent = `Order live: ${o.total} dikirim · ${o.filled} terisi · ${o.failed} gagal`
     + (o.fail_rate != null ? ` (${pct(o.fail_rate, 0)})` : "") + (o.unclear ? ` · ${o.unclear} belum jelas` : "")
     + (bad.length ? ` · gagal per market: ${bad.join(", ")}` : "")
+    + ((o.recent_failed || []).find((r) => r.detail) ? ` · gagal terakhir: ${(o.recent_failed || []).find((r) => r.detail).detail}` : "")
     + (o.failed ? " · order gagal tidak memakai uang; bot mencoba ulang 1x bila peluang masih ada." : "");
 }
 function renderConfig(c) {
@@ -898,20 +950,27 @@ function renderEdge(e) {
       document.createTextNode(` (stres ${pct(st.p_stress, 1)})`)];
     const reason = st.reason || "";
     if (st.edge != null && !reason.startsWith("selisih")) parts.push(document.createTextNode(" · selisih "), el("b", "num", `${(st.edge * 100).toFixed(1)} poin`));
-    parts.push(document.createTextNode(" · "), st.ok ? el("span", "edge-ok", "✓ layak") : document.createTextNode(reason));
+    parts.push(document.createTextNode(" · "), st.ok ? el("span", "edge-ok", st.tier === "kecil" ? "✓ layak (tembakan kecil)" : "✓ layak") : document.createTextNode(reason));
     box.replaceChildren(...parts);
   } else {
     box.textContent = st.reason || "menunggu data…";
   }
+  if (e.note) box.append(el("div", "small", "⏳ " + e.note));
   const cfg = e.settings || {};
   const bs = e.basis || {};
-  const basisTxt = bs.last == null ? "belum terukur"
-    : `terakhir ${bs.last >= 0 ? "+" : "−"}$${Math.abs(bs.last).toFixed(2)}, terbesar 2 jam $${Number(bs.buffer).toFixed(2)}`;
+  const tr = bs.tracking;
+  const basisTxt = bs.relative
+    ? `selisih gerak token Binance vs harga resmi, cadangan ${usd(bs.buffer)}` + (tr && tr.clear ? `, arah cocok ${tr.agree}/${tr.clear} ronde` : ", belum terukur")
+    : bs.last == null ? "selisih Chainlink−Binance belum terukur"
+    : `selisih Chainlink−Binance terakhir ${bs.last >= 0 ? "+" : "−"}$${Math.abs(bs.last).toFixed(2)}, terbesar 2 jam $${Number(bs.buffer).toFixed(2)}`;
   $("edgeRules").textContent = `Aturan Edge scan: pindai sisa ${cfg.start_left}–${cfg.end_left} dtk · peluang ≥ ${pct(cfg.min_prob, 0)} · `
     + `selisih ${Math.round(cfg.min_edge * 100)}–${Math.round(cfg.max_edge * 100)} poin · uji stres ×${cfg.stress} `
-    + `+ geser harga sebesar selisih Chainlink−Binance (${basisTxt}) · `
+    + `+ geser harga (${basisTxt}) · `
     + `¼ Kelly, taruhan minimal dipegang ketat · jeda ${Math.round(cfg.cooldown_after_loss / 60)} mnt setelah kalah · `
-    + `maks ${cfg.max_bets_per_round || 1} taruhan uang asli per waktu selesai, gabungan semua market.`;
+    + `maks ${cfg.max_bets_per_round || 1} taruhan uang asli per waktu selesai, gabungan semua market.`
+    + (cfg.small_enabled ? ` Tembakan kecil: peluang ≥ ${pct(cfg.small_min_prob, 0)} & selisih ≥ ${Math.round(cfg.small_min_edge * 100)} poin `
+      + `→ beli sebesar taruhan minimal (maks ${cfg.small_max_per_end} per waktu selesai); bila selisih lalu ≥ ${Math.round(cfg.min_edge * 100)} poin, `
+      + `bot menambah taruhan ¼ Kelly di sisi yang sama.` : "");
 }
 
 // ---------- uang asli ----------
@@ -943,7 +1002,10 @@ function renderLive() {
   const list = (S.assets && S.assets.length) ? S.assets
     : [{ key: curKey || "BTC-5m", label: (curKey || "BTC-5m").replace("-", " "),
          mode: S.state && S.state.edge ? S.state.edge.mode : null }];
-  const names = list.map((x) => x.key).concat(Object.keys(by).filter((k) => !list.some((x) => x.key === k)));
+  const all = list.map((x) => x.key).concat(Object.keys(by).filter((k) => !list.some((x) => x.key === k)));
+  // Market saham/komoditas yang masih simulasi dan belum punya taruhan asli diringkas jadi satu baris.
+  const quiet = (k) => { const x = list.find((y) => y.key === k) || {}; return x.relative && x.mode !== "nyata" && !by[k] && k !== curKey; };
+  const names = all.filter((k) => !quiet(k)), hidden = all.filter(quiet);
   body.replaceChildren();
   const row = (cells) => { const tr = document.createElement("tr"); tr.append(...cells); body.append(tr); return tr; };
   const pnlTd = (v) => el("td", "r num " + (v > 0 ? "pos" : v < 0 ? "neg" : ""), smoney(v ?? 0));
@@ -955,6 +1017,10 @@ function renderLive() {
       el("td", "r num", `${s.wins || 0}/${s.losses || 0}`), el("td", "r num", done ? pct(s.wins / done, 0) : "–"),
       pnlTd(s.pnl_today), pnlTd(s.pnl_total), el("td", "small", info.edge_reason || "–")]);
     if (name === curKey) tr.style.background = "var(--surface-2)";
+  }
+  if (hidden.length) {
+    const td = el("td", "small", `+ ${hidden.length} market saham/komoditas mode simulasi (hasilnya di baris 🧪 Simulasi di bawah)`);
+    td.colSpan = 8; row([td]);
   }
   const tot = row([el("td", null, "Semua"), el("td"), el("td", "r num", String(a.bets_total ?? 0)),
     el("td", "r num", `${a.wins ?? 0}/${a.losses ?? 0}`), el("td", "r num", a.bets_total ? pct((a.wins || 0) / a.bets_total, 0) : "–"),

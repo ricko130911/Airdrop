@@ -67,6 +67,7 @@ class Ledger:
         self.bets: list[dict] = []
         self.settings = AccountSettings()
         self.last_loss = 0.0          # waktu kekalahan terakhir (jeda bersama semua aset)
+        self.last_loss_small = 0.0    # kekalahan tembakan kecil: hanya menjeda tembakan kecil
         # Dipegang selama cek batas per ronde -> kirim order -> catat, supaya dua aset tidak
         # menembak bersamaan melewati batas.
         self.shot_lock = threading.Lock()
@@ -208,7 +209,10 @@ class Ledger:
                 bet["pnl"] = round(bet["untuk_dimenangkan"] - bet["jumlah"], 2) if won else -bet["jumlah"]
                 bet["target"], bet["harga_akhir"] = strike, final
                 if not won:
-                    self.last_loss = time.time()
+                    if is_small(bet):
+                        self.last_loss_small = time.time()
+                    else:
+                        self.last_loss = time.time()
                 settled.append(dict(bet))
             if settled:
                 self._save()
@@ -264,6 +268,11 @@ class Ledger:
             "by_asset": by_asset,
             "by_market": by_market,
         }
+
+
+def is_small(bet: dict) -> bool:
+    """Taruhan dari "tembakan kecil" Edge scan (sumber edge-kecil / simulasi-edge-kecil)."""
+    return str(bet.get("sumber") or "").endswith("kecil")
 
 
 def _parse_row(row: dict) -> dict:

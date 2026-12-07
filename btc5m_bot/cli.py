@@ -33,18 +33,33 @@ def _prob(text: str) -> float:
 SUPPORTED_ASSETS = ("BTC", "ETH", "BNB")
 
 
-def parse_assets(text: str | None, fallback: str = "BTC") -> list[str]:
-    """'btc, eth,BNB' -> ['BTC', 'ETH', 'BNB'] (urutan dipertahankan, tanpa duplikat)."""
-    out: list[str] = []
-    for part in (text or "").replace(" ", ",").split(","):
-        name = part.strip().upper()
-        if not name:
-            continue
-        if name not in SUPPORTED_ASSETS:
-            raise SystemExit(f"aset {name} belum didukung (pilihan: {', '.join(SUPPORTED_ASSETS)})")
-        if name not in out:
-            out.append(name)
+def parse_assets(text: str | None, fallback: str = "BTC", allow_new: bool = False) -> list[str]:
+    """'btc, eth,BNB' -> ['BTC', 'ETH', 'BNB'] (urutan dipertahankan, tanpa duplikat).
+
+    Kripto BTC/ETH/BNB, saham (NVDA, QQQ, ...) dan komoditas (XAU) dari assets.py."""
+    from .assets import parse_list
+
+    try:
+        out = parse_list(text, allow_new=allow_new)
+    except ValueError as exc:
+        raise SystemExit(f"aset tidak didukung: {exc}") from None
     return out or [fallback]
+
+
+def parse_stocks(text: str | None) -> list[str]:
+    """Isi BOT_SAHAM: daftar saham/komoditas, 'semua' (daftar bawaan), atau kosong/'tidak' (mati)."""
+    from .assets import DEFAULT_STOCKS
+
+    raw = (text or "").strip()
+    if not raw or raw.lower() in ("0", "tidak", "no", "off", "mati"):
+        return []
+    if raw.lower() in ("semua", "all", "ya", "1"):
+        return list(DEFAULT_STOCKS)
+    # 'semua' boleh digabung dengan saham tambahan, mis. 'semua,TSLA,AAPL'.
+    parts = [p for p in raw.replace(" ", ",").split(",") if p.strip()]
+    extra = [p for p in parts if p.strip().lower() not in ("semua", "all")]
+    base = list(DEFAULT_STOCKS) if len(extra) != len(parts) else []
+    return list(dict.fromkeys(base + parse_assets(",".join(extra), allow_new=True))) if extra else base
 
 
 def _add_model_args(p: argparse.ArgumentParser) -> None:
@@ -126,8 +141,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     api = sub.add_parser("api-cek", help="cek API key prediksi Binance, wallet, saldo dan market (tanpa order)")
     api.add_argument("--zona", default=None, help="zona waktu, mis. +7 untuk WIB")
-    api.add_argument("--aset", default="BTC", type=str.upper, choices=SUPPORTED_ASSETS,
-                     help="aset market yang dicek (bawaan BTC)")
+    api.add_argument("--aset", default="BTC", type=str.upper,
+                     help="aset market yang dicek: BTC/ETH/BNB, saham (NVDA, QQQ, ...) atau XAU (bawaan BTC)")
     api.add_argument("--durasi", default="5m", type=str.lower, choices=("5m", "15m", "1h"),
                      help="durasi market yang dicek: 5m, 15m atau 1h (bawaan 5m)")
     api.add_argument("--quote", type=float, default=1.0,
@@ -141,6 +156,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="sisi order tes (bawaan: sisi yang sedang unggul)")
     api.add_argument("--book", action="store_true",
                      help="tampilkan order book NAIK & TURUN ronde berjalan (data mentah) lalu selesai")
+    api.add_argument("--daftar", action="store_true",
+                     help="daftar SEMUA market Naik/Turun berdurasi --durasi di API (mis. saham 15 menit) "
+                          "beserta sumber harga resminya, lalu selesai")
 
     stt = sub.add_parser("status", help="cek LIVE: mode tiap aset, Edge scan sekarang, saldo & taruhan uang asli")
     stt.add_argument("--url", default="http://127.0.0.1:8080", help="alamat dashboard lokal (bawaan port 8080)")
@@ -278,8 +296,16 @@ def main(argv: list[str] | None = None) -> int:
         assets = parse_assets(args.aset or os.environ.get("BOT_ASSETS"), fallback=asset_of(cfg.symbol))
         try:
             durations = parse_durations(args.durasi or os.environ.get("BOT_DURASI"))
+            stock_durations = parse_durations(os.environ.get("BOT_DURASI_SAHAM") or "15m")
         except ValueError as exc:
             raise SystemExit(str(exc)) from None
+        # Saham & komoditas (BOT_SAHAM) memakai durasinya sendiri (bawaan 15 menit).
+        from .assets import is_relative
+
+        plan = [(a, stock_durations if is_relative(a) else durations) for a in assets]
+        if args.aset is None:
+            plan += [(a, stock_durations) for a in parse_stocks(os.environ.get("BOT_SAHAM"))
+                     if a not in assets]
         data_dir = os.path.dirname(os.path.abspath(args.jurnal)) if args.jurnal else os.path.abspath("data")
         # Dipakai bersama semua aset: satu saldo uang asli, satu tombol ON/OFF, satu bot Telegram.
         ledger = Ledger(data_dir)
@@ -289,13 +315,17 @@ def main(argv: list[str] | None = None) -> int:
 
         order_log = OrderLog(os.path.join(data_dir, "order_live.csv"))
         engines: dict[str, BotEngine] = {}
-        for asset in assets:
-            symbol = f"{asset}USDT"
-            # Satu koneksi REST, jam server dan feed harga per simbol, dipakai semua durasi aset itu.
+        from .assets import info as asset_info
+
+        clock = None
+        for asset, tfs in plan:
+            symbol = asset_info(asset).symbol
+            # Satu koneksi REST dan feed harga per simbol (dipakai semua durasi aset itu); jam server
+            # Binance satu untuk semua.
             rest = BinanceRest()
-            clock = ServerClock(rest)
+            clock = clock or ServerClock(rest)
             feed = None
-            for tf in durations:
+            for tf in tfs:
                 journal = args.jurnal or None
                 if journal and (asset, tf) != ("BTC", "5m"):     # BTC 5m tetap memakai file lama
                     root, ext = os.path.splitext(journal)
@@ -304,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
                 # Telegram ditangani modul telegram.py (hanya order uang asli), bukan notifikasi sinyal.
                 eng = BotEngine(replace(cfg, symbol=symbol, round_seconds=DURATIONS[tf]), use_ws=not args.rest,
                                 journal_path=journal, notifier=Notifier(bell=False, telegram=False),
-                                ledger=ledger, rest=rest, clock=clock, feed=feed)
+                                ledger=ledger, rest=rest, clock=clock, feed=feed, asset=asset)
                 # Catatan selisih target resmi - BID (basis) TIDAK dipakai bersama: sumber harga resmi
                 # bisa beda per durasi (mis. BTC 5m/15m Chainlink, BTC 1h Binance BTCUSDT).
                 feed = eng.feed
@@ -507,10 +537,17 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     secret = os.environ.get("BINANCE_API_SECRET", "").strip()
     from .rounds import DURATIONS, tf_label
 
+    from .assets import info as asset_info
+
     asset = getattr(args, "aset", "BTC") or "BTC"
     tf = getattr(args, "durasi", "5m") or "5m"
     length = DURATIONS[tf]
-    symbol = f"{asset}USDT"
+    try:
+        meta = asset_info(asset)
+    except ValueError as exc:
+        bad(str(exc))
+        return 1
+    symbol = meta.symbol
     settings = AutoSettings.from_env(asset, length)
     print("1) Kunci API")
     if not key or not secret:
@@ -550,6 +587,8 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     clock = ServerClock(BinanceRest())
     clock.sync()
     start, end = round_bounds(clock.now(), length)
+    if getattr(args, "daftar", False):
+        return _api_daftar(api, length, start, end, zone)
     print(f"4) Mencari market {asset} Naik/Turun {tf_label(length).lower()} untuk ronde {fmt_time(start, zone)} - "
           f"{fmt_time(end, zone)}")
     try:
@@ -582,7 +621,11 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     ok(f"sumber harga resmi: {rm.price_feed or '-'} | tarif biaya market {rm.fee_rate_bps} bps | "
        f"slippage bawaan market {rm.slippage_bps} bps")
     ours = BinanceRest().strike_for_round(symbol, start)
-    if rm.start_price is not None:
+    if rm.start_price is not None and meta.relative:
+        print(f"  [OK]    target resmi API {rm.start_price:,.2f} (dipakai bot)"
+              + (f" | token Binance {symbol} saat mulai {ours:,.2f} (rasio {rm.start_price / ours:.4f}; "
+                 "bot memakai gerak token, bukan harganya)" if ours else f" | token {symbol} belum terbaca"))
+    elif rm.start_price is not None:
         diff = (ours - rm.start_price) if ours is not None else None
         # Chainlink wajar selisih sedikit dari BID Binance; "BEDA" hanya bila > 0,05% (sama dengan bot).
         status = "OK" if diff is None or abs(diff) <= abs(rm.start_price) * 0.0005 else "BEDA"
@@ -601,7 +644,7 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
 
         left = end - clock.now()
         last = BinanceRest().book_ticker(symbol)[0]
-        ref = rm.start_price or ours or last
+        ref = (ours or last) if meta.relative else (rm.start_price or ours or last)
         side = args.sisi or ("NAIK" if last >= ref else "TURUN")
         print(f"6) TES ORDER ASLI ${args.tes_order:g} {side} | {asset} {last:,.2f} vs target {ref:,.2f} | "
               f"sisa {left:.0f} dtk")
@@ -646,7 +689,8 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     if args.quote > 0:
         print(f"6) Quote ${args.quote:g} (TANPA order)")
         last = BinanceRest().book_ticker(symbol)[0]
-        side = "NAIK" if (rm.start_price or ours or last) <= last else "TURUN"
+        ref = (ours or last) if meta.relative else (rm.start_price or ours or last)
+        side = "NAIK" if ref <= last else "TURUN"
         try:
             q = api.quote(trader.wallet_address or "", rm.tokens[side], args.quote,
                           settings.slippage_bps, settings.funding_source)
@@ -659,6 +703,60 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
                 bad(f"quote tanpa amountOut: {sorted(q.keys())}")
         except AutoTradeError as exc:
             bad(str(exc))
+    print("\nSelesai. Tidak ada order yang dipasang.")
+    return 0
+
+
+def _api_daftar(api, length: int, start: int, end: int, zone) -> int:
+    """Daftar semua market Naik/Turun berdurasi ``length`` yang ada di API sekarang."""
+    from .assets import KNOWN, NO_SOURCE
+    from .autotrade import (AutoTradeError, is_asset_topic, is_duration_topic, parse_round_market,
+                            topic_window)
+    from .rounds import tf_label
+
+    print(f"4) Daftar market Naik/Turun {tf_label(length).lower()} di API")
+    seen: dict[int, dict] = {}
+    for order in ("ASC", "DESC"):
+        offset = 0
+        for _ in range(6):
+            try:
+                topics, more = api.list_markets("END_DATE", order, offset=offset, limit=100)
+            except AutoTradeError as exc:
+                print(f"  [GAGAL] daftar market: {exc}")
+                break
+            for t in topics:
+                if t.get("marketTopicId") is not None and is_duration_topic(t, length):
+                    seen.setdefault(int(t["marketTopicId"]), t)
+            offset += len(topics)
+            if not more or not topics:
+                break
+    series: dict[str, dict] = {}
+    for t in seen.values():
+        name = next((a for a in KNOWN if is_asset_topic(t, a)), None)
+        title = str(t.get("title") or "")
+        key = name or (title.split()[0].upper() if title.split() else "?")
+        s0, _ = topic_window(t)
+        cur = series.get(key)
+        if cur is None or abs((s0 or 0) - start) < abs((topic_window(cur)[0] or 0) - start):
+            series[key] = t
+    if not series:
+        print("  [INFO]  tidak ada market berdurasi ini di daftar API saat ini (pasar tutup?)")
+        return 0
+    print(f"  {'Aset':<9} {'Bot':<22} {'Sumber harga resmi':<28} Judul")
+    for key in sorted(series):
+        t = series[key]
+        try:
+            rm = parse_round_market(api.detail(int(t["marketTopicId"])), int(t["marketTopicId"]))
+            feed = rm.price_feed or "-"
+        except AutoTradeError as exc:
+            feed = f"error {exc}"[:28]
+        if key in KNOWN:
+            bot = f"didukung ({KNOWN[key].symbol})"
+        elif key in NO_SOURCE:
+            bot = "tidak (tanpa token)"
+        else:
+            bot = f"coba BOT_SAHAM={key}"
+        print(f"  {key:<9} {bot:<22} {feed:<28} {str(t.get('title') or '')[:50]}")
     print("\nSelesai. Tidak ada order yang dipasang.")
     return 0
 

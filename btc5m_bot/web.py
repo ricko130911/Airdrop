@@ -43,6 +43,20 @@ from .rounds import parse_durations
 USERNAME = "admin"
 
 
+def sim_brief(ledger) -> dict:
+    """Ringkasan singkat pembukuan simulasi satu market (untuk tab & tabel dashboard)."""
+    wins = losses = 0
+    pnl = 0.0
+    with ledger.lock:
+        for b in ledger.bets:
+            if b.get("status") == "MENANG":
+                wins += 1
+            elif b.get("status") == "KALAH":
+                losses += 1
+            pnl += float(b.get("pnl") or 0.0)
+    return {"wins": wins, "losses": losses, "pnl": round(pnl, 2)}
+
+
 def _json_default(value: object) -> object:
     if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
         return None
@@ -147,6 +161,9 @@ class Dashboard:
             out.append({
                 "key": name,
                 "asset": eng.asset,
+                "group": eng.group,
+                "title": eng.title,
+                "relative": eng.relative,
                 "tf": eng.tf,
                 "label": eng.label,
                 "round_seconds": eng.cfg.round_seconds,
@@ -157,6 +174,9 @@ class Dashboard:
                 "p_up": st.get("p_up"),
                 "side": dec.get("side"),
                 "mode": eng.edge_mode(),
+                "note": eng.mode_note(),
+                "sim": sim_brief(eng.sim_ledger),
+                "tracking": eng.tracking() if eng.relative else None,
                 "edge_reason": edge.get("reason"),
                 "edge_ok": edge.get("ok"),
                 "ready": bool(st),

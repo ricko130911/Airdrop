@@ -12,7 +12,8 @@ import threading
 import time
 
 FIELDS = ["waktu", "market", "sisi", "jumlah", "harga_quote", "harga_terburuk", "harga_batas",
-          "slippage_bps", "sisa_detik", "percobaan", "order_id", "hasil", "status_binance", "detik_proses"]
+          "slippage_bps", "sisa_detik", "percobaan", "order_id", "hasil", "status_binance", "detik_proses",
+          "detail"]
 RESULTS = ("TERISI", "GAGAL", "TIDAK JELAS")
 
 
@@ -26,7 +27,21 @@ class OrderLog:
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
             if os.path.exists(path):
                 with open(path, newline="", encoding="utf-8") as fh:
-                    self.rows = [r for r in csv.DictReader(fh) if r.get("hasil")][-keep:]
+                    reader = csv.DictReader(fh)
+                    self.rows = [r for r in reader if r.get("hasil")][-keep:]
+                    header = reader.fieldnames
+                if header and header != FIELDS:
+                    self._rewrite()          # file lama: tambahkan kolom baru (mis. 'detail')
+
+    def _rewrite(self) -> None:
+        rows = [{k: (r.get(k) or "") for k in FIELDS} for r in self.rows]
+        tmp = f"{self.path}.tmp"
+        with open(tmp, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=FIELDS, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(rows)
+        os.replace(tmp, self.path)
+        self.rows = rows
 
     def add(self, **row: object) -> dict:
         row = {k: ("" if row.get(k) is None else row.get(k)) for k in FIELDS}

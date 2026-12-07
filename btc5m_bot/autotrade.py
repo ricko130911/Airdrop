@@ -31,8 +31,7 @@ UP_WORDS = ("up", "naik", "higher", "above", "rise")
 DOWN_WORDS = ("down", "turun", "lower", "below", "fall")
 # Tanpa spasi: SDK meng-encode spasi sebagai '+' dan server menolak tanda tangannya (-1022).
 DEFAULT_QUERIES = ("BTC", "Bitcoin")
-ASSET_WORDS = {"BTC": ("btc", "bitcoin"), "ETH": ("eth", "ethereum", "ether"), "BNB": ("bnb",)}
-ASSET_QUERIES = {"BTC": ("BTC", "Bitcoin"), "ETH": ("ETH", "Ethereum"), "BNB": ("BNB",)}
+# Kata judul & kata kunci pencarian per aset ada di assets.py (kripto, saham, komoditas).
 FAILED_WORDS = ("FAIL", "CANCEL", "EXPIRE", "REJECT")
 FILLED_WORDS = ("FILL", "SUCCESS", "DONE", "COMPLETE", "MATCH")
 
@@ -105,7 +104,9 @@ def looks_like_5m(topic: dict) -> bool:
 def is_asset_topic(topic: dict, asset: str) -> bool:
     """Topik menyebut aset ini (kata utuh), mis. 'eth' tidak cocok dengan 'ethena'."""
     text = " ".join(str(topic.get(k) or "") for k in ("title", "slug", "question", "symbol")).lower()
-    return any(re.search(rf"(^|[^a-z]){w}([^a-z]|$)", text) for w in ASSET_WORDS.get(asset.upper(), (asset.lower(),)))
+    from .assets import words
+
+    return any(re.search(rf"(^|[^a-z]){re.escape(w)}([^a-z]|$)", text) for w in words(asset))
 
 
 def looks_like_btc_5m(topic: dict) -> bool:
@@ -141,6 +142,36 @@ def describe_topic(topic: dict) -> str:
     dur = f"{(end - start) / 60:g} mnt" if start is not None and end is not None else "?"
     return (f"id {topic.get('marketTopicId')} | {str(topic.get('title') or '')[:60]} | "
             f"durasi {dur} | status {topic.get('status') or '-'}")
+
+
+def asset_queries(asset: str) -> tuple[str, ...]:
+    from .assets import queries
+
+    return queries(asset)
+
+
+# Hasil pencarian & daftar market dipakai bersama semua market (puluhan engine saham/kripto mencari
+# di waktu yang sama). Disimpan sebentar supaya API prediksi tidak dibanjiri permintaan yang sama.
+_SHARED_TTL = 20.0
+_shared_lock = threading.Lock()
+_shared_cache: dict[tuple, tuple[float, Any]] = {}
+
+
+def _shared(key: tuple, fetch: Callable[[], Any], ttl: float = _SHARED_TTL) -> Any:
+    with _shared_lock:
+        hit = _shared_cache.get(key)
+        if hit is not None and time.time() - hit[0] < ttl:
+            return hit[1]
+        value = fetch()          # dalam kunci: permintaan yang sama dari engine lain menunggu hasil ini
+        _shared_cache[key] = (time.time(), value)
+        for old in [k for k, (t, _) in _shared_cache.items() if time.time() - t > ttl * 3]:
+            del _shared_cache[old]
+        return value
+
+
+def clear_shared_cache() -> None:
+    with _shared_lock:
+        _shared_cache.clear()
 
 
 # ---------------------------------------------------------------------------------- API
@@ -189,6 +220,9 @@ class PredictionAPI:
 
     P = "/sapi/v1/w3w/wallet/prediction"
 
+    def _base(self) -> str:
+        return str(getattr(getattr(self.rest, "configuration", None), "base_path", "") or "")
+
     def wallets(self) -> list[dict]:
         data = self.call("GET", f"{self.P}/wallet/list")
         return (data or {}).get("wallets") or [] if isinstance(data, dict) else list(data or [])
@@ -198,7 +232,8 @@ class PredictionAPI:
         return (data or {}).get("items") or [] if isinstance(data, dict) else list(data or [])
 
     def search(self, query: str, top_k: int = 20) -> list[dict]:
-        data = self.call("GET", f"{self.P}/market/search", query=query, top_k=top_k)
+        data = _shared(("search", self._base(), query, top_k),
+                       lambda: self.call("GET", f"{self.P}/market/search", query=query, top_k=top_k))
         if isinstance(data, dict):
             for key in ("items", "list", "marketTopics", "results"):
                 if isinstance(data.get(key), list):
@@ -208,8 +243,9 @@ class PredictionAPI:
 
     def list_markets(self, sort_by: str = "END_DATE", order_by: str = "ASC", offset: int = 0,
                      limit: int = 100, l1_category: str | None = None) -> tuple[list[dict], bool]:
-        data = self.call("GET", f"{self.P}/market/list", sort_by=sort_by, order_by=order_by,
-                         offset=offset, limit=limit, l1_category=l1_category)
+        data = _shared(("list", self._base(), sort_by, order_by, offset, limit, l1_category),
+                       lambda: self.call("GET", f"{self.P}/market/list", sort_by=sort_by, order_by=order_by,
+                                         offset=offset, limit=limit, l1_category=l1_category))
         if isinstance(data, dict):
             topics = data.get("marketTopics") or data.get("items") or data.get("list") or []
             return list(topics), bool(data.get("hasMore"))
@@ -347,7 +383,7 @@ class AutoSettings:
             mode = "off"
         topic = os.environ.get(f"BINANCE_PREDICTION_TOPIC_ID{suffix}", "").strip()
         queries = tuple(q.strip() for q in os.environ.get(f"BINANCE_PREDICTION_QUERY{suffix}", "").split("|")
-                        if q.strip()) or ASSET_QUERIES.get(asset, (asset,))
+                        if q.strip()) or asset_queries(asset)
         return cls(
             mode=mode,
             slippage_bps=int(os.environ.get("BOT_SLIPPAGE_BPS", "100") or 100),
@@ -406,6 +442,8 @@ class AutoTrader:
         self.diag: list[str] = []
         self._last_discovery = 0.0
         self._discovery_misses = 0       # pencarian berturut-turut tanpa hasil (market tidak ada?)
+        # Ronde yang market-nya belum/tidak ada (mis. saham di luar jam pasar): coba lagi makin jarang.
+        self._not_found: dict[int, tuple[float, float]] = {}    # round_start -> (coba lagi pada, jeda)
 
     # ------------------------------------------------------------------ status
     @property
@@ -515,9 +553,16 @@ class AutoTrader:
             rm = parse_round_market(self.api.detail(cached.topic_id), cached.topic_id)
             self.markets[round_start] = rm
             return rm
+        wait = self._not_found.get(round_start)
+        if wait is not None and time.time() < wait[0]:
+            return None
         topic_id = self._find_topic(round_start, round_end)
         if topic_id is None:
+            delay = min(30.0, (wait[1] * 2) if wait else 2.0)
+            self._not_found = {k: v for k, v in self._not_found.items() if k >= round_start - 3600}
+            self._not_found[round_start] = (time.time() + delay, delay)
             return None
+        self._not_found.pop(round_start, None)
         rm = parse_round_market(self.api.detail(topic_id), topic_id)
         self.markets[round_start] = rm
         for old in [k for k in self.markets if k < round_start - 3600]:
@@ -740,7 +785,7 @@ class AutoTrader:
             if created and ended and ended >= created:
                 took = (ended - created) / (1000.0 if created > 1e11 else 1.0)
             return {"state": state, "usdt": usdt, "shares": shares, "raw_status": raw, "raw": o,
-                    "seconds": took}
+                    "seconds": took, "detail": order_detail(o)}
         return None
 
     def redeem_claimable(self) -> list[str]:
@@ -758,6 +803,26 @@ class AutoTrader:
         if tokens:
             self.api.redeem(self.wallet_address or "", self.wallet_id or "", tokens)
         return tokens
+
+
+DETAIL_KEYS = ("fillPercentage", "networkFee", "marketProviderFee", "price", "vendor")
+
+
+def order_detail(order: dict) -> str:
+    """Ringkasan isi order dari riwayat (untuk mencari tahu kenapa order gagal): persentase terisi,
+    biaya jaringan, dan kolom tambahan apa pun yang menyebut alasan/error. Tanpa id dompet."""
+    parts = []
+    for key in DETAIL_KEYS:
+        value = order.get(key)
+        if value not in (None, "", "0", 0):
+            parts.append(f"{key}={value}")
+    for key, value in order.items():
+        low = str(key).lower()
+        if value in (None, "") or key in DETAIL_KEYS:
+            continue
+        if any(w in low for w in ("reason", "error", "msg", "message", "remark", "fail", "code", "desc")):
+            parts.append(f"{key}={str(value)[:80]}")
+    return clean_error("; ".join(parts), 240)
 
 
 def clean_error(text: str, limit: int = 180) -> str:

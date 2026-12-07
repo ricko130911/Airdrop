@@ -192,12 +192,19 @@ class PriceFeed:
 
     def __init__(self, symbol: str, rest: BinanceRest, use_ws: bool = True,
                  ws_bases: tuple[str, ...] = WS_BASES,
-                 log: Callable[[str], None] = print) -> None:
+                 log: Callable[[str], None] = print, quiet: bool = False) -> None:
         self.symbol = symbol.upper()
         self.rest = rest
         self.use_ws = use_ws
         self.ws_bases = ws_bases
         self.log = log
+        # quiet=True untuk token yang jarang berubah (saham/emas): order book bisa diam puluhan detik.
+        # Selama WebSocket tersambung, BID terakhir tetap berlaku (stream hanya mengirim perubahan),
+        # dan cadangan REST dibatasi paling sering tiap 5 detik supaya tidak membebani Binance.
+        self.quiet = quiet
+        self.ws_max_age = 120.0 if quiet else 10.0
+        self.rest_min_interval = 5.0 if quiet else 0.0
+        self._last_rest = 0.0
         self.clock_offset = 0.0          # diisi engine: jam server - jam perangkat (detik)
         self._lock = threading.Lock()
         self._price: float | None = None
@@ -317,7 +324,10 @@ class PriceFeed:
             if not self._connected or self._connected_since_ms > boundary_ms - 2000:
                 return None
             if self._last_quote_ms < boundary_ms:
-                return None
+                # Order book sepi: tidak ada perubahan sejak batas. Setelah 3 detik tanpa perubahan,
+                # BID terakhir sebelum batas dianggap BID saat batas (stream mengirim setiap perubahan).
+                if not (self.quiet and self._server_ms() >= boundary_ms + 3000):
+                    return None
             for est_ms, bid in reversed(self._quotes):
                 if est_ms < boundary_ms:
                     return bid
@@ -329,8 +339,11 @@ class PriceFeed:
         with self._lock:
             price, age, source = self._price, time.time() - self._recv_time, self._source
             ws_alive = self._connected and source == "ws"
-        if price is not None and (age <= max_age or (ws_alive and age <= 10.0)):
+        if price is not None and (age <= max_age or (ws_alive and age <= self.ws_max_age)):
             return price, source
+        if price is not None and time.time() - self._last_rest < self.rest_min_interval:
+            return price, source
+        self._last_rest = time.time()
         bid, ask = self.rest.book_ticker(self.symbol)
         with self._lock:
             if time.time() - self._recv_time > max_age:

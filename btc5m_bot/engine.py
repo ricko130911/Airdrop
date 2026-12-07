@@ -18,8 +18,8 @@ from typing import Callable
 from .binance import BinanceError, BinanceRest, PriceFeed
 from .clock import ServerClock
 from .config import Settings
-from .edge import EdgeSettings, EdgeView, assess, kelly_stake
-from .ledger import Ledger, suggest_stake
+from .edge import EdgeSettings, EdgeView, assess, assess_small, kelly_stake, precheck
+from .ledger import Ledger, is_small, suggest_stake
 from .orderlog import OrderLog
 
 try:  # hanya untuk anotasi tipe
@@ -51,6 +51,9 @@ class RoundState:
     edge_done: bool = False
     order_retries: int = 0          # order Edge scan yang FAILED lalu dicoba ulang di ronde ini
     basis_recorded: bool = False
+    relative: bool = False          # aset saham/komoditas: harga token dibandingkan relatif
+    small_done: bool = False        # tembakan kecil sudah dikirim di ronde ini
+    small_side: str | None = None
     signal: Decision | None = None
     signal_left: float = 0.0
     signal_price: float = 0.0
@@ -71,6 +74,23 @@ class RoundState:
         return None
 
     @property
+    def official(self) -> float | None:
+        """Target dari app (manual) atau resmi API."""
+        return self.strike_manual if self.strike_manual is not None else self.strike_api
+
+    @property
+    def proxy_start(self) -> float | None:
+        """Harga sumber live (BID Binance) saat ronde mulai."""
+        return self.strike_ws if self.strike_ws is not None else self.strike_rest
+
+    @property
+    def ratio(self) -> float | None:
+        """Aset relatif: harga resmi / harga token di awal ronde (None bila belum diketahui)."""
+        if not self.relative or self.official is None or not self.proxy_start:
+            return None
+        return self.official / self.proxy_start
+
+    @property
     def strike_source(self) -> str:
         if self.strike_manual is not None:
             return "manual"
@@ -86,6 +106,9 @@ class RoundState:
 
     @property
     def strike_check(self) -> str:
+        if self.relative and self.strike_manual is None and self.strike_api is not None:
+            # Saham/komoditas: harga token Binance memang beda dari harga resmi; yang dipakai geraknya.
+            return "resmi"
         if self.strike_manual is None and self.strike_api is not None:
             # Target resmi dari platform (Chainlink). Chainlink bisa selisih beberapa dolar dari
             # Binance saat harga bergerak cepat; hanya selisih janggal (> 0,05% harga, mis. salah
@@ -132,9 +155,19 @@ class BotEngine:
     def __init__(self, cfg: Settings, use_ws: bool = True, journal_path: str | None = None,
                  rest: BinanceRest | None = None, notifier: Notifier | None = None,
                  feed: PriceFeed | None = None, clock: ServerClock | None = None,
-                 ledger: Ledger | None = None, trader: "AutoTrader | None" = None) -> None:
+                 ledger: Ledger | None = None, trader: "AutoTrader | None" = None,
+                 asset: str | None = None) -> None:
+        from .assets import CRYPTO, info
+
         self.cfg = cfg
-        self.asset = asset_of(cfg.symbol)
+        self.asset = (asset or asset_of(cfg.symbol)).upper()
+        try:
+            meta = info(self.asset)
+            self.group, self.relative, self.title = meta.group, meta.relative, meta.label
+        except ValueError:
+            self.group, self.relative, self.title = CRYPTO, False, self.asset
+        # Token saham/emas jarang berubah: loop lebih santai (hemat CPU di VPS).
+        self.step_every = 0.5 if self.relative else 0.2
         self.tf = tf_of(cfg.round_seconds)                  # '5m' / '15m' / '1h'
         self.market = f"{self.asset}-{self.tf}"             # kunci market, mis. 'BTC-15m'
         self.label = f"{self.asset} {self.tf}"              # untuk pesan, mis. 'BTC 15m'
@@ -147,7 +180,7 @@ class BotEngine:
         self.zone_offset_minutes: int | None = None
         self.rest = rest or BinanceRest()
         self.clock = clock or ServerClock(self.rest)
-        self.feed = feed or PriceFeed(cfg.symbol, self.rest, use_ws=use_ws, log=self._info)
+        self.feed = feed or PriceFeed(cfg.symbol, self.rest, use_ws=use_ws, log=self._info, quiet=self.relative)
         self.notifier = notifier
         self.vol = VolEstimator(cfg.half_life_fast, cfg.half_life_slow, cfg.vol_floor)
         self.hist = PriceHistory(capacity=cfg.guard_lookback + 600)
@@ -174,6 +207,9 @@ class BotEngine:
         self.edge_status: dict = {}
         # Selisih harga resmi (Chainlink) - BID Binance di awal ronde, 2 jam terakhir.
         self.basis: deque[tuple[int, float]] = deque(maxlen=24)
+        # (awal ronde, harga resmi, harga sumber live) tiap ronde: untuk mengukur seberapa cocok
+        # gerak harga sumber live (token Binance) dengan gerak harga resmi market.
+        self.anchors: deque[tuple[int, float, float]] = deque(maxlen=48)
         self.lock = threading.RLock()
         self.listeners: list[Listener] = []
         self.current: RoundState | None = None
@@ -450,38 +486,99 @@ class BotEngine:
         now = self.clock.now()
         return (now + offset) // 86400 * 86400 - offset
 
-    def basis_buffer(self) -> float:
+    def tracking(self, last: int = 24) -> dict:
+        """Seberapa cocok gerak harga sumber live dengan gerak harga resmi, per ronde berurutan.
+
+        ``clear``: ronde dengan gerak resmi >= 0,05%; ``agree``: arahnya sama dengan sumber live;
+        ``drift_max``: selisih gerak (proporsi) terbesar — dipakai uji stres aset relatif."""
+        items = list(self.anchors)
+        pairs = []
+        for a, b in zip(items, items[1:]):
+            if b[0] - a[0] == self.cfg.round_seconds and a[1] > 0 and a[2] > 0:
+                pairs.append((b[1] / a[1] - 1.0, b[2] / a[2] - 1.0))
+        pairs = pairs[-last:]
+        clear = [(o, p) for o, p in pairs if abs(o) >= 0.0005]
+        agree = sum(1 for o, p in clear if p != 0 and (o > 0) == (p > 0))
+        drifts = sorted(abs(o - p) for o, p in pairs)
+        return {"pairs": len(pairs), "clear": len(clear), "agree": agree,
+                "drift_max": drifts[-1] if drifts else None,
+                "drift_med": drifts[len(drifts) // 2] if drifts else None}
+
+    TRACK_MIN_ROUNDS = 8
+
+    def tracking_ok(self) -> bool:
+        t = self.tracking()
+        return t["clear"] >= self.TRACK_MIN_ROUNDS and t["agree"] >= 0.9 * t["clear"]
+
+    def basis_buffer(self, price: float | None = None) -> float:
         """Selisih |Chainlink - Binance| terbesar 2 jam terakhir untuk uji stres.
 
-        Minimal 0,001% harga (BTC 100rb: $1); tanpa data: 0,005% harga (BTC 100rb: $5)."""
-        price = self.vol.last_price or (self.series[-1][1] if self.series else 0.0) or 100_000.0
+        Minimal 0,001% harga (BTC 100rb: $1); tanpa data: 0,005% harga (BTC 100rb: $5).
+        Aset relatif (saham/emas): selisih gerak token vs harga resmi per ronde, terbesar dari 24
+        ronde terakhir; tanpa data cukup: 0,05% harga (hati-hati)."""
+        if self.relative:
+            price = price or self.state.get("price") or self.vol.last_price or 1.0
+            t = self.tracking()
+            if t["pairs"] >= 3 and t["drift_max"] is not None:
+                return price * max(2e-5, t["drift_max"])
+            return price * 5e-4
+        price = price or self.vol.last_price or (self.series[-1][1] if self.series else 0.0) or 100_000.0
         if not self.basis:
             return price * 5e-5          # belum ada data: asumsi hati-hati
         return max(price * 1e-5, max(abs(g) for _, g in self.basis))
 
     def basis_info(self) -> dict:
         last = self.basis[-1][1] if self.basis else None
-        return {"last": last, "buffer": self.basis_buffer(), "count": len(self.basis)}
+        return {"last": last, "buffer": self.basis_buffer(), "count": len(self.basis),
+                "relative": self.relative, "tracking": self.tracking() if self.relative else None}
 
     def edge_mode(self) -> str:
         """'nyata' hanya bila BOT_EDGE_NYATA=ya, BOT_AUTO_MODE=nyata DAN aset ini ada di
         BOT_EDGE_NYATA_ASET (bawaan hanya BTC); selain itu simulasi.
 
-        Isi daftar boleh nama aset ('BTC' = semua durasi) atau market tertentu ('BTC-15M')."""
+        Isi daftar boleh nama aset ('BTC' = semua durasi), market tertentu ('BTC-15M'), grup
+        ('KRIPTO', 'SAHAM', 'KOMODITAS') atau 'SEMUA'. Saham/komoditas baru memakai uang asli setelah
+        terbukti gerak token Binance cocok dengan gerak harga resmi (lihat ``mode_note``)."""
         trader = self.trader
         if trader is None or trader.settings.mode == "off":
             return "off"
-        allowed = self.asset in self.edge.live_assets or self.market.upper() in self.edge.live_assets
+        wanted = self.edge.live_assets
+        allowed = (self.asset in wanted or self.market.upper() in wanted or self.group.upper() in wanted
+                   or "SEMUA" in wanted)
         live = self.edge.live and trader.settings.mode == "nyata" and allowed
+        if live and self.relative and not self.tracking_ok():
+            return "simulasi"
         return "nyata" if live else "simulasi"
 
+    def mode_note(self) -> str:
+        """Penjelasan singkat bila market saham/komoditas masih simulasi walau diizinkan uang asli."""
+        trader = self.trader
+        if not self.relative or trader is None or trader.settings.mode != "nyata" or not self.edge.live:
+            return ""
+        wanted = self.edge.live_assets
+        if not (self.asset in wanted or self.market.upper() in wanted or self.group.upper() in wanted
+                or "SEMUA" in wanted):
+            return ""
+        if self.tracking_ok():
+            return ""
+        t = self.tracking()
+        return (f"uang asli menunggu bukti harga token cocok dengan harga resmi: {t['agree']}/{t['clear']} "
+                f"ronde searah (butuh >= {self.TRACK_MIN_ROUNDS} ronde, >= 90%)")
+
     def _edge_scan(self, checks: list) -> None:
-        """Satu putaran pindai Edge scan (dipanggil di thread auto-tembak)."""
+        """Satu putaran pindai Edge scan (dipanggil di thread auto-tembak).
+
+        Dua tingkat: tembakan NORMAL (peluang >= 80%, selisih >= 3 poin, ukuran 1/4 Kelly) dan
+        tembakan KECIL (peluang >= 90%, selisih >= 1 poin, sebesar taruhan minimal). Setelah tembakan
+        kecil, tembakan normal di sisi yang sama masih boleh menyusul (menambah) di ronde itu."""
         from .autotrade import summarize_book
 
         trader, rs, view = self.trader, self.current, self.edge_view
         mode = self.edge_mode()
         status = {"time": time.time(), "mode": mode}
+        note = self.mode_note()
+        if note:
+            status["note"] = note
         if trader is None or mode == "off" or not trader.enabled or not trader.ready:
             status["reason"] = "auto-tembak OFF" if trader is not None and not trader.enabled else "tidak aktif"
             self.edge_status = status
@@ -499,10 +596,16 @@ class BotEngine:
             status["reason"] = f"jeda setelah kalah, {cool / 60:.0f} menit lagi"
             self.edge_status = status
             return
+        small_cool = ledger.last_loss_small + self.edge.cooldown_after_loss - time.time()
         left = rs.end - self.clock.now()
         status.update({"side": view.side, "p": view.p_side, "p_stress": view.p_stress, "left": left})
         if left > self.edge.start_left or left < self.edge.end_left:
             status["reason"] = f"menunggu jendela pindai (sisa <= {self.edge.start_left:.0f} dtk)"
+            self.edge_status = status
+            return
+        early = precheck(view, self.edge)
+        if early:                        # tidak perlu membaca order book (hemat API)
+            status["reason"] = early
             self.edge_status = status
             return
         rm = trader.market_for_round(rs.start, rs.end)
@@ -515,33 +618,56 @@ class BotEngine:
         book = summarize_book(raw_book, 1.0)
         ask = book["best_ask"]
         verdict = assess(view, ask, self.edge)
-        status.update({"ask": ask, "edge": verdict.edge, "reason": verdict.reason, "ok": verdict.ok})
+        tier = "normal" if verdict.ok and verdict.limit_price is not None else None
+        if tier is None and not rs.small_done and small_cool <= 0:
+            small = assess_small(view, ask, self.edge)
+            if small.ok and small.limit_price is not None:
+                verdict, tier = small, "kecil"
+        if tier == "normal" and rs.small_done and rs.small_side != view.side:
+            tier = None
+            verdict = replace_reason(verdict, f"arah berbalik dari tembakan kecil {rs.small_side}; tidak menambah")
+        status.update({"ask": ask, "edge": verdict.edge, "reason": verdict.reason, "ok": tier is not None,
+                       "tier": tier})
+        if tier == "kecil":
+            status["reason"] = f"tembakan kecil: {verdict.reason}"
         self.edge_status = status
-        if not verdict.ok or verdict.limit_price is None:
+        if tier is None:
             return
         if mode != "nyata":
-            self._edge_shoot(rs, view, verdict, ask, raw_book, left, mode, ledger, status, checks)
+            self._edge_shoot(rs, view, verdict, ask, raw_book, left, mode, ledger, status, checks, tier)
             return
         with ledger.shot_lock:
             taken = ledger.bets_ending_at(rs.end)
+            normal = [b for b in taken if not is_small(b)]
+            smalls = [b for b in taken if is_small(b)]
             same = [b for b in taken if b.get("aset", "BTC") == self.asset]
-            if len(taken) >= self.edge.max_bets_per_round or same:
-                names = ", ".join(sorted({f"{b.get('aset', 'BTC')} {tf_of(int(b.get('durasi') or 300))}"
-                                          for b in taken}))
-                if same:
+            names = ", ".join(sorted({f"{b.get('aset', 'BTC')} {tf_of(int(b.get('durasi') or 300))}"
+                                      for b in (normal if tier == "normal" else taken)}))
+            reason = ""
+            if tier == "normal":
+                if any(not is_small(b) for b in same):
                     # 5m/15m/1h satu aset yang selesai bersamaan memakai harga akhir yang sama: satu taruhan
-                    status["reason"] = (f"{self.asset} sudah punya taruhan yang selesai di waktu yang sama "
-                                        f"({names}); harga akhirnya sama")
-                else:
-                    status["reason"] = (f"batas {self.edge.max_bets_per_round} taruhan per waktu selesai "
-                                        f"tercapai ({names}); market yang selesai bersamaan bergerak searah")
+                    reason = (f"{self.asset} sudah punya taruhan yang selesai di waktu yang sama "
+                              f"({names}); harga akhirnya sama")
+                elif any(b.get("sisi") != view.side for b in same):
+                    reason = f"{self.asset} sudah punya tembakan kecil di sisi lain untuk waktu selesai ini"
+                elif len(normal) >= self.edge.max_bets_per_round:
+                    reason = (f"batas {self.edge.max_bets_per_round} taruhan per waktu selesai "
+                              f"tercapai ({names}); market yang selesai bersamaan bergerak searah")
+            else:
+                if same:
+                    reason = f"{self.asset} sudah punya taruhan yang selesai di waktu yang sama; harga akhirnya sama"
+                elif len(smalls) >= self.edge.small_max_per_end:
+                    reason = f"batas {self.edge.small_max_per_end} tembakan kecil per waktu selesai tercapai"
+            if reason:
+                status["reason"] = reason
                 self.edge_status = status
                 self._miss(rs, "batas")
                 return
-            self._edge_shoot(rs, view, verdict, ask, raw_book, left, mode, ledger, status, checks)
+            self._edge_shoot(rs, view, verdict, ask, raw_book, left, mode, ledger, status, checks, tier)
 
     def _edge_shoot(self, rs: RoundState, view: EdgeView, verdict, ask: float, raw_book, left: float,
-                    mode: str, ledger: Ledger, status: dict, checks: list) -> None:
+                    mode: str, ledger: Ledger, status: dict, checks: list, tier: str = "normal") -> None:
         from .autotrade import summarize_book
 
         trader = self.trader
@@ -549,9 +675,12 @@ class BotEngine:
         acc = ledger.summary(self.zone_offset_minutes, now=self.clock.now())
         st = ledger.settings
         liquidity = summarize_book(raw_book, verdict.limit_price)["depth_le"]
-        stake, why = kelly_stake(view.p_side, ask, acc["available"], self.edge, st.taruhan_min,
-                                 st.taruhan_maks,
-                                 acc["loss_room_today"] if st.batas_rugi_harian > 0 else None, liquidity)
+        loss_room = acc["loss_room_today"] if st.batas_rugi_harian > 0 else None
+        if tier == "kecil":
+            stake, why = small_stake(st.taruhan_min, acc["available"], loss_room, liquidity)
+        else:
+            stake, why = kelly_stake(view.p_side, ask, acc["available"], self.edge, st.taruhan_min,
+                                     st.taruhan_maks, loss_room, liquidity)
         if stake <= 0:
             status["reason"] = why
             self.edge_status = status
@@ -559,22 +688,28 @@ class BotEngine:
             return
         result = trader.execute(view.side, stake, verdict.limit_price, rs.start, rs.end, mode=mode,
                                 min_stake=st.taruhan_min)
-        self._miss(rs, miss_kind(result))
+        kind = miss_kind(result)
+        self._miss(rs, "kecil" if tier == "kecil" and kind == "dikirim" else kind)
         stake = float(result.get("stake") or stake)
-        head = (f"EDGE {self.label} {view.side}: app {ask:.0%} vs model {view.p_side:.1%} (stres {view.p_stress:.1%}), "
+        name = "EDGE KECIL" if tier == "kecil" else ("EDGE TAMBAH" if rs.small_done else "EDGE")
+        head = (f"{name} {self.label} {view.side}: app {ask:.0%} vs model {view.p_side:.1%} (stres {view.p_stress:.1%}), "
                 f"selisih {verdict.edge * 100:+.1f} poin, sisa {left:.0f} dtk, {why}.")
         label = {"TERKIRIM": "🤖 ORDER DIKIRIM", "SIMULASI": "🧪 SIMULASI", "DILEWATI": "⏭ DILEWATI",
                  "GAGAL": "❌ GAGAL"}.get(result["status"], result["status"])
         self.emit("auto", f"{label} {head} {result['reason']}.", result=result, edge=status)
+        source = "edge-kecil" if tier == "kecil" else "edge"
         if result["status"] in ("TERKIRIM", "SIMULASI") and result.get("shares"):
-            rs.edge_done = True
+            if tier == "kecil":
+                rs.small_done, rs.small_side = True, view.side
+            else:
+                rs.edge_done = True
             if result["status"] == "SIMULASI":
                 self.sim_ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
-                                        source="simulasi-edge", asset=self.asset,
+                                        source="simulasi-" + source, asset=self.asset,
                                         duration=self.cfg.round_seconds)
             else:
                 bet = self.ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
-                                          source="edge", order_id=str(result.get("order_id") or ""),
+                                          source=source, order_id=str(result.get("order_id") or ""),
                                           asset=self.asset, duration=self.cfg.round_seconds)
                 now = time.time()
                 info = {"side": view.side, "start": rs.start, "end": rs.end, "p": view.p_side,
@@ -582,12 +717,17 @@ class BotEngine:
                         "stake": stake, "quote_price": result.get("price"),
                         "worst_price": result.get("worst_price"), "limit": verdict.limit_price,
                         "slippage_bps": result.get("slippage_bps"), "try": rs.order_retries + 1,
-                        "edge_scan": True}
+                        "edge_scan": True, "tier": tier}
                 checks.append([bet["id"], result.get("order_id"), now + 90, now + 2, info])
-            self.emit("bet", f"{'🧪 Simulasi' if result['status'] == 'SIMULASI' else 'Taruhan'} dicatat: "
+            self.emit("bet", f"{'🧪 Simulasi' if result['status'] == 'SIMULASI' else 'Taruhan'}"
+                             f"{' kecil' if tier == 'kecil' else ''} dicatat: "
                              f"{self.label} {view.side} ${stake:,.2f} -> menang jadi ${result['shares']:,.2f}.")
         elif result["status"] == "GAGAL":
-            rs.edge_done = True   # jangan ulangi order gagal terus-menerus di ronde yang sama
+            # jangan ulangi order gagal terus-menerus di ronde yang sama
+            if tier == "kecil":
+                rs.small_done, rs.small_side = True, view.side
+            else:
+                rs.edge_done = True
             if self.telegram is not None and mode == "nyata":
                 self.telegram.send(self.telegram.fmt_fail(view.side, rs.start, stake, result["reason"],
                                                           asset=self.asset, duration=self.cfg.round_seconds))
@@ -694,7 +834,10 @@ class BotEngine:
         if rs.end - self.clock.now() < self.edge.end_left + 2:
             return False
         rs.order_retries += 1
-        rs.edge_done = False
+        if info.get("tier") == "kecil":
+            rs.small_done, rs.small_side = False, None
+        else:
+            rs.edge_done = False
         return True
 
     @staticmethod
@@ -718,7 +861,8 @@ class BotEngine:
                                slippage_bps=info.get("slippage_bps"), sisa_detik=info.get("left"),
                                percobaan=info.get("try") or 1, order_id=order_id, hasil=result,
                                status_binance=(status or {}).get("raw_status"),
-                               detik_proses=(status or {}).get("seconds"))
+                               detik_proses=(status or {}).get("seconds"),
+                               detail=(status or {}).get("detail"))
         except OSError as exc:
             self.emit("warning", f"Gagal menulis catatan order: {exc}")
 
@@ -771,7 +915,7 @@ class BotEngine:
                 time.sleep(1.0)
             if max_rounds is not None and self.rounds_settled >= max_rounds:
                 break
-            time.sleep(0.2)
+            time.sleep(self.step_every)
 
     # ------------------------------------------------------------------ inti
     def step(self) -> None:
@@ -782,28 +926,36 @@ class BotEngine:
         start, end = round_bounds(now, cfg.round_seconds)
         left = end - now
         self.feed.clock_offset = self.clock.offset
-        price, source = self.feed.price(max_age=0.5 if left <= cfg.window_start + 5 else 1.5)
+        raw, source = self.feed.price(max_age=0.5 if left <= cfg.window_start + 5 else 1.5)
         sec = int(now)
-        self.vol.update(sec, price)
-        self.hist.add(sec, price)
+        # Volatilitas & lonjakan dari harga sumber live apa adanya (gerak relatif tidak berubah).
+        self.vol.update(sec, raw)
+        self.hist.add(sec, raw)
+        price = raw
 
         with self.lock:
             if self.current is None or self.current.start != start:
                 if self.current is not None:
                     self.pending.append(self.current)
-                self.current = RoundState(start, end)
+                self.current = RoundState(start, end, relative=self.relative)
                 self.series = [p for p in self.series if p[0] > start]
                 self.stats["rounds"] += 1
                 self.emit("round", "Ronde baru dimulai.", start=start, end=end)
             rs = self.current
+        self._resolve_strike(rs, now)
+        if rs.ratio is not None:
+            # Saham/komoditas: perkiraan harga resmi = harga token x (target resmi / token di awal ronde).
+            price = raw * rs.ratio
+
+        with self.lock:
             if self.series and int(self.series[-1][0]) == sec + 1:
                 self.series[-1][1] = price
             else:
                 self.series.append([sec + 1, price])
 
-        self._resolve_strike(rs, now)
-
         strike = rs.strike
+        if rs.relative and rs.official is not None and rs.ratio is None:
+            strike = None   # target resmi ada, harga token di awal ronde belum: jangan campur satuan
         decision = None
         p_up = None
         sigma = self.vol.sigma()
@@ -826,7 +978,7 @@ class BotEngine:
             self._handle_signal(rs, decision, p_up, left, price, strike)
             side = NAIK if p_up >= 0.5 else TURUN
             p_side = p_up if side == NAIK else 1.0 - p_up
-            buffer = self.basis_buffer()
+            buffer = self.basis_buffer(price)
             worst_price = price - buffer if side == NAIK else price + buffer
             p_stress_up = prob_up(max(worst_price, 1e-9), strike, left, sigma * self.edge.stress, cfg.df)
             p_stress = p_stress_up if side == NAIK else 1.0 - p_stress_up
@@ -845,6 +997,8 @@ class BotEngine:
                 "t": now,
                 "symbol": cfg.symbol,
                 "price": price,
+                "proxy_price": raw if self.relative else None,
+                "relative": self.relative,
                 "source": source,
                 "ws": self.feed.connected,
                 "clock_offset": self.clock.offset,
@@ -884,6 +1038,10 @@ class BotEngine:
             # jangan catat detik yang sama dua kali
             if not any(start == rs.start for start, _ in self.basis):
                 self.basis.append((rs.start, rs.strike_api - rs.strike_ws))
+        proxy = rs.proxy_start
+        if rs.strike_api is not None and proxy and now >= rs.start + 5 \
+                and not any(a[0] == rs.start for a in self.anchors):
+            self.anchors.append((rs.start, rs.strike_api, proxy))
         strike = rs.strike
         if strike is not None and strike != rs.announced_strike:
             rs.announced_strike = strike
@@ -968,6 +1126,8 @@ class BotEngine:
                     final = self.rest.final_for_round(self.cfg.symbol, rs.end)
                 except BinanceError as exc:
                     self.emit("warning", f"Gagal ambil harga akhir: {exc}")
+            if final is not None and rs.ratio is not None:
+                final *= rs.ratio          # harga token -> perkiraan harga resmi (sama seperti target)
             if final is None:
                 if now > rs.end + 120:
                     self.pending.remove(rs)
@@ -1038,6 +1198,8 @@ class BotEngine:
                 data["config"] = self.cfg.to_dict()
                 data["orders"] = self.order_log.summary()
         data["asset"] = self.asset
+        data["group"] = self.group
+        data["title"] = self.title
         data["symbol"] = self.cfg.symbol
         data["tf"] = self.tf
         data["market"] = self.market
@@ -1050,7 +1212,8 @@ class BotEngine:
             sim.pop("recent", None)
         else:
             sim["recent"] = sim["recent"][:10]
-        data["edge"] = {"enabled": self.edge.enabled, "mode": self.edge_mode(), "basis": self.basis_info(),
+        data["edge"] = {"enabled": self.edge.enabled, "mode": self.edge_mode(), "note": self.mode_note(),
+                        "basis": self.basis_info(),
                         "settings": self.edge.to_dict(), "status": dict(self.edge_status), "sim": sim}
         data["telegram"] = self.telegram.status() if self.telegram is not None else {"enabled": False}
         source = self if self.primary or self.primary_engine is None else self.primary_engine
@@ -1059,6 +1222,27 @@ class BotEngine:
             ping["stream"] = self.feed.latency_ms
         data["ping"] = ping
         return data
+
+
+def small_stake(stake_min: float, available: float, loss_room: float | None,
+                liquidity: float | None) -> tuple[float, str]:
+    """Ukuran tembakan kecil: tepat taruhan minimal (dibatasi saldo, batas rugi harian, likuiditas)."""
+    stake = min(stake_min, max(available, 0.0))
+    if loss_room is not None:
+        stake = min(stake, max(loss_room, 0.0))
+    if liquidity is not None:
+        stake = min(stake, liquidity * 0.9)
+    stake = math.floor(stake * 100) / 100
+    if stake < stake_min or stake < 1.0:
+        return 0.0, (f"tembakan kecil butuh ${stake_min:,.2f}, hanya ${stake:,.2f} bisa dibeli "
+                     "(saldo/batas rugi harian/likuiditas)")
+    return stake, f"tembakan kecil ${stake:,.2f} (taruhan minimal)"
+
+
+def replace_reason(verdict, reason: str):
+    from dataclasses import replace as _replace
+
+    return _replace(verdict, ok=False, reason=reason)
 
 
 def miss_kind(result: dict) -> str:
@@ -1077,7 +1261,12 @@ def miss_kind(result: dict) -> str:
 
 
 def asset_of(symbol: str) -> str:
-    """'ETHUSDT' -> 'ETH'."""
+    """'ETHUSDT' -> 'ETH', 'NVDABUSDT' -> 'NVDA' (token saham yang dikenal)."""
+    from .assets import asset_for_symbol
+
+    known = asset_for_symbol(symbol)
+    if known:
+        return known
     sym = symbol.upper()
     for quote in ("USDT", "USDC", "FDUSD", "USD"):
         if sym.endswith(quote) and len(sym) > len(quote):

@@ -778,4 +778,4 @@ def test_missed_opportunities_counted(fake_api, tmp_path):
 
     out = format_status({"assets": [{"label": "BTC 5m", "asset": "BTC", "misses": eng.edge_misses}],
                          "account": {}}, now=ROUND)
-    assert "Peluang lolos model" in out and "BTC 5m   taruhan < minimal 1" in out
+    assert "Peluang lolos model" in out and "BTC 5m      taruhan < minimal 1" in out

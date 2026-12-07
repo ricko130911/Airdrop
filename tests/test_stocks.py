@@ -1,0 +1,390 @@
+"""Market saham/komoditas 15 menit, harga relatif, tembakan kecil, dan penghematan API."""
+import time
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+
+from test_engine_web import ROUND, make_engine, run_until, wiggle
+
+
+# ---------------------------------------------------------------------------------- daftar aset
+def test_asset_registry(monkeypatch):
+    from btc5m_bot.assets import DEFAULT_STOCKS, asset_for_symbol, info, parse_list
+    from btc5m_bot.engine import asset_of
+
+    nvda = info("nvda")
+    assert (nvda.symbol, nvda.group, nvda.relative) == ("NVDABUSDT", "saham", True)
+    assert info("BTC").relative is False and info("BTC").symbol == "BTCUSDT"
+    assert info("XAU").group == "komoditas" and info("XAU").symbol == "PAXGUSDT"
+    assert info("SKHYNIX").symbol == "SKHYBUSDT" and info("MU").symbol == "MUBUSDT"
+    assert info("ORCL").symbol == "ORCLBUSDT"                   # saham baru: <TICKER>BUSDT
+    monkeypatch.setenv("BOT_SIMBOL_ORCL", "ORCLXUSDT")
+    assert info("ORCL").symbol == "ORCLXUSDT" and asset_for_symbol("ORCLXUSDT") == "ORCL"
+    with pytest.raises(ValueError, match="minyak"):
+        info("CL")
+    assert asset_of("NVDABUSDT") == "NVDA" and asset_of("PAXGUSDT") == "XAU" and asset_of("ETHUSDT") == "ETH"
+    assert "NVDA" in DEFAULT_STOCKS and "XAU" in DEFAULT_STOCKS and "CL" not in DEFAULT_STOCKS
+    assert parse_list("nvda, qqq,NVDA") == ["NVDA", "QQQ"]
+    with pytest.raises(ValueError):
+        parse_list("ORCL")                                        # tidak dikenal tanpa allow_new
+    assert parse_list("ORCL", allow_new=True) == ["ORCL"]
+
+
+def test_parse_stocks_env():
+    from btc5m_bot.assets import DEFAULT_STOCKS
+    from btc5m_bot.cli import parse_stocks
+
+    assert parse_stocks(None) == [] and parse_stocks("tidak") == []
+    assert parse_stocks("semua") == list(DEFAULT_STOCKS)
+    both = parse_stocks("semua, TSLA,ORCL")
+    assert both[:len(DEFAULT_STOCKS)] == list(DEFAULT_STOCKS) and both[-2:] == ["TSLA", "ORCL"]
+    assert parse_stocks("nvda,qqq") == ["NVDA", "QQQ"]
+    with pytest.raises(SystemExit):
+        parse_stocks("CL")
+
+
+def test_stock_topics_matched_by_ticker():
+    from btc5m_bot.autotrade import is_asset_topic
+
+    nvda = {"title": "NVDA Naik atau Turun dalam 15 menit"}
+    assert is_asset_topic(nvda, "NVDA") and not is_asset_topic(nvda, "META")
+    assert is_asset_topic({"title": "MU Up or Down - 15 Minutes"}, "MU")
+    assert not is_asset_topic({"title": "MUU Up or Down"}, "MU")
+    assert is_asset_topic({"title": "SKHYNIX Naik atau Turun dalam 15 menit"}, "SKHYNIX")
+    assert is_asset_topic({"title": "XAU Naik atau Turun dalam 15 menit"}, "XAU")
+    assert not is_asset_topic({"title": "Metaverse token"}, "META")
+
+
+# ---------------------------------------------------------------------------------- harga relatif
+TOKEN = 134.00
+OFFICIAL = 100.00          # harga resmi sengaja beda jauh dari token (premi/kurs)
+
+
+def token_path(t):
+    if t < ROUND:
+        return TOKEN + wiggle(t) * 0.001
+    return TOKEN + min(0.20, (t - ROUND) * 0.002) + wiggle(t) * 0.0003
+
+
+def _stock_engine(tmp_path, path=token_path):
+    eng, clock = make_engine(path, ROUND - 10, tmp_path, symbol="NVDABUSDT", round_seconds=900)
+    eng.bootstrap()
+    clock.t = ROUND + 1
+    eng.step()
+    eng.current.strike_api = OFFICIAL
+    return eng, clock
+
+
+def test_stock_engine_uses_token_move_not_level(tmp_path):
+    eng, clock = _stock_engine(tmp_path)
+    assert (eng.asset, eng.group, eng.relative, eng.tf) == ("NVDA", "saham", True, "15m")
+    events = []
+    eng.add_listener(events.append)
+    run_until(eng, clock, ROUND + 600, dt=1.0)
+    rs, st = eng.current, eng.state
+    assert rs.strike_check == "resmi" and st["strike"] == OFFICIAL
+    ratio = OFFICIAL / rs.proxy_start
+    assert st["price"] == pytest.approx(token_path(clock.t) * ratio, rel=1e-9)
+    assert st["proxy_price"] == pytest.approx(token_path(clock.t)) and st["relative"] is True
+    assert st["p_up"] > 0.9                                      # token naik 0,15% -> NAIK
+    assert not [e for e in events if e["type"] == "warning"]     # beda level bukan "target berbeda"
+    # ronde selesai tanpa harga akhir API: harga akhir token dikalikan rasio yang sama
+    run_until(eng, clock, ROUND + 900 + 5, dt=1.0)
+    row = eng.history[-1]
+    assert row["strike"] == OFFICIAL and row["outcome"] == "NAIK"
+    assert row["final"] == pytest.approx(token_path(ROUND + 900) * ratio, rel=2e-5)
+
+
+def test_stock_waits_for_token_start_before_mixing_units(tmp_path):
+    eng, clock = make_engine(token_path, ROUND - 10, tmp_path, symbol="NVDABUSDT", round_seconds=900)
+    eng.bootstrap()
+    eng.rest.strike_for_round = lambda symbol, start: None       # harga token di awal ronde belum ada
+    clock.t = ROUND + 2
+    eng.step()
+    eng.current.strike_api = OFFICIAL
+    clock.t += 1
+    eng.step()
+    assert eng.state["strike"] is None and eng.state["p_up"] is None
+
+
+def _fake_trader(mode="nyata"):
+    return SimpleNamespace(settings=SimpleNamespace(mode=mode), enabled=True, ready=True,
+                           status=lambda: {"mode": mode})
+
+
+def test_stock_real_money_needs_tracking_proof(tmp_path):
+    from btc5m_bot.edge import EdgeSettings
+
+    eng, _ = _stock_engine(tmp_path)
+    eng.trader = _fake_trader()
+    eng.edge = EdgeSettings(live=True, live_assets=("BTC", "SAHAM")).for_duration(900)
+    assert eng.edge_mode() == "simulasi"
+    assert "menunggu bukti" in eng.mode_note() and "0/0" in eng.mode_note()
+    wide = eng.basis_buffer()
+    assert wide == pytest.approx(eng.state["price"] * 5e-4)      # tanpa data: cadangan 0,05%
+    start = ROUND - 900 * 12
+    official, token = 100.0, 134.0
+    for k in range(12):                                          # 12 ronde berurutan, arah sama
+        sign = 1 if k % 3 else -1
+        eng.anchors.append((start + 900 * k, official, token))
+        official *= 1 + sign * 0.002
+        token *= 1 + sign * 0.0021
+    t = eng.tracking()
+    assert t["pairs"] == 11 and t["clear"] == 11 and t["agree"] == 11
+    assert t["drift_max"] == pytest.approx(0.0001, rel=0.05)
+    assert eng.tracking_ok() and eng.edge_mode() == "nyata" and eng.mode_note() == ""
+    assert eng.basis_buffer() < wide
+    # arah sering berlawanan -> kembali simulasi
+    eng.anchors.clear()
+    for k in range(12):
+        eng.anchors.append((start + 900 * k, 100.0 * (1 + 0.002 * (k % 2)), 134.0 * (1 + 0.002 * ((k + 1) % 2))))
+    assert not eng.tracking_ok() and eng.edge_mode() == "simulasi"
+    # tanpa izin uang asli untuk saham: simulasi tanpa catatan
+    eng.edge = replace(eng.edge, live_assets=("BTC",))
+    assert eng.edge_mode() == "simulasi" and eng.mode_note() == ""
+
+
+def test_group_names_allow_live(tmp_path):
+    from btc5m_bot.edge import EdgeSettings
+
+    eng, _ = make_engine(lambda t: 60000.0 + wiggle(t), ROUND, tmp_path)
+    eng.trader = _fake_trader()
+    for wanted, mode in ((("KRIPTO",), "nyata"), (("SEMUA",), "nyata"), (("SAHAM",), "simulasi"),
+                         (("BTC-5M",), "nyata"), (("ETH",), "simulasi")):
+        eng.edge = EdgeSettings(live=True, live_assets=wanted)
+        assert eng.edge_mode() == mode, wanted
+
+
+# ---------------------------------------------------------------------------------- tembakan kecil
+@pytest.fixture()
+def edge_live(fake_api, tmp_path):
+    from test_autotrade import _edge_engine
+
+    eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
+    eng.ledger.update_settings(taruhan_min=2)
+    return eng, clock
+
+
+def test_small_shot_when_direction_almost_certain(fake_api, edge_live):
+    eng, clock = edge_live
+    fake_api.price = 0.985                                       # model ~99,8%: selisih ~1,3 poin
+    checks = []
+    eng._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 1 and eng.edge_status["tier"] == "kecil"
+    bet = eng.ledger.summary(420, now=clock.t)["recent"][0]
+    assert bet["sumber"] == "edge-kecil" and bet["jumlah"] == 2.0
+    assert eng.current.small_done and not eng.current.edge_done
+    assert checks[0][4]["tier"] == "kecil" and eng.edge_misses == {"kecil": 1}
+    eng._edge_scan(checks=checks)                                # tidak mengulang tembakan kecil
+    assert len(fake_api.orders) == 1
+    # selisih membesar -> bot MENAMBAH taruhan ukuran Kelly di sisi yang sama
+    fake_api.price = 0.90
+    eng._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 2 and eng.current.edge_done
+    bets = eng.ledger.bets_ending_at(eng.current.end)
+    assert sorted(b["sumber"] for b in bets) == ["edge", "edge-kecil"]
+    assert max(b["jumlah"] for b in bets) > 10
+
+
+def test_small_shot_respects_limits(fake_api, edge_live):
+    eng, clock = edge_live
+    fake_api.price = 0.985
+    end = eng.current.end
+    for asset in ("ETH", "BNB", "NVDA", "QQQ"):
+        eng.ledger.add_bet(end - 300, "NAIK", 2, 2.05, now=clock.t, source="edge-kecil", asset=asset)
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "batas 4 tembakan kecil" in eng.edge_status["reason"]
+
+
+def test_top_up_blocked_on_opposite_small_bet(fake_api, edge_live):
+    eng, clock = edge_live
+    eng.ledger.add_bet(eng.current.start, "TURUN", 2, 4, now=clock.t, source="edge-kecil")
+    eng._edge_scan(checks=[])                                    # normal NAIK, tapi BTC punya TURUN kecil
+    assert fake_api.orders == [] and "sisi lain" in eng.edge_status["reason"]
+
+
+def test_small_disabled_and_simulation(fake_api, tmp_path):
+    from test_autotrade import _edge_engine
+
+    eng, clock = _edge_engine(fake_api, tmp_path)                # simulasi
+    eng.ledger.update_settings(taruhan_min=2)
+    eng.sim_ledger.settings = eng.ledger.settings
+    fake_api.price = 0.985
+    eng.edge = replace(eng.edge, small_enabled=False)
+    eng._edge_scan(checks=[])
+    assert eng.sim_ledger.bets == [] and eng.edge_status["ok"] is False
+    eng.edge = replace(eng.edge, small_enabled=True)
+    eng._edge_scan(checks=[])
+    assert eng.sim_ledger.bets[0]["sumber"] == "simulasi-edge-kecil" and fake_api.orders == []
+
+
+def test_small_loss_only_pauses_small_shots(tmp_path):
+    from btc5m_bot.ledger import Ledger
+
+    led = Ledger(str(tmp_path))
+    led.add_bet(ROUND, "NAIK", 2, 2.05, source="edge-kecil")
+    led.settle_round(ROUND, 100.0, 99.0)
+    assert led.last_loss == 0.0 and led.last_loss_small > 0
+    led.add_bet(ROUND + 300, "NAIK", 10, 12, source="edge")
+    led.settle_round(ROUND + 300, 100.0, 99.0)
+    assert led.last_loss > 0
+
+
+def test_small_loss_cooldown_keeps_normal_tier(fake_api, edge_live):
+    eng, _ = edge_live
+    eng.ledger.last_loss_small = time.time()
+    fake_api.price = 0.985
+    eng._edge_scan(checks=[])                                    # kecil dijeda
+    assert fake_api.orders == []
+    fake_api.price = 0.90
+    eng._edge_scan(checks=[])                                    # normal tetap jalan
+    assert len(fake_api.orders) == 1
+
+
+def test_small_stake_helper():
+    from btc5m_bot.engine import small_stake
+
+    assert small_stake(2.0, 100.0, None, 500.0) == (2.0, "tembakan kecil $2.00 (taruhan minimal)")
+    assert small_stake(2.0, 1.5, None, None)[0] == 0.0
+    assert small_stake(2.0, 100.0, 50.0, 1.0)[0] == 0.0          # likuiditas $0.90
+
+
+# ---------------------------------------------------------------------------------- hemat API
+def test_low_probability_skips_order_book_call(fake_api, edge_live):
+    eng, _ = edge_live
+    eng.edge_view = replace(eng.edge_view, p_side=0.6)
+    before = len(fake_api.calls)
+    eng._edge_scan(checks=[])
+    assert "peluang model 60.0% < 80%" in eng.edge_status["reason"]
+    assert not [c for c in fake_api.calls[before:] if c[1].endswith("/order-book")]
+
+
+def test_missing_round_backs_off(fake_api, tmp_path):
+    from test_autotrade import make_trader
+
+    trader = make_trader(fake_api)
+    far = ROUND + 300 * 1000
+    assert trader.market_for_round(far, far + 300) is None
+    n = len(fake_api.calls)
+    assert trader.market_for_round(far, far + 300) is None       # dalam jeda: tanpa panggilan API
+    assert len(fake_api.calls) == n
+    trader._not_found[far] = (0.0, 2.0)                          # jeda habis -> coba lagi, jeda dobel
+    trader.market_for_round(far, far + 300)
+    assert trader._not_found[far][1] == 4.0
+
+
+def test_market_search_shared_between_markets(fake_api, tmp_path):
+    from test_autotrade import make_trader
+
+    a, b = make_trader(fake_api), make_trader(fake_api)
+    a.discover_topics(ROUND, ROUND + 300)
+    n = len(fake_api.calls)
+    b.discover_topics(ROUND, ROUND + 300)                        # engine lain: dari cache bersama
+    assert len(fake_api.calls) == n
+
+
+def test_failed_order_detail_logged():
+    from btc5m_bot.autotrade import order_detail
+
+    text = order_detail({"orderId": "o-1", "status": "FAILED", "fillPercentage": "0", "networkFee": "0.01",
+                         "failReason": "MAKER_ORDER_FILLED", "walletAddress": "0xabc"})
+    assert "networkFee=0.01" in text and "failReason=MAKER_ORDER_FILLED" in text and "0xabc" not in text
+
+
+# ---------------------------------------------------------------------------------- feed token sepi
+class CountingRest:
+    def __init__(self):
+        self.calls = 0
+
+    def book_ticker(self, symbol):
+        self.calls += 1
+        return 134.0, 134.05
+
+
+def test_quiet_feed_keeps_ws_price_and_limits_rest():
+    from btc5m_bot.binance import PriceFeed
+
+    rest = CountingRest()
+    quiet = PriceFeed("NVDABUSDT", rest, use_ws=False, quiet=True)
+    loud = PriceFeed("BTCUSDT", rest, use_ws=False)
+    for feed in (quiet, loud):
+        feed._price, feed._recv_time, feed._source, feed._connected = 134.1, time.time() - 30, "ws", True
+    assert quiet.price() == (134.1, "ws") and rest.calls == 0     # order book diam 30 dtk: tetap berlaku
+    assert loud.price() == (134.0, "rest") and rest.calls == 1
+    quiet._connected, quiet._recv_time = False, time.time() - 30
+    assert quiet.price()[1] == "rest" and rest.calls == 2
+    quiet._recv_time = time.time() - 30
+    assert quiet.price()[1] == "rest" and rest.calls == 2         # REST paling sering tiap 5 dtk
+
+
+def test_quiet_feed_bid_at_boundary():
+    from btc5m_bot.binance import PriceFeed
+
+    for quiet, expected in ((True, 134.2), (False, None)):
+        feed = PriceFeed("NVDABUSDT", CountingRest(), use_ws=False, quiet=quiet)
+        now_ms = time.time() * 1000
+        boundary = now_ms - 4000
+        feed._connected, feed._connected_since_ms = True, boundary - 60_000
+        feed._quotes.append((boundary - 20_000, 134.2))
+        feed._last_quote_ms = boundary - 20_000
+        assert feed.bid_before(boundary) == expected
+
+
+# ---------------------------------------------------------------------------------- tampilan
+def test_dashboard_and_status_group_stock_markets(tmp_path):
+    from btc5m_bot.ledger import Ledger
+    from btc5m_bot.status import format_status
+    from btc5m_bot.web import Dashboard
+
+    shared = Ledger(str(tmp_path))
+    btc, _ = make_engine(lambda t: 60000.0 + wiggle(t), ROUND + 5, tmp_path, symbol="BTCUSDT")
+    nvda, _ = make_engine(token_path, ROUND + 5, tmp_path / "s", symbol="NVDABUSDT", round_seconds=900)
+    for eng in (btc, nvda):
+        eng.ledger = shared
+        eng.bootstrap()
+        eng.step()
+    nvda.sim_ledger.add_bet(ROUND, "NAIK", 2, 2.1, source="simulasi-edge-kecil", asset="NVDA", duration=900)
+    nvda.sim_ledger.settle_round(ROUND, 100.0, 101.0)
+    dash = Dashboard({"a": btc, "b": nvda}, "x")
+    assets = {a["key"]: a for a in dash.assets()}
+    assert assets["NVDA-15m"]["group"] == "saham" and assets["NVDA-15m"]["relative"]
+    assert assets["NVDA-15m"]["sim"] == {"wins": 1, "losses": 0, "pnl": pytest.approx(0.1)}
+    assert assets["BTC-5m"]["group"] == "kripto" and assets["BTC-5m"]["tracking"] is None
+    assert dash.pick("/api/state?aset=NVDA") is nvda
+    out = format_status({"assets": list(assets.values()), "account": {}}, now=ROUND)
+    assert "+ 1 market saham/komoditas mode simulasi" in out and "NVDA 15m    simulasi 1/0 +$0.10" in out
+    assert "\nBTC 5m " in out
+
+
+def test_health_summarizes_stock_rows():
+    from btc5m_bot.health import OK, check_bot
+
+    state = {"assets": [{"label": "BTC 5m", "ready": True, "price": 1.0, "age": 1, "ws": True, "mode": "nyata"},
+                        {"label": "NVDA 15m", "relative": True, "ready": True, "price": 1.0, "age": 1,
+                         "ws": True, "mode": "simulasi"},
+                        {"label": "QQQ 15m", "relative": True, "ready": True, "price": 1.0, "age": 1,
+                         "ws": True, "mode": "simulasi"}]}
+    rows = check_bot(state)
+    assert ("Data saham/komoditas", OK, "2 market sehat: NVDA 15m, QQQ 15m") in rows
+    assert any(r[0] == "Data BTC 5m" for r in rows)
+
+
+def test_orderlog_detail_column_and_migration(tmp_path):
+    import csv
+    from btc5m_bot.orderlog import FIELDS, OrderLog
+    path = tmp_path / "orders.csv"
+    old = [f for f in FIELDS if f != "detail"]
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=old)
+        w.writeheader()
+        w.writerow({"waktu": "1", "market": "BTC 5m", "hasil": "GAGAL", "order_id": "9"})
+    log = OrderLog(str(path))
+    log.add(market="NVDA 15m", hasil="GAGAL", detail="fillPercentage=0; failReason=NO_LIQUIDITY")
+    with open(path, newline="", encoding="utf-8") as fh:
+        reader = csv.DictReader(fh)
+        rows = list(reader)
+        assert reader.fieldnames == FIELDS
+    assert len(rows) == 2 and rows[0]["order_id"] == "9"
+    assert rows[1]["detail"].startswith("fillPercentage=0")
+    assert log.summary()["recent_failed"][0]["detail"].endswith("NO_LIQUIDITY")

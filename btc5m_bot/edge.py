@@ -16,6 +16,11 @@ Setiap detik dalam jendela pindai (bawaan 180 → 10 detik sebelum ronde berakhi
        * belum menembak di ronde ini dan tidak dalam jeda setelah kalah;
   4. ukuran taruhan = 1/4 Kelly dari modal, dibatasi taruhan min/maks, batas rugi harian,
      saldo dan likuiditas; harga terburuk (termasuk biaya & slippage) tetap dicek dari quote.
+
+"Tembakan kecil": saat arah hampir pasti (peluang model >= 90%) tetapi selisih hanya 1-3 poin, bot
+membeli sebesar taruhan minimal (mis. $2) dengan semua pemeriksaan lain tetap sama (uji stres,
+momentum, harga terburuk dari quote). Bila kemudian di ronde yang sama selisihnya membesar (>= 3 poin),
+bot MENAMBAH taruhan ukuran Kelly di sisi yang sama.
 """
 
 from __future__ import annotations
@@ -55,6 +60,11 @@ class EdgeSettings:
     # Order uang asli yang FAILED (tidak terisi) boleh dicoba ulang sekian kali di ronde yang sama,
     # hanya bila peluang masih lolos semua syarat saat dipindai ulang.
     order_retries: int = 1
+    # Tembakan kecil (taruhan minimal) saat arah hampir pasti tapi selisih kecil.
+    small_enabled: bool = True
+    small_min_prob: float = 0.90
+    small_min_edge: float = 0.01
+    small_max_per_end: int = 4         # maks tembakan kecil uang asli per waktu selesai, semua market
 
     @classmethod
     def from_env(cls) -> "EdgeSettings":
@@ -85,6 +95,10 @@ class EdgeSettings:
                               if a.strip()),
             max_bets_per_round=max(1, int(num("BOT_MAX_TARUHAN_PER_RONDE", d.max_bets_per_round))),
             order_retries=max(0, int(num("BOT_ORDER_ULANG", d.order_retries))),
+            small_enabled=(os.environ.get("BOT_EDGE_KECIL", "ya") or "ya").strip().lower() in TRUE_WORDS,
+            small_min_prob=num("BOT_EDGE_KECIL_MIN_PROB", d.small_min_prob),
+            small_min_edge=num("BOT_EDGE_KECIL_MIN_EDGE", d.small_min_edge),
+            small_max_per_end=max(0, int(num("BOT_MAX_KECIL_PER_WAKTU", d.small_max_per_end))),
         )
 
     def for_duration(self, round_seconds: int) -> "EdgeSettings":
@@ -148,6 +162,27 @@ def assess(view: EdgeView, ask: float | None, s: EdgeSettings) -> Assessment:
                           edge)
     limit = min(view.p_side - s.min_edge, view.p_stress - s.stress_buffer)
     return Assessment(True, f"selisih {edge * 100:+.1f} poin", edge, limit)
+
+
+def precheck(view: EdgeView, s: EdgeSettings) -> str | None:
+    """Alasan tidak perlu membaca order book sama sekali (hemat panggilan API); None = lanjut."""
+    if view.left > s.start_left or view.left < s.end_left:
+        return f"di luar jendela pindai ({s.end_left:.0f}-{s.start_left:.0f} dtk)"
+    if not view.official_strike:
+        return "menunggu target resmi dari API"
+    if not view.live_price:
+        return "harga live WebSocket tidak tersedia"
+    floor = min(s.min_prob, s.small_min_prob) if s.small_enabled else s.min_prob
+    if view.p_side < floor:
+        return f"peluang model {view.p_side:.1%} < {floor:.0%}"
+    return None
+
+
+def assess_small(view: EdgeView, ask: float | None, s: EdgeSettings) -> Assessment:
+    """Tembakan kecil: syarat sama dengan ``assess`` tetapi peluang >= 90% dan selisih >= 1 poin."""
+    if not s.small_enabled:
+        return Assessment(False, "tembakan kecil dimatikan")
+    return assess(view, ask, replace(s, min_prob=s.small_min_prob, min_edge=s.small_min_edge))
 
 
 def kelly_fraction_binary(p: float, price: float) -> float:

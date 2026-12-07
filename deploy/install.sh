@@ -125,6 +125,45 @@ BOT_DURASI=5m,15m,1h
 # Batas taruhan per ronde dihitung per WAKTU SELESAI: 5m/15m/1h yang berakhir bersamaan = satu.
 ENVDUR
 fi
+if ! grep -q 'BOT_SAHAM' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVSAHAM'
+
+# --- Saham & komoditas 15 menit ---
+# semua = QQQ,SPY,NVDA,AMZN,META,TSM,MSFT,SNDK,GOOGL,AVGO,MU,SPCX,SKHYNIX + emas XAU.
+# Tambah saham lain: BOT_SAHAM=semua,TSLA,AAPL   Matikan: BOT_SAHAM=tidak
+# Harga live dari token saham Binance (mis. NVDABUSDT); bot memakai GERAK token sejak awal ronde.
+BOT_SAHAM=semua
+BOT_DURASI_SAHAM=15m
+# Saham mulai di mode SIMULASI. Uang asli: tambahkan SAHAM (semua saham), KOMODITAS, atau nama saham
+# ke BOT_EDGE_NYATA_ASET, mis. BOT_EDGE_NYATA_ASET=BTC,ETH,BNB,SAHAM. Walau diizinkan, bot baru memakai
+# uang asli setelah terbukti gerak token searah dengan harga resmi (>= 8 ronde, >= 90%).
+ENVSAHAM
+fi
+if ! grep -q 'BOT_EDGE_KECIL' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVKECIL'
+
+# --- Tembakan kecil ---
+# Saat arah hampir pasti (peluang model >= 90%) tapi harga di app hanya 1-3 poin lebih murah: beli
+# sebesar taruhan minimal (atur di dashboard). Bila selisih lalu >= 3 poin, bot MENAMBAH taruhan
+# 1/4 Kelly di sisi yang sama. Matikan: BOT_EDGE_KECIL=tidak
+BOT_EDGE_KECIL=ya
+BOT_MAX_KECIL_PER_WAKTU=4
+ENVKECIL
+fi
+if ! grep -q 'BOT_MIGRASI_TARUHAN_MIN_2' "$ENV_FILE"; then
+  # Sekali saja (permintaan pengguna, Des 2026): taruhan minimal $2 supaya bot lebih sering membeli.
+  if [ -f "$APP_DIR/data/akun.json" ]; then
+    (cd "$APP_DIR" && runuser -u "$APP_USER" -- "$APP_DIR/.venv/bin/python" - "$APP_DIR/data" <<'PYMIG') || true
+import sys
+from btc5m_bot.ledger import Ledger
+led = Ledger(sys.argv[1])
+if led.settings.taruhan_min > 2:
+    led.update_settings(taruhan_min=2)
+    print("Taruhan minimal diubah ke $2 (bisa diubah lagi di dashboard).")
+PYMIG
+  fi
+  echo "BOT_MIGRASI_TARUHAN_MIN_2=selesai" >> "$ENV_FILE"
+fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering
 # disalin/dibagikan untuk minta bantuan).
