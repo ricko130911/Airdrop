@@ -153,7 +153,7 @@ export class SummaryWatcher {
     const lines = ['📊 <b>RINGKASAN SEMUA AKUN</b>', `🕒 Round berakhir ${wib(b.endMs)} WIB`, '', '🎯 <b>Hasil round ini</b>'];
     for (const x of items) {
       lines.push(
-        `${x.won ? '✅' : '❌'} <b>${h(x.account)}</b> · ${h(label(x))} ${x.side.toUpperCase()}${x.strategy === 'opener' ? ' 🟦' : x.opener ? ' 🟦+🎯' : ''} · ${Math.round(x.quantity)} @ ${x.price.toFixed(2)} → <b>${usd(x.pnl, true)}</b>`,
+        `${x.won ? '✅' : '❌'} <b>${h(x.account)}</b> · ${h(label(x))} ${x.side.toUpperCase()}${x.strategy === 'opener' ? ' 🟦' : x.opener ? ' 🟦+🎯' : ''} · ${Math.abs(x.quantity - Math.round(x.quantity)) < 0.005 ? Math.round(x.quantity) : x.quantity.toFixed(2)} @ ${x.price.toFixed(2)} → <b>${usd(x.pnl, true)}</b>`,
       );
     }
     // "Hari ini" bot berganti setiap 00:00 UTC = 07:00 WIB

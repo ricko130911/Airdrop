@@ -11,6 +11,9 @@ const fmt = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(x) 
 const usd = (x, sign = false) =>
   Number.isFinite(x) ? `${x < 0 ? '−' : sign && x > 0 ? '+' : ''}$${Math.abs(x).toFixed(2)}` : '-';
 
+/** Jumlah saham: bulat tanpa desimal, pecahan 2 desimal (pembelian lewat website bisa pecahan). */
+const fmtQty = (q) => (Math.abs(q - Math.round(q)) < 0.005 ? String(Math.round(q)) : Number(q).toFixed(2));
+
 /** Strategi yang dihitung sebagai hasil bot (bukan strategi lama 'model'). */
 const BOT_STRATEGIES = ['sniper', 'sniper-probe', 'opener'];
 
@@ -778,7 +781,23 @@ export class Bot {
     }
 
     // Live: cocokkan dengan fill ASLI dari Unhedged (jumlah kontrak, harga rata-rata, fee)
-    if (this.live && entry.orderIds?.length) await this.reconcileFills(entry);
+    if (this.live && entry.orderIds?.length && !entry.fillsReconciled) {
+      await this.reconcileFills(entry);
+      entry.fillsReconciled = true;
+    }
+    // Live: angka RESMI Unhedged untuk market ini (biaya, pembayaran, untung/rugi) = halaman Riwayat Pasar.
+    // Termasuk pembelian di market ini yang bukan dari bot (mis. beli manual di website).
+    if (this.live && (entry.paper || entry.hasPosition || entry.orderIds?.length)) {
+      const off = await this.officialResult(entry);
+      if (off?.paper) {
+        entry.paper = off.paper;
+        entry.hasPosition = true;
+      } else if (off && !off.error && entry.paper && entry.hasPosition && (entry.officialWaits = (entry.officialWaits ?? 0) + 1) <= 12) {
+        return false; // riwayat resmi belum muncul: coba lagi sebentar lagi
+      } else if (entry.paper && entry.hasPosition) {
+        this.log.warn(`[${this.label(entry)}] riwayat resmi Unhedged tidak tersedia${off?.error ? ` (${off.error})` : ''}; memakai hitungan fill bot`);
+      }
+    }
     // Live: posisi hanya dihitung bila order benar-benar terisi (posisi terdeteksi) atau bet masuk
     const paper = entry.paper && (!this.live || entry.hasPosition || entry.bet) ? entry.paper : null;
     const record = {
@@ -859,6 +878,56 @@ export class Bot {
     }
   }
 
+  /**
+   * Hasil resmi posisi akun di market ini dari GET /portfolio/me/history.
+   * @returns {Promise<{paper?:object, rows?:number, error?:string}>}
+   */
+  async officialResult(entry) {
+    try {
+      const res = await this.api.history({ marketId: entry.market.id, marketType: 'ORDER_BOOK', status: 'RESOLVED', limit: 50 });
+      const rows = (res?.positions ?? []).filter((p) => (p.marketId ?? p.market?.id) === entry.market.id);
+      if (!rows.length) return { rows: 0 };
+      const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
+      const costOf = (r) => num(r.betAmount ?? r.costAmount);
+      let cost = 0;
+      let payout = 0;
+      for (const r of rows) {
+        cost += costOf(r);
+        payout += num(r.payout) + num(r.sellProceeds);
+      }
+      const main = rows.reduce((a, b) => (costOf(b) > costOf(a) ? b : a));
+      const side = Number(main.outcomeIndex) === entry.sides.up.index ? 'up' : 'down';
+      const shares = num(main.sharesAtExpiry) || (main.isWinner ? num(main.payout) : 0) || entry.paper?.quantity || 0;
+      if (!(shares > 0)) return { rows: rows.length };
+      const r6 = (x) => Math.round(x * 1e6) / 1e6; // hindari 0.8799999 dari penjumlahan desimal
+      cost = r6(cost);
+      payout = r6(payout);
+      const pnl = r6(payout - cost);
+      const prev = entry.paper;
+      if (prev && (Math.abs(prev.quantity - shares) > 0.005 || prev.side !== side)) {
+        this.log.info(`[${this.label(entry)}] angka resmi Unhedged: ${shares} saham ${side.toUpperCase()}, biaya $${cost.toFixed(2)}, pembayaran $${payout.toFixed(2)} (catatan bot ${prev.quantity} @ ${Number(prev.price).toFixed(2)})`);
+      }
+      return {
+        paper: {
+          ...(prev ?? {}),
+          strategy: prev?.strategy ?? 'manual',
+          side,
+          quantity: shares,
+          price: costOf(main) / shares,
+          fee: 0,
+          reconciled: true,
+          official: { cost, payout, pnl, rows: rows.length },
+        },
+      };
+    } catch (e) {
+      if (!this.officialWarned) {
+        this.officialWarned = true;
+        this.log.warn(`Riwayat posisi resmi (portfolio/me/history) gagal dibaca: ${e.message}. Pastikan API key punya izin portfolio:read.`);
+      }
+      return { error: e.message };
+    }
+  }
+
   /** Kirim notifikasi Telegram (bila dikonfigurasi). Tidak pernah melempar error. */
   notify(html) {
     try {
@@ -926,11 +995,11 @@ export class Bot {
     if (this.cfg.telegramNotifyResults === false) return;
     const today = this.todayStats();
     const tot = this.botTotals();
-    const cost = trade.quantity * trade.price;
+    const cost = trade.cost ?? trade.quantity * trade.price;
     const kind = trade.strategy === 'opener' ? ' · pembuka' : entry.opener ? ' · pembuka + sniper' : '';
     this.notify(
       `${trade.won ? '✅ <b>MENANG</b>' : '❌ <b>KALAH</b>'} — ${h(this.label(entry))} ${trade.side.toUpperCase()}${kind}${this.live ? '' : ' [SIMULASI]'}\n` +
-        `${Math.round(trade.quantity)} kontrak @ ${trade.price.toFixed(2)} (${usd(cost)}) → <b>${usd(trade.pnl, true)}</b>\n` +
+        `${fmtQty(trade.quantity)} saham @ ${trade.price.toFixed(2)} (biaya ${usd(cost)}) → <b>${usd(trade.pnl, true)}</b>\n` +
         `Hasil: ${outcomeUp ? 'UP' : 'DOWN'}${source && source !== 'unhedged' ? ` (${h(source)})` : ''}\n` +
         `Hari ini: ${usd(today.botPnl, true)} (${today.botTrades} posisi, pembuka ${usd(today.openerPnl, true)})\n` +
         `Total: ${usd(tot.pnl, true)} · menang ${tot.w}/${tot.n}` +

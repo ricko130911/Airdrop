@@ -124,6 +124,11 @@ pool dan hanya bertaruh bila expected value ≥ `MIN_EDGE`.
 4. `node src/index.js status` untuk memastikan API key & saldo terbaca, lalu `pm2 restart unhedged-bot`.
 5. Setelah tiap market selesai, bot **mencocokkan hasil dengan fill asli** dari `GET /api/v1/trades`
    (jumlah kontrak yang benar-benar terisi, harga rata-rata, fee asli). Log: `rekonsiliasi: terisi ...`.
+   Lalu angka akhirnya diambil dari **riwayat posisi resmi** `GET /api/v1/portfolio/me/history` (halaman
+   *Riwayat Pasar* di website): jumlah saham, biaya, pembayaran, untung/rugi. Jadi hasil di Telegram, dashboard,
+   ringkasan, dan `hasil` sama dengan website, termasuk bila di market yang sama Anda juga membeli manual.
+   Butuh scope `portfolio:read`. Bila riwayat resmi belum muncul (±1 menit) atau tidak bisa dibaca, bot memakai
+   hitungan fill-nya sendiri dan menulis peringatan di log.
 6. Setelah ±50 tembakan live dengan hasil mirip simulasi, naikkan bertahap (misalnya `SNIPE_USD=3`,
    `SNIPE_LOCKED_USD=6`, `SNIPE_MAX_USD=10`).
 
@@ -453,6 +458,17 @@ node src/index.js hasil 12     # 12 jam terakhir
 
 Per akun: posisi yang terisi per strategi (pembuka/sniper) dengan menang/kalah & untung/rugi, jumlah round yang
 dikirimi order (termasuk yang tidak terisi), dan jam order terakhir (WIB). Posisi baru dihitung setelah round selesai.
+
+## Cek: apakah PnL bot sama dengan website? (hanya membaca)
+
+```bash
+node src/index.js cocokkan        # 24 jam terakhir
+node src/index.js cocokkan 12     # 12 jam terakhir
+```
+
+Per akun: total untung/rugi menurut **Riwayat Pasar Unhedged** vs menurut catatan bot, lalu daftar market yang
+berbeda: jumlah saham/biaya berbeda (mis. ada beli manual di website), ada di Unhedged tapi tidak tercatat bot,
+atau dicatat bot tapi tidak ada di Unhedged. Memakai `UNHEDGED_API_KEY` tiap akun (scope `portfolio:read`).
 
 ## Radar pasar: di mana masih ada transaksi? (hanya membaca)
 

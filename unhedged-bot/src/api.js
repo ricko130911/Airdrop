@@ -142,6 +142,10 @@ export class UnhedgedApi {
   equity() {
     return this.request('GET', '/api/v1/portfolio/me/equity', { auth: true, throttle: false });
   }
+  /** Riwayat posisi yang sudah selesai (sama dengan halaman "Riwayat Pasar" di website). */
+  history(params = {}) {
+    return this.request('GET', '/api/v1/portfolio/me/history', { query: params, auth: true, throttle: false });
+  }
   positions(params = {}) {
     return this.request('GET', '/api/v1/portfolio/me/positions', { query: params, auth: true, throttle: false });
   }

@@ -114,8 +114,10 @@ export function tradesFromRecords(records) {
     // Trade yang "terisi" saat/ setelah market tutup tidak mungkin terjadi: abaikan
     if (Number.isFinite(p.fill?.secondsLeft) && p.fill.secondsLeft < 1) continue;
     const won = (p.side === 'up' ? 1 : 0) === r.outcomeUp;
-    const cost = p.quantity * p.price + (p.fee ?? 0);
-    const pnl = (won ? p.quantity : 0) - cost;
+    // Angka resmi Unhedged (riwayat posisi) bila ada: sama persis dengan halaman Riwayat Pasar
+    const off = p.official;
+    const cost = off && Number.isFinite(off.cost) ? off.cost : p.quantity * p.price + (p.fee ?? 0);
+    const pnl = off && Number.isFinite(off.pnl) ? off.pnl : (won ? p.quantity : 0) - cost;
     trades.push({
       ts: r.ts,
       asset: r.asset,
