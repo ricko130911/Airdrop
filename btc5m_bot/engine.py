@@ -686,8 +686,20 @@ class BotEngine:
             self.edge_status = status
             self._miss(rs, "ukuran")
             return
+        rm = (getattr(trader, "markets", None) or {}).get(rs.start)
+        cap = min(st.taruhan_maks, acc["available"], loss_room if loss_room is not None else math.inf,
+                  liquidity * 0.9 if liquidity is not None else math.inf)
+        stake, note = profit_stake(stake, ask, st.untung_min, cap,
+                                   fee_bps=(rm.fee_rate_bps if rm is not None else None) or 0)
+        if stake <= 0:
+            status["reason"] = note
+            self.edge_status = status
+            self._miss(rs, "untung")
+            return
+        if note:
+            why = f"{why}, {note}"
         result = trader.execute(view.side, stake, verdict.limit_price, rs.start, rs.end, mode=mode,
-                                min_stake=st.taruhan_min)
+                                min_stake=st.taruhan_min, min_profit=st.untung_min, max_stake=cap)
         kind = miss_kind(result)
         self._miss(rs, "kecil" if tier == "kecil" and kind == "dikirim" else kind)
         stake = float(result.get("stake") or stake)
@@ -1239,6 +1251,28 @@ def small_stake(stake_min: float, available: float, loss_room: float | None,
     return stake, f"tembakan kecil ${stake:,.2f} (taruhan minimal)"
 
 
+def profit_stake(stake: float, price: float, min_profit: float, cap: float,
+                 fee_bps: float = 0.0) -> tuple[float, str | None]:
+    """Naikkan taruhan supaya untung bila menang >= ``min_profit`` (setelah perkiraan biaya).
+
+    Untung bila menang = taruhan x (1/harga - 1). Contoh untung $0,40: harga 90¢ butuh ±$3,6,
+    95¢ ±$7,6, 97¢ ±$12,9. ``cap`` = batas atas (taruhan maks, saldo, sisa batas rugi, likuiditas).
+    Biaya diperkirakan seperti market prediksi on-chain: tarif x min(harga, 1 - harga) (kecil di harga
+    ekstrem); quote asli tetap dicek ulang saat order. Hasil (0, alasan) bila ``cap`` pun belum cukup."""
+    if min_profit <= 0 or not 0 < price < 1:
+        return stake, None
+    eff = min(price + max(fee_bps, 0.0) / 10_000 * min(price, 1 - price), 0.999)
+    win = stake * (1 / eff - 1)
+    if win >= min_profit:
+        return stake, None
+    need = math.ceil(min_profit * 1.05 * eff / (1 - eff) * 100) / 100     # +5% cadangan selisih quote
+    if need <= cap:
+        return need, f"dinaikkan ke ${need:,.2f} agar untung bila menang ≥ ${min_profit:,.2f}"
+    best = max(math.floor(cap * 100) / 100, 0.0)
+    return 0.0, (f"untung bila menang hanya ${best * (1 / eff - 1):,.2f} di harga {price:.1%} dengan taruhan "
+                 f"${best:,.2f} (batas taruhan maks/saldo/batas rugi/likuiditas); minimal ${min_profit:,.2f}")
+
+
 def replace_reason(verdict, reason: str):
     from dataclasses import replace as _replace
 
@@ -1253,6 +1287,8 @@ def miss_kind(result: dict) -> str:
     if status == "GAGAL":
         return "error"
     text = str(result.get("reason") or "").lower()
+    if "untung bila menang" in text:
+        return "untung"
     if "likuiditas" in text or "tidak ada penjual" in text:
         return "likuiditas"
     if "harga terburuk" in text or "harga jual termurah" in text:

@@ -27,6 +27,7 @@ class AccountSettings:
     taruhan_min: float = 20.0
     taruhan_maks: float = 40.0
     batas_rugi_harian: float = 40.0
+    untung_min: float = 0.40        # untung minimal bila menang per taruhan otomatis (0 = mati)
 
     def validate(self) -> None:
         if self.modal_awal <= 0:
@@ -35,6 +36,8 @@ class AccountSettings:
             raise ValueError("taruhan minimal harus > 0 dan <= maksimal")
         if self.batas_rugi_harian < 0:
             raise ValueError("batas rugi harian tidak boleh negatif")
+        if not 0 <= self.untung_min <= 100:
+            raise ValueError("untung minimal harus 0–100 (0 = mati)")
 
 
 def suggest_stake(guard_ratio: float | None, settings: AccountSettings, balance: float,
@@ -234,7 +237,10 @@ class Ledger:
         balance = round(s.modal_awal + pnl_total, 2)
         wins = sum(1 for b in done if b["status"] == WIN)
         staked = sum(b["jumlah"] for b in done)
-        loss_room = s.batas_rugi_harian + min(pnl_today, 0.0) if s.batas_rugi_harian > 0 else balance
+        # Sisa batas rugi dihitung seolah semua taruhan terbuka kalah: beberapa taruhan di waktu selesai
+        # yang sama tidak bisa bersama-sama melewati batas rugi harian.
+        loss_room = (s.batas_rugi_harian + min(pnl_today, 0.0) - open_amount
+                     if s.batas_rugi_harian > 0 else balance)
         by_asset: dict[str, dict] = {}
         by_market: dict[str, dict] = {}
         for b in bets:

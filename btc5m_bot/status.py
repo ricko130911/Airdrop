@@ -53,7 +53,7 @@ def _clock(ts: float, offset_min: int | None, fmt: str = "%H:%M:%S") -> str:
 
 
 MISS_TXT = {"dikirim": "order dikirim", "kecil": "tembakan kecil dikirim", "likuiditas": "likuiditas kurang",
-            "harga": "harga di atas batas",
+            "harga": "harga di atas batas", "untung": "untung < minimal",
             "ukuran": "taruhan < minimal", "batas": "batas waktu selesai", "error": "error API", "lain": "lainnya"}
 
 
@@ -78,6 +78,7 @@ def format_status(data: dict, now: float | None = None) -> str:
     edge = (data.get("edge") or {}).get("settings") or {}
     limit = st.get("batas_rugi_harian")
     lines.append(f"Pengaturan: taruhan {_money(st.get('taruhan_min'))}–{_money(st.get('taruhan_maks'))} · "
+                 + (f"untung minimal {_money(st.get('untung_min'))} · " if st.get("untung_min") else "")
                  + (f"batas rugi harian {_money(limit)} (sisa {_money(acc.get('loss_room_today'))})"
                     if limit else "tanpa batas rugi harian")
                  + (f" · maks {edge['max_bets_per_round']} taruhan per waktu selesai" if edge.get("max_bets_per_round") else ""))

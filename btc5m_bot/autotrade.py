@@ -17,6 +17,7 @@ API key & secret dibaca dari variabel lingkungan BINANCE_API_KEY / BINANCE_API_S
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import threading
@@ -612,10 +613,13 @@ class AutoTrader:
 
     # ------------------------------------------------------------------ eksekusi
     def execute(self, side: str, stake: float, max_price: float, round_start: int,
-                round_end: int, mode: str | None = None, min_stake: float | None = None) -> dict:
+                round_end: int, mode: str | None = None, min_stake: float | None = None,
+                min_profit: float | None = None, max_stake: float | None = None) -> dict:
         """Coba beli. Selalu mengembalikan dict hasil (tidak melempar error).
 
-        ``min_stake``: jangan pernah membeli di bawah jumlah ini (likuiditas tipis -> dilewati)."""
+        ``min_stake``: jangan pernah membeli di bawah jumlah ini (likuiditas tipis -> dilewati).
+        ``min_profit``: untung bila menang (lembar - taruhan, menurut quote) minimal sebesar ini. Bila
+        kurang, quote diminta sekali lagi dengan taruhan yang cukup (maks ``max_stake``), atau dilewati."""
         floor = max(self.settings.min_order, min_stake or 0.0)
         result = {"side": side, "stake": stake, "max_price": max_price, "round_start": round_start,
                   "status": "DILEWATI", "reason": "", "price": None, "worst_price": None,
@@ -727,6 +731,31 @@ class AutoTrader:
                 result["reason"] = (f"harga terburuk {result['worst_price']:.2%} > batas {max_price:.2%} "
                                     f"(termasuk biaya & slippage)")
                 return self._finish(result)
+            if min_profit and shares - stake < min_profit - 0.005:
+                need = (math.ceil(min_profit * 1.02 * stake / (shares - stake) * 100) / 100
+                        if shares > stake else math.inf)
+                bigger = None
+                if need <= (max_stake if max_stake is not None else stake):
+                    try:
+                        q3 = self.api.quote(self.wallet_address or "", token, need, slip,
+                                            self.settings.funding_source, fee_rate_bps=rm.fee_rate_bps)
+                        s3 = from_wei(q3.get("amountOut"))
+                        m3 = from_wei(q3.get("minReceive")) or s3
+                        if s3 and m3 and q3.get("quoteId") and need / m3 <= max_price:
+                            bigger = (q3, s3, m3)
+                    except AutoTradeError:
+                        pass              # likuiditas tidak cukup untuk taruhan lebih besar
+                if bigger is not None and bigger[1] - need >= min_profit - 0.005:
+                    q, shares, min_shares = bigger
+                    result["stake"] = stake = need
+                    result["shares"] = shares
+                    result["price"] = stake / shares
+                    result["worst_price"] = stake / min_shares
+                else:
+                    result["reason"] = (f"untung bila menang hanya ${shares - stake:,.2f} untuk taruhan ${stake:,.2f} "
+                                        f"(harga {result['price']:.2%} termasuk biaya; minimal ${min_profit:,.2f}"
+                                        + (f", butuh ±${need:,.2f}" if need < math.inf else "") + ")")
+                    return self._finish(result)
             if mode != "nyata":
                 result["status"] = "SIMULASI"
                 result["reason"] = f"layak di {result['price']:.2%}; mode simulasi, order tidak dikirim"

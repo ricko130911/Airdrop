@@ -397,6 +397,7 @@
             <label>Taruhan minimal ($)<input id="acMin" inputmode="decimal"></label>
             <label>Taruhan maksimal ($)<input id="acMax" inputmode="decimal"></label>
             <label>Batas rugi harian ($)<input id="acLimit" inputmode="decimal"></label>
+            <label title="Taruhan otomatis dinaikkan (maks = taruhan maksimal) supaya untung bila menang minimal sebesar ini; 0 = mati">Untung minimal per taruhan ($)<input id="acProfit" inputmode="decimal"></label>
           </div>
           <div class="small" style="margin-top:8px">Saran taruhan: minimal saat jarak ke target 1–1,5× lonjakan terbesar, tengah 1,5–2,5×, maksimal ≥ 2,5×.
             Saran tidak pernah melebihi sisa batas rugi harian atau saldo. Batas 0 = tanpa batas.</div>
@@ -619,7 +620,7 @@ function renderTabs(list) {
   renderMisses(list);
   renderSims(list);
 }
-const MISS_TXT = { dikirim: "dikirim", kecil: "tembakan kecil", likuiditas: "likuiditas kurang", harga: "harga di atas batas",
+const MISS_TXT = { dikirim: "dikirim", kecil: "tembakan kecil", likuiditas: "likuiditas kurang", harga: "harga di atas batas", untung: "untung < minimal",
   ukuran: "taruhan < minimal", batas: "batas waktu selesai", error: "error API", lain: "lainnya" };
 function renderSims(list) {
   const box = $("simStats"); if (!box) return;
@@ -970,7 +971,9 @@ function renderEdge(e) {
     + `maks ${cfg.max_bets_per_round || 1} taruhan uang asli per waktu selesai, gabungan semua market.`
     + (cfg.small_enabled ? ` Tembakan kecil: peluang ≥ ${pct(cfg.small_min_prob, 0)} & selisih ≥ ${Math.round(cfg.small_min_edge * 100)} poin `
       + `→ beli sebesar taruhan minimal (maks ${cfg.small_max_per_end} per waktu selesai); bila selisih lalu ≥ ${Math.round(cfg.min_edge * 100)} poin, `
-      + `bot menambah taruhan ¼ Kelly di sisi yang sama.` : "");
+      + `bot menambah taruhan ¼ Kelly di sisi yang sama.` : "")
+    + (S.account && S.account.settings && S.account.settings.untung_min > 0
+      ? ` Untung minimal ${money(S.account.settings.untung_min)} per taruhan: taruhan dinaikkan (maks taruhan maksimal) atau peluang dilewati.` : "");
 }
 
 // ---------- uang asli ----------
@@ -989,7 +992,7 @@ function renderAccount(a) {
   if (a.stop_today) { banner.textContent = `⛔ Batas rugi harian ${money(st.batas_rugi_harian)} tercapai (hari ini ${smoney(a.pnl_today)}). Berhenti bertaruh hari ini.`; banner.classList.add("show"); }
   else banner.classList.remove("show");
   if (!S.acFormTouched && st.modal_awal != null) {
-    $("acModal").value = st.modal_awal; $("acMin").value = st.taruhan_min; $("acMax").value = st.taruhan_maks; $("acLimit").value = st.batas_rugi_harian;
+    $("acModal").value = st.modal_awal; $("acMin").value = st.taruhan_min; $("acMax").value = st.taruhan_maks; $("acLimit").value = st.batas_rugi_harian; $("acProfit").value = st.untung_min ?? 0.4;
   }
   if (a.recent) { renderBets(a.recent); renderHistory(); }
   renderLive();
@@ -1079,7 +1082,7 @@ function updatePreview() {
   box.replaceChildren(...parts);
 }
 for (const id of ["betAmount", "betPayout"]) $(id).addEventListener("input", updatePreview);
-for (const id of ["acModal", "acMin", "acMax", "acLimit"]) $(id).addEventListener("input", () => { S.acFormTouched = true; });
+for (const id of ["acModal", "acMin", "acMax", "acLimit", "acProfit"]) $(id).addEventListener("input", () => { S.acFormTouched = true; });
 $("betForm").onsubmit = async (ev) => {
   ev.preventDefault();
   const body = { jumlah: parseFloat($("betAmount").value), untuk_dimenangkan: parseFloat($("betPayout").value),
@@ -1091,7 +1094,7 @@ $("betForm").onsubmit = async (ev) => {
 $("acForm").onsubmit = async (ev) => {
   ev.preventDefault();
   try {
-    const j = await post("/api/akun", { modal_awal: $("acModal").value, taruhan_min: $("acMin").value, taruhan_maks: $("acMax").value, batas_rugi_harian: $("acLimit").value });
+    const j = await post("/api/akun", { modal_awal: $("acModal").value, taruhan_min: $("acMin").value, taruhan_maks: $("acMax").value, batas_rugi_harian: $("acLimit").value, untung_min: $("acProfit").value });
     S.acFormTouched = false; renderAccount(j.account); toast("Pengaturan disimpan ✓");
   } catch (e) { toast("Gagal: " + e.message); }
 };

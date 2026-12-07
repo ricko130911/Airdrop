@@ -226,14 +226,17 @@ simulasi dijalankan dulu.
 ### Tembakan kecil $2 (lebih sering membeli) dan tambah taruhan
 
 Saat arah **hampir pasti** (peluang model ≥ 90%) tetapi selisih harga hanya 1–3 poin (terlalu kecil
-untuk taruhan normal), bot membeli **taruhan minimal** (bawaan $2). Bila kemudian selisihnya membesar
+untuk taruhan normal), bot membeli **taruhan minimal** (bawaan $2; dinaikkan bila perlu supaya untung
+bila menang ≥ untung minimal, lihat di bawah). Bila kemudian selisihnya membesar
 sampai syarat normal (≥ 3 poin, peluang ≥ 80%), bot **menambah** di sisi yang sama dengan ukuran ¼ Kelly
 (Telegram: "EDGE TAMBAH"). Bot tidak pernah membeli sisi yang berlawanan di ronde yang sama.
 
 - Satu aset maksimal 1 tembakan kecil + 1 tambahan per waktu selesai; gabungan semua market maksimal
   `BOT_MAX_KECIL_PER_WAKTU` (4) tembakan kecil per waktu selesai.
 - Kalah di tembakan kecil hanya menjeda tembakan kecil 30 menit; taruhan normal jalan terus.
-- Uji stres, target resmi API, harga live WebSocket dan batas rugi harian tetap berlaku.
+- Uji stres, target resmi API, harga live WebSocket dan batas rugi harian tetap berlaku. **Sisa batas
+  rugi harian dihitung seolah semua taruhan yang masih terbuka kalah**, jadi beberapa taruhan bersamaan
+  tidak bisa melewati batas rugi harian.
 - Installer mengubah taruhan minimal ke **$2** satu kali (bila sebelumnya lebih besar). Bisa diubah
   lagi di dashboard.
 
@@ -243,8 +246,27 @@ BOT_MAX_KECIL_PER_WAKTU=4         # batas tembakan kecil per waktu selesai (gabu
 # lanjutan: BOT_EDGE_KECIL_MIN_PROB=0.90, BOT_EDGE_KECIL_MIN_EDGE=0.01
 ```
 
-Taruhan $2 dengan harga 95¢ hanya untung ±$0,10 bila menang, tetapi rugi $2 bila kalah. Butuh
-lebih dari 19 menang untuk setiap 1 kalah. Pantau hasilnya di tabel Live per market.
+### Untung minimal per taruhan (bawaan $0,40)
+
+Taruhan $2 di harga 95¢ hanya untung ±$0,10 bila menang. Karena itu setiap taruhan otomatis (kecil,
+normal, tambahan) harus menghasilkan **untung bila menang ≥ $0,40**. Bila taruhan biasa belum cukup,
+bot **menaikkan taruhan** sampai untungnya tercapai, maksimal sebesar **taruhan maksimal** (dan saldo,
+sisa batas rugi harian, likuiditas). Bila tetap tidak cukup, peluang dilewati ("untung < minimal").
+Sebelum order dikirim, untungnya dicek lagi dengan quote asli Binance (sudah termasuk biaya). Bila
+kurang, bot meminta quote sekali lagi dengan taruhan yang cukup.
+
+| Harga app | Taruhan untuk untung $0,40 | untuk $1 |
+|---|---|---|
+| 80¢ | $2 (untung $0,50) | $4 |
+| 90¢ | ±$3,60 | ±$9 |
+| 95¢ | ±$7,60 | ±$19 |
+| 97¢ | ±$12,90 | ±$32 |
+| 98¢ | ±$19,60 | ±$49 |
+
+Atur di dashboard: **Akun → Untung minimal per taruhan ($)**. Isi 0 untuk mematikan. **Taruhan maksimal**
+adalah risiko terbesar per taruhan: dengan maks $10 dan untung minimal $0,40, bot hanya membeli di
+harga ≤ ±96¢. Makin mahal harganya, makin besar yang dipertaruhkan untuk untung yang sama. Contoh: di
+98¢ butuh lebih dari 49 menang untuk setiap 1 kalah. Pantau hasilnya di tabel Live per market.
 
 ## Multi-aset: BTC, ETH, BNB
 

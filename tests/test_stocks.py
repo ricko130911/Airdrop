@@ -162,7 +162,7 @@ def edge_live(fake_api, tmp_path):
     from test_autotrade import _edge_engine
 
     eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
-    eng.ledger.update_settings(taruhan_min=2)
+    eng.ledger.update_settings(taruhan_min=2, untung_min=0)      # tes untung minimal di bawah
     return eng, clock
 
 
@@ -388,3 +388,77 @@ def test_orderlog_detail_column_and_migration(tmp_path):
     assert len(rows) == 2 and rows[0]["order_id"] == "9"
     assert rows[1]["detail"].startswith("fillPercentage=0")
     assert log.summary()["recent_failed"][0]["detail"].endswith("NO_LIQUIDITY")
+
+
+# ---------------------------------------------------------------------------------- untung minimal
+def test_profit_stake_helper():
+    from btc5m_bot.engine import profit_stake
+
+    assert profit_stake(2.0, 0.80, 0.40, 40.0) == (2.0, None)               # $2 di 80¢ untung $0,50
+    stake, note = profit_stake(2.0, 0.95, 0.40, 40.0)
+    assert 7.9 < stake < 8.1 and "agar untung" in note                     # 0,40 x 1,05 x 0,95/0,05
+    stake, note = profit_stake(2.0, 0.97, 0.40, 10.0)
+    assert stake == 0.0 and "minimal $0.40" in note and "$0.31" in note    # $10 di 97¢ untung $0,31
+    assert profit_stake(2.0, 0.97, 0.0, 10.0) == (2.0, None)               # 0 = mati
+    with_fee, _ = profit_stake(2.0, 0.95, 0.40, 40.0, fee_bps=150)
+    assert with_fee > stake and with_fee < 8.2                             # biaya kecil di harga ekstrem
+
+
+def test_small_shot_raised_to_min_profit(fake_api, edge_live):
+    eng, clock = edge_live
+    eng.ledger.update_settings(untung_min=0.40)
+    fake_api.price = 0.985
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1 and eng.edge_status["tier"] == "kecil"
+    bet = eng.ledger.summary(420, now=clock.t)["recent"][0]
+    assert bet["untuk_dimenangkan"] - bet["jumlah"] >= 0.40
+    assert bet["jumlah"] <= eng.ledger.settings.taruhan_maks
+
+
+def test_min_profit_skips_when_max_stake_too_small(fake_api, edge_live):
+    eng, _ = edge_live
+    eng.ledger.update_settings(untung_min=1.0, taruhan_maks=10)
+    fake_api.price = 0.985                                       # $10 di 98,5¢ hanya untung ±$0,15
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and eng.edge_misses.get("untung") == 1
+    assert "untung bila menang hanya" in eng.edge_status["reason"]
+
+
+def test_quote_profit_check_requotes_bigger_stake(fake_api, tmp_path):
+    from test_autotrade import make_trader
+
+    trader = make_trader(fake_api, mode="nyata")
+    trader.setup()
+    fake_api.price, fake_api.liquidity = 0.95, 500.0
+    from test_autotrade import ROUND
+    res = trader.execute("NAIK", 2.0, 0.97, ROUND, ROUND + 300, min_stake=2, min_profit=0.40, max_stake=20)
+    assert res["status"] == "TERKIRIM" and res["shares"] - res["stake"] >= 0.40 and res["stake"] <= 20
+    res = trader.execute("NAIK", 2.0, 0.97, ROUND, ROUND + 300, min_stake=2, min_profit=0.40, max_stake=5)
+    assert res["status"] == "DILEWATI" and "untung bila menang hanya" in res["reason"]
+    from btc5m_bot.engine import miss_kind
+    assert miss_kind(res) == "untung"
+
+
+def test_account_min_profit_setting(tmp_path):
+    import json
+    from btc5m_bot.ledger import Ledger
+
+    (tmp_path / "akun.json").write_text(json.dumps({"modal_awal": 50, "taruhan_min": 2, "taruhan_maks": 20,
+                                                     "batas_rugi_harian": 20}))
+    led = Ledger(str(tmp_path))
+    assert led.settings.untung_min == 0.40                       # file lama: bawaan $0,40
+    assert led.update_settings(untung_min=1).untung_min == 1.0
+    with pytest.raises(ValueError):
+        led.update_settings(untung_min=-1)
+
+
+def test_loss_room_counts_open_bets(tmp_path):
+    from btc5m_bot.ledger import Ledger
+
+    led = Ledger(str(tmp_path))
+    led.update_settings(modal_awal=100, taruhan_min=2, taruhan_maks=40, batas_rugi_harian=40)
+    led.add_bet(ROUND, "NAIK", 28, 28.45, now=ROUND + 10, source="edge-kecil")
+    acc = led.summary(420, now=ROUND + 20)
+    assert acc["loss_room_today"] == 12.0                       # 40 - 28 yang masih terbuka
+    led.settle_round(ROUND, 100.0, 101.0)                        # menang -> ruang kembali penuh
+    assert led.summary(420, now=ROUND + 400)["loss_room_today"] == 40.0
