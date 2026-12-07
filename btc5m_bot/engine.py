@@ -506,6 +506,16 @@ class BotEngine:
 
     TRACK_MIN_ROUNDS = 8
 
+    def official_frozen(self) -> bool:
+        """Aset relatif: harga resmi (Chainlink saham/emas) TIDAK bergerak sama sekali di ronde sebelumnya.
+
+        Saat bursa tutup feed resmi bisa diam sementara token Binance tetap bergerak; model lalu
+        yakin pada arah yang tidak akan terjadi di harga resmi. Ronde seperti itu tidak ditembak."""
+        if not self.relative or len(self.anchors) < 2:
+            return False
+        a, b = self.anchors[-2], self.anchors[-1]
+        return b[0] - a[0] == self.cfg.round_seconds and a[1] > 0 and abs(b[1] / a[1] - 1.0) < 1e-7
+
     def tracking_ok(self) -> bool:
         t = self.tracking()
         return t["clear"] >= self.TRACK_MIN_ROUNDS and t["agree"] >= 0.9 * t["clear"]
@@ -601,6 +611,11 @@ class BotEngine:
         status.update({"side": view.side, "p": view.p_side, "p_stress": view.p_stress, "left": left})
         if left > self.edge.start_left or left < self.edge.end_left:
             status["reason"] = f"menunggu jendela pindai (sisa <= {self.edge.start_left:.0f} dtk)"
+            self.edge_status = status
+            return
+        if self.official_frozen():
+            status["reason"] = ("harga resmi tidak bergerak sejak ronde sebelumnya (bursa tutup?): "
+                                "tidak menembak")
             self.edge_status = status
             return
         early = precheck(view, self.edge)
@@ -1257,11 +1272,12 @@ def profit_stake(stake: float, price: float, min_profit: float, cap: float,
 
     Untung bila menang = taruhan x (1/harga - 1). Contoh untung $0,40: harga 90¢ butuh ±$3,6,
     95¢ ±$7,6, 97¢ ±$12,9. ``cap`` = batas atas (taruhan maks, saldo, sisa batas rugi, likuiditas).
-    Biaya diperkirakan seperti market prediksi on-chain: tarif x min(harga, 1 - harga) (kecil di harga
-    ekstrem); quote asli tetap dicek ulang saat order. Hasil (0, alasan) bila ``cap`` pun belum cukup."""
+    Biaya diperkirakan 2 x tarif x harga x (1 - harga) per lembar: cocok dengan quote asli (tarif 200 bps,
+    harga 69%: biaya ±1,3% dari taruhan) dan kecil di harga ekstrem. Quote asli tetap dicek ulang saat
+    order. Hasil (0, alasan) bila ``cap`` pun belum cukup."""
     if min_profit <= 0 or not 0 < price < 1:
         return stake, None
-    eff = min(price + max(fee_bps, 0.0) / 10_000 * min(price, 1 - price), 0.999)
+    eff = min(price + 2 * max(fee_bps, 0.0) / 10_000 * price * (1 - price), 0.999)
     win = stake * (1 / eff - 1)
     if win >= min_profit:
         return stake, None

@@ -3,7 +3,8 @@
 Setiap aset punya simbol Binance spot sebagai sumber harga live (WebSocket order book):
   * kripto: pasangan USDT biasa (BTCUSDT, ...). Harga resmi market (Chainlink / Binance) praktis
     sama dengan BID Binance, jadi model membandingkan harga langsung dengan target resmi;
-  * saham & komoditas: token Binance yang mengikuti harga saham/emas (NVDABUSDT, PAXGUSDT, ...).
+  * saham & komoditas: harga resmi market = Chainlink (NVDAUSDT, XAUUSDT, ...), yang tidak bisa dibaca
+    langsung. Sumber live: token Binance yang mengikuti harga saham/emas (NVDABUSDT, PAXGUSDT, ...).
     Harga token bisa selisih (premi, kurs, jam pasar) dari harga resmi market, jadi model memakai
     mode RELATIF: gerak token sejak awal ronde dikalikan ke target resmi
     (harga resmi perkiraan = harga token x target resmi / harga token di awal ronde).

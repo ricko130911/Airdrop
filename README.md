@@ -342,9 +342,11 @@ Bot juga memantau market 15 menit **saham dan emas** di Binance Wallet: QQQ, SPY
 TSM, MSFT, SNDK, GOOGL, AVGO, MU, SPCX, SK Hynix dan emas (XAU). Dashboard punya tab grup
 **🪙 Kripto / 📈 Saham / 🥇 Komoditas** di atas, lalu tab aset di bawahnya.
 
-**Sumber harga:** market saham ditenagai predict.fun, dan sumber harga resminya tidak disebut di app.
-Bot memakai **token saham Binance** (NVDABUSDT, QQQBUSDT, ..., emas = PAXGUSDT) sebagai harga live.
-Harga token bisa selisih dari harga resmi (premi, jam pasar), jadi model memakai **gerak relatif**:
+**Sumber harga:** harga resmi market saham & emas adalah **Chainlink** (NVDAUSDT, QQQUSDT, ...,
+XAUUSDT; terlihat di `btc5m-api-cek --durasi 15m --daftar`). Feed Chainlink saham tidak bisa dibaca
+langsung secara gratis, jadi bot memakai **token saham Binance** (NVDABUSDT, QQQBUSDT, ..., emas =
+PAXGUSDT) sebagai harga live. Harga token bisa selisih sedikit dari harga resmi (contoh NVDA: target
+resmi 133,46 vs token 133,51), jadi model memakai **gerak relatif**:
 perkiraan harga resmi = harga token × (target resmi ÷ harga token di awal ronde).
 
 **Uang asli hanya setelah terbukti:** di setiap ronde bot membandingkan gerak harga resmi (target
@@ -367,6 +369,8 @@ btc5m-api-cek --aset NVDA --durasi 15m     # target resmi vs harga token NVDA
 ```
 
 Catatan:
+- **Feed resmi diam = tidak menembak.** Bila harga resmi tidak bergerak sama sekali sejak ronde
+  sebelumnya (biasanya bursa tutup, sementara token Binance tetap bergerak), ronde itu dilewati.
 - **Minyak (CL) tidak didukung**: tidak ada token minyak di Binance spot.
 - **SK Hynix** mengikuti jam bursa Korea; di luar jam itu harganya hampir diam dan market mungkin tidak ada.
 - Saham di luar jam bursa AS bisa bergerak sangat sedikit. Model menganggap peluang tinggi, tetapi

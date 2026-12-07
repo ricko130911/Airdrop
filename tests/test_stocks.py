@@ -400,8 +400,13 @@ def test_profit_stake_helper():
     stake, note = profit_stake(2.0, 0.97, 0.40, 10.0)
     assert stake == 0.0 and "minimal $0.40" in note and "$0.31" in note    # $10 di 97¢ untung $0,31
     assert profit_stake(2.0, 0.97, 0.0, 10.0) == (2.0, None)               # 0 = mati
-    with_fee, _ = profit_stake(2.0, 0.95, 0.40, 40.0, fee_bps=150)
-    assert with_fee > stake and with_fee < 8.2                             # biaya kecil di harga ekstrem
+    plain, _ = profit_stake(2.0, 0.95, 0.40, 40.0)
+    with_fee, _ = profit_stake(2.0, 0.95, 0.40, 40.0, fee_bps=200)
+    assert plain < with_fee < plain * 1.05                                 # biaya kecil di harga ekstrem
+    # quote asli NVDA: $1 di 69,63% (biaya 0,013): perkiraan biaya harus mendekati
+    eff_book = 0.987 / 1.4362
+    eff = eff_book + 2 * 0.02 * eff_book * (1 - eff_book)
+    assert abs(eff - 1 / 1.4362) < 0.002
 
 
 def test_small_shot_raised_to_min_profit(fake_api, edge_live):
@@ -462,3 +467,28 @@ def test_loss_room_counts_open_bets(tmp_path):
     assert acc["loss_room_today"] == 12.0                       # 40 - 28 yang masih terbuka
     led.settle_round(ROUND, 100.0, 101.0)                        # menang -> ruang kembali penuh
     assert led.summary(420, now=ROUND + 400)["loss_room_today"] == 40.0
+
+
+def test_frozen_official_price_blocks_shots(tmp_path):
+    eng, clock = _stock_engine(tmp_path)
+    start = eng.current.start if eng.current else ROUND
+    eng.anchors.clear()
+    eng.anchors.append((start - 900, 133.46, 133.51))
+    eng.anchors.append((start, 133.46, 133.70))                  # resmi diam, token bergerak
+    assert eng.official_frozen()
+    eng.anchors.append((start + 900, 133.52, 133.76))
+    assert not eng.official_frozen()
+
+
+def test_frozen_official_price_skips_edge_scan(tmp_path):
+    from btc5m_bot.edge import EdgeSettings
+
+    eng, clock = _stock_engine(tmp_path)
+    eng.trader = _fake_trader("simulasi")
+    eng.edge = EdgeSettings().for_duration(900)
+    run_until(eng, clock, ROUND + 700, dt=1.0)                   # sisa 200 dtk: di jendela pindai
+    eng.anchors.clear()
+    eng.anchors.append((ROUND - 900, OFFICIAL, TOKEN))
+    eng.anchors.append((ROUND, OFFICIAL, TOKEN * 1.001))
+    eng._edge_scan(checks=[])
+    assert "tidak bergerak" in eng.edge_status["reason"]
