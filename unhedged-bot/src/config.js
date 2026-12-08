@@ -106,6 +106,10 @@ export function loadConfig() {
     // Taruhan lebih besar saat hasil round "terkunci" (jarak aman >= SNIPE_LOCK_Z standar deviasi)
     snipeLockZ: num('SNIPE_LOCK_Z', 5),
     snipeLockedUsd: num('SNIPE_LOCKED_USD', 6),
+    // Untung minimal per tembakan bila menang (USD, 0 = mati): modal dinaikkan secukupnya agar untung
+    // >= angka ini; bila perlu modal > SNIPE_MIN_PROFIT_MAX_USD atau penjual kurang, tembakan dilewati.
+    snipeMinProfitUsd: num('SNIPE_MIN_PROFIT_USD', 0),
+    snipeMinProfitMaxUsd: num('SNIPE_MIN_PROFIT_MAX_USD', 20),
     // Taruhan besar hanya bila jarak aman bertahan & tidak menyusut selama N detik terakhir (0 = mati)
     snipeLockConfirmSec: num('SNIPE_LOCK_CONFIRM_SEC', 3),
     // Pengaman: JANGAN menembak (berapa pun taruhannya) bila jarak aman menyusut lebih dari
@@ -263,6 +267,8 @@ function validate(cfg) {
   if (!(cfg.snipeCheapPrice >= 0 && cfg.snipeCheapPrice < 1)) errs.push('SNIPE_CHEAP_PRICE harus di antara 0 dan 1 (0 = mati)');
   if (!(cfg.snipeCheapMinProb > 0.5 && cfg.snipeCheapMinProb <= 1)) errs.push('SNIPE_CHEAP_MIN_PROB harus di antara 0.5 dan 1');
   if (cfg.snipeMaxUsd < cfg.snipeUsd) errs.push('SNIPE_MAX_USD harus >= SNIPE_USD');
+  if (!(cfg.snipeMinProfitUsd >= 0)) errs.push('SNIPE_MIN_PROFIT_USD harus >= 0 (0 = mati)');
+  if (cfg.snipeMinProfitUsd > 0 && !(cfg.snipeMinProfitMaxUsd > 0)) errs.push('SNIPE_MIN_PROFIT_MAX_USD harus > 0');
   if (!(cfg.publicRps >= 1 && cfg.publicRps <= 10)) errs.push('PUBLIC_RPS harus di antara 1 dan 10');
   if (!(cfg.snipeMaxAttempts >= 1)) errs.push('SNIPE_MAX_ATTEMPTS harus >= 1');
   if (!(cfg.snipeShrinkSec >= 1 && cfg.snipeShrinkSec <= 20)) errs.push('SNIPE_SHRINK_SEC harus di antara 1 dan 20');

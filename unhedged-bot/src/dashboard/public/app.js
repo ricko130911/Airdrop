@@ -507,6 +507,7 @@ function renderParams(s) {
         ['Harga murah', sn.cheapPrice > 0 ? `< ${sn.cheapPrice.toFixed(2)} hanya bila yakin ≥ ${pct(sn.cheapMinProb, 1)}` : 'tanpa syarat tambahan'],
         ['Untung minimal', (sn.minEv * 100).toFixed(1) + '¢ / kontrak'],
         ['Modal per tembakan', `${money(sn.usd)} – ${money(sn.maxUsd)} (dinamis)`],
+        ['Untung minimal / tembakan', sn.minProfitUsd > 0 ? `${money(sn.minProfitUsd)} (modal dinaikkan, maks ${money(sn.minProfitMaxUsd)})` : 'mati'],
         ['Saat hasil terkunci', `${money(sn.lockedUsd ?? sn.usd)} (jarak aman ≥ ${sn.lockZ ?? '-'}σ)`],
         [
           'Naikkan taruhan',

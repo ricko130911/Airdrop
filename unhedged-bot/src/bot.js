@@ -108,7 +108,8 @@ export class Bot {
       `Bot mulai | mode=${this.live ? 'LIVE' : 'DRY-RUN (simulasi)'} | aset=${c.assets.join(',')} | ` +
         (c.strategy === 'sniper'
           ? `sniper: taruhan $${c.snipeUsd}–$${c.snipeMaxUsd} (terkunci $${c.snipeLockedUsd}) | yakin >= ${(c.snipeMinProb * 100).toFixed(1)}%` +
-            `${c.snipeCheapPrice > 0 ? ` (ask < ${c.snipeCheapPrice}: >= ${(c.snipeCheapMinProb * 100).toFixed(1)}%)` : ''} | jendela sisa ${c.snipeMaxSec}→${c.snipeMinSec} dtk`
+            `${c.snipeCheapPrice > 0 ? ` (ask < ${c.snipeCheapPrice}: >= ${(c.snipeCheapMinProb * 100).toFixed(1)}%)` : ''} | jendela sisa ${c.snipeMaxSec}→${c.snipeMinSec} dtk` +
+            `${c.snipeMinPrice ? ` | harga ${c.snipeMinPrice}–${c.snipeMaxPrice}` : ''}${c.snipeMinProfitUsd > 0 ? ` | untung minimal $${c.snipeMinProfitUsd}/tembakan (modal maks $${c.snipeMinProfitMaxUsd})` : ''}`
           : `maxOrder=$${c.maxOrderUsd} | minEdge=${c.minEdge} | trade saat sisa<=${c.tradeWhenSecondsLeft}s`) +
         ` | order book: ${this.liveBook ? 'LANGSUNG (WebSocket gateway, mode kilat)' : 'REST'}`,
     );
@@ -1264,6 +1265,12 @@ export class Bot {
       const depth = Math.floor(this.liveBook.depth(entry.market.id, side, d.price));
       if (depth >= 1 && depth < d.quantity) d = { ...d, quantity: depth, stakeUsd: depth * d.price, depthCapped: { wanted: d.quantity, available: depth } };
     }
+    // Untung minimal per tembakan: penjual hanya menjual sedikit -> untung bila menang di bawah target -> lewati
+    const minProfit = this.cfg.snipeMinProfitUsd ?? 0;
+    if (d.action === 'buy' && minProfit > 0) {
+      const winUsd = d.quantity * (1 - d.price - feeFor(d.price, entry.feeRate ?? 0, this.cfg.feeModel));
+      if (winUsd < minProfit - 1e-9) d = { action: 'skip', code: 'min_profit', reason: `untung bila menang hanya $${winUsd.toFixed(2)} < $${minProfit} (penjual hanya ${d.quantity} kontrak)` };
+    }
     if (d.action === 'buy' && opts.fromEvent) d = { ...d, fast: true };
     let sizeNote = '';
     if (d.action === 'buy') {
@@ -1640,6 +1647,9 @@ export class Bot {
                 usd: c.snipeUsd,
                 maxUsd: c.snipeMaxUsd,
                 lockedUsd: c.snipeLockedUsd,
+                minPrice: c.snipeMinPrice,
+                minProfitUsd: c.snipeMinProfitUsd,
+                minProfitMaxUsd: c.snipeMinProfitMaxUsd,
                 lockZ: c.snipeLockZ,
                 lockConfirmSec: c.snipeLockConfirmSec,
                 cheapPrice: c.snipeCheapPrice,

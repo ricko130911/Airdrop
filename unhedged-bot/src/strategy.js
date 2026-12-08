@@ -158,10 +158,26 @@ export function decideSnipe({ prob, side, book, feeRate = 0, cfg, exposureLeftUs
   const fee = feeFor(ask, feeRate, cfg.feeModel);
   const ev = prob - ask - fee; // untung harapan per kontrak (USD)
   if (ev < cfg.snipeMinEv) return { action: 'skip', code: 'thin_ev', reason: `untung tipis (${(ev * 100).toFixed(1)}¢ < ${(cfg.snipeMinEv * 100).toFixed(1)}¢)` };
-  const sizing = snipeStake({ prob, cost: ask + fee, bankroll, cfg, allowScale, lockZ, allowBoost });
+  let sizing = snipeStake({ prob, cost: ask + fee, bankroll, cfg, allowScale, lockZ, allowBoost });
+  // Untung minimal per tembakan (SNIPE_MIN_PROFIT_USD): naikkan modal secukupnya agar untung bila menang
+  // >= target; bila modal yang diperlukan melebihi SNIPE_MIN_PROFIT_MAX_USD, tembakan dilewati.
+  const target = cfg.snipeMinProfitUsd ?? 0;
+  const winPerContract = 1 - ask - fee;
+  if (target > 0) {
+    const needQty = Math.ceil(target / winPerContract - 1e-9);
+    const needUsd = needQty * (ask + fee);
+    const cap = cfg.snipeMinProfitMaxUsd ?? needUsd;
+    if (needUsd > cap + 1e-9) {
+      return { action: 'skip', code: 'min_profit', reason: `untung $${target} perlu modal $${needUsd.toFixed(2)} > batas $${cap} (harga ${ask.toFixed(2)})` };
+    }
+    if (needUsd > sizing.usd + 1e-9) sizing = { ...sizing, usd: needUsd + 1e-6, scaled: true, tier: `untung minimal $${target}` };
+  }
   const budget = Math.min(sizing.usd, Math.max(0, exposureLeftUsd));
-  const quantity = Math.floor(budget / (ask + fee));
+  const quantity = Math.floor(budget / (ask + fee) + 1e-9);
   if (quantity < 1) return { action: 'skip', code: 'size', reason: exposureLeftUsd <= 0 ? 'batas exposure tercapai' : 'modal per tembakan terlalu kecil' };
+  if (target > 0 && quantity * winPerContract < target - 1e-9) {
+    return { action: 'skip', code: 'min_profit', reason: `saldo/batas exposure hanya cukup untuk untung $${(quantity * winPerContract).toFixed(2)} < $${target}` };
+  }
   return {
     action: 'buy',
     strategy: 'sniper',
@@ -255,6 +271,7 @@ export const SNIPE_REASON_LABEL = {
   suspicious: 'harga mencurigakan (data basi?)',
   shrinking: 'harga bergerak mendekati batas',
   cheap_unsure: 'harga murah, bot kurang yakin',
+  min_profit: 'untung per tembakan di bawah target',
 };
 
 /**

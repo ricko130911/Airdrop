@@ -454,6 +454,25 @@ membeli kecil (`OPENER_USD`, default $2) dari penjual yang ada bila peluang mode
 - Risiko lebih tinggi daripada sniper (di tengah round arah bisa berbalik). Lihat hasilnya dengan
   `node src/index.js analyze --live` (strategi `opener`).
 
+## Sniper: untung minimal per tembakan (opsional)
+
+`SNIPE_MIN_PROFIT_USD=0.5` membuat setiap tembakan sniper ditujukan untung **minimal $0.5 bila menang**:
+
+| Harga | Untung/saham (setelah fee) | Saham | Modal | Untung bila menang |
+|---|---|---|---|---|
+| 0.93 | 6.7¢ | 8 | $7.47 | $0.53 |
+| 0.95 | 4.8¢ | 11 | $10.48 | $0.52 |
+| 0.96 | 3.8¢ | 14 | $13.47 | $0.53 |
+| 0.97 | 2.9¢ | 18 | $17.49 | $0.51 |
+
+- Modal hanya dinaikkan bila ukuran biasa (`SNIPE_USD`..`SNIPE_MAX_USD`) belum cukup; tidak pernah dikecilkan.
+- Tembakan **dilewati** bila modal yang diperlukan > `SNIPE_MIN_PROFIT_MAX_USD` (default $20), atau penjual /
+  saldo / `MAX_OPEN_EXPOSURE_USD` tidak cukup untuk untung sebesar itu. Jadi tembakan lebih jarang tetapi lebih besar.
+- Risiko ikut naik: bila kalah, yang hilang adalah modalnya (lihat kolom Modal). Rem `SNIPE_MAX_LOSSES_PER_DAY`
+  dan `MAX_DAILY_LOSS_USD` tetap berlaku.
+- Data live: tembakan terisi di bawah 0.93 rugi (18 trade, menang 72%, -$51); di 0.93 ke atas 914 trade menang
+  99.7%. Pakai bersama `SNIPE_MIN_PRICE=0.93`.
+
 ## Mode pembeli akhir: beli kecil di detik akhir bila untung besar (opsional)
 
 Sniper hanya membeli bila sudah >= 97% yakin **dan** ada penjual <= 0.97. Di data nyata itu jarang: hanya ~3% round
