@@ -29,6 +29,7 @@ import json
 import math
 import os
 import secrets
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -389,6 +390,21 @@ class Dashboard:
         return Handler
 
 
+# Koneksi yang ditutup klien (HP mengunci layar, tab ditutup, Caddy menutup koneksi lama) itu normal.
+CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError)
+
+
+class DashboardServer(ThreadingHTTPServer):
+    """Server dashboard: koneksi yang diputus klien tidak dicetak sebagai Traceback (bukan crash)."""
+
+    daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:  # noqa: ANN001
+        if isinstance(sys.exc_info()[1], CLIENT_GONE):
+            return
+        super().handle_error(request, client_address)
+
+
 def serve(engines: "BotEngine | dict[str, BotEngine]", host: str = "127.0.0.1", port: int = 8080,
           password: str | None = None, backtest_days: float = 2.0,
           zone_offset_minutes: int | None = None) -> None:
@@ -406,8 +422,7 @@ def serve(engines: "BotEngine | dict[str, BotEngine]", host: str = "127.0.0.1", 
         if backtest_days > 0:   # backtest tiap market bergantian supaya tidak membebani VPS bersamaan
             workers[name] = BacktestWorker(eng.cfg, days=backtest_days, delay=20.0 + 180.0 * i)
     dash = Dashboard(engines, password, workers, zone_offset_minutes)
-    server = ThreadingHTTPServer((host, port), dash.make_handler())
-    server.daemon_threads = True
+    server = DashboardServer((host, port), dash.make_handler())
 
     print(f"Dashboard: http://{host}:{port}  (user: {USERNAME})")
     if generated:

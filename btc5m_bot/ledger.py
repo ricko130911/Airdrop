@@ -154,10 +154,15 @@ class Ledger:
             return dict(bet)
 
     def update_bet(self, bet_id: int, amount: float | None = None, payout: float | None = None) -> dict | None:
-        """Perbarui jumlah/untuk dimenangkan (mis. dari hasil order sebenarnya)."""
+        """Perbarui jumlah/untuk dimenangkan (mis. dari hasil order sebenarnya).
+
+        Bila hanya jumlah yang diketahui dan jauh lebih kecil (order terisi sebagian), lembar yang
+        dimenangkan ikut dikecilkan sebanding supaya untung tidak tercatat terlalu tinggi."""
         with self.lock:
             for bet in self.bets:
                 if bet["id"] == bet_id and bet["status"] == OPEN:
+                    if amount and not payout and bet["jumlah"] > 0 and amount < bet["jumlah"] * 0.95:
+                        bet["untuk_dimenangkan"] = round(bet["untuk_dimenangkan"] * amount / bet["jumlah"], 2)
                     if amount:
                         bet["jumlah"] = round(amount, 2)
                     if payout:

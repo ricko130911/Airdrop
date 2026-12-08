@@ -575,3 +575,33 @@ def test_tracking_anchors_survive_restart(tmp_path):
     assert list(again.anchors)[:3] == list(eng.anchors)[:3]
     btc, _ = make_engine(lambda t: 60000.0, ROUND - 10, tmp_path / "btc")
     assert btc.anchor_path is None                               # kripto tidak perlu jejak
+
+
+def test_partial_fill_scales_payout(tmp_path):
+    from btc5m_bot.ledger import Ledger
+
+    led = Ledger(str(tmp_path))
+    bet = led.add_bet(ROUND, "NAIK", 2.0, 3.02, source="edge")
+    assert led.update_bet(bet["id"], 1.97, None)["untuk_dimenangkan"] == 3.02    # biaya kecil: tetap
+    bet = led.add_bet(ROUND, "NAIK", 2.0, 3.02, source="edge")
+    upd = led.update_bet(bet["id"], 1.54, None)                                   # terisi 77%
+    assert upd["jumlah"] == 1.54 and upd["untuk_dimenangkan"] == 2.33
+    bet = led.add_bet(ROUND, "NAIK", 2.0, 3.02, source="edge")
+    assert led.update_bet(bet["id"], 1.54, 3.02)["untuk_dimenangkan"] == 3.02    # lembar dari Binance
+
+
+def test_tracking_keeps_clear_rounds_through_quiet_night(tmp_path):
+    eng, _ = _stock_engine(tmp_path)
+    eng.anchors.clear()
+    start, official, token = ROUND - 900 * 60, 100.0, 134.0
+    for k in range(60):
+        if k < 12:                                               # sesi bursa: gerak jelas, searah
+            sign = 1 if k % 2 else -1
+            official *= 1 + sign * 0.002
+            token *= 1 + sign * 0.002
+        else:                                                    # malam: hampir diam
+            official *= 1 + 0.00001
+            token *= 1 + 0.00001
+        eng.anchors.append((start + 900 * k, official, token))
+    t = eng.tracking()
+    assert t["clear"] == 11 and t["agree"] == 11 and eng.tracking_ok()

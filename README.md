@@ -364,6 +364,9 @@ perkiraan harga resmi = harga token × (target resmi ÷ harga token di awal rond
 **Uang asli hanya setelah terbukti:** di setiap ronde bot membandingkan gerak harga resmi (target
 ronde berikutnya) dengan gerak token. Uang asli baru dipakai bila **≥ 8 ronde** dengan gerak jelas
 sudah tercatat dan **≥ 90% searah**. Sebelum itu market tetap simulasi, walaupun sudah diizinkan.
+Yang dihitung adalah 24 ronde terakhir yang geraknya jelas (≥ 0,05%), jadi ronde sepi saat bursa
+tutup tidak menghapus bukti dari sesi bursa. Kalau persentase searah turun di bawah 90%, market itu
+otomatis kembali ke simulasi.
 Dashboard dan `btc5m-live` menampilkan "x/y ronde searah". Catatannya disimpan di
 `data/jejak-<aset>-15m.json`, jadi tidak hilang saat bot di-restart atau di-update.
 

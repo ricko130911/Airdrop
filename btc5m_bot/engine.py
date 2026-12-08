@@ -210,7 +210,7 @@ class BotEngine:
         self.basis: deque[tuple[int, float]] = deque(maxlen=24)
         # (awal ronde, harga resmi, harga sumber live) tiap ronde: untuk mengukur seberapa cocok
         # gerak harga sumber live (token Binance) dengan gerak harga resmi market.
-        self.anchors: deque[tuple[int, float, float]] = deque(maxlen=48)
+        self.anchors: deque[tuple[int, float, float]] = deque(maxlen=200)    # ±50 jam untuk 15m
         # Disimpan ke disk supaya bukti "token searah harga resmi" tidak hilang saat bot di-restart/update.
         self.anchor_path = (os.path.join(data_dir, f"jejak-{self.asset.lower()}-{self.tf}.json")
                             if data_dir and self.relative else None)
@@ -495,15 +495,16 @@ class BotEngine:
     def tracking(self, last: int = 24) -> dict:
         """Seberapa cocok gerak harga sumber live dengan gerak harga resmi, per ronde berurutan.
 
-        ``clear``: ronde dengan gerak resmi >= 0,05%; ``agree``: arahnya sama dengan sumber live;
-        ``drift_max``: selisih gerak (proporsi) terbesar — dipakai uji stres aset relatif."""
+        ``clear``: ``last`` ronde terakhir dengan gerak resmi >= 0,05% (ronde sepi, mis. malam saat bursa
+        tutup, tidak menghapus bukti dari sesi bursa); ``agree``: arahnya sama dengan sumber live;
+        ``drift_max``: selisih gerak (proporsi) terbesar ``last`` ronde terakhir — untuk uji stres."""
         items = list(self.anchors)
-        pairs = []
+        every = []
         for a, b in zip(items, items[1:]):
             if b[0] - a[0] == self.cfg.round_seconds and a[1] > 0 and a[2] > 0:
-                pairs.append((b[1] / a[1] - 1.0, b[2] / a[2] - 1.0))
-        pairs = pairs[-last:]
-        clear = [(o, p) for o, p in pairs if abs(o) >= 0.0005]
+                every.append((b[1] / a[1] - 1.0, b[2] / a[2] - 1.0))
+        pairs = every[-last:]
+        clear = [(o, p) for o, p in every if abs(o) >= 0.0005][-last:]
         agree = sum(1 for o, p in clear if p != 0 and (o > 0) == (p > 0))
         drifts = sorted(abs(o - p) for o, p in pairs)
         return {"pairs": len(pairs), "clear": len(clear), "agree": agree,
@@ -755,7 +756,7 @@ class BotEngine:
             sure = st.taruhan_min
         if stake > sure:
             stake = max(sure, st.taruhan_min)
-            why = f"{why}; " + (record or f"arah belum pasti (uji stres {view.p_stress:.0%}) -> maks ${stake:,.2f}")
+            why = f"{why}; " + (record or f"arah belum pasti (uji stres {view.p_stress:.1%}) -> maks ${stake:,.2f}")
         rm = (getattr(trader, "markets", None) or {}).get(rs.start)
         cap = min(st.taruhan_maks, max(sure, st.taruhan_min), acc["available"],
                   loss_room if loss_room is not None else math.inf,
