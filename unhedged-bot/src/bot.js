@@ -1697,6 +1697,10 @@ export class Bot {
       markets,
       prices,
       history: this.history.slice(-200),
+      // Untuk dashboard gabungan: semua posisi bot 24 jam terakhir (kurva PnL) dan hasil terbaru yang ada posisinya.
+      // history di atas berisi SEMUA market selesai (200 terakhir = ~3 jam), sehingga posisi lebih lama tidak ikut.
+      trades24h: this.recentTrades.filter((t) => t.ts >= now - 24 * 3600_000 && BOT_STRATEGIES.includes(t.strategy)).map((t) => [t.ts, Math.round(t.pnl * 100) / 100]),
+      tradeHistory: this.history.filter((x) => x.trade).slice(-30),
       logs: this.log.recent ? this.log.recent(150) : [],
       learning: this.learner.report(),
     };

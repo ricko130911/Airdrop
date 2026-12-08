@@ -36,6 +36,7 @@ export function fakeSnap(name, { pnl = 1, pos = null, decision = 'sniper: tidak 
     markets: [
       { id: 'M1', asset: 'CC', durationSec: 300, startMs: now - 150_000, endMs: now + 150_000, secondsLeft: 150, pUp: 0.87, strike: 0.153, spot: 0.1534, book: { up: { bestAsk: 0.89 }, down: { bestAsk: 0.15 } }, bookSource: 'gateway', decision, order: null, hasPosition: !!pos, position: pos },
       { id: 'OLD', asset: 'BTC', durationSec: 3600, endMs: now + 3000_000, secondsLeft: 3000, pUp: 0.5, decision: 'menunggu', order: null, hasPosition: false },
+      { id: 'IDLE', asset: 'ETH', durationSec: 900, endMs: now + 500_000, secondsLeft: 500, pUp: null, decision: null, order: null, hasPosition: false },
     ],
     history: [
       { ts: now - 60_000, endMs: now - 60_000, asset: 'CC', durationSec: 300, outcome: 'up', trade: { side: 'up', price: 0.78, quantity: 2, pnl: 0.44, won: true, strategy: 'opener' } },
@@ -49,7 +50,7 @@ test('condenseAccount & combine: total semua akun, round per market dengan kolom
   const a1 = condenseAccount({ name: 'Akun1', port: 3005 }, fakeSnap('Akun1', { pnl: 3.51, pos: { side: 'up', price: 0.77, quantity: 2, strategy: 'opener' } }), { official: { day, pnl: 3.27, n: 11 } });
   const a2 = condenseAccount({ name: 'Akun2', port: 3006, error: 'dashboard bot tidak terjangkau (timeout)' }, null, { live: true, at: now - 120_000, balance: 288.49, today: { botPnl: 2.36, botTrades: 13, botWins: 13 }, total: { pnl: 158.38, n: 324, w: 316 }, official: { day: '2000-01-01', pnl: 9, n: 1 } });
   assert.deepEqual(a1.total, { pnl: 8, n: 30, w: 28 }); // strategi lama 'model' tidak dihitung
-  assert.deepEqual(a1.markets.map((m) => m.id), ['M1']); // market 1 jam yang masih lama tidak ditampilkan
+  assert.deepEqual(a1.markets.map((m) => m.id), ['M1']); // market 1 jam yang masih lama & yang belum dievaluasi tidak ditampilkan
   assert.equal(a1.recent.length, 2); // probe tidak ditampilkan
   assert.equal(a2.ok, false);
   assert.equal(a2.official, null); // data resmi hari lain diabaikan
@@ -77,6 +78,25 @@ test('condenseAccount & combine: total semua akun, round per market dengan kolom
   assert.ok(Math.abs(d.prices.BTC.change - (91000 / 90000 - 1)) < 1e-12);
   assert.equal(d.accounts[0].prices, undefined);
   assert.equal(d.accounts[0].logs, undefined);
+});
+
+test('kurva & hasil terbaru memakai daftar posisi bot (bukan 200 market terakhir yang kebanyakan tanpa posisi)', () => {
+  const snap = fakeSnap('Akun1');
+  // 200 market terakhir semuanya tanpa posisi (sepi), tapi pagi tadi ada posisi
+  snap.history = Array.from({ length: 200 }, (_, k) => ({ ts: now - k * 60_000, endMs: now - k * 60_000, asset: 'BTC', outcome: 'up', trade: null }));
+  snap.trades24h = [
+    [now - 10 * 3600_000, 0.42],
+    [now - 9 * 3600_000, -1.5],
+    [now - 25 * 3600_000, 9], // lebih dari 24 jam: tidak ikut
+  ];
+  snap.tradeHistory = [{ ts: now - 9 * 3600_000, endMs: now - 9 * 3600_000, asset: 'CC', durationSec: 300, outcome: 'down', trade: { side: 'up', price: 0.75, quantity: 2, pnl: -1.5, won: false, strategy: 'opener' } }];
+  const a = condenseAccount({ name: 'Akun1', port: 3005 }, snap, null);
+  assert.deepEqual(a.curve, [
+    [now - 10 * 3600_000, 0.42],
+    [now - 9 * 3600_000, -1.5],
+  ]);
+  assert.equal(a.recent.length, 1);
+  assert.equal(a.recent[0].pnl, -1.5);
 });
 
 test('downsample: paling banyak n titik, titik pertama & terakhir ikut', () => {

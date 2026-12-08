@@ -98,6 +98,8 @@ export function condenseAccount(acc, snap, status, now = Date.now()) {
     late: !!snap.config?.snipe?.late,
     markets: (snap.markets ?? [])
       .filter((m) => m.secondsLeft > -15 && (m.secondsLeft <= 600 || m.hasPosition || m.order))
+      // Market yang belum dievaluasi bot (mis. 15 mnt/1 jam yang masih lama) tidak ditampilkan sebagai kartu kosong
+      .filter((m) => m.decision || m.order || m.hasPosition || Number.isFinite(m.pUp))
       .map((m) => ({
         id: m.id,
         asset: m.asset,
@@ -115,7 +117,7 @@ export function condenseAccount(acc, snap, status, now = Date.now()) {
         askDown: m.book?.down?.bestAsk ?? null,
         live: m.bookSource === 'gateway',
       })),
-    recent: (snap.history ?? [])
+    recent: (snap.tradeHistory ?? snap.history ?? [])
       .filter((h) => h.trade && !h.trade.probe)
       .slice(-25)
       .map((h) => ({
@@ -131,11 +133,12 @@ export function condenseAccount(acc, snap, status, now = Date.now()) {
         won: !!h.trade.won,
         strategy: h.trade.strategy ?? null,
       })),
-    // Kurva PnL 24 jam (semua posisi bot yang sudah selesai, termasuk probe: uang asli)
-    curve: (snap.history ?? [])
-      .filter((h) => h.trade && Number.isFinite(h.trade.pnl) && (h.endMs ?? h.ts) >= now - 24 * 3600_000)
-      .map((h) => [h.endMs ?? h.ts, r2(h.trade.pnl)])
-      .sort((a, b) => a[0] - b[0]),
+    // Kurva PnL 24 jam (semua posisi bot yang sudah selesai, termasuk probe: uang asli).
+    // trades24h dari bot (lengkap 24 jam); bot versi lama: dari history (hanya ~200 market terakhir).
+    curve: (Array.isArray(snap.trades24h)
+      ? snap.trades24h.filter((t) => Array.isArray(t) && Number.isFinite(t[1]) && t[0] >= now - 24 * 3600_000).map((t) => [t[0], r2(t[1])])
+      : (snap.history ?? []).filter((h) => h.trade && Number.isFinite(h.trade.pnl) && (h.endMs ?? h.ts) >= now - 24 * 3600_000).map((h) => [h.endMs ?? h.ts, r2(h.trade.pnl)])
+    ).sort((a, b) => a[0] - b[0]),
     logs: (snap.logs ?? [])
       .filter((l) => l.level !== 'debug')
       .slice(-30)
