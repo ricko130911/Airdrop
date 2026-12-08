@@ -513,3 +513,15 @@ body.view-only .controls,
 body.view-only [data-action] { display: none !important; }
 
 .legacy-note { margin-top: 6px; font-size: 11px; color: var(--text-muted); }
+
+/* TWAP 60 detik di kartu market */
+.twap { margin: 8px 0; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--hairline); background: rgba(255, 255, 255, 0.02); }
+.twap .tw-top { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.twap .tw-k { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted); }
+.twap .tw-v { font-size: 15px; font-variant-numeric: tabular-nums; }
+.twap .tw-d { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; margin-left: auto; }
+.twap .tw-bot { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.twap .tw-bar { height: 3px; margin-top: 6px; border-radius: 2px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+.twap .tw-bar i { display: block; height: 100%; background: var(--gold-2); transition: width 0.6s ease; }
+.twap.final { border-color: rgba(216, 183, 101, 0.45); }
+@media (prefers-reduced-motion: reduce) { .twap .tw-bar i { transition: none; } }

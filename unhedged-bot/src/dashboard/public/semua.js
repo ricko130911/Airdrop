@@ -628,16 +628,44 @@ function buildRound(r) {
   const pDown = el('b', {}, '—');
   const hot = el('span', { class: 'tag hot', hidden: true }, 'zona tembak');
   const list = el('ul', { class: 'round-acc' });
+  const tw = twapBox();
   const node = el(
     'article',
     { class: 'card round' },
     el('div', { class: 'round-head' }, ring, el('div', { class: 'round-title' }, el('div', { class: 'a' }, r.asset, el('span', { class: 'tag' }, dur(r.durationSec)), hot), el('div', { class: 'q' }, `tutup ${wib(r.endMs)} WIB`))),
     el('div', { class: 'prob' }, el('div', { class: 'prob-bar', role: 'img' }, up, down), el('div', { class: 'prob-labels' }, el('span', {}, el('span', { class: 'arrow-up', 'aria-hidden': 'true' }, '▲'), ' UP ', pUp), el('span', {}, pDown, ' DOWN ', el('span', { class: 'arrow-down', 'aria-hidden': 'true' }, '▼')))),
+    tw.node,
     el('div', { class: 'kv' }, kSpot, kStrike, kDiff),
     el('div', { class: 'kv' }, kAskUp, kAskDown, kLive),
     list,
   );
-  return { node, ring, lbl, up, down, pUp, pDown, hot, list, kSpot, kStrike, kDiff, kAskUp, kAskDown, kLive, rows: new Map(), endMs: r.endMs, startMs: r.startMs ?? r.endMs - r.durationSec * 1000 };
+  return { node, ring, lbl, up, down, pUp, pDown, hot, list, tw, kSpot, kStrike, kDiff, kAskUp, kAskDown, kLive, rows: new Map(), endMs: r.endMs, startMs: r.startMs ?? r.endMs - r.durationSec * 1000 };
+}
+/** Baris TWAP 60 detik: nilai, selisih dengan acuan, dan progres jendela rata-rata resmi. */
+function twapBox() {
+  const val = el('b', { class: 'tw-v' }, '—');
+  const diff = el('span', { class: 'tw-d' }, '');
+  const sub = el('span', { class: 'tw-s' }, '');
+  const fill = el('i', {});
+  const bar = el('div', { class: 'tw-bar', hidden: true }, fill);
+  const node = el('div', { class: 'twap' }, el('div', { class: 'tw-top' }, el('span', { class: 'tw-k' }, 'TWAP 60 dtk'), val, diff), el('div', { class: 'tw-bot' }, sub), bar);
+  return { node, val, diff, sub, bar, fill };
+}
+function renderTwap(tw, t, strike) {
+  const ok = t && isNum(t.avg);
+  tw.node.classList.toggle('final', !!(ok && t.final));
+  setText(tw.val, ok ? fmtPrice(t.avg) : '—');
+  const d = ok && isNum(strike) && strike ? t.avg / strike - 1 : null;
+  setText(tw.diff, isNum(d) ? `${d >= 0 ? '▲ +' : '▼ −'}${Math.abs(d * 100).toFixed(3)}% ${d >= 0 ? 'UP' : 'DOWN'}` : '');
+  tw.diff.className = `tw-d ${isNum(d) ? (d >= 0 ? 'arrow-up' : 'arrow-down') : ''}`;
+  setText(tw.sub, !ok ? 'menunggu data harga' : t.final ? `resmi berjalan · ${t.seconds}/${t.window} dtk` : 'perkiraan · rata-rata 60 dtk terakhir');
+  tw.bar.hidden = !(ok && t.final);
+  if (ok && t.final) tw.fill.style.width = `${Math.min(100, (t.seconds / (t.window || 60)) * 100).toFixed(1)}%`;
+  tw.node.title = ok
+    ? t.final
+      ? 'Rata-rata harga per detik di jendela 60 detik terakhir sebelum tutup (penentu hasil). Di atas acuan = UP menang.'
+      : 'Belum masuk 60 detik terakhir: rata-rata harga 60 detik terakhir sebagai gambaran. Hasil ditentukan TWAP 60 detik sebelum tutup.'
+    : '';
 }
 function renderRounds(d) {
   const root = $('#rounds');
@@ -676,6 +704,7 @@ function renderRounds(d) {
     v(c.kAskUp, isNum(r.askUp) ? r.askUp.toFixed(2) : '—');
     v(c.kAskDown, isNum(r.askDown) ? r.askDown.toFixed(2) : '—');
     v(c.kLive, r.live ? '⚡ langsung' : 'REST');
+    renderTwap(c.tw, r.twap, r.strike);
     // Baris per akun
     d.accounts.forEach((a, i) => {
       let row = c.rows.get(a.name);

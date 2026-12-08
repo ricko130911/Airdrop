@@ -276,7 +276,7 @@ function renderMarkets(s) {
     .map((m) => {
       const phase = phaseOf(m, s.config);
       const hasP = isNum(m.pUp);
-      const ref = m.twapKnown ? m.twapKnown.avg : m.spot;
+      const ref = m.spot; // TWAP 60 detik ditampilkan di barisnya sendiri
       const diff = isNum(ref) && isNum(m.strike) ? ref / m.strike - 1 : null;
       const order = m.order
         ? `<span class="chip"><i style="background:var(--${m.order.side === 'up' ? 'up' : 'down'})"></i>BID ${m.order.side.toUpperCase()} ${m.order.quantity} @ ${m.order.price.toFixed(2)}${m.order.dry ? ' · sim' : ''}</span>`
@@ -313,16 +313,28 @@ function renderMarkets(s) {
             : `<div class="empty" style="padding:4px 0">${s.config.snipe ? 'Sniper aktif' : 'Model aktif'} saat sisa ≤ ${s.config.tradeWhenSecondsLeft} detik.</div>`
         }
         <div class="kv">
-          <div><div class="k">${m.twapKnown ? `Rata² ${m.twapKnown.count}s` : 'Spot'}</div><div class="v">${price(m.twapKnown ? m.twapKnown.avg : m.spot)}</div></div>
+          <div><div class="k">Spot</div><div class="v">${price(m.spot)}</div></div>
           <div><div class="k">Acuan</div><div class="v" title="${esc(m.strikeSource ?? '')}">${price(m.strike)}</div></div>
           <div><div class="k">Selisih</div><div class="v">${isNum(diff) ? (diff >= 0 ? '+' : '') + (diff * 100).toFixed(3) + '%' : '—'}</div></div>
         </div>
+        ${twapRow(m)}
         ${bookRow(m)}
         <div class="decision"><span>${esc(m.foreign ? 'Dilewati (ada order manual)' : m.decision ?? 'Menunggu window trading')}</span>${order}</div>
       </article>`;
     })
     .join('');
   tickRings();
+}
+
+/** Baris TWAP 60 detik: rata-rata resmi yang sedang berjalan (60 detik terakhir) atau perkiraan sebelum itu. */
+function twapRow(m) {
+  const t = m.twap;
+  if (!t || !isNum(t.avg)) return '';
+  const d = isNum(m.strike) && m.strike ? t.avg / m.strike - 1 : null;
+  const diff = isNum(d) ? `<span class="tw-d ${d >= 0 ? 'arrow-up' : 'arrow-down'}">${d >= 0 ? '▲ +' : '▼ −'}${Math.abs(d * 100).toFixed(3)}% ${d >= 0 ? 'UP' : 'DOWN'}</span>` : '';
+  const sub = t.final ? `resmi berjalan · ${t.seconds}/${t.window} dtk` : 'perkiraan · rata-rata 60 dtk terakhir';
+  const bar = t.final ? `<div class="tw-bar"><i style="width:${Math.min(100, (t.seconds / (t.window || 60)) * 100).toFixed(1)}%"></i></div>` : '';
+  return `<div class="twap ${t.final ? 'final' : ''}"><div class="tw-top"><span class="tw-k">TWAP 60 dtk</span><b class="tw-v">${price(t.avg)}</b>${diff}</div><div class="tw-bot"><span class="tw-s">${sub}</span></div>${bar}</div>`;
 }
 
 /** Baris harga pasar (ask terbaik) + edge model setelah fee + tanda arbitrase. */

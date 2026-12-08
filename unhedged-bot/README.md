@@ -254,6 +254,17 @@ Ada dua halaman:
 - Ingin semua halaman wajib login? Set `DASHBOARD_PUBLIC_VIEW=false`.
 - Tampilan tanpa login tetap menampilkan saldo dan hasil trading kepada siapa pun yang tahu IP dan port-nya.
 
+### TWAP 60 detik di kartu market
+
+Hasil market Up/Down ditentukan oleh **TWAP 60 detik**: rata-rata harga per detik selama 60 detik terakhir sebelum
+tutup, dibanding harga acuan. Setiap kartu market (dashboard per akun dan dashboard gabungan) menampilkan:
+
+- **60 detik terakhir:** `resmi berjalan · 35/60 dtk` = rata-rata dari detik-detik jendela resmi yang sudah lewat,
+  dengan bilah progres emas. Angka ini yang akhirnya menentukan menang/kalah.
+- **Sebelum itu:** `perkiraan · rata-rata 60 dtk terakhir` = rata-rata harga 60 detik terakhir aset itu, sebagai
+  gambaran bila market tutup sekarang (disegarkan tiap ±5 detik).
+- Selisih dengan acuan dalam persen: ▲ di atas acuan = UP, ▼ di bawah acuan = DOWN.
+
 ## Deploy di VPS dengan PM2 (dikendalikan dari Termux)
 
 ### 1. Masuk ke VPS dari Termux
@@ -386,8 +397,8 @@ Proses `unhedged-summary` juga membuka **satu halaman untuk semua akun** di `htt
 - **Per akun:** status (LIVE / OFFLINE / DIJEDA / BERHENTI), PnL hari ini (🎯 sniper · 🟦 pembuka · ⏱️ akhir),
   cincin persen menang, kurva hari ini, saldo, total bot, resmi Unhedged, posisi terbuka, ping, status order book,
   lama berjalan, dan tautan ke dashboard akun itu (3005–3008). Tiap akun punya warna sendiri di semua bagian.
-- **Round berjalan:** satu kartu per market dengan cincin hitung mundur, peluang UP/DOWN, harga vs acuan, ask
-  UP/DOWN, dan baris tiap akun: posisi yang dipegang, order aktif, atau keputusan bot. Kartu menyala emas saat
+- **Round berjalan:** satu kartu per market dengan cincin hitung mundur, peluang UP/DOWN, **TWAP 60 detik**, harga vs
+  acuan, ask UP/DOWN, dan baris tiap akun: posisi yang dipegang, order aktif, atau keputusan bot. Kartu menyala emas saat
   masuk zona tembak (sisa 45 detik).
 - **Hasil terbaru** dan **aktivitas langsung** (jurnal semua bot): baris baru meluncur masuk, dan setiap hasil
   baru memunculkan notifikasi kecil ✅ menang / ❌ kalah di pojok kanan bawah.

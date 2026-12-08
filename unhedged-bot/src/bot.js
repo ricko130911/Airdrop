@@ -18,6 +18,21 @@ const fmtQty = (q) => (Math.abs(q - Math.round(q)) < 0.005 ? String(Math.round(q
 /** Strategi yang dihitung sebagai hasil bot (bukan strategi lama 'model'). */
 const BOT_STRATEGIES = ['sniper', 'sniper-probe', 'opener', 'late'];
 
+/**
+ * Harga TWAP untuk tampilan dashboard satu market.
+ * - Di jendela rata-rata terakhir (60 detik sebelum tutup) = rata-rata RESMI yang sedang berjalan (penentu hasil),
+ *   dari evaluasi bot terakhir di jendela itu.
+ * - Sebelumnya = perkiraan: rata-rata harga per detik 60 detik terakhir aset itu.
+ */
+export function twapView({ endMs, avgSec = 60, lastEval = null, rolling = null, now = Date.now() }) {
+  const winStart = endMs - avgSec * 1000;
+  if (now >= winStart && lastEval?.knownCount > 0 && Number.isFinite(lastEval.knownAvg) && lastEval.at >= winStart) {
+    return { avg: lastEval.knownAvg, seconds: Math.min(avgSec, lastEval.knownCount), window: avgSec, final: true, at: lastEval.at };
+  }
+  if (rolling && Number.isFinite(rolling.avg)) return { avg: rolling.avg, seconds: rolling.count, window: 60, final: false, at: rolling.at };
+  return null;
+}
+
 export class Bot {
   /**
    * @param {{cfg:any, api: import('./api.js').UnhedgedApi, prices: import('./prices.js').PriceFeed, log:any}} deps
@@ -55,6 +70,8 @@ export class Bot {
     this.official = null; // PnL resmi Unhedged hari ini (semua posisi akun, termasuk di luar bot)
     this.account = { available: null, total: null, lockedEngine: null, username: null };
     this.lastPriceRefresh = 0;
+    this.lastTwapRefresh = 0;
+    this.twapRolling = new Map(); // aset -> { avg, count, at }: rata-rata 60 detik terakhir (tampilan dashboard)
     this.stratStats = {}; // statistik per strategi (sniper, sniper-probe, model)
     this.tradingPausedUntil = 0; // trading Unhedged dijeda (maintenance / HTTP 503)
     this.maintenanceReason = null;
@@ -214,6 +231,11 @@ export class Bot {
       // Segarkan harga semua aset (untuk ticker dashboard), error diabaikan
       this.lastPriceRefresh = now;
       await Promise.all(this.cfg.assets.map((a) => this.prices.series(a).catch(() => null)));
+    }
+    // TWAP 60 detik berjalan tiap aset untuk dashboard (di latar belakang: tidak menahan tembakan)
+    if (!this.fastMode && now - this.lastTwapRefresh >= 5000) {
+      this.lastTwapRefresh = now;
+      this.refreshRollingTwap().catch(() => {});
     }
 
     for (const entry of byEnd()) {
@@ -1583,6 +1605,23 @@ export class Bot {
     this.halted = null;
   }
 
+  /** Rata-rata harga per detik 60 detik terakhir tiap aset (sumber sama dengan perhitungan TWAP resmi). */
+  async refreshRollingTwap() {
+    if (this.twapBusy || typeof this.prices?.secondCloses !== 'function') return;
+    this.twapBusy = true;
+    try {
+      const end = Math.floor(Date.now() / 1000) * 1000;
+      await Promise.all(
+        this.cfg.assets.map(async (a) => {
+          const r = await this.prices.secondCloses(a, end - 60_000, end).catch(() => null);
+          if (r?.count >= 45) this.twapRolling.set(a, { avg: r.sum / r.count, count: r.count, at: end });
+        }),
+      );
+    } finally {
+      this.twapBusy = false;
+    }
+  }
+
   /** Data ringkas untuk dashboard (tanpa API key/rahasia). */
   snapshot() {
     const now = Date.now();
@@ -1604,6 +1643,7 @@ export class Bot {
         strike: e.strike?.value ?? null,
         strikeSource: e.strike?.source ?? null,
         twapKnown: e.lastEval?.knownCount ? { avg: e.lastEval.knownAvg, count: e.lastEval.knownCount } : null,
+        twap: twapView({ endMs: e.window.endMs, avgSec: (e.avgSec ??= resolverInfo(e.market).averagingSeconds || 60), lastEval: e.lastEval, rolling: this.twapRolling.get(e.asset), now }),
         book: e.book ?? null,
         bookSource: e.bookSource ?? null,
         feeRate: e.feeRate ?? null,
