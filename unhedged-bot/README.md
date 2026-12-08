@@ -454,6 +454,32 @@ membeli kecil (`OPENER_USD`, default $2) dari penjual yang ada bila peluang mode
 - Risiko lebih tinggi daripada sniper (di tengah round arah bisa berbalik). Lihat hasilnya dengan
   `node src/index.js analyze --live` (strategi `opener`).
 
+## Mode pembeli akhir: beli kecil di detik akhir bila untung besar (opsional)
+
+Sniper hanya membeli bila sudah >= 97% yakin **dan** ada penjual <= 0.97. Di data nyata itu jarang: hanya ~3% round
+punya penjual di sisi pemenang saat bot yakin, jadi sniper sering diam di bawah 60 detik.
+
+`LATE_ENABLED=true` menambah langkah di jendela sniper: bila sniper tidak membeli, bot membeli kecil (`LATE_USD`,
+default $2) dari penjual yang ada **hanya** di kelompok yang terbukti untung di data 1025 transaksi bot lama
+(`tools/analisis-bot-lama.mjs`):
+
+| Data bot lama | Hasil | Aturan default |
+|---|---|---|
+| edge >= 6¢ | ROI +10.9% s/d +21.2% | `LATE_MIN_EDGE=0.06` |
+| edge < 6¢ | ROI -1.4% s/d +0.5% | dilewati |
+| harga 0.93-0.97 | impas (-0.1%) | `LATE_MAX_PRICE=0.92` |
+| BTC / CC | +10.8% / +19.8% | `LATE_ASSETS=BTC,CC` |
+| ETH / SOL | -2.7% / -3.1% | dilewati |
+| market 1 jam | -70.5% (16 trade) | `LATE_MAX_DURATION_SEC=900` |
+| sisa 45-120 dtk | +0.2% / -13.6% | jendela `LATE_MAX_SEC=45` |
+
+- Satu posisi per round; bila kemudian arah sama menjadi pasti, sniper boleh **menambah** (`LATE_ADD_SNIPE`).
+- Rem rugi harian sendiri (`LATE_MAX_DAILY_LOSS_USD`, default $6) dan pembelajaran per rentang harga sendiri
+  (`LATE_LEARN_TRADES`): rentang yang terbukti rugi diblokir otomatis. Tidak memengaruhi pembuka maupun sniper.
+- Telegram: ⏱️ AKHIR untuk pembelian, "· akhir" di hasil; ringkasan gabungan menandai ⏱️ dan ⏱️+🎯.
+- Data bot lama berasal dari model lain dan 24 jam terakhirnya rugi; jadi uji di **satu akun** dulu dan lihat
+  `node src/index.js hasil` (strategi "akhir") setelah 1-2 hari.
+
 ## Cek: apakah bot membeli? (hanya membaca)
 
 ```bash
@@ -461,7 +487,7 @@ node src/index.js hasil        # 24 jam terakhir
 node src/index.js hasil 12     # 12 jam terakhir
 ```
 
-Per akun: posisi yang terisi per strategi (pembuka/sniper) dengan menang/kalah & untung/rugi, jumlah round yang
+Per akun: posisi yang terisi per strategi (pembuka/akhir/sniper) dengan menang/kalah & untung/rugi, jumlah round yang
 dikirimi order (termasuk yang tidak terisi), dan jam order terakhir (WIB). Posisi baru dihitung setelah round selesai.
 
 ## Cek: PnL semua akun (hanya membaca)

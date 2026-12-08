@@ -163,13 +163,15 @@ function sniperStats(st) {
   const a = by.sniper ?? { trades: 0, wins: 0, pnl: 0 };
   const b = by['sniper-probe'] ?? { trades: 0, wins: 0, pnl: 0 };
   const o = by.opener ?? { trades: 0, wins: 0, pnl: 0 };
+  const l = by.late ?? { trades: 0, wins: 0, pnl: 0 };
   return {
-    trades: a.trades + b.trades + o.trades,
-    wins: a.wins + b.wins + o.wins,
-    pnl: a.pnl + b.pnl + o.pnl,
+    trades: a.trades + b.trades + o.trades + l.trades,
+    wins: a.wins + b.wins + o.wins + l.wins,
+    pnl: a.pnl + b.pnl + o.pnl + l.pnl,
     shots: a,
     probes: b,
     opener: o,
+    late: l,
     legacy: by.model ?? { trades: 0, wins: 0, pnl: 0 },
   };
 }
@@ -184,10 +186,10 @@ function renderKpis(s) {
     $('#kpiPnl').textContent = money(sn.pnl, { sign: true });
     const today = st.today ? ` · hari ini ${money(st.today.botPnl ?? st.today.sniperPnl ?? 0, { sign: true })}` : '';
     $('#kpiPnlFoot').innerHTML =
-      deltaHtml(sn.pnl, `${sn.shots.trades} sniper + ${sn.opener.trades} pembuka${sn.probes.trades ? ` + ${sn.probes.trades} probe` : ''}${today}`) +
+      deltaHtml(sn.pnl, `${sn.shots.trades} sniper + ${sn.opener.trades} pembuka${sn.late.trades ? ` + ${sn.late.trades} akhir` : ''}${sn.probes.trades ? ` + ${sn.probes.trades} probe` : ''}${today}`) +
       (sn.legacy.trades ? `<div class="legacy-note">Strategi lama (tidak dihitung): ${money(sn.legacy.pnl, { sign: true })} dari ${sn.legacy.trades} trade</div>` : '');
     $('#kpiWin').textContent = sn.trades ? pct(sn.wins / sn.trades) : '—';
-    $('#kpiWinFoot').textContent = sn.trades ? `${sn.wins} menang dari ${sn.trades} (sniper + pembuka)` : 'belum ada posisi';
+    $('#kpiWinFoot').textContent = sn.trades ? `${sn.wins} menang dari ${sn.trades} (sniper + pembuka${sn.late.trades ? ' + akhir' : ''})` : 'belum ada posisi';
   } else {
     const pnl = live && isNum(s.account.dayPnl) ? s.account.dayPnl : st.pnl;
     $('#pnlLabel').textContent = live ? 'PnL Hari Ini' : 'PnL Simulasi';
@@ -520,7 +522,13 @@ function renderParams(s) {
         ],
         ['Rem harian', `${t ? t.snipeLosses : 0} / ${sn.maxLossesPerDay} kalah`],
         ['Target harian', sn.dailyTarget > 0 ? money(sn.dailyTarget) : 'tidak ada'],
-        ['Hari ini', t ? `${t.botTrades ?? t.sniperTrades ?? 0} posisi · ${money(t.botPnl ?? t.sniperPnl ?? 0, { sign: true })}${t.openerPnl ? ` (pembuka ${money(t.openerPnl, { sign: true })})` : ''}` : '—'],
+        ['Hari ini', t ? `${t.botTrades ?? t.sniperTrades ?? 0} posisi · ${money(t.botPnl ?? t.sniperPnl ?? 0, { sign: true })}${t.openerPnl || t.latePnl ? ` (${[t.openerPnl ? `pembuka ${money(t.openerPnl, { sign: true })}` : '', t.latePnl ? `akhir ${money(t.latePnl, { sign: true })}` : ''].filter(Boolean).join(', ')})` : ''}` : '—'],
+        [
+          'Pembeli akhir',
+          sn.late
+            ? `aktif · ${money(sn.late.usd)} · untung ≥ ${(sn.late.minEdge * 100).toFixed(0)}¢ · harga ${sn.late.minPrice.toFixed(2)}–${sn.late.maxPrice.toFixed(2)} · sisa ${sn.late.maxSec}→${sn.late.minSec}s · ${sn.late.assets.join(', ')}`
+            : 'mati',
+        ],
         ['Aset', c.assets.join(' · ')],
         ['Market', (c.durations ?? [300]).map(durLabel).join(' · ')],
       ]

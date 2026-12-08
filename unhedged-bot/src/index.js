@@ -39,7 +39,7 @@ Perintah:
   node src/index.js pnl            PnL resmi Unhedged semua akun (hari ini, 24 jam, 7 hari, bulan ini) + saldo
   node src/index.js xp             XP musim, level & perkiraan hadiah tiap akun (10 XP per $1 fee)
   node src/index.js cocokkan [jam] Bandingkan catatan bot dengan Riwayat Pasar resmi Unhedged per akun (default 24 jam)
-  node src/index.js hasil [jam]    Untung/rugi uang asli per akun & strategi (pembuka/sniper), default 24 jam
+  node src/index.js hasil [jam]    Untung/rugi uang asli per akun & strategi (pembuka/akhir/sniper), default 24 jam
   node src/index.js radar [jam]    Peta aktivitas SEMUA market Unhedged + CTM (default 24 jam terakhir, hanya membaca)
   node src/index.js status     Tampilkan saldo, equity, order terbuka, dan posisi (butuh API key)
 
@@ -366,7 +366,7 @@ function analyze(cfg) {
   }
   console.log('\n== Menurut strategi ==');
   console.log(head);
-  for (const g of r.byStrategy) console.log(row(g, g.key === 'sniper-probe' ? 'probe' : g.key));
+  for (const g of r.byStrategy) console.log(row(g, { 'sniper-probe': 'probe', late: 'akhir' }[g.key] ?? g.key));
   if (r.byDuration.length) {
     console.log('\n== Sniper menurut durasi market ==');
     console.log(head);

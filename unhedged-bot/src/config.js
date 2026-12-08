@@ -143,6 +143,27 @@ export function loadConfig() {
     openerLearnTrades: num('OPENER_LEARN_TRADES', 20),
     openerAddSnipe: bool('OPENER_ADD_SNIPE', true),
     openerNotify: bool('OPENER_NOTIFY', true),
+    // Mode pembeli akhir: di jendela sniper (<= SNIPE_MAX_SEC) beli kecil bila untung besar (default mati).
+    // Default diambil dari data bot lama: hanya edge >= 6¢, harga <= 0.92, BTC & CC, market 5 & 15 menit.
+    lateEnabled: bool('LATE_ENABLED', false),
+    lateUsd: num('LATE_USD', 2),
+    lateMinProb: num('LATE_MIN_PROB', 0.85),
+    lateMinEdge: num('LATE_MIN_EDGE', 0.06),
+    lateMinPrice: num('LATE_MIN_PRICE', 0.5),
+    lateMaxPrice: num('LATE_MAX_PRICE', 0.92),
+    lateMaxSec: num('LATE_MAX_SEC', 45),
+    lateMinSec: num('LATE_MIN_SEC', 5),
+    lateAssets: str('LATE_ASSETS', 'BTC,CC')
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean),
+    lateMaxDurationSec: num('LATE_MAX_DURATION_SEC', 900),
+    lateProbMode: str('LATE_PROB_MODE', 'min').toLowerCase(),
+    lateMaxAttempts: num('LATE_MAX_ATTEMPTS', 2),
+    lateMaxDailyLossUsd: num('LATE_MAX_DAILY_LOSS_USD', 6),
+    lateLearnTrades: num('LATE_LEARN_TRADES', 20),
+    lateAddSnipe: bool('LATE_ADD_SNIPE', true),
+    lateNotify: bool('LATE_NOTIFY', true),
     snipeMaxLossesPerDay: num('SNIPE_MAX_LOSSES_PER_DAY', 2),
     dailyProfitTargetUsd: num('DAILY_PROFIT_TARGET_USD', 0),
     // Selalu aktif: bila sniper tidak menembak, kirim order percobaan 1 kontrak di detik akhir.
@@ -206,6 +227,17 @@ export function loadConfig() {
     if (!['min', 'cal'].includes(cfg.openerProbMode)) throw new Error('OPENER_PROB_MODE harus min atau cal');
     if (!(cfg.openerMinEdge >= 0.02)) throw new Error('OPENER_MIN_EDGE minimal 0.02 (di bawah itu fee memakan untung)');
     if (!(cfg.openerMinPrice < cfg.openerMaxPrice && cfg.openerMaxPrice <= 0.97)) throw new Error('OPENER_MIN_PRICE harus < OPENER_MAX_PRICE <= 0.97');
+  }
+  if (cfg.lateEnabled) {
+    if (!(cfg.lateUsd >= 1)) throw new Error('LATE_USD minimal 1');
+    if (!['min', 'cal'].includes(cfg.lateProbMode)) throw new Error('LATE_PROB_MODE harus min atau cal');
+    if (!(cfg.lateMinEdge >= 0.02)) throw new Error('LATE_MIN_EDGE minimal 0.02 (di bawah itu fee memakan untung)');
+    if (!(cfg.lateMinPrice < cfg.lateMaxPrice && cfg.lateMaxPrice <= 0.97)) throw new Error('LATE_MIN_PRICE harus < LATE_MAX_PRICE <= 0.97');
+    // Jendela pembeli akhir ada di dalam jendela sniper (bot hanya memantau tiap detik di sana)
+    cfg.lateMaxSec = Math.min(cfg.lateMaxSec, cfg.snipeMaxSec);
+    cfg.lateMinSec = Math.max(cfg.lateMinSec, cfg.snipeMinSec);
+    if (!(cfg.lateMinSec < cfg.lateMaxSec)) throw new Error(`LATE_MIN_SEC harus < LATE_MAX_SEC (jendela akhir ${cfg.lateMinSec}-${cfg.lateMaxSec} dtk)`);
+    if (!cfg.lateAssets.length) throw new Error('LATE_ASSETS kosong (contoh: BTC,CC)');
   }
   validate(cfg);
   return cfg;

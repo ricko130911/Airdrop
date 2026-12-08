@@ -122,7 +122,7 @@ export class SummaryWatcher {
           // Round baru: ambil kurs terbaru sekarang, siap dipakai saat ringkasan dikirim
           this.fx?.refresh?.()?.catch?.(() => {});
         }
-        b.items.push({ account: a.name, asset: r.asset, durationSec: r.durationSec ?? 300, side: t.side, won: t.won, pnl: t.pnl, quantity: t.quantity, price: t.price, strategy: t.strategy, opener: (r.paper?.openerQty ?? 0) > 0 });
+        b.items.push({ account: a.name, asset: r.asset, durationSec: r.durationSec ?? 300, side: t.side, won: t.won, pnl: t.pnl, quantity: t.quantity, price: t.price, strategy: t.strategy, opener: (r.paper?.openerQty ?? 0) > 0, firstBuy: r.paper?.firstBuy ?? 'opener' });
         this.batches.set(key, b);
       }
     }
@@ -153,11 +153,12 @@ export class SummaryWatcher {
     const lines = ['📊 <b>RINGKASAN SEMUA AKUN</b>', `🕒 Round berakhir ${wib(b.endMs)} WIB`, '', '🎯 <b>Hasil round ini</b>'];
     for (const x of items) {
       lines.push(
-        `${x.won ? '✅' : '❌'} <b>${h(x.account)}</b> · ${h(label(x))} ${x.side.toUpperCase()}${x.strategy === 'opener' ? ' 🟦' : x.opener ? ' 🟦+🎯' : ''} · ${Math.abs(x.quantity - Math.round(x.quantity)) < 0.005 ? Math.round(x.quantity) : x.quantity.toFixed(2)} @ ${x.price.toFixed(2)} → <b>${usd(x.pnl, true)}</b>`,
+        `${x.won ? '✅' : '❌'} <b>${h(x.account)}</b> · ${h(label(x))} ${x.side.toUpperCase()}${x.strategy === 'opener' ? ' 🟦' : x.strategy === 'late' ? ' ⏱️' : x.opener ? (x.firstBuy === 'late' ? ' ⏱️+🎯' : ' 🟦+🎯') : ''} · ${Math.abs(x.quantity - Math.round(x.quantity)) < 0.005 ? Math.round(x.quantity) : x.quantity.toFixed(2)} @ ${x.price.toFixed(2)} → <b>${usd(x.pnl, true)}</b>`,
       );
     }
     // "Hari ini" bot berganti setiap 00:00 UTC = 07:00 WIB
-    if (items.some((x) => x.strategy === 'opener' || x.opener)) lines.push('<i>🟦 = pembuka $2 · 🟦+🎯 = pembuka lalu ditambah sniper</i>');
+    if (items.some((x) => x.strategy === 'opener' || (x.opener && x.firstBuy !== 'late'))) lines.push('<i>🟦 = pembuka $2 · 🟦+🎯 = pembuka lalu ditambah sniper</i>');
+    if (items.some((x) => x.strategy === 'late' || (x.opener && x.firstBuy === 'late'))) lines.push('<i>⏱️ = pembeli akhir $2 · ⏱️+🎯 = pembeli akhir lalu ditambah sniper</i>');
     lines.push(`💵 Total round: <b>${usd(roundPnl, true)}</b>`, '', LINE, '👤 <b>PER AKUN</b> · hari ini mulai 07:00 WIB', '');
     const all = { today: 0, shots: 0, wins: 0, total: 0, w: 0, n: 0, saldo: 0, saldoKnown: false, off: 0, offN: 0, offKnown: false };
     const day = new Date().toISOString().slice(0, 10);
@@ -268,7 +269,7 @@ export function collectResults(dir, sinceMs) {
 
 export function formatResults(rows, hours) {
   const usd = (x) => `${x < 0 ? '-' : '+'}$${Math.abs(x).toFixed(2)}`;
-  const label = { opener: 'pembuka', sniper: 'sniper' };
+  const label = { opener: 'pembuka', late: 'akhir', sniper: 'sniper' };
   const L = [`HASIL UANG ASLI ${hours} jam terakhir (per akun & strategi)`];
   const all = {};
   for (const a of rows) {

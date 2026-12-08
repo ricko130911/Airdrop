@@ -292,16 +292,16 @@ export class Learner {
   }
 
   /**
-   * Belajar dari hasil mode pembuka: rentang harga yang terbukti rugi (>= minN trade dalam 7 hari
+   * Belajar dari hasil mode pembuka (atau pembeli akhir, strategy 'late'): rentang harga yang terbukti rugi (>= minN trade dalam 7 hari
    * terakhir, total PnL negatif) diblokir sampai datanya membaik / kedaluwarsa.
    */
-  openerVerdict(price, minN = 20, now = Date.now()) {
+  openerVerdict(price, minN = 20, now = Date.now(), strategy = 'opener') {
     const b = openerBucket(price);
     let n = 0;
     let pnl = 0;
     let wins = 0;
     for (const t of this.trades) {
-      if (t.strategy !== 'opener' || openerBucket(t.price) !== b || now - Date.parse(t.ts) > 7 * 86400_000) continue;
+      if (t.strategy !== strategy || openerBucket(t.price) !== b || now - Date.parse(t.ts) > 7 * 86400_000) continue;
       n++;
       pnl += t.pnl;
       if (t.won) wins++;
