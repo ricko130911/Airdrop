@@ -27,7 +27,7 @@ class AccountSettings:
     taruhan_min: float = 20.0
     taruhan_maks: float = 40.0
     batas_rugi_harian: float = 40.0
-    untung_min: float = 0.40        # untung minimal bila menang per taruhan otomatis (0 = mati)
+    untung_min: float = 2.0         # untung minimal bila menang per taruhan otomatis (0 = mati)
 
     def validate(self) -> None:
         if self.modal_awal <= 0:

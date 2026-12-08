@@ -750,10 +750,20 @@ class BotEngine:
             self.edge_status = status
             self._miss(rs, "ukuran")
             return
-        sure = sure_cap(view.p_stress, st.taruhan_min, st.taruhan_maks, self.edge)
+        # Mode "Seimbang" (bawaan): taruhan normal (selisih >= 3 poin) memakai 1/4 Kelly sampai taruhan
+        # maks. Batas "hanya saat pasti" dipakai untuk tembakan kecil, atau untuk semua bila
+        # BOT_HANYA_PASTI=ya.
+        if tier == "kecil" or self.edge.sure_only:
+            sure = sure_cap(view.p_stress, st.taruhan_min, st.taruhan_maks, self.edge)
+        else:
+            sure = st.taruhan_maks
         record = self.record_limit() if mode == "nyata" else ""
+        min_profit = st.untung_min
         if record:
+            # Aset dengan rekor buruk tetap $2 (taruhan minimal); syarat untungnya diturunkan supaya
+            # aset itu masih bisa membeli dan rekornya bisa pulih.
             sure = st.taruhan_min
+            min_profit = min(min_profit, RECORD_MIN_PROFIT)
         if stake > sure:
             stake = max(sure, st.taruhan_min)
             why = f"{why}; " + (record or f"arah belum pasti (uji stres {view.p_stress:.1%}) -> maks ${stake:,.2f}")
@@ -761,7 +771,7 @@ class BotEngine:
         cap = min(st.taruhan_maks, max(sure, st.taruhan_min), acc["available"],
                   loss_room if loss_room is not None else math.inf,
                   liquidity * 0.9 if liquidity is not None else math.inf)
-        stake, note = profit_stake(stake, ask, st.untung_min, cap,
+        stake, note = profit_stake(stake, ask, min_profit, cap,
                                    fee_bps=(rm.fee_rate_bps if rm is not None else None) or 0)
         if stake <= 0:
             status["reason"] = note
@@ -771,7 +781,7 @@ class BotEngine:
         if note:
             why = f"{why}, {note}"
         result = trader.execute(view.side, stake, verdict.limit_price, rs.start, rs.end, mode=mode,
-                                min_stake=st.taruhan_min, min_profit=st.untung_min, max_stake=cap)
+                                min_stake=st.taruhan_min, min_profit=min_profit, max_stake=cap)
         kind = miss_kind(result)
         self._miss(rs, "kecil" if tier == "kecil" and kind == "dikirim" else kind)
         stake = float(result.get("stake") or stake)
@@ -1324,6 +1334,10 @@ def small_stake(stake_min: float, available: float, loss_room: float | None,
         return 0.0, (f"tembakan kecil butuh ${stake_min:,.2f}, hanya ${stake:,.2f} bisa dibeli "
                      "(saldo/batas rugi harian/likuiditas)")
     return stake, f"tembakan kecil ${stake:,.2f} (taruhan minimal)"
+
+
+# Untung minimal untuk aset yang sedang dibatasi rekornya (taruhan minimal $2 tidak bisa untung $2).
+RECORD_MIN_PROFIT = 0.40
 
 
 def profit_stake(stake: float, price: float, min_profit: float, cap: float,

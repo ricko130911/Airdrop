@@ -164,6 +164,20 @@ PYMIG
   fi
   echo "BOT_MIGRASI_TARUHAN_MIN_2=selesai" >> "$ENV_FILE"
 fi
+if ! grep -q 'BOT_MIGRASI_UNTUNG_MIN_2' "$ENV_FILE"; then
+  # Sekali saja (pilihan pengguna "Seimbang", Des 2026): untung minimal $2 per taruhan.
+  if [ -f "$APP_DIR/data/akun.json" ]; then
+    (cd "$APP_DIR" && runuser -u "$APP_USER" -- "$APP_DIR/.venv/bin/python" - "$APP_DIR/data" <<'PYMIG') || true
+import sys
+from btc5m_bot.ledger import Ledger
+led = Ledger(sys.argv[1])
+if led.settings.untung_min < 2:
+    led.update_settings(untung_min=2)
+    print("Untung minimal diubah ke $2 (bisa diubah lagi di dashboard).")
+PYMIG
+  fi
+  echo "BOT_MIGRASI_UNTUNG_MIN_2=selesai" >> "$ENV_FILE"
+fi
 # Sekali saja: coba ulang order FAILED 2x (dulu 1x). Order gagal tidak memakai uang.
 if ! grep -q 'BOT_MIGRASI_ORDER_ULANG_2' "$ENV_FILE"; then
   sed -i 's/^BOT_ORDER_ULANG=1$/BOT_ORDER_ULANG=2/' "$ENV_FILE"

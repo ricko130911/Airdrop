@@ -208,7 +208,7 @@ def test_small_disabled_and_simulation(fake_api, tmp_path):
     from test_autotrade import _edge_engine
 
     eng, clock = _edge_engine(fake_api, tmp_path)                # simulasi
-    eng.ledger.update_settings(taruhan_min=2)
+    eng.ledger.update_settings(taruhan_min=2, untung_min=0)
     eng.sim_ledger.settings = eng.ledger.settings
     fake_api.price = 0.985
     eng.edge = replace(eng.edge, small_enabled=False)
@@ -465,7 +465,7 @@ def test_account_min_profit_setting(tmp_path):
     (tmp_path / "akun.json").write_text(json.dumps({"modal_awal": 50, "taruhan_min": 2, "taruhan_maks": 20,
                                                      "batas_rugi_harian": 20}))
     led = Ledger(str(tmp_path))
-    assert led.settings.untung_min == 0.40                       # file lama: bawaan $0,40
+    assert led.settings.untung_min == 2.0                        # file lama tanpa kolom: bawaan $2
     assert led.update_settings(untung_min=1).untung_min == 1.0
     with pytest.raises(ValueError):
         led.update_settings(untung_min=-1)
@@ -522,7 +522,7 @@ def test_sure_cap_helper():
 
 def test_uncertain_direction_bets_only_minimum(fake_api, edge_live):
     eng, clock = edge_live
-    eng.edge = replace(eng.edge, sure_start=0.9999, sure_full=1.0)   # uji stres < 99,99%: belum pasti
+    eng.edge = replace(eng.edge, sure_only=True, sure_start=0.9999, sure_full=1.0)   # BOT_HANYA_PASTI=ya
     eng._edge_scan(checks=[])                                    # app 90¢ vs model ~99%: Kelly besar
     assert len(fake_api.orders) == 1
     bet = eng.ledger.summary(420, now=clock.t)["recent"][0]
@@ -532,7 +532,7 @@ def test_uncertain_direction_bets_only_minimum(fake_api, edge_live):
 def test_uncertain_direction_skips_when_min_profit_needs_bigger_stake(fake_api, edge_live):
     eng, _ = edge_live
     eng.ledger.update_settings(untung_min=0.40)
-    eng.edge = replace(eng.edge, sure_start=0.9999, sure_full=1.0)
+    eng.edge = replace(eng.edge, sure_only=True, sure_start=0.9999, sure_full=1.0)
     eng._edge_scan(checks=[])                                    # $2 di 90¢ hanya untung $0,22
     assert fake_api.orders == [] and eng.edge_misses.get("untung") == 1
 
@@ -605,3 +605,45 @@ def test_tracking_keeps_clear_rounds_through_quiet_night(tmp_path):
         eng.anchors.append((start + 900 * k, official, token))
     t = eng.tracking()
     assert t["clear"] == 11 and t["agree"] == 11 and eng.tracking_ok()
+
+
+
+# ---------------------------------------------------------------------------------- mode Seimbang
+def test_balanced_mode_uses_kelly_for_normal_bets(fake_api, edge_live):
+    eng, clock = edge_live
+    eng.ledger.update_settings(untung_min=2)
+    eng.edge = replace(eng.edge, sure_start=0.9999, sure_full=1.0)   # belum "pasti", tapi selisih besar
+    assert eng.edge.sure_only is False                           # bawaan: Seimbang
+    eng._edge_scan(checks=[])                                    # app 90¢ vs model ~99%
+    bet = eng.ledger.summary(420, now=clock.t)["recent"][0]
+    assert len(fake_api.orders) == 1 and bet["jumlah"] > 2.0
+    assert bet["untuk_dimenangkan"] - bet["jumlah"] >= 2.0       # untung minimal $2
+
+
+def test_balanced_mode_small_shot_still_needs_certainty(fake_api, edge_live):
+    eng, _ = edge_live
+    eng.ledger.update_settings(untung_min=2)
+    eng.edge = replace(eng.edge, sure_start=0.9999, sure_full=1.0)
+    fake_api.price = 0.985                                       # selisih kecil: tembakan kecil
+    eng._edge_scan(checks=[])                                    # $2 tidak bisa untung $2 -> lewati
+    assert fake_api.orders == [] and eng.edge_misses.get("untung") == 1
+
+
+def test_record_limited_asset_keeps_trading_at_minimum(fake_api, edge_live):
+    eng, clock = edge_live
+    led = eng.ledger
+    led.update_settings(untung_min=2)
+    for k in range(2):                                           # 2 kalah kecil: rekor BTC buruk
+        start = ROUND - 3600 + k * 300
+        led.add_bet(start, "NAIK", 3, 4, now=clock.t - 4000, source="edge")
+        led.settle_round(start, 100.0, 99.0)
+    led.last_loss = 0.0
+    assert "rekor BTC" in eng.record_limit()
+    fake_api.price = 0.90                                        # $2 di 90¢ untung $0,22 < $0,40
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and eng.edge_misses.get("untung") == 1
+    eng.current.edge_done = False
+    fake_api.price = 0.80                                        # $2 di 80¢ untung $0,50 >= $0,40
+    eng._edge_scan(checks=[])
+    bet = led.summary(420, now=clock.t)["recent"][0]
+    assert len(fake_api.orders) == 1 and bet["jumlah"] == 2.0

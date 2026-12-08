@@ -65,8 +65,11 @@ class EdgeSettings:
     small_min_prob: float = 0.90
     small_min_edge: float = 0.01
     small_max_per_end: int = 4         # maks tembakan kecil uang asli per waktu selesai, semua market
-    # Taruhan besar hanya bila arah PASTI: di atas taruhan minimal baru boleh bila peluang uji stres
-    # >= sure_start, naik bertahap sampai taruhan maksimal di >= sure_full.
+    # Batas "hanya saat pasti": di atas taruhan minimal baru boleh bila peluang uji stres >= sure_start,
+    # naik bertahap sampai taruhan maksimal di >= sure_full. Selalu dipakai untuk tembakan kecil;
+    # untuk taruhan normal hanya bila sure_only (BOT_HANYA_PASTI=ya). Bawaan "Seimbang": taruhan
+    # normal memakai 1/4 Kelly sampai taruhan maksimal.
+    sure_only: bool = False
     sure_start: float = 0.90
     sure_full: float = 0.97
     # Rekor per aset (uang asli): lebih dari record_max_losses kalah di record_window taruhan terakhir
@@ -107,6 +110,7 @@ class EdgeSettings:
             small_min_prob=num("BOT_EDGE_KECIL_MIN_PROB", d.small_min_prob),
             small_min_edge=num("BOT_EDGE_KECIL_MIN_EDGE", d.small_min_edge),
             small_max_per_end=max(0, int(num("BOT_MAX_KECIL_PER_WAKTU", d.small_max_per_end))),
+            sure_only=(os.environ.get("BOT_HANYA_PASTI", "") or "").strip().lower() in TRUE_WORDS,
             sure_start=num("BOT_PASTI_MULAI", d.sure_start),
             sure_full=num("BOT_PASTI_PENUH", d.sure_full),
             record_window=max(0, int(num("BOT_REKOR_TARUHAN", d.record_window))),

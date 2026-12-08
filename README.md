@@ -203,12 +203,18 @@ Jadi tembak detik akhir hampir tidak pernah bisa terisi. Edge scan mencari pelua
 - **Beli hanya jika:** peluang model ≥ 80%, harga jual termurah di app ≤ peluang − 3 poin (tetapi selisih
   > 25 poin dianggap data salah), **uji stres** (volatilitas ×1,5) masih ≥ harga, BTC tidak sedang
   bergerak cepat ke arah target, target resmi API tersedia, dan harga live dari WebSocket.
-- **Taruhan besar hanya bila arah pasti:** di atas taruhan minimal baru boleh bila peluang **uji stres**
-  (volatilitas ×1,5) ≥ 90%, lalu naik bertahap sampai taruhan maksimal di ≥ 97%. Contoh taruhan
-  $2–$20: uji stres 88% → $2, 93% → ±$9,70, 97% → $20. Atur dengan `BOT_PASTI_MULAI` (0.90) dan
-  `BOT_PASTI_PENUH` (0.97). Telegram menampilkan "model X%, uji stres Y%".
+- **Mode Seimbang (bawaan):** taruhan normal memakai ¼ Kelly sampai taruhan maksimal, supaya untung
+  per taruhan bisa $2–$5 saat harga app jauh lebih murah dari model. Tembakan kecil tetap hanya naik
+  di atas taruhan minimal bila peluang **uji stres** (volatilitas ×1,5) ≥ 90%, lalu bertahap sampai
+  taruhan maksimal di ≥ 97% (contoh $2–$20: uji stres 88% → $2, 93% → ±$9,70, 97% → $20). Telegram
+  menampilkan "model X%, uji stres Y%".
+- **Mode hati-hati (opsional):** `BOT_HANYA_PASTI=ya` memakai aturan uji stres di atas untuk **semua**
+  taruhan (taruhan besar hanya bila arah pasti). Versi tengah:
+  `BOT_HANYA_PASTI=ya`, `BOT_PASTI_MULAI=0.80`, `BOT_PASTI_PENUH=0.95`. Ambang diatur dengan
+  `BOT_PASTI_MULAI` (0.90) dan `BOT_PASTI_PENUH` (0.97).
 - **Aset yang sering kalah hanya taruhan minimal:** bila satu aset kalah lebih dari 1 kali di 10 taruhan
   uang asli terakhirnya (semua durasi), aset itu hanya boleh taruhan minimal sampai rekornya membaik.
+  Untuk aset itu untung minimal diturunkan ke $0,40 (taruhan $2 hanya dibeli di harga ≤ ±83¢).
   Dashboard dan `btc5m-live` menulis "rekor BNB: 3 kalah dari 10 taruhan terakhir". Atur dengan
   `BOT_REKOR_TARUHAN` (10) dan `BOT_REKOR_MAKS_KALAH` (1); `BOT_REKOR_TARUHAN=0` mematikannya.
 - **Ukuran taruhan:** ¼ Kelly dari saldo, dibatasi taruhan min/maks (atur di dashboard, mis. $10–$20),
@@ -257,27 +263,34 @@ BOT_MAX_KECIL_PER_WAKTU=4         # batas tembakan kecil per waktu selesai (gabu
 # lanjutan: BOT_EDGE_KECIL_MIN_PROB=0.90, BOT_EDGE_KECIL_MIN_EDGE=0.01
 ```
 
-### Untung minimal per taruhan (bawaan $0,40)
+### Untung minimal per taruhan (bawaan $2)
 
 Taruhan $2 di harga 95¢ hanya untung ±$0,10 bila menang. Karena itu setiap taruhan otomatis (kecil,
-normal, tambahan) harus menghasilkan **untung bila menang ≥ $0,40**. Bila taruhan biasa belum cukup,
+normal, tambahan) harus menghasilkan **untung bila menang ≥ $2**. Bila taruhan biasa belum cukup,
 bot **menaikkan taruhan** sampai untungnya tercapai, maksimal sebesar **taruhan maksimal** (dan saldo,
 sisa batas rugi harian, likuiditas). Bila tetap tidak cukup, peluang dilewati ("untung < minimal").
 Sebelum order dikirim, untungnya dicek lagi dengan quote asli Binance (sudah termasuk biaya). Bila
 kurang, bot meminta quote sekali lagi dengan taruhan yang cukup.
 
-| Harga app | Taruhan untuk untung $0,40 | untuk $1 |
+| Harga app | Taruhan untuk untung $2 | untuk $5 |
 |---|---|---|
-| 80¢ | $2 (untung $0,50) | $4 |
-| 90¢ | ±$3,60 | ±$9 |
-| 95¢ | ±$7,60 | ±$19 |
-| 97¢ | ±$12,90 | ±$32 |
-| 98¢ | ±$19,60 | ±$49 |
+| 70¢ | ±$4,70 | ±$11,70 |
+| 75¢ | $6 | $15 |
+| 80¢ | $8 | $20 |
+| 85¢ | ±$11,30 | ±$28,30 |
+| 90¢ | $18 | $45 |
+| 95¢ | $38 | $95 |
 
-Atur di dashboard: **Akun → Untung minimal per taruhan ($)**. Isi 0 untuk mematikan. **Taruhan maksimal**
-adalah risiko terbesar per taruhan: dengan maks $10 dan untung minimal $0,40, bot hanya membeli di
-harga ≤ ±96¢. Makin mahal harganya, makin besar yang dipertaruhkan untuk untung yang sama. Contoh: di
-98¢ butuh lebih dari 49 menang untuk setiap 1 kalah. Pantau hasilnya di tabel Live per market.
+(Kira-kira, sebelum biaya; bot menambah sedikit untuk biaya.) Atur di dashboard: **Akun → Untung minimal
+per taruhan ($)**. Isi 0 untuk mematikan. Installer mengubah untung minimal ke **$2** satu kali (bila
+sebelumnya lebih kecil). **Taruhan maksimal** adalah risiko terbesar per taruhan: dengan maks $20 dan
+untung minimal $2, bot hanya membeli di harga ≤ ±90¢. **Batas rugi harian** sebaiknya ≥ 2× taruhan
+maksimal (mis. $40 untuk maks $20): taruhan yang masih terbuka dihitung seolah kalah, jadi dengan batas
+$20 satu taruhan $20 yang terbuka menahan semua taruhan lain.
+
+Makin mahal harganya, makin besar yang dipertaruhkan untuk untung yang sama. Contoh: di 95¢ butuh
+lebih dari 19 menang untuk setiap 1 kalah. Dengan untung minimal $2, tembakan kecil (biasanya di harga
+≥ 87¢) jadi jarang. Pantau hasilnya di tabel Live per market.
 
 ## Multi-aset: BTC, ETH, BNB
 
