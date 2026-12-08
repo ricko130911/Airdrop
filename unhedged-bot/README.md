@@ -265,6 +265,24 @@ tutup, dibanding harga acuan. Setiap kartu market (dashboard per akun dan dashbo
   gambaran bila market tutup sekarang (disegarkan tiap ±5 detik).
 - Selisih dengan acuan dalam persen: ▲ di atas acuan = UP, ▼ di bawah acuan = DOWN.
 
+Angka di 60 detik terakhir berhenti di ±56/60 dtk karena bot berhenti menghitung ±4 detik sebelum tutup.
+
+#### Cek akurasi TWAP: `cek-twap`
+
+```bash
+node src/index.js cek-twap        # 3 jam terakhir
+node src/index.js cek-twap 12     # 12 jam terakhir (maks 150 market terbaru)
+```
+
+Membandingkan TWAP hitungan bot dengan harga **resmi** Unhedged (`priceReferences`, harga acuan & harga akhir)
+di market yang sudah selesai. Hanya membaca, tidak membeli.
+
+1. **Dihitung ulang** dari data bursa yang sama (Binance 1 detik) untuk BTC/ETH/SOL: berapa yang sama persis,
+   selisih rata-rata & terbesar, dan apakah pemenang UP/DOWN sama dengan hasil resmi.
+2. **Dicatat bot sendiri** saat market selesai (semua aset, termasuk CC): setiap catatan settle kini menyimpan
+   `twap60` (TWAP 60 detik hitungan bot + harga akhir resmi). CC memakai trade Bybit yang hanya tersedia ±15 menit,
+   jadi CC hanya bisa dicek lewat catatan ini; bagian ini mulai terisi setelah update dijalankan.
+
 ## Deploy di VPS dengan PM2 (dikendalikan dari Termux)
 
 ### 1. Masuk ke VPS dari Termux

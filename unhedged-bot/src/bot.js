@@ -769,12 +769,27 @@ export class Bot {
   async settle(entry) {
     entry.settleAttempts++;
     if (!entry.lastEval || !entry.strike) return true;
+    if (!entry.twap60 && typeof this.prices?.secondCloses === 'function') {
+      // TWAP 60 detik hitungan bot sendiri, disimpan untuk dicek dengan harga resmi (perintah cek-twap).
+      // Hanya pencatatan; tidak memengaruhi keputusan beli.
+      const avgSec = resolverInfo(entry.market).averagingSeconds || 60;
+      try {
+        const c = await this.prices.secondCloses(entry.asset, entry.window.endMs - avgSec * 1000, entry.window.endMs);
+        entry.twap60 = { ours: c.count ? c.sum / c.count : null, count: c.count, expected: avgSec, source: c.source };
+      } catch {
+        entry.twap60 = { ours: null, count: 0, expected: avgSec, source: 'gagal' };
+      }
+    }
 
     let outcomeUp = null;
     let source = null;
     try {
       const res = await this.api.market(entry.market.id);
       const mk = res?.market ?? res;
+      if (mk && entry.twap60 && entry.twap60.official === undefined) {
+        const ri = resolverInfo(mk);
+        if (ri.endStatus === 'final' && ri.endPrice !== null) entry.twap60.official = ri.endPrice;
+      }
       if (String(mk?.status ?? '').toUpperCase() === 'VOIDED') {
         // Market dibatalkan Unhedged (mis. saat maintenance): dana dikembalikan, tidak ada menang/kalah
         const hadPosition = this.live ? entry.hasPosition || !!entry.orderIds?.length : !!entry.paper;
@@ -851,6 +866,7 @@ export class Bot {
       lastEval: entry.lastEval,
       checkpoints: entry.checkpoints ?? [],
       scan: entry.scan ?? null,
+      twap60: entry.twap60 ?? null,
       paper,
     };
     this.log.journal(record);
