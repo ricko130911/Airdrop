@@ -80,6 +80,14 @@ export class MarketBook {
     if (direct && cross) return direct.price <= cross.price ? direct : cross;
     return direct ?? cross;
   }
+
+  /** Semua level harga beli sebuah outcome (ask langsung + lewat bid lawan), termurah dulu. */
+  buyLadder(outcome, other) {
+    const out = [];
+    for (const [p, q] of this.outcomes.get(outcome)?.asks ?? []) if (q > 0) out.push({ price: Number(p), qty: q, cross: false });
+    for (const [p, q] of this.outcomes.get(other)?.bids ?? []) if (q > 0) out.push({ price: Math.round((1 - Number(p)) * 100) / 100, qty: q, cross: true });
+    return out.sort((a, b) => a.price - b.price);
+  }
 }
 
 /** Ambil harga & outcome dari pesan trade gateway (bisa beberapa leg untuk cross trade). */

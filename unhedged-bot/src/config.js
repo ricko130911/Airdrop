@@ -221,6 +221,7 @@ export function loadConfig() {
     dashboardPort: num('DASHBOARD_PORT', 3005),
     // Dashboard gabungan semua akun (dijalankan proses ringkasan `summary`); 0 = mati
     combinedDashboardPort: num('COMBINED_DASHBOARD_PORT', 3009),
+    arbMaxSum: num('ARB_MAX_SUM', 0.96),
     dashboardUser: str('DASHBOARD_USER', 'admin'),
     dashboardPassword: str('DASHBOARD_PASSWORD'),
     // true = halaman utama bisa dilihat tanpa login (mis. Smart TV); tombol kontrol tetap di /admin
@@ -278,6 +279,7 @@ function validate(cfg) {
   if (cfg.snipeLockConfirmSec < 0 || cfg.snipeLockConfirmSec > 20) errs.push('SNIPE_LOCK_CONFIRM_SEC harus di antara 0 dan 20');
   if (!(cfg.snipeKellyFraction > 0 && cfg.snipeKellyFraction <= 0.5)) errs.push('SNIPE_KELLY_FRACTION harus di (0, 0.5]');
   if (!['rest', 'gateway'].includes(cfg.bookSource)) errs.push("BOOK_SOURCE harus 'rest' atau 'gateway'");
+  if (!(cfg.arbMaxSum > 0 && cfg.arbMaxSum <= 1)) errs.push('ARB_MAX_SUM harus di (0, 1]');
   if (cfg.bookSource === 'gateway' && !(cfg.liveBookRestMs >= 2000)) errs.push('LIVEBOOK_REST_MS harus >= 2000');
   if (errs.length) throw new Error('Konfigurasi tidak valid:\n - ' + errs.join('\n - '));
 }

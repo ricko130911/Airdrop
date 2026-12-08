@@ -15,6 +15,7 @@ import { UsdIdrRate } from './fx.js';
 import { watchOrderBook } from './bookwatch.js';
 import { MarketRecorder, analyzeRecording, formatReport } from './recorder.js';
 import { runRadar, formatRadar } from './radar.js';
+import { ArbScanner, summarizeArb, formatArb, loadArbRows } from './arbscan.js';
 import { forEachRecord, isSettleRecord } from './analytics.js';
 import { Bot } from './bot.js';
 import { startDashboard } from './dashboard/server.js';
@@ -44,6 +45,9 @@ Perintah:
   node src/index.js hasil [jam]    Untung/rugi uang asli per akun & strategi (pembuka/akhir/sniper), default 24 jam
   node src/index.js kalah [jam]    Detail posisi bot yang kalah per akun (sisa detik, yakin, harga vs acuan), default 168 jam
   node src/index.js radar [jam]    Peta aktivitas SEMUA market Unhedged + CTM (default 24 jam terakhir, hanya membaca)
+  node src/index.js arbitrase [menit] [batas]
+                                   Cari peluang beli UP + DOWN sekaligus dengan total harga < batas (default 0.96), hanya membaca
+  node src/index.js arbitrase-laporan   Ringkasan hasil pemindai arbitrase (logs-arbitrase/arbitrase.jsonl)
   node src/index.js status     Tampilkan saldo, equity, order terbuka, dan posisi (butuh API key)
 
 Konfigurasi lewat file .env (salin dari .env.example).`;
@@ -58,7 +62,7 @@ async function main() {
   const cfg = loadConfig();
   // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
   // Proses pendukung memakai folder log sendiri agar tidak bercampur dengan log akun
-  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', cocokkan: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
+  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
   const log = createLogger({ level: cfg.logLevel, dir: logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
@@ -182,6 +186,31 @@ async function main() {
     const slowApi = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, logger: log, publicRps: 1 });
     console.log(`Memindai semua market Unhedged ${hours} jam terakhir (hanya membaca, sekitar 1 menit)...`);
     console.log(formatRadar(await runRadar({ api: slowApi, cfg, hours })));
+    return;
+  }
+  if (cmd === 'arbitrase') {
+    // node src/index.js arbitrase [menit] [batas]  -> cari UP + DOWN < batas di semua market (hanya membaca)
+    const args = process.argv.slice(3);
+    const minutes = Number(args.find((a) => /^\d+$/.test(a)) ?? 60);
+    const maxSum = Number(args.find((a) => /^0?\.\d+$/.test(a)) ?? cfg.arbMaxSum);
+    // Pencarian market 1 request/detik agar tidak mengganggu jatah request bot di IP yang sama
+    const slowApi = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, logger: log, publicRps: 1 });
+    const file = path.join('logs-arbitrase', 'arbitrase.jsonl');
+    console.log(`Pemindai arbitrase ${minutes} menit: UP + DOWN < $${maxSum.toFixed(2)} (hanya membaca, tidak membeli)`);
+    const scanner = new ArbScanner({ api: slowApi, cfg, log, maxSum, file });
+    for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => scanner.stop());
+    const s = await scanner.run(minutes * 60_000);
+    console.log('\n' + formatArb(s));
+    process.exit(0);
+  }
+  if (cmd === 'arbitrase-laporan') {
+    const file = process.argv[3] ?? path.join('logs-arbitrase', 'arbitrase.jsonl');
+    const rows = loadArbRows(file);
+    if (!rows.length) {
+      console.log(`Belum ada data di ${file}. Jalankan dulu: node src/index.js arbitrase 60`);
+      return;
+    }
+    console.log(formatArb(summarizeArb(rows)));
     return;
   }
   if (cmd === 'orderbook') {

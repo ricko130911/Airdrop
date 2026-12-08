@@ -586,6 +586,33 @@ Setiap level mengembalikan tepat **50% fee** (Level 1: fee $20 → $10; Level 2:
 bertransaksi hanya demi XP tetap rugi; XP hanyalah bonus dari transaksi yang memang untung. Bot tidak diubah untuk
 mengejar XP.
 
+## Cek: adakah arbitrase UP + DOWN di bawah 96¢? (hanya membaca)
+
+Beli 1 UP + 1 DOWN di market yang sama: salah satunya pasti menang dan dibayar $1. Bila total harga
+keduanya di bawah $1 (setelah fee), untungnya pasti, ke mana pun harga bergerak. Contoh: UP 0.90 + DOWN 0.04
+= 0.94 → untung ~$0.05 per set setelah fee.
+
+`node src/index.js arbitrase [menit] [batas]` mengikuti order book **semua** market Up/Down (BTC/ETH/SOL/CC,
+5 mnt/15 mnt/1 jam) lewat WebSocket gateway, sepanjang round (bukan hanya detik akhir), dan mencatat setiap saat
+harga beli termurah UP + DOWN < batas (default `ARB_MAX_SUM=0.96`). Tidak membeli apa pun, tidak butuh API key,
+dan tidak memakai jatah request bot (pencarian market hanya 1 request/detik, sekali per menit).
+
+```bash
+cd /root/Airdrop/unhedged-bot
+pm2 start src/index.js --name unhedged-arbitrase --no-autorestart -- arbitrase 720   # pantau 12 jam
+pm2 logs unhedged-arbitrase --lines 50 --nostream | grep -E "PELUANG|arbitrase\]"     # peluang yang ditemukan
+node src/index.js arbitrase-laporan                                                  # ringkasan kapan saja
+pm2 delete unhedged-arbitrase                                                        # berhenti lebih awal
+```
+
+Laporan berisi: ada/tidak ada peluang, untuk tiap peluang total harga, jumlah set yang tersedia, untung setelah
+fee, berapa detik bertahan, dan apakah masih ada setelah snapshot ulang (✔, bukan data basi). Juga sebaran total
+harga termurah UP + DOWN per market (di bawah batas / sampai 0.99 / tepat 1.00 / di atas 1.00) untuk melihat
+seberapa dekat pasar dengan arbitrase. Untungnya batas atas: pembeli lain bisa lebih cepat.
+
+Data lama: bot sudah lama mencatat `PELUANG ARBITRASE` (total + fee < $1) untuk market yang sedang ia proses:
+`grep -h '"kind":"arb"' logs*/decisions.jsonl | wc -l`.
+
 ## Radar pasar: di mana masih ada transaksi? (hanya membaca)
 
 ```bash
@@ -647,6 +674,7 @@ Hasil dipakai untuk memutuskan arah: tetap di crypto Up/Down, pindah ke market l
 | `MARKET_DURATIONS` | `300,900,3600` | Durasi market yang diikuti (detik): 5 menit, 15 menit, 1 jam |
 | `MARKET_REGEX` | kosong | Regex manual untuk memilih market bila deteksi otomatis gagal |
 | `DASHBOARD_PORT` | `3005` | Port dashboard web |
+| `ARB_MAX_SUM` | `0.96` | Batas total harga UP + DOWN untuk pemindai arbitrase (`node src/index.js arbitrase`) |
 | `COMBINED_DASHBOARD_PORT` | `3009` | Port dashboard gabungan semua akun (proses `unhedged-summary`), `0` = mati |
 | `DASHBOARD_HOST` | `0.0.0.0` | `0.0.0.0` = bisa diakses lewat IP VPS, `127.0.0.1` = hanya lokal/SSH tunnel |
 | `DASHBOARD_PUBLIC_VIEW` | `true` | Halaman utama bisa dilihat tanpa login (Smart TV), hanya melihat |
