@@ -489,6 +489,18 @@ node src/index.js hasil 12     # 12 jam terakhir
 
 Per akun: posisi yang terisi per strategi (pembuka/akhir/sniper) dengan menang/kalah & untung/rugi, jumlah round yang
 dikirimi order (termasuk yang tidak terisi), dan jam order terakhir (WIB). Posisi baru dihitung setelah round selesai.
+Strategi `manual` = posisi di market yang dikirimi order bot tetapi bukan dari order bot yang terisi (mis. bot lain).
+
+## Cek: kenapa kalah? (hanya membaca)
+
+```bash
+node src/index.js kalah        # 7 hari terakhir
+node src/index.js kalah 24     # 24 jam terakhir
+```
+
+Tiap posisi bot yang kalah: jam (WIB), aset, sisi, saham @ harga, rugi (angka resmi Unhedged bila ada), lalu order
+saat membeli (sisa detik, seberapa yakin, untung per kontrak, kilat) dan selisih harga terakhir yang dilihat bot
+terhadap harga acuan. Market yang kalah di beberapa akun sekaligus ditandai sebagai satu kejadian.
 
 ## Cek: PnL semua akun (hanya membaca)
 

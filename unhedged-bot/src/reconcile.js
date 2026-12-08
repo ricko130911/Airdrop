@@ -63,11 +63,15 @@ export function botOrderMarkets(logDir, sinceMs) {
   return out;
 }
 
-/** Waktu eksekusi satu baris /trades (ms). */
-const fillMs = (t) => {
+/** Waktu eksekusi satu baris /trades (ms). Angka bisa detik, milidetik, mikrodetik (Unhedged) atau nanodetik. */
+export const fillMs = (t) => {
   const v = t.transact_ts ?? t.transactTs ?? t.executed_at ?? t.created_at ?? t.timestamp ?? t.ts;
   const n = typeof v === 'string' && !/^\d+$/.test(v) ? Date.parse(v) : Number(v);
-  return Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : null;
+  if (!Number.isFinite(n) || n <= 0) return null;
+  if (n >= 1e17) return Math.round(n / 1e6); // nanodetik
+  if (n >= 1e14) return Math.round(n / 1e3); // mikrodetik
+  if (n < 1e11) return n * 1000; // detik
+  return n;
 };
 
 /** Detail fill pembelian di luar bot untuk satu market: kapan dibeli, berapa menit sebelum tutup, cara beli. */
