@@ -7,7 +7,8 @@ import { Telegram, escapeHtml } from './notify.js';
 import { LatencyMonitor } from './latency.js';
 import { LiveBook } from './livebook.js';
 import { SummaryWatcher, discoverAccounts, collectResults, formatResults, parseEnvFile } from './summary.js';
-import { compareAccount, formatCompare } from './reconcile.js';
+import { compareAccount, formatCompare, officialHistory, botOrderMarkets } from './reconcile.js';
+import { summarizePnl, formatPnl, periods } from './pnl.js';
 import { feesFromTrades, xpReport, formatXp, seasonBounds } from './xp.js';
 import { UsdIdrRate } from './fx.js';
 import { watchOrderBook } from './bookwatch.js';
@@ -35,6 +36,7 @@ Perintah:
                                Pantau order book & transaksi LANGSUNG lewat WebSocket gateway (hanya membaca)
   node src/index.js record [jam]   Rekam transaksi, order book & keyakinan model selama N jam (hanya membaca)
   node src/index.js record-report  Laporan rekaman: untung/rugi bila menembak lebih awal, transaksi >= 0.90
+  node src/index.js pnl            PnL resmi Unhedged semua akun (hari ini, 24 jam, 7 hari, bulan ini) + saldo
   node src/index.js xp             XP musim, level & perkiraan hadiah tiap akun (10 XP per $1 fee)
   node src/index.js cocokkan [jam] Bandingkan catatan bot dengan Riwayat Pasar resmi Unhedged per akun (default 24 jam)
   node src/index.js hasil [jam]    Untung/rugi uang asli per akun & strategi (pembuka/sniper), default 24 jam
@@ -53,7 +55,7 @@ async function main() {
   const cfg = loadConfig();
   // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
   // Proses pendukung memakai folder log sendiri agar tidak bercampur dengan log akun
-  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', cocokkan: 'logs-radar', xp: 'logs-radar' }[cmd] ?? cfg.logDir;
+  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', cocokkan: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
   const log = createLogger({ level: cfg.logLevel, dir: logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
@@ -94,6 +96,29 @@ async function main() {
     // node src/index.js hasil [jam]  -> untung/rugi uang asli per akun & strategi (hanya membaca log)
     const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 24);
     console.log(formatResults(collectResults(process.cwd(), Date.now() - hours * 3600_000), hours));
+    return;
+  }
+  if (cmd === 'pnl') {
+    // node src/index.js pnl  -> PnL resmi Unhedged semua akun: hari ini, 24 jam, 7 hari, bulan ini + saldo
+    const nowMs = Date.now();
+    const sinceMs = Math.min(...periods(nowMs).map((p) => p.sinceMs));
+    const rows = [];
+    for (const a of discoverAccounts(process.cwd())) {
+      const env = parseEnvFile(path.join(process.cwd(), a.file));
+      if (!env.UNHEDGED_API_KEY) {
+        rows.push({ name: a.name, error: 'UNHEDGED_API_KEY kosong' });
+        continue;
+      }
+      const accApi = new UnhedgedApi({ baseUrl: (env.API_BASE_URL || cfg.apiBaseUrl).replace(/\/+$/, ''), apiKey: env.UNHEDGED_API_KEY, logger: log });
+      try {
+        const [official, bal] = await Promise.all([officialHistory(accApi, { sinceMs, untilMs: nowMs }), accApi.balance().catch(() => null)]);
+        const botMarkets = botOrderMarkets(a.logDir, sinceMs - 3 * 3600_000);
+        rows.push({ name: a.name, available: Number(bal?.balance?.available), total: Number(bal?.balance?.total), sum: summarizePnl(official, { nowMs, botMarkets }) });
+      } catch (e) {
+        rows.push({ name: a.name, error: e.message });
+      }
+    }
+    console.log(formatPnl(rows, nowMs));
     return;
   }
   if (cmd === 'xp') {

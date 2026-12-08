@@ -464,6 +464,16 @@ node src/index.js hasil 12     # 12 jam terakhir
 Per akun: posisi yang terisi per strategi (pembuka/sniper) dengan menang/kalah & untung/rugi, jumlah round yang
 dikirimi order (termasuk yang tidak terisi), dan jam order terakhir (WIB). Posisi baru dihitung setelah round selesai.
 
+## Cek: PnL semua akun (hanya membaca)
+
+```bash
+node src/index.js pnl
+```
+
+Per akun: saldo, lalu untung/rugi **resmi Unhedged** (sama dengan Riwayat Pasar) untuk hari ini (mulai 07:00 WIB),
+24 jam, 7 hari, dan bulan ini: jumlah market, persentase menang, modal, ROI, serta pemisahan bot vs di luar bot.
+Baris terakhir menjumlah semua akun.
+
 ## Cek: apakah PnL bot sama dengan website? (hanya membaca)
 
 ```bash
