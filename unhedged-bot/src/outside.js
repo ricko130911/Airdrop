@@ -1,0 +1,207 @@
+// HASIL BOT LAIN (mis. bot buatan Grok yang memakai akun yang sama): semua posisi akun yang TIDAK dibeli bot ini.
+// Sumber: riwayat posisi RESMI Unhedged (Riwayat Pasar) dikurangi bagian bot ini dari catatan bot. Hanya membaca.
+import path from 'node:path';
+import { forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
+
+const OWN = new Set(['sniper', 'sniper-probe', 'opener', 'late']);
+const DAY = 86_400_000;
+
+/** Periode laporan: hari ini (mulai 07:00 WIB = 00:00 UTC), 24 jam, 7 hari. */
+export function outsidePeriods(nowMs) {
+  const d = new Date(nowMs);
+  return [
+    { key: 'today', label: 'Hari ini', sinceMs: Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) },
+    { key: 'h24', label: '24 jam', sinceMs: nowMs - DAY },
+    { key: 'd7', label: '7 hari', sinceMs: nowMs - 7 * DAY },
+  ];
+}
+
+/** "BTC Up or Down - 5 Min" -> { asset: 'BTC', durationSec: 300 }. */
+export function parseQuestion(q = '') {
+  const asset = (String(q).match(/^\s*([A-Za-z]{2,6})\b/)?.[1] ?? '?').toUpperCase();
+  const min = String(q).match(/(\d+)\s*Min/i);
+  const hour = String(q).match(/(\d+)\s*Hour/i);
+  const durationSec = min ? Number(min[1]) * 60 : hour ? Number(hour[1]) * 3600 : null;
+  return { asset, durationSec };
+}
+
+/**
+ * Bagian bot ini per market (hanya strategi bot: sniper / pembuka / akhir) + jumlah saham yang pernah diorder bot.
+ * `exact` = catatan bot menyimpan fill order bot sendiri (paper.own), sehingga bagian bot lain bisa dipisah persis.
+ */
+export function botMarketInfo(logDir, sinceMs) {
+  const own = new Map();
+  const ordered = new Map();
+  forEachRecord(path.join(logDir, 'decisions.jsonl'), (r) => {
+    if (!r || r.live !== true) return;
+    if (r.kind === 'order' && r.marketId) {
+      if (!(Date.parse(r.ts) < sinceMs)) ordered.set(r.marketId, (ordered.get(r.marketId) ?? 0) + (Number(r.quantity) || 0));
+      return;
+    }
+    if (!isSettleRecord(r)) return;
+    const at = r.endMs ?? Date.parse(r.ts);
+    if (!(at >= sinceMs)) return;
+    const [t] = tradesFromRecords([r]);
+    if (!t || !OWN.has(t.strategy)) return;
+    const o = r.paper?.own;
+    if (o && o.quantity > 0 && Number.isFinite(o.cost)) {
+      const won = (o.side === 'up' ? 1 : 0) === r.outcomeUp;
+      own.set(r.marketId, { at, strategy: t.strategy, cost: o.cost, pnl: (won ? o.quantity : 0) - o.cost, won, exact: true });
+    } else {
+      own.set(r.marketId, { at, strategy: t.strategy, cost: t.cost, pnl: t.pnl, won: t.won, exact: false, official: !!r.paper?.official });
+    }
+  });
+  return { own, ordered };
+}
+
+/**
+ * Pisahkan posisi resmi (Map dari officialHistory) menjadi bagian bot ini & bagian bot lain.
+ * @returns {{ outside: object[], bot: object[], mixed: object[] }}
+ *   outside = posisi bot lain (seluruh market, atau sisa setelah dikurangi bagian bot ini)
+ *   mixed   = market yang dibeli bersama bot ini tetapi catatan lama bot memakai angka gabungan (tidak bisa dipisah)
+ */
+export function splitOutside(official, { own, ordered }) {
+  const outside = [];
+  const bot = [];
+  const mixed = [];
+  for (const o of official.values()) {
+    const meta = { marketId: o.marketId, at: o.at, question: o.question, ...parseQuestion(o.question) };
+    const b = own.get(o.marketId);
+    if (!b) {
+      outside.push({ ...meta, cost: o.cost, pnl: o.pnl, price: o.shares > 0 && o.mainCost > 0 ? o.mainCost / o.shares : null, shared: false });
+      continue;
+    }
+    bot.push({ ...meta, at: o.at ?? b.at, cost: b.cost, pnl: b.pnl, won: b.won, strategy: b.strategy });
+    if (b.exact || !b.official) {
+      // Catatan bot = fill order bot sendiri: sisanya milik bot lain
+      const cost = o.cost - b.cost;
+      if (cost > 0.25) outside.push({ ...meta, cost, pnl: o.pnl - b.pnl, price: null, shared: true });
+    } else if (o.rows > 1 || o.shares > (ordered.get(o.marketId) ?? 0) + 0.01) {
+      // Catatan lama memakai angka resmi gabungan: Unhedged mencatat lebih banyak saham daripada yang diorder bot
+      mixed.push({ ...meta, cost: o.cost, pnl: o.pnl });
+    }
+  }
+  return { outside, bot, mixed };
+}
+
+const empty = () => ({ n: 0, wins: 0, cost: 0, pnl: 0 });
+function add(s, x) {
+  s.n++;
+  if (x.pnl > 0.0001) s.wins++;
+  s.cost += x.cost;
+  s.pnl += x.pnl;
+  return s;
+}
+
+/** Ringkas satu akun per periode. */
+export function summarizeOutside(split, nowMs) {
+  const out = {};
+  for (const p of outsidePeriods(nowMs)) {
+    const inP = (x) => (x.at ?? nowMs) >= p.sinceMs;
+    out[p.key] = {
+      outside: split.outside.filter(inP).reduce(add, empty()),
+      bot: split.bot.filter(inP).reduce(add, empty()),
+      mixed: split.mixed.filter(inP).reduce(add, empty()),
+    };
+  }
+  return out;
+}
+
+export const PRICE_BANDS = [
+  { label: '< 0.50', lo: 0, hi: 0.5 },
+  { label: '0.50-0.70', lo: 0.5, hi: 0.7 },
+  { label: '0.70-0.85', lo: 0.7, hi: 0.85 },
+  { label: '0.85-0.93', lo: 0.85, hi: 0.93 },
+  { label: '>= 0.93', lo: 0.93, hi: 1.01 },
+];
+
+const usd = (x) => `${x < -0.005 ? '-' : '+'}$${Math.abs(x).toFixed(2)}`;
+const wib = (ms) => {
+  const s = new Date(ms + 7 * 3600_000).toISOString();
+  return `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)} WIB`;
+};
+const hhmm = (ms) => new Date(ms + 7 * 3600_000).toISOString().slice(11, 16);
+const dur = (s) => (!s ? '?' : s >= 3600 ? `${s / 3600} jam` : `${s / 60} mnt`);
+const cell = (s) => (s.n ? `${usd(s.pnl)} (${s.n} · ${Math.round((s.wins / s.n) * 100)}%)` : '-');
+const groupLine = (s) => `${s.n} · ${s.n ? Math.round((s.wins / s.n) * 100) : 0}% · ${usd(s.pnl)}`;
+
+/** Rincian semua akun di jendela waktu: per aset, durasi, harga beli, dan kekalahan terbesar. */
+export function outsideDetail(rows, { sinceMs }) {
+  const items = rows.flatMap((r) => (r.split?.outside ?? []).filter((x) => (x.at ?? Infinity) >= sinceMs).map((x) => ({ ...x, account: r.name })));
+  const total = items.reduce(add, empty());
+  const by = (keyOf) => {
+    const m = new Map();
+    for (const x of items) {
+      const k = keyOf(x);
+      if (k === null) continue;
+      m.set(k, add(m.get(k) ?? empty(), x));
+    }
+    return m;
+  };
+  const assets = [...by((x) => x.asset)].sort((a, b) => b[1].n - a[1].n);
+  const durations = [...by((x) => x.durationSec ?? 0)].sort((a, b) => a[0] - b[0]);
+  const bands = PRICE_BANDS.map((b) => [b.label, items.filter((x) => x.price !== null && x.price >= b.lo && x.price < b.hi).reduce(add, empty())]).filter(([, s]) => s.n);
+  // Kekalahan terbesar per market (digabung semua akun)
+  const lossBy = new Map();
+  for (const x of items) {
+    if (!(x.pnl < -0.005)) continue;
+    const l = lossBy.get(x.marketId) ?? { ...x, pnl: 0, accounts: 0 };
+    l.pnl += x.pnl;
+    l.accounts++;
+    lossBy.set(x.marketId, l);
+  }
+  const losses = [...lossBy.values()].sort((a, b) => a.pnl - b.pnl).slice(0, 5);
+  return { total, assets, durations, bands, losses, shared: items.filter((x) => x.shared).length };
+}
+
+export function formatOutside(rows, { nowMs = Date.now(), hours = 24, name = 'Grok' } = {}) {
+  const ps = outsidePeriods(nowMs);
+  const W = 26;
+  const L = [
+    `HASIL BOT ${name.toUpperCase()} · semua posisi akun yang TIDAK dibeli bot ini · angka resmi Unhedged · ${wib(nowMs)}`,
+    `"Hari ini" mulai 07:00 WIB · isi kolom: untung/rugi (jumlah market · % menang) · "bot ini" = sniper + pembuka + akhir`,
+    '',
+    `${''.padEnd(16)}${ps.map((p) => p.label.padEnd(W)).join('')}`,
+  ];
+  const tot = Object.fromEntries(ps.map((p) => [p.key, { outside: empty(), bot: empty(), mixed: empty() }]));
+  for (const r of rows) {
+    if (r.error) {
+      L.push(`${r.name}: tidak bisa dibaca (${r.error})`);
+      continue;
+    }
+    L.push(`${`${r.name} ${name}`.padEnd(16)}${ps.map((p) => cell(r.sum[p.key].outside).padEnd(W)).join('')}`);
+    L.push(`${'  bot ini'.padEnd(16)}${ps.map((p) => cell(r.sum[p.key].bot).padEnd(W)).join('')}`);
+    for (const p of ps) for (const k of ['outside', 'bot', 'mixed']) for (const f of ['n', 'wins', 'cost', 'pnl']) tot[p.key][k][f] += r.sum[p.key][k][f];
+  }
+  L.push(`${`SEMUA ${name}`.padEnd(16)}${ps.map((p) => cell(tot[p.key].outside).padEnd(W)).join('')}`);
+  L.push(`${'  bot ini'.padEnd(16)}${ps.map((p) => cell(tot[p.key].bot).padEnd(W)).join('')}`);
+
+  const d = outsideDetail(rows, { sinceMs: nowMs - hours * 3600_000 });
+  L.push('');
+  if (!d.total.n) {
+    L.push(`RINCIAN ${name.toUpperCase()} ${hours} jam terakhir: belum ada posisi ${name} yang selesai.`);
+  } else {
+    const roi = d.total.cost > 0 ? ` (ROI ${((d.total.pnl / d.total.cost) * 100).toFixed(1)}%)` : '';
+    L.push(
+      `RINCIAN ${name.toUpperCase()} ${hours} jam terakhir, semua akun: ${d.total.n} posisi · menang ${Math.round((d.total.wins / d.total.n) * 100)}% · modal $${d.total.cost.toFixed(2)} · ${usd(d.total.pnl)}${roi}`,
+    );
+    L.push(`  Per aset    : ${d.assets.map(([k, s]) => `${k} ${groupLine(s)}`).join('  |  ')}`);
+    L.push(`  Per durasi  : ${d.durations.map(([k, s]) => `${dur(k)} ${groupLine(s)}`).join('  |  ')}`);
+    if (d.bands.length) L.push(`  Harga beli  : ${d.bands.map(([k, s]) => `${k} ${groupLine(s)}`).join('  |  ')}`);
+    if (d.losses.length) {
+      L.push('  Kalah terbesar:');
+      for (const l of d.losses) L.push(`    ${l.at ? hhmm(l.at) + ' WIB ' : ''}${l.asset} ${dur(l.durationSec)}: ${usd(l.pnl)}${l.accounts > 1 ? ` (${l.accounts} akun)` : ''}`);
+    }
+    if (d.shared) L.push(`  ${d.shared} posisi di market yang juga dibeli bot ini (dihitung: angka resmi dikurangi bagian bot ini).`);
+  }
+  const mixed = tot[ps.at(-1).key].mixed;
+  if (mixed.n) {
+    L.push(
+      '',
+      `Catatan: ${mixed.n} market (7 hari) dibeli bersama oleh bot ini dan ${name} sebelum pencatatan terpisah. Hasil gabungannya (${usd(mixed.pnl)})`,
+      `masih dihitung di baris "bot ini" dan tidak bisa dipisah. Mulai versi ini bagian bot dicatat terpisah, jadi ke depan terpisah persis.`,
+    );
+  }
+  return L.map((l) => l.trimEnd()).join('\n');
+}
+

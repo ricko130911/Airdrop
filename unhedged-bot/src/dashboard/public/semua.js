@@ -578,7 +578,9 @@ function renderAccounts(d) {
     setText(f.totalSub, a.total ? `${pct(a.total.w, a.total.n)} menang` : '');
     f.totalSub.title = a.total ? `menang ${a.total.w} dari ${a.total.n} posisi` : '';
     animateNumber(f.official, a.official ? a.official.pnl : NaN, (v) => money(v, true), { toneOf: true });
-    setText(f.officialSub, a.official ? `${a.official.n} market` : 'menunggu');
+    const outside = a.official ? a.official.pnl - (a.today?.botPnl ?? 0) : 0;
+    setText(f.officialSub, a.official ? `${a.official.n} market${Math.abs(outside) >= 0.01 ? ` · luar bot ${money(outside, true)}` : ''}` : 'menunggu');
+    f.officialSub.title = a.official ? 'Resmi Unhedged hari ini = semua posisi akun. "luar bot" = selisihnya dengan bot ini (mis. bot lain yang memakai akun yang sama)' : '';
 
     const exp = a.exposureUsd ?? 0;
     setText(f.expTxt, `${money(exp)} di posisi terbuka${isNum(a.maxExposure) ? ` / batas ${money(a.maxExposure)}` : ''}`);

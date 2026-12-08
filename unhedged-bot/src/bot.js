@@ -921,9 +921,13 @@ export class Bot {
       if (prev && (Math.abs(prev.quantity - shares) > 0.005 || prev.side !== side)) {
         this.log.info(`[${this.label(entry)}] angka resmi Unhedged: ${shares} saham ${side.toUpperCase()}, biaya $${cost.toFixed(2)}, pembayaran $${payout.toFixed(2)} (catatan bot ${prev.quantity} @ ${Number(prev.price).toFixed(2)})`);
       }
+      // Bagian bot sendiri (fill order bot) disimpan sebelum diganti angka resmi gabungan, agar posisi bot lain
+      // di market yang sama (mis. bot buatan Grok yang memakai akun ini) bisa dipisah persis di laporan.
+      const own = prev?.own ?? (prev?.reconciled && !prev.official && prev.quantity > 0 ? { side: prev.side, quantity: prev.quantity, cost: r6(prev.quantity * prev.price + (prev.fee ?? 0)) } : undefined);
       return {
         paper: {
           ...(prev ?? {}),
+          ...(own ? { own } : {}),
           strategy: prev?.strategy ?? 'manual',
           side,
           quantity: shares,

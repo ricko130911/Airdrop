@@ -88,6 +88,8 @@ test('settle: memakai biaya & pembayaran resmi Unhedged (termasuk beli manual di
   const rec = s.journal.find((r) => r.kind === 'settle');
   assert.deepEqual(rec.paper.official, { cost: 3.62, payout: 4.5, pnl: 0.88, rows: 1 });
   assert.equal(rec.paper.quantity, 4.5);
+  // Bagian bot sendiri (fill order bot) tetap disimpan: posisi bot lain di market ini bisa dipisah di laporan `grok`
+  assert.deepEqual(rec.paper.own, { side: 'up', quantity: 2, cost: 1.616 });
   const [t] = tradesFromRecords([rec]);
   assert.deepEqual([t.cost, Math.round(t.pnl * 100)], [3.62, 88]);
   const res = s.msgs.find((m) => /MENANG/.test(m));

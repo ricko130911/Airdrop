@@ -8,6 +8,7 @@ import { LatencyMonitor } from './latency.js';
 import { LiveBook } from './livebook.js';
 import { SummaryWatcher, discoverAccounts, collectResults, formatResults, parseEnvFile } from './summary.js';
 import { compareAccount, formatCompare, officialHistory, botOrderMarkets } from './reconcile.js';
+import { botMarketInfo, splitOutside, summarizeOutside, formatOutside } from './outside.js';
 import { summarizePnl, formatPnl, periods } from './pnl.js';
 import { collectLosses, formatLosses } from './losses.js';
 import { feesFromTrades, xpReport, formatXp, seasonBounds } from './xp.js';
@@ -42,6 +43,7 @@ Perintah:
   node src/index.js pnl            PnL resmi Unhedged semua akun (hari ini, 24 jam, 7 hari, bulan ini) + saldo
   node src/index.js xp             XP musim, level & perkiraan hadiah tiap akun (10 XP per $1 fee)
   node src/index.js cocokkan [jam] Bandingkan catatan bot dengan Riwayat Pasar resmi Unhedged per akun (default 24 jam)
+  node src/index.js grok [jam]     Hasil bot lain yang memakai akun ini (mis. bot buatan Grok): semua posisi yang TIDAK dibeli bot ini
   node src/index.js hasil [jam]    Untung/rugi uang asli per akun & strategi (pembuka/akhir/sniper), default 24 jam
   node src/index.js kalah [jam]    Detail posisi bot yang kalah per akun (sisa detik, yakin, harga vs acuan), default 168 jam
   node src/index.js radar [jam]    Peta aktivitas SEMUA market Unhedged + CTM (default 24 jam terakhir, hanya membaca)
@@ -62,7 +64,7 @@ async function main() {
   const cfg = loadConfig();
   // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
   // Proses pendukung memakai folder log sendiri agar tidak bercampur dengan log akun
-  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
+  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', luar: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
   const log = createLogger({ level: cfg.logLevel, dir: logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
@@ -176,6 +178,30 @@ async function main() {
       }
     }
     console.log(formatCompare(results, hours));
+    return;
+  }
+  if (cmd === 'grok' || cmd === 'luar') {
+    // node src/index.js grok [jam]  -> hasil bot lain yang memakai akun yang sama (mis. bot buatan Grok), angka resmi Unhedged
+    const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 24);
+    const nowMs = Date.now();
+    const sinceMs = Math.min(nowMs - 7 * 86_400_000, nowMs - hours * 3600_000);
+    const rows = [];
+    for (const a of discoverAccounts(process.cwd())) {
+      const env = parseEnvFile(path.join(process.cwd(), a.file));
+      if (!env.UNHEDGED_API_KEY) {
+        rows.push({ name: a.name, error: 'UNHEDGED_API_KEY kosong' });
+        continue;
+      }
+      const accApi = new UnhedgedApi({ baseUrl: (env.API_BASE_URL || cfg.apiBaseUrl).replace(/\/+$/, ''), apiKey: env.UNHEDGED_API_KEY, logger: log });
+      try {
+        const official = await officialHistory(accApi, { sinceMs, untilMs: nowMs });
+        const split = splitOutside(official, botMarketInfo(a.logDir, sinceMs - 3 * 3600_000));
+        rows.push({ name: a.name, split, sum: summarizeOutside(split, nowMs) });
+      } catch (e) {
+        rows.push({ name: a.name, error: e.message });
+      }
+    }
+    console.log(formatOutside(rows, { nowMs, hours, name: cmd === 'grok' ? 'Grok' : 'lain' }));
     return;
   }
   if (cmd === 'radar') {

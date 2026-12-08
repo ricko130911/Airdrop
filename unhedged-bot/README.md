@@ -579,6 +579,29 @@ order ke sana; `DI LUAR BOT` = bot tidak pernah order di market itu (dibeli prog
 sama dibeli di luar bot di semua akun sekaligus, muncul `PERHATIAN`. Memakai `UNHEDGED_API_KEY` tiap akun
 (scope `portfolio:read`).
 
+## Hasil bot lain yang memakai akun yang sama, mis. bot buatan Grok (hanya membaca)
+
+```bash
+node src/index.js grok        # rincian 24 jam terakhir
+node src/index.js grok 72     # rincian 72 jam terakhir
+```
+
+"Bot Grok" di laporan ini = **semua posisi akun yang tidak dibeli bot ini** (bukan sniper/pembuka/akhir), dihitung
+dari **Riwayat Pasar resmi Unhedged**:
+
+- Tabel per akun untuk hari ini (mulai 07:00 WIB), 24 jam, dan 7 hari: untung/rugi, jumlah market, % menang, dengan
+  baris "bot ini" di bawahnya sebagai pembanding.
+- Rincian semua akun: per aset, per durasi (5 mnt/15 mnt/1 jam), per harga beli, dan kekalahan terbesar (digabung
+  bila market yang sama kalah di beberapa akun).
+- Market yang dibeli **bersama** oleh bot ini dan bot lain: bagian bot lain = angka resmi dikurangi fill order bot ini.
+  Mulai versi ini bot menyimpan fill-nya sendiri (`paper.own`) sehingga pemisahan ini persis. Catatan lama yang hanya
+  berisi angka gabungan ditulis terpisah di bagian `Catatan`.
+
+Bila bot lain membeli lebih dulu di satu market, bot ini menganggap market itu sudah punya posisi dan **tidak
+membeli di sana** (pengaman agar tidak bertabrakan). Dashboard gabungan menampilkan selisih "luar bot" hari ini di
+kartu tiap akun (Resmi Unhedged hari ini dikurangi bot ini). `node src/index.js luar` = laporan yang sama dengan
+judul "bot lain".
+
 ## XP musim & hadiah level (hanya membaca)
 
 ```bash
