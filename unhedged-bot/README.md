@@ -373,6 +373,31 @@ pm2 start ecosystem.config.cjs && pm2 restart ecosystem.config.cjs --update-env 
   USDT/IDR (real-time), cadangan kurs resmi; isi `USD_IDR=16500` di `.env` utama untuk kurs tetap.
 - Pastikan penggunaan beberapa akun sesuai aturan Unhedged; itu tanggung jawab pemilik akun.
 
+### Dashboard gabungan semua akun (port 3009)
+
+Proses `unhedged-summary` juga membuka **satu halaman untuk semua akun** di `http://IP_VPS:3009`:
+
+- **Ringkasan:** PnL bot hari ini semua akun, PnL resmi Unhedged hari ini, total bot, dan saldo semua akun.
+- **Per akun:** status (LIVE / OFFLINE / DIJEDA / BERHENTI), saldo, hari ini (sniper · pembuka · akhir),
+  resmi Unhedged, total bot, dan tautan ke dashboard akun itu (3005–3008).
+- **Round berjalan:** satu baris per market, satu kolom per akun: posisi yang dipegang (🎯 sniper,
+  🟦 pembuka, ⏱️ akhir), order aktif, atau keputusan bot.
+- **Hasil terbaru** semua akun, diurutkan dari yang paling baru.
+
+Cara kerja: halaman ini **hanya melihat** dan tidak punya tombol kontrol. Datanya diambil dari dashboard tiap
+akun (`/api/state` di 127.0.0.1) setiap 3 detik, dipakai bersama oleh semua penonton, jadi tidak membebani bot.
+Bila dashboard satu akun mati, kartunya ditandai OFFLINE dan memakai data terakhir dari `status.json`.
+
+```bash
+pm2 restart unhedged-summary
+pm2 logs unhedged-summary --lines 30 --nostream | grep "Dashboard gabungan"
+ufw allow 3009/tcp       # bila memakai UFW; di Vultr buka juga port 3009/TCP di firewall grup
+```
+
+- Ganti port dengan `COMBINED_DASHBOARD_PORT` di `.env` utama; `0` = dimatikan.
+- Wajib login bila `.env` utama berisi `DASHBOARD_PUBLIC_VIEW=false` dan `DASHBOARD_PASSWORD` (minimal 8
+  karakter); login sama dengan dashboard akun 1. Tanpa itu, siapa pun yang tahu IP dan port bisa melihat saldo.
+
 ## Perekam pasar (riset, hanya membaca)
 
 `node src/index.js orderbook [detik] [ASET]` menampilkan order book & transaksi langsung dari WebSocket gateway
@@ -622,6 +647,7 @@ Hasil dipakai untuk memutuskan arah: tetap di crypto Up/Down, pindah ke market l
 | `MARKET_DURATIONS` | `300,900,3600` | Durasi market yang diikuti (detik): 5 menit, 15 menit, 1 jam |
 | `MARKET_REGEX` | kosong | Regex manual untuk memilih market bila deteksi otomatis gagal |
 | `DASHBOARD_PORT` | `3005` | Port dashboard web |
+| `COMBINED_DASHBOARD_PORT` | `3009` | Port dashboard gabungan semua akun (proses `unhedged-summary`), `0` = mati |
 | `DASHBOARD_HOST` | `0.0.0.0` | `0.0.0.0` = bisa diakses lewat IP VPS, `127.0.0.1` = hanya lokal/SSH tunnel |
 | `DASHBOARD_PUBLIC_VIEW` | `true` | Halaman utama bisa dilihat tanpa login (Smart TV), hanya melihat |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | `admin` / kosong | Login halaman kontrol `/admin`. Kosong = `/admin` mati |

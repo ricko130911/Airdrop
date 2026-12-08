@@ -18,6 +18,7 @@ import { runRadar, formatRadar } from './radar.js';
 import { forEachRecord, isSettleRecord } from './analytics.js';
 import { Bot } from './bot.js';
 import { startDashboard } from './dashboard/server.js';
+import { startCombinedDashboard } from './dashboard/combined.js';
 import { Learner, loadRecords, groupSummary, timeBucket, TIME_BUCKETS, priceBucket, PRICE_BUCKETS } from './analytics.js';
 import { SNIPE_REASON_LABEL } from './strategy.js';
 import path from 'node:path';
@@ -273,13 +274,22 @@ async function discover(api, cfg) {
 
 /** Ringkasan PnL gabungan semua akun ke Telegram setiap ada round yang ditembak & selesai. */
 async function runSummary(cfg, log) {
+  const accounts = discoverAccounts(process.cwd());
+  // Dashboard web gabungan semua akun (hanya melihat): data dari dashboard tiap bot di VPS ini
+  let combined = null;
+  if (cfg.combinedDashboardPort > 0) {
+    const list = accounts.map((a) => {
+      const env = parseEnvFile(path.join(process.cwd(), a.file));
+      return { name: a.name, logDir: a.logDir, port: Number(env.DASHBOARD_PORT) || 3005, user: env.DASHBOARD_USER || 'admin', password: env.DASHBOARD_PASSWORD || undefined };
+    });
+    combined = startCombinedDashboard({ accounts: list, cfg, log });
+  }
   const notifier = new Telegram({ token: cfg.telegramBotToken, chatId: cfg.telegramChatId, log });
   if (!notifier.enabled) {
     log.error('Ringkasan gabungan butuh TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID di .env');
-    process.exitCode = 1;
+    if (!combined) process.exitCode = 1;
     return;
   }
-  const accounts = discoverAccounts(process.cwd());
   log.info(`Ringkasan gabungan aktif untuk ${accounts.length} akun: ${accounts.map((a) => `${a.name} (${path.basename(a.logDir)})`).join(', ')}`);
   // Kurs USD->IDR untuk tampilan rupiah (USD_IDR di .env = kurs tetap; kosong = otomatis tiap 6 jam)
   const fx = new UsdIdrRate({ fixed: cfg.usdIdr, log });

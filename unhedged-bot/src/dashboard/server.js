@@ -14,7 +14,7 @@ const STATIC = {
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
 };
 
-const SECURITY_HEADERS = {
+export const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer',
@@ -55,27 +55,19 @@ export function broadcast(clients, render, now = Date.now()) {
   }
 }
 
-function safeEqual(a, b) {
+export function safeEqual(a, b) {
   const ha = crypto.createHash('sha256').update(String(a)).digest();
   const hb = crypto.createHash('sha256').update(String(b)).digest();
   return crypto.timingSafeEqual(ha, hb);
 }
 
 /**
- * @param {{bot: import('../bot.js').Bot, cfg: any, log: any}} deps
+ * Login Basic Auth dengan batas percobaan (10 gagal per IP -> dikunci 15 menit).
+ * @returns {(req: http.IncomingMessage, res: http.ServerResponse) => boolean}
  */
-export function startDashboard({ bot, cfg, log }) {
-  const { dashboardHost: host, dashboardPort: port, dashboardUser: user, dashboardPassword: password } = cfg;
-  // Mode admin (tombol kontrol) hanya aktif bila password cukup kuat
-  const adminEnabled = !!password && password.length >= 8;
-  if (password && !adminEnabled) log.warn('DASHBOARD_PASSWORD kurang dari 8 karakter: halaman /admin (tombol kontrol) dimatikan.');
-  // Tampilan publik tanpa login (hanya melihat). Tanpa password, tampilan publik selalu aktif.
-  const publicView = cfg.dashboardPublicView !== false || !adminEnabled;
-
+export function createBasicAuth({ user, password, log }) {
   const failures = new Map(); // ip -> {count, until}
-  const clients = new Map(); // res -> {admin, stuckSince}
-
-  function checkAuth(req, res) {
+  return function checkAuth(req, res) {
     const ip = req.socket.remoteAddress ?? '?';
     const f = failures.get(ip);
     if (f && f.count >= 10 && Date.now() < f.until) {
@@ -105,7 +97,22 @@ export function startDashboard({ bot, cfg, log }) {
     });
     res.end('Login diperlukan');
     return false;
-  }
+  };
+}
+
+/**
+ * @param {{bot: import('../bot.js').Bot, cfg: any, log: any}} deps
+ */
+export function startDashboard({ bot, cfg, log }) {
+  const { dashboardHost: host, dashboardPort: port, dashboardUser: user, dashboardPassword: password } = cfg;
+  // Mode admin (tombol kontrol) hanya aktif bila password cukup kuat
+  const adminEnabled = !!password && password.length >= 8;
+  if (password && !adminEnabled) log.warn('DASHBOARD_PASSWORD kurang dari 8 karakter: halaman /admin (tombol kontrol) dimatikan.');
+  // Tampilan publik tanpa login (hanya melihat). Tanpa password, tampilan publik selalu aktif.
+  const publicView = cfg.dashboardPublicView !== false || !adminEnabled;
+
+  const clients = new Map(); // res -> {admin, stuckSince}
+  const checkAuth = createBasicAuth({ user, password, log });
 
   /** Data untuk tampilan publik tidak memuat nama akun & tidak bisa mengontrol bot. */
   function viewFor(admin) {

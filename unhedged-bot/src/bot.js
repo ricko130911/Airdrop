@@ -1611,6 +1611,8 @@ export class Bot {
         decision: e.lastDecision ?? null,
         order: e.order ? { side: e.order.side, price: e.order.price, quantity: e.order.quantity, dry: !!e.order.dry } : null,
         hasPosition: e.hasPosition || !!e.bet,
+        // Posisi yang dipegang di market ini (dashboard gabungan semua akun)
+        position: e.paper && (e.hasPosition || !this.live) ? { side: e.paper.side, price: e.paper.price, quantity: e.paper.quantity, strategy: e.paper.strategy ?? null } : null,
         foreign: this.foreignMarkets.has(e.market.id),
       }));
 

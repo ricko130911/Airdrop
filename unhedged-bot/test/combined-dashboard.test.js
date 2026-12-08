@@ -1,0 +1,120 @@
+// Dashboard gabungan semua akun: data dari /api/state tiap bot, cadangan status.json bila bot tidak terjangkau.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { condenseAccount, combine, startCombinedDashboard } from '../src/dashboard/combined.js';
+
+const silent = { info() {}, warn() {}, error() {}, debug() {} };
+const now = Date.now();
+const day = new Date(now).toISOString().slice(0, 10);
+
+export function fakeSnap(name, { pnl = 1, pos = null, decision = 'sniper: tidak ada penjual UP' } = {}) {
+  return {
+    now,
+    mode: 'LIVE',
+    paused: false,
+    halted: null,
+    maintenance: null,
+    account: { available: 100 + pnl },
+    exposureUsd: pos ? 1.56 : 0,
+    accountName: name,
+    config: { snipe: { late: null } },
+    liveBook: { connected: true, downSince: null },
+    stats: {
+      today: { botPnl: pnl, botTrades: 3, botWins: 3, sniperPnl: 0.2, openerPnl: pnl - 0.2, latePnl: 0 },
+      byStrategy: { sniper: { trades: 10, wins: 10, pnl: 5 }, opener: { trades: 20, wins: 18, pnl: 3 }, model: { trades: 99, wins: 1, pnl: -50 } },
+    },
+    markets: [
+      { id: 'M1', asset: 'CC', durationSec: 300, endMs: now + 150_000, secondsLeft: 150, pUp: 0.87, decision, order: null, hasPosition: !!pos, position: pos },
+      { id: 'OLD', asset: 'BTC', durationSec: 3600, endMs: now + 3000_000, secondsLeft: 3000, pUp: 0.5, decision: 'menunggu', order: null, hasPosition: false },
+    ],
+    history: [
+      { ts: now - 60_000, endMs: now - 60_000, asset: 'CC', durationSec: 300, outcome: 'up', trade: { side: 'up', price: 0.78, quantity: 2, pnl: 0.44, won: true, strategy: 'opener' } },
+      { ts: now - 30_000, endMs: now - 30_000, asset: 'BTC', durationSec: 300, outcome: 'up', trade: { side: 'up', price: 0.9, quantity: 1, pnl: 0.1, won: true, strategy: 'sniper-probe', probe: true } },
+    ],
+  };
+}
+
+test('condenseAccount & combine: total semua akun, round per market dengan kolom per akun, hasil terbaru', () => {
+  const a1 = condenseAccount({ name: 'Akun1', port: 3005 }, fakeSnap('Akun1', { pnl: 3.51, pos: { side: 'up', price: 0.77, quantity: 2, strategy: 'opener' } }), { official: { day, pnl: 3.27, n: 11 } });
+  const a2 = condenseAccount({ name: 'Akun2', port: 3006, error: 'dashboard bot tidak terjangkau (timeout)' }, null, { live: true, at: now - 120_000, balance: 288.49, today: { botPnl: 2.36, botTrades: 13, botWins: 13 }, total: { pnl: 158.38, n: 324, w: 316 }, official: { day: '2000-01-01', pnl: 9, n: 1 } });
+  assert.deepEqual(a1.total, { pnl: 8, n: 30, w: 28 }); // strategi lama 'model' tidak dihitung
+  assert.deepEqual(a1.markets.map((m) => m.id), ['M1']); // market 1 jam yang masih lama tidak ditampilkan
+  assert.equal(a1.recent.length, 1); // probe tidak ditampilkan
+  assert.equal(a2.ok, false);
+  assert.equal(a2.official, null); // data resmi hari lain diabaikan
+  const d = combine([a1, a2], now);
+  assert.equal(d.totals.online, 1);
+  assert.equal(Math.round(d.totals.todayPnl * 100), 587);
+  assert.equal(Math.round(d.totals.balance * 100), 10351 + 28849);
+  assert.deepEqual([d.totals.officialPnl, d.totals.officialKnown], [3.27, true]);
+  assert.deepEqual([d.totals.pnl, d.totals.n, d.totals.w], [166.38, 354, 344]);
+  assert.equal(d.rounds.length, 1);
+  assert.deepEqual(Object.keys(d.rounds[0].cells), ['Akun1']);
+  assert.equal(d.rounds[0].cells.Akun1.position.strategy, 'opener');
+});
+
+test('server dashboard gabungan: halaman, /api/state, cadangan status.json saat bot mati', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-combined-'));
+  const logDir2 = path.join(dir, 'logs-akun2');
+  fs.mkdirSync(logDir2);
+  fs.writeFileSync(path.join(logDir2, 'status.json'), JSON.stringify({ live: true, at: now, balance: 50, today: { botPnl: 1, botTrades: 1, botWins: 1 }, total: { pnl: 2, n: 2, w: 2 } }));
+  const calls = [];
+  const fetchImpl = async (url, opts) => {
+    calls.push([url, opts.headers.authorization ?? null]);
+    if (url.includes(':3006/')) throw new Error('connect ECONNREFUSED');
+    return { ok: true, json: async () => fakeSnap('Akun1') };
+  };
+  const server = startCombinedDashboard({
+    accounts: [
+      { name: 'Akun1', port: 3005, logDir: path.join(dir, 'logs'), user: 'admin', password: 'rahasia123' },
+      { name: 'Akun2', port: 3006, logDir: logDir2 },
+    ],
+    cfg: { combinedDashboardPort: 0, dashboardHost: '127.0.0.1' },
+    log: silent,
+    fetchImpl,
+  });
+  await new Promise((r) => server.once('listening', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const html = await (await fetch(`${base}/`)).text();
+    assert.match(html, /Semua Akun/);
+    assert.equal((await fetch(`${base}/semua.js`)).status, 200);
+    const st = await (await fetch(`${base}/api/state`)).json();
+    assert.deepEqual(st.accounts.map((a) => [a.name, a.ok]), [
+      ['Akun1', true],
+      ['Akun2', false],
+    ]);
+    assert.match(st.accounts[1].error, /tidak terjangkau \(connect ECONNREFUSED\)/);
+    assert.equal(st.accounts[1].balance, 50);
+    assert.equal(st.totals.online, 1);
+    assert.ok(calls[0][0].startsWith('http://127.0.0.1:3005/api/state'));
+    assert.match(calls[0][1], /^Basic /); // login dikirim bila tampilan publik bot dimatikan
+    // Permintaan beruntun memakai data yang sama (tidak membebani bot)
+    await fetch(`${base}/api/state`);
+    assert.equal(calls.length, 2);
+    assert.equal((await fetch(`${base}/api/nope`)).status, 404);
+  } finally {
+    server.close();
+  }
+});
+
+test('server dashboard gabungan: wajib login bila DASHBOARD_PUBLIC_VIEW=false', async () => {
+  const server = startCombinedDashboard({
+    accounts: [],
+    cfg: { combinedDashboardPort: 0, dashboardHost: '127.0.0.1', dashboardPublicView: false, dashboardUser: 'admin', dashboardPassword: 'rahasia123' },
+    log: silent,
+    fetchImpl: async () => ({ ok: true, json: async () => ({}) }),
+  });
+  await new Promise((r) => server.once('listening', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    assert.equal((await fetch(`${base}/api/state`)).status, 401);
+    const ok = await fetch(`${base}/api/state`, { headers: { authorization: `Basic ${Buffer.from('admin:rahasia123').toString('base64')}` } });
+    assert.equal(ok.status, 200);
+  } finally {
+    server.close();
+  }
+});

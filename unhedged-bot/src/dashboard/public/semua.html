@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0b0c" />
+  <title>Unhedged · Semua Akun</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@400;500;600&display=swap" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="monogram" aria-hidden="true">U</div>
+      <div>
+        <div class="brand-title">Unhedged <em>Desk</em></div>
+        <div class="brand-sub">Semua Akun · Up/Down Sniper</div>
+      </div>
+    </div>
+    <div class="top-meta">
+      <span class="pill" id="onlinePill"><span class="dot"></span><span id="onlineText">Menghubungkan…</span></span>
+      <span class="meta-text" id="clock">--:--:--</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="kpis" aria-label="Ringkasan semua akun">
+      <article class="kpi kpi-hero">
+        <div class="kpi-label">Hari ini · semua akun (bot)</div>
+        <div class="kpi-value" id="kToday">—</div>
+        <div class="kpi-foot" id="kTodayFoot">—</div>
+      </article>
+      <article class="kpi">
+        <div class="kpi-label">Resmi Unhedged hari ini</div>
+        <div class="kpi-value" id="kOfficial">—</div>
+        <div class="kpi-foot" id="kOfficialFoot">—</div>
+      </article>
+      <article class="kpi">
+        <div class="kpi-label">Total bot</div>
+        <div class="kpi-value" id="kTotal">—</div>
+        <div class="kpi-foot" id="kTotalFoot">—</div>
+      </article>
+      <article class="kpi">
+        <div class="kpi-label">Saldo semua akun</div>
+        <div class="kpi-value" id="kBal">—</div>
+        <div class="kpi-foot" id="kBalFoot">—</div>
+      </article>
+    </section>
+
+    <section aria-labelledby="hAcc">
+      <div class="section-head">
+        <h2 id="hAcc">Per Akun</h2>
+        <span class="section-note">hari ini mulai 07:00 WIB</span>
+      </div>
+      <div class="acc-grid" id="accounts"></div>
+    </section>
+
+    <section class="card" aria-labelledby="hRounds">
+      <div class="section-head tight">
+        <h2 id="hRounds">Round Berjalan</h2>
+        <span class="section-note">🎯 sniper · 🟦 pembuka · ⏱️ akhir</span>
+      </div>
+      <div class="table-wrap"><table class="table" id="rounds"></table></div>
+      <div class="empty" id="roundsEmpty" hidden>Belum ada market yang mendekati penutupan.</div>
+    </section>
+
+    <section class="card" aria-labelledby="hRecent">
+      <div class="section-head tight">
+        <h2 id="hRecent">Hasil Terbaru</h2>
+        <span class="section-note">semua akun · waktu WIB</span>
+      </div>
+      <div class="table-wrap"><table class="table" id="recent"></table></div>
+      <div class="empty" id="recentEmpty" hidden>Belum ada hasil.</div>
+    </section>
+
+    <p class="acc-foot">Hanya melihat · data dari dashboard tiap akun, diperbarui tiap 3 detik · <span id="updated">—</span></p>
+  </main>
+
+  <script src="/semua.js" type="module"></script>
+</body>
+</html>

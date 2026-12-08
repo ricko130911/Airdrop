@@ -219,6 +219,8 @@ export function loadConfig() {
     dashboardEnabled: bool('DASHBOARD_ENABLED', true),
     dashboardHost: str('DASHBOARD_HOST', '0.0.0.0'),
     dashboardPort: num('DASHBOARD_PORT', 3005),
+    // Dashboard gabungan semua akun (dijalankan proses ringkasan `summary`); 0 = mati
+    combinedDashboardPort: num('COMBINED_DASHBOARD_PORT', 3009),
     dashboardUser: str('DASHBOARD_USER', 'admin'),
     dashboardPassword: str('DASHBOARD_PASSWORD'),
     // true = halaman utama bisa dilihat tanpa login (mis. Smart TV); tombol kontrol tetap di /admin
