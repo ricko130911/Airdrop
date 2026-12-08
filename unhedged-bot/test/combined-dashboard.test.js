@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { condenseAccount, combine, startCombinedDashboard } from '../src/dashboard/combined.js';
+import { condenseAccount, combine, startCombinedDashboard, downsample } from '../src/dashboard/combined.js';
 
 const silent = { info() {}, warn() {}, error() {}, debug() {} };
 const now = Date.now();
@@ -20,19 +20,27 @@ export function fakeSnap(name, { pnl = 1, pos = null, decision = 'sniper: tidak 
     account: { available: 100 + pnl },
     exposureUsd: pos ? 1.56 : 0,
     accountName: name,
-    config: { snipe: { late: null } },
+    startedAt: now - 3600_000,
+    config: { maxOpenExposureUsd: 200, snipe: { late: null } },
     liveBook: { connected: true, downSince: null },
+    latency: { ping: { lastMs: 8.4 } },
+    prices: { BTC: { spot: 91000, source: 'binance', series: Array.from({ length: 300 }, (_, k) => [now - (300 - k) * 10_000, 90000 + k]) } },
+    logs: [
+      { ts: new Date(now - 5000).toISOString(), level: 'debug', msg: 'detail' },
+      { ts: new Date(now - 4000).toISOString(), level: 'info', msg: `${name} order terisi` },
+    ],
     stats: {
       today: { botPnl: pnl, botTrades: 3, botWins: 3, sniperPnl: 0.2, openerPnl: pnl - 0.2, latePnl: 0 },
       byStrategy: { sniper: { trades: 10, wins: 10, pnl: 5 }, opener: { trades: 20, wins: 18, pnl: 3 }, model: { trades: 99, wins: 1, pnl: -50 } },
     },
     markets: [
-      { id: 'M1', asset: 'CC', durationSec: 300, endMs: now + 150_000, secondsLeft: 150, pUp: 0.87, decision, order: null, hasPosition: !!pos, position: pos },
+      { id: 'M1', asset: 'CC', durationSec: 300, startMs: now - 150_000, endMs: now + 150_000, secondsLeft: 150, pUp: 0.87, strike: 0.153, spot: 0.1534, book: { up: { bestAsk: 0.89 }, down: { bestAsk: 0.15 } }, bookSource: 'gateway', decision, order: null, hasPosition: !!pos, position: pos },
       { id: 'OLD', asset: 'BTC', durationSec: 3600, endMs: now + 3000_000, secondsLeft: 3000, pUp: 0.5, decision: 'menunggu', order: null, hasPosition: false },
     ],
     history: [
       { ts: now - 60_000, endMs: now - 60_000, asset: 'CC', durationSec: 300, outcome: 'up', trade: { side: 'up', price: 0.78, quantity: 2, pnl: 0.44, won: true, strategy: 'opener' } },
       { ts: now - 30_000, endMs: now - 30_000, asset: 'BTC', durationSec: 300, outcome: 'up', trade: { side: 'up', price: 0.9, quantity: 1, pnl: 0.1, won: true, strategy: 'sniper-probe', probe: true } },
+      { ts: now - 30 * 3600_000, endMs: now - 30 * 3600_000, asset: 'BTC', durationSec: 300, outcome: 'up', trade: { side: 'up', price: 0.9, quantity: 1, pnl: 0.1, won: true, strategy: 'sniper' } },
     ],
   };
 }
@@ -42,7 +50,7 @@ test('condenseAccount & combine: total semua akun, round per market dengan kolom
   const a2 = condenseAccount({ name: 'Akun2', port: 3006, error: 'dashboard bot tidak terjangkau (timeout)' }, null, { live: true, at: now - 120_000, balance: 288.49, today: { botPnl: 2.36, botTrades: 13, botWins: 13 }, total: { pnl: 158.38, n: 324, w: 316 }, official: { day: '2000-01-01', pnl: 9, n: 1 } });
   assert.deepEqual(a1.total, { pnl: 8, n: 30, w: 28 }); // strategi lama 'model' tidak dihitung
   assert.deepEqual(a1.markets.map((m) => m.id), ['M1']); // market 1 jam yang masih lama tidak ditampilkan
-  assert.equal(a1.recent.length, 1); // probe tidak ditampilkan
+  assert.equal(a1.recent.length, 2); // probe tidak ditampilkan
   assert.equal(a2.ok, false);
   assert.equal(a2.official, null); // data resmi hari lain diabaikan
   const d = combine([a1, a2], now);
@@ -54,6 +62,29 @@ test('condenseAccount & combine: total semua akun, round per market dengan kolom
   assert.equal(d.rounds.length, 1);
   assert.deepEqual(Object.keys(d.rounds[0].cells), ['Akun1']);
   assert.equal(d.rounds[0].cells.Akun1.position.strategy, 'opener');
+  // Detail round untuk kartu: acuan, harga, ask, book langsung
+  assert.deepEqual([d.rounds[0].strike, d.rounds[0].spot, d.rounds[0].askUp, d.rounds[0].askDown, d.rounds[0].live], [0.153, 0.1534, 0.89, 0.15, true]);
+  // Kurva PnL 24 jam (probe ikut: uang asli; riwayat > 24 jam tidak), jurnal tanpa debug, ping, batas exposure
+  assert.deepEqual(a1.curve.map((x) => x[1]), [0.44, 0.1]);
+  assert.deepEqual(a2.curve, []);
+  assert.equal(d.logs.length, 1);
+  assert.deepEqual([d.logs[0].account, d.logs[0].msg], ['Akun1', 'Akun1 order terisi']);
+  assert.equal(a1.pingMs, 8.4);
+  assert.equal(d.totals.maxExposure, 200);
+  // Harga dikirim sekali (bukan per akun) dan diringkas
+  assert.equal(d.prices.BTC.series.length, 90);
+  assert.equal(d.prices.BTC.spot, 91000);
+  assert.ok(Math.abs(d.prices.BTC.change - (91000 / 90000 - 1)) < 1e-12);
+  assert.equal(d.accounts[0].prices, undefined);
+  assert.equal(d.accounts[0].logs, undefined);
+});
+
+test('downsample: paling banyak n titik, titik pertama & terakhir ikut', () => {
+  const s = Array.from({ length: 1000 }, (_, i) => [i, i]);
+  const d = downsample(s, 90);
+  assert.equal(d.length, 90);
+  assert.deepEqual([d[0], d.at(-1)], [[0, 0], [999, 999]]);
+  assert.equal(downsample(s.slice(0, 5), 90).length, 5);
 });
 
 test('server dashboard gabungan: halaman, /api/state, cadangan status.json saat bot mati', async () => {
@@ -82,6 +113,7 @@ test('server dashboard gabungan: halaman, /api/state, cadangan status.json saat 
     const html = await (await fetch(`${base}/`)).text();
     assert.match(html, /Semua Akun/);
     assert.equal((await fetch(`${base}/semua.js`)).status, 200);
+    assert.equal((await fetch(`${base}/semua.css`)).status, 200);
     const st = await (await fetch(`${base}/api/state`)).json();
     assert.deepEqual(st.accounts.map((a) => [a.name, a.ok]), [
       ['Akun1', true],

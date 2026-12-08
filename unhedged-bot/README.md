@@ -377,12 +377,21 @@ pm2 start ecosystem.config.cjs && pm2 restart ecosystem.config.cjs --update-env 
 
 Proses `unhedged-summary` juga membuka **satu halaman untuk semua akun** di `http://IP_VPS:3009`:
 
-- **Ringkasan:** PnL bot hari ini semua akun, PnL resmi Unhedged hari ini, total bot, dan saldo semua akun.
-- **Per akun:** status (LIVE / OFFLINE / DIJEDA / BERHENTI), saldo, hari ini (sniper · pembuka · akhir),
-  resmi Unhedged, total bot, dan tautan ke dashboard akun itu (3005–3008).
-- **Round berjalan:** satu baris per market, satu kolom per akun: posisi yang dipegang (🎯 sniper,
-  🟦 pembuka, ⏱️ akhir), order aktif, atau keputusan bot.
-- **Hasil terbaru** semua akun, diurutkan dari yang paling baru.
+- **Pita harga berjalan:** BTC/ETH/SOL/CC (harga, perubahan 1 jam, grafik mini) dan PnL hari ini tiap akun.
+- **Ringkasan:** PnL bot hari ini semua akun (dengan batang per akun dan persen menang), PnL resmi Unhedged
+  hari ini, total bot, saldo semua akun, dan posisi terbuka sekarang (dibanding batas exposure).
+- **Kurva PnL:** garis untung/rugi kumulatif tiap akun + garis "Semua", hari ini atau 24 jam. Sentuh/arahkan
+  kursor untuk melihat nilai tiap akun di jam itu; ada juga tampilan tabel.
+- **Harga pasar:** grafik 1 jam tiap aset.
+- **Per akun:** status (LIVE / OFFLINE / DIJEDA / BERHENTI), PnL hari ini (🎯 sniper · 🟦 pembuka · ⏱️ akhir),
+  cincin persen menang, kurva hari ini, saldo, total bot, resmi Unhedged, posisi terbuka, ping, status order book,
+  lama berjalan, dan tautan ke dashboard akun itu (3005–3008). Tiap akun punya warna sendiri di semua bagian.
+- **Round berjalan:** satu kartu per market dengan cincin hitung mundur, peluang UP/DOWN, harga vs acuan, ask
+  UP/DOWN, dan baris tiap akun: posisi yang dipegang, order aktif, atau keputusan bot. Kartu menyala emas saat
+  masuk zona tembak (sisa 45 detik).
+- **Hasil terbaru** dan **aktivitas langsung** (jurnal semua bot): baris baru meluncur masuk, dan setiap hasil
+  baru memunculkan notifikasi kecil ✅ menang / ❌ kalah di pojok kanan bawah.
+- Angka bergerak saat berubah (kilatan hijau/merah). Bila perangkat diatur "kurangi gerakan", animasi dimatikan.
 
 Cara kerja: halaman ini **hanya melihat** dan tidak punya tombol kontrol. Datanya diambil dari dashboard tiap
 akun (`/api/state` di 127.0.0.1) setiap 3 detik, dipakai bersama oleh semua penonton, jadi tidak membebani bot.

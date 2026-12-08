@@ -10,9 +10,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@400;500;600&display=swap" />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/semua.css" />
 </head>
-<body>
-  <div class="ambient" aria-hidden="true"></div>
+<body class="semua">
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
 
   <header class="topbar">
     <div class="brand">
@@ -24,31 +25,69 @@
     </div>
     <div class="top-meta">
       <span class="pill" id="onlinePill"><span class="dot"></span><span id="onlineText">Menghubungkan…</span></span>
+      <span class="pill" id="pingPill" hidden><span class="ic-bolt" aria-hidden="true">⚡</span><span id="pingText">—</span></span>
       <span class="meta-text" id="clock">--:--:--</span>
     </div>
   </header>
 
+  <div class="tape" aria-label="Harga pasar berjalan">
+    <div class="tape-track" id="tape"></div>
+  </div>
+
   <main class="wrap">
-    <section class="kpis" aria-label="Ringkasan semua akun">
-      <article class="kpi kpi-hero">
+    <section class="hero-grid" aria-label="Ringkasan semua akun">
+      <article class="kpi kpi-hero glow-border reveal">
         <div class="kpi-label">Hari ini · semua akun (bot)</div>
         <div class="kpi-value" id="kToday">—</div>
         <div class="kpi-foot" id="kTodayFoot">—</div>
+        <div class="win-track" aria-hidden="true"><span id="kWinBar"></span></div>
+        <ul class="contrib" id="contrib" aria-label="Hari ini per akun"></ul>
       </article>
-      <article class="kpi">
+      <article class="kpi reveal">
         <div class="kpi-label">Resmi Unhedged hari ini</div>
         <div class="kpi-value" id="kOfficial">—</div>
         <div class="kpi-foot" id="kOfficialFoot">—</div>
       </article>
-      <article class="kpi">
+      <article class="kpi reveal">
         <div class="kpi-label">Total bot</div>
         <div class="kpi-value" id="kTotal">—</div>
         <div class="kpi-foot" id="kTotalFoot">—</div>
       </article>
-      <article class="kpi">
+      <article class="kpi reveal">
         <div class="kpi-label">Saldo semua akun</div>
         <div class="kpi-value" id="kBal">—</div>
         <div class="kpi-foot" id="kBalFoot">—</div>
+      </article>
+      <article class="kpi reveal">
+        <div class="kpi-label">Posisi terbuka sekarang</div>
+        <div class="kpi-value" id="kOpen">—</div>
+        <div class="kpi-foot" id="kOpenFoot">—</div>
+        <div class="meter" aria-hidden="true"><span id="kExpBar"></span></div>
+      </article>
+    </section>
+
+    <section class="split-2">
+      <article class="card reveal" aria-labelledby="hCurve">
+        <div class="section-head tight">
+          <h2 id="hCurve">Kurva PnL</h2>
+          <div class="seg" role="group" aria-label="Rentang waktu">
+            <button type="button" class="seg-btn is-on" data-range="today" aria-pressed="true">Hari ini</button>
+            <button type="button" class="seg-btn" data-range="24h" aria-pressed="false">24 jam</button>
+          </div>
+        </div>
+        <div class="legend" id="curveLegend"></div>
+        <div class="chart" id="curveChart"></div>
+        <details class="chart-table">
+          <summary>Lihat sebagai tabel</summary>
+          <div class="table-wrap short"><table class="table compact" id="curveTable"></table></div>
+        </details>
+      </article>
+      <article class="card reveal" aria-labelledby="hPrices">
+        <div class="section-head tight">
+          <h2 id="hPrices">Harga Pasar</h2>
+          <span class="section-note">1 jam terakhir</span>
+        </div>
+        <div class="price-grid" id="prices"></div>
       </article>
     </section>
 
@@ -60,27 +99,39 @@
       <div class="acc-grid" id="accounts"></div>
     </section>
 
-    <section class="card" aria-labelledby="hRounds">
-      <div class="section-head tight">
+    <section aria-labelledby="hRounds">
+      <div class="section-head">
         <h2 id="hRounds">Round Berjalan</h2>
         <span class="section-note">🎯 sniper · 🟦 pembuka · ⏱️ akhir</span>
       </div>
-      <div class="table-wrap"><table class="table" id="rounds"></table></div>
-      <div class="empty" id="roundsEmpty" hidden>Belum ada market yang mendekati penutupan.</div>
+      <div class="round-grid" id="rounds"></div>
+      <div class="empty card" id="roundsEmpty" hidden>Belum ada market yang mendekati penutupan.</div>
     </section>
 
-    <section class="card" aria-labelledby="hRecent">
-      <div class="section-head tight">
-        <h2 id="hRecent">Hasil Terbaru</h2>
-        <span class="section-note">semua akun · waktu WIB</span>
-      </div>
-      <div class="table-wrap"><table class="table" id="recent"></table></div>
-      <div class="empty" id="recentEmpty" hidden>Belum ada hasil.</div>
+    <section class="split-2 feeds">
+      <article class="card reveal" aria-labelledby="hRecent">
+        <div class="section-head tight">
+          <h2 id="hRecent">Hasil Terbaru</h2>
+          <span class="section-note">semua akun · WIB</span>
+        </div>
+        <ol class="feed" id="recent"></ol>
+        <div class="empty" id="recentEmpty" hidden>Belum ada hasil.</div>
+      </article>
+      <article class="card reveal" aria-labelledby="hLogs">
+        <div class="section-head tight">
+          <h2 id="hLogs">Aktivitas Langsung</h2>
+          <span class="section-note">jurnal semua bot</span>
+        </div>
+        <ol class="feed feed-log" id="logs"></ol>
+        <div class="empty" id="logsEmpty" hidden>Belum ada aktivitas.</div>
+      </article>
     </section>
 
     <p class="acc-foot">Hanya melihat · data dari dashboard tiap akun, diperbarui tiap 3 detik · <span id="updated">—</span></p>
   </main>
 
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="tooltip" id="tip" role="status" hidden></div>
   <script src="/semua.js" type="module"></script>
 </body>
 </html>

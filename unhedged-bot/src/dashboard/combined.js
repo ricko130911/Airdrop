@@ -13,10 +13,35 @@ const STATIC = {
   '/index.html': ['semua.html', 'text/html; charset=utf-8'],
   '/semua.js': ['semua.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/semua.css': ['semua.css', 'text/css; charset=utf-8'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
 };
 const BOT_STRATEGIES = ['sniper', 'sniper-probe', 'opener', 'late'];
 const DAY = () => new Date().toISOString().slice(0, 10);
+const r2 = (x) => Math.round(x * 100) / 100;
+
+/** Perkecil deret [t, nilai] menjadi paling banyak n titik (titik terakhir selalu ikut). */
+export function downsample(series, n) {
+  if (!Array.isArray(series) || series.length <= n) return series ?? [];
+  const step = (series.length - 1) / (n - 1);
+  const out = [];
+  for (let i = 0; i < n - 1; i++) out.push(series[Math.round(i * step)]);
+  out.push(series[series.length - 1]);
+  return out;
+}
+
+/** Harga 4 aset untuk pita harga & grafik kecil: harga terakhir, perubahan 1 jam, deret 1 jam (diringkas). */
+function condensePrices(prices) {
+  const out = {};
+  for (const [asset, v] of Object.entries(prices ?? {})) {
+    const series = (v?.series ?? []).filter((x) => Array.isArray(x) && Number.isFinite(x[1]));
+    if (!series.length && !Number.isFinite(v?.spot)) continue;
+    const spot = Number.isFinite(v?.spot) ? v.spot : series.at(-1)[1];
+    const first = series[0]?.[1];
+    out[asset] = { spot, change: Number.isFinite(first) && first ? spot / first - 1 : null, source: v?.source ?? null, series: downsample(series, 90) };
+  }
+  return out;
+}
 
 function readStatus(logDir) {
   try {
@@ -50,6 +75,8 @@ export function condenseAccount(acc, snap, status, now = Date.now()) {
       total: status?.total ?? null,
       markets: [],
       recent: [],
+      curve: [],
+      logs: [],
     };
   }
   const by = snap.stats?.byStrategy ?? {};
@@ -81,6 +108,12 @@ export function condenseAccount(acc, snap, status, now = Date.now()) {
         order: m.order,
         hasPosition: !!m.hasPosition,
         position: m.position ?? null,
+        startMs: m.startMs ?? null,
+        strike: Number.isFinite(m.strike) ? m.strike : null,
+        spot: Number.isFinite(m.spot) ? m.spot : null,
+        askUp: m.book?.up?.bestAsk ?? null,
+        askDown: m.book?.down?.bestAsk ?? null,
+        live: m.bookSource === 'gateway',
       })),
     recent: (snap.history ?? [])
       .filter((h) => h.trade && !h.trade.probe)
@@ -98,6 +131,18 @@ export function condenseAccount(acc, snap, status, now = Date.now()) {
         won: !!h.trade.won,
         strategy: h.trade.strategy ?? null,
       })),
+    // Kurva PnL 24 jam (semua posisi bot yang sudah selesai, termasuk probe: uang asli)
+    curve: (snap.history ?? [])
+      .filter((h) => h.trade && Number.isFinite(h.trade.pnl) && (h.endMs ?? h.ts) >= now - 24 * 3600_000)
+      .map((h) => [h.endMs ?? h.ts, r2(h.trade.pnl)])
+      .sort((a, b) => a[0] - b[0]),
+    logs: (snap.logs ?? [])
+      .filter((l) => l.level !== 'debug')
+      .slice(-30)
+      .map((l) => ({ ts: Date.parse(l.ts), level: l.level, msg: String(l.msg ?? '').slice(0, 300) })),
+    pingMs: Number.isFinite(snap.latency?.ping?.lastMs) ? snap.latency.ping.lastMs : null,
+    maxExposure: Number.isFinite(snap.config?.maxOpenExposureUsd) ? snap.config.maxOpenExposureUsd : null,
+    prices: condensePrices(snap.prices),
   };
 }
 
@@ -106,7 +151,12 @@ export function combine(views, now = Date.now()) {
   const totals = { balance: 0, balanceKnown: false, todayPnl: 0, todayN: 0, todayW: 0, officialPnl: 0, officialN: 0, officialKnown: false, pnl: 0, n: 0, w: 0, exposure: 0, online: 0 };
   const markets = new Map();
   let recent = [];
+  let logs = [];
+  let prices = {};
   for (const v of views) {
+    // Harga sama untuk semua akun: ambil dari akun pertama yang punya, jangan dikirim berulang
+    if (v.prices && !Object.keys(prices).length) prices = v.prices;
+    delete v.prices;
     if (v.ok) totals.online++;
     if (Number.isFinite(v.balance)) {
       totals.balance += v.balance;
@@ -125,16 +175,21 @@ export function combine(views, now = Date.now()) {
     totals.w += v.total?.w ?? 0;
     totals.exposure += v.exposureUsd ?? 0;
     for (const m of v.markets ?? []) {
-      if (!markets.has(m.id)) markets.set(m.id, { id: m.id, asset: m.asset, durationSec: m.durationSec, endMs: m.endMs, pUp: m.pUp, cells: {} });
+      if (!markets.has(m.id)) markets.set(m.id, { id: m.id, asset: m.asset, durationSec: m.durationSec, endMs: m.endMs, pUp: m.pUp, startMs: null, strike: null, spot: null, askUp: null, askDown: null, live: false, cells: {} });
       const row = markets.get(m.id);
-      if (!Number.isFinite(row.pUp) && Number.isFinite(m.pUp)) row.pUp = m.pUp;
+      for (const k of ['pUp', 'startMs', 'strike', 'spot', 'askUp', 'askDown']) if (!Number.isFinite(row[k]) && Number.isFinite(m[k])) row[k] = m[k];
+      row.live ||= !!m.live;
       row.cells[v.name] = { decision: m.decision, order: m.order, hasPosition: m.hasPosition, position: m.position };
     }
     recent = recent.concat(v.recent ?? []);
+    logs = logs.concat((v.logs ?? []).map((l) => ({ ...l, account: v.name })));
+    delete v.logs;
+    if (Number.isFinite(v.maxExposure)) totals.maxExposure = (totals.maxExposure ?? 0) + v.maxExposure;
   }
   recent.sort((a, b) => b.endMs - a.endMs);
+  logs.sort((a, b) => b.ts - a.ts);
   const rounds = [...markets.values()].sort((a, b) => a.endMs - b.endMs || a.asset.localeCompare(b.asset));
-  return { now, accounts: views, totals, rounds, recent: recent.slice(0, 40) };
+  return { now, accounts: views, totals, rounds, recent: recent.slice(0, 40), logs: logs.slice(0, 40), prices };
 }
 
 /**

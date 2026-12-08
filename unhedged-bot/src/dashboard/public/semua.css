@@ -1,0 +1,247 @@
+/* Dashboard gabungan semua akun — dipakai bersama styles.css (tema gelap charcoal + emas) */
+body.semua {
+  /* Warna identitas akun (kategori, tervalidasi CVD di permukaan #141416, urutan tetap) */
+  --acc-1: #00a888;
+  --acc-2: #e76624;
+  --acc-3: #9887ef;
+  --acc-4: #e24d8b;
+  --acc-x: #8c877d;
+  --pos: #35c46a;
+  --neg: #ef6b6b;
+  --surface-chart: #141416;
+  overflow-x: hidden;
+}
+.val-pos { color: var(--pos); }
+.val-neg { color: var(--neg); }
+
+/* ---------- Latar bergerak ---------- */
+.aurora { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+.aurora span {
+  position: absolute; width: 70vmax; height: 70vmax; border-radius: 50%;
+  opacity: 0.55; will-change: transform;
+}
+.aurora span:nth-child(1) { background: radial-gradient(closest-side, rgba(216, 183, 101, 0.16), transparent); top: -35vmax; right: -20vmax; animation: drift1 38s ease-in-out infinite alternate; }
+.aurora span:nth-child(2) { background: radial-gradient(closest-side, rgba(0, 168, 136, 0.10), transparent); bottom: -40vmax; left: -25vmax; animation: drift2 46s ease-in-out infinite alternate; }
+.aurora span:nth-child(3) { background: radial-gradient(closest-side, rgba(152, 135, 239, 0.09), transparent); top: 30%; left: 40%; animation: drift3 54s ease-in-out infinite alternate; }
+@keyframes drift1 { to { transform: translate(-18vmax, 22vmax) scale(1.15); } }
+@keyframes drift2 { to { transform: translate(24vmax, -14vmax) scale(1.2); } }
+@keyframes drift3 { to { transform: translate(-30vmax, -20vmax) scale(0.85); } }
+
+body.semua .topbar { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); background: rgba(11, 11, 12, 0.72); }
+.ic-bolt { color: var(--gold-1); }
+
+/* ---------- Pita harga berjalan ---------- */
+.tape {
+  position: relative; z-index: 1; overflow: hidden;
+  border-bottom: 1px solid var(--hairline);
+  background: linear-gradient(90deg, rgba(20, 20, 22, 0.9), rgba(26, 26, 29, 0.9));
+  mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
+}
+.tape-track { display: flex; width: max-content; animation: tape 45s linear infinite; }
+.tape:hover .tape-track { animation-play-state: paused; }
+.tape-item { display: inline-flex; align-items: center; gap: 10px; padding: 9px 26px; font-size: 13px; white-space: nowrap; border-right: 1px solid var(--hairline); }
+.tape-item b { font-weight: 600; letter-spacing: 0.06em; color: var(--gold-1); }
+.tape-item .px { font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.tape-item svg { width: 64px; height: 20px; display: block; }
+@keyframes tape { to { transform: translateX(-50%); } }
+
+/* ---------- Muncul bertahap ---------- */
+.reveal { animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both; animation-delay: calc(var(--i, 0) * 70ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+
+/* ---------- KPI ---------- */
+.hero-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.hero-grid > :nth-child(2) { --i: 1; } .hero-grid > :nth-child(3) { --i: 2; } .hero-grid > :nth-child(4) { --i: 3; } .hero-grid > :nth-child(5) { --i: 4; }
+body.semua .kpi-hero { grid-row: span 2; grid-column: span 2; display: flex; flex-direction: column; }
+body.semua .kpi-hero .kpi-value { font-size: 58px; }
+.glow-border::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: linear-gradient(120deg, transparent 20%, rgba(243, 223, 166, 0.75) 45%, transparent 60%) 0 0 / 300% 100%;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: sweep 6s linear infinite;
+}
+@keyframes sweep { from { background-position: 150% 0; } to { background-position: -150% 0; } }
+.win-track { margin-top: 14px; height: 8px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.win-track span { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #0a8a1f, var(--pos)); transition: width 1s cubic-bezier(0.2, 0.7, 0.2, 1); position: relative; overflow: hidden; }
+.win-track span::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent); transform: translateX(-100%); animation: shine 2.8s ease-in-out infinite; }
+@keyframes shine { to { transform: translateX(100%); } }
+.contrib { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 9px; margin-top: auto; padding-top: 16px; }
+.contrib li { display: grid; grid-template-columns: 74px 1fr 74px; align-items: center; gap: 10px; font-size: 12.5px; }
+.contrib .nm { display: inline-flex; align-items: center; gap: 7px; color: var(--text-secondary); }
+.contrib .bar { height: 6px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.contrib .bar span { display: block; height: 100%; border-radius: 999px; width: 0; transition: width 1s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.contrib .v { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dotc { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; box-shadow: 0 0 0 2px var(--surface-1); }
+
+/* Angka berubah: kilatan */
+.flash-up { animation: flashUp 1.4s ease; border-radius: 6px; }
+.flash-down { animation: flashDown 1.4s ease; border-radius: 6px; }
+@keyframes flashUp { 0% { text-shadow: 0 0 18px rgba(53, 196, 106, 0.9); } 100% { text-shadow: none; } }
+@keyframes flashDown { 0% { text-shadow: 0 0 18px rgba(239, 107, 107, 0.9); } 100% { text-shadow: none; } }
+
+/* ---------- Tata letak ---------- */
+.split-2 { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; }
+.split-2 > * { min-width: 0; }
+.feeds { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+
+/* ---------- Grafik ---------- */
+.seg { display: inline-flex; padding: 3px; border-radius: 999px; border: 1px solid var(--hairline); background: rgba(255, 255, 255, 0.02); }
+.seg-btn { border: 0; background: transparent; color: var(--text-secondary); font: 600 12px/1 var(--font-ui); padding: 7px 12px; border-radius: 999px; cursor: pointer; }
+.seg-btn.is-on { background: var(--gold-grad); color: #1a1408; }
+.seg-btn:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 2px; }
+body.semua .chart { height: 300px; }
+.chart .series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .series.total { stroke-width: 2.5; stroke-dasharray: none; }
+.chart .draw { stroke-dasharray: var(--len); stroke-dashoffset: var(--len); animation: draw 1.6s cubic-bezier(0.3, 0.6, 0.2, 1) forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.chart .end-dot { stroke: var(--surface-chart); stroke-width: 2; }
+.chart .halo { fill: none; stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: halo 2.2s ease-out infinite; }
+@keyframes halo { from { opacity: 0.8; transform: scale(0.6); } to { opacity: 0; transform: scale(2.6); } }
+.chart .end-label { font: 600 11.5px var(--font-ui); fill: var(--text-primary); }
+.chart .end-label tspan.v { fill: var(--text-secondary); font-weight: 500; }
+.chart .hover-dot { stroke: var(--surface-chart); stroke-width: 2; }
+.chart-table { margin-top: 10px; font-size: 12px; color: var(--text-muted); }
+.chart-table summary { cursor: pointer; }
+.chart-table[open] summary { margin-bottom: 8px; }
+.tooltip .tt-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.tooltip .tt-row span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+.tooltip .tt-t { color: var(--text-muted); margin-bottom: 4px; }
+.tooltip b { font-variant-numeric: tabular-nums; }
+
+/* ---------- Harga pasar ---------- */
+.price-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.price { border: 1px solid var(--hairline); border-radius: 14px; padding: 12px 14px 8px; background: rgba(255, 255, 255, 0.015); position: relative; overflow: hidden; }
+.price-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.price-top b { letter-spacing: 0.08em; color: var(--gold-1); font-size: 12px; }
+.price-val { font: 600 22px/1.2 var(--font-display); margin-top: 4px; font-variant-numeric: tabular-nums; }
+.chg { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.chg.pos::before { content: '▲ '; font-size: 9px; }
+.chg.neg::before { content: '▼ '; font-size: 9px; }
+body.semua .price .chart { height: 64px; margin-top: 4px; }
+
+/* ---------- Kartu akun ---------- */
+body.semua .acc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+body.semua .acc-grid > * { min-width: 0; }
+.acc { padding: 18px 18px 14px; display: grid; gap: 12px; align-content: start; position: relative; overflow: hidden; }
+.acc::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--c); box-shadow: 0 0 18px var(--c); }
+.acc::after { content: ''; position: absolute; right: -60px; top: -60px; width: 180px; height: 180px; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 22%, transparent), transparent); pointer-events: none; }
+.acc.is-off { opacity: 0.78; }
+.acc-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.acc-name { font: 600 24px/1.1 var(--font-display); letter-spacing: 0.01em; display: inline-flex; align-items: center; gap: 9px; }
+.acc-main { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; }
+.acc-today .k { font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted); }
+.acc-today .v { font: 600 32px/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+.acc-today .s { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+.ring-win { width: 64px; height: 64px; position: relative; }
+.ring-win svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring-win .track { stroke: var(--surface-3); }
+.ring-win .prog { stroke: var(--pos); transition: stroke-dashoffset 1s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.ring-win .lbl { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; font-size: 13px; font-weight: 600; line-height: 1.05; }
+.ring-win .lbl small { display: block; font-size: 8.5px; font-weight: 500; color: var(--text-muted); letter-spacing: 0.04em; }
+body.semua .acc .chart { height: 54px; }
+.acc-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.acc-stats > div { border: 1px solid var(--hairline); border-radius: 12px; padding: 8px 8px; background: rgba(255, 255, 255, 0.02); min-width: 0; }
+.acc-stats .k { font-size: 9.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted); }
+.acc-stats .v { font-size: 13px; font-weight: 600; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.acc-stats .d { font-size: 10.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acc-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11.5px; color: var(--text-secondary); }
+.acc-meta span { display: inline-flex; align-items: center; gap: 5px; }
+.acc-exp { display: grid; gap: 5px; font-size: 11.5px; color: var(--text-secondary); }
+.acc-exp .meter { margin-top: 0; height: 5px; }
+.acc-exp .meter span { background: var(--c); }
+.acc-err { font-size: 12px; color: var(--warning); }
+.acc-link { font-size: 12px; font-weight: 600; color: var(--gold-1); text-decoration: none; letter-spacing: 0.04em; }
+.acc-link:hover { text-decoration: underline; }
+.acc-foot { margin: 0; font-size: 12px; color: var(--text-muted); text-align: center; }
+
+/* ---------- Round berjalan ---------- */
+.round-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.round-grid > * { min-width: 0; }
+.round { padding: 16px; display: grid; gap: 12px; position: relative; transition: border-color 0.4s, box-shadow 0.4s; animation: pop 0.55s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+.round.leaving { animation: leave 0.5s ease forwards; }
+@keyframes pop { from { opacity: 0; transform: scale(0.94) translateY(10px); } }
+@keyframes leave { to { opacity: 0; transform: scale(0.94); } }
+.round.hot { border-color: rgba(216, 183, 101, 0.55); animation: pop 0.55s both, hot 1.6s ease-in-out infinite; }
+@keyframes hot { 50% { box-shadow: 0 0 0 1px rgba(216, 183, 101, 0.35), 0 0 34px -8px rgba(216, 183, 101, 0.55); } }
+.round.done { opacity: 0.7; }
+.round-head { display: flex; gap: 12px; align-items: center; }
+.round-head .ring { width: 54px; height: 54px; }
+.round-head .ring .prog { transition: stroke-dashoffset 1s linear, stroke 0.4s; }
+.round.hot .ring .prog { stroke: var(--gold-1); }
+.round-title { min-width: 0; flex: 1; }
+.round-title .a { font: 600 21px/1.15 var(--font-display); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.round-title .q { font-size: 11.5px; color: var(--text-muted); }
+.tag.hot { color: #1a1408; background: var(--gold-grad); border-color: transparent; animation: blink 1.2s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: 0.6; } }
+.round .kv .v { font-variant-numeric: tabular-nums; }
+.round-acc { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.round-acc li { display: grid; grid-template-columns: 70px 1fr; gap: 8px; align-items: center; font-size: 12px; min-width: 0; }
+.round-acc .nm { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.round-acc .cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.round-acc .cell.pos { color: var(--text-primary); font-weight: 600; }
+.round-acc .cell.pos span { display: inline-block; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--c) 22%, transparent); border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); animation: chipIn 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.3) both; }
+.round-acc .cell.order { color: var(--gold-1); font-weight: 600; }
+@keyframes chipIn { from { transform: scale(0.6); opacity: 0; } }
+body.semua .prob-bar .up, body.semua .prob-bar .down { transition: flex-basis 0.9s cubic-bezier(0.2, 0.7, 0.2, 1); }
+
+/* ---------- Feed hasil & aktivitas ---------- */
+.feed { list-style: none; margin: 0; padding: 0; max-height: 430px; overflow-y: auto; display: grid; gap: 6px; align-content: start; }
+.feed li { display: grid; grid-template-columns: 46px 74px 1fr auto; gap: 10px; align-items: center; padding: 9px 10px; border-radius: 12px; border: 1px solid transparent; background: rgba(255, 255, 255, 0.018); font-size: 12.5px; }
+.feed li.new { animation: slideIn 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both, glowWin 2.6s ease both; }
+.feed li.new.lose { animation: slideIn 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both, glowLose 2.6s ease both; }
+@keyframes slideIn { from { opacity: 0; transform: translateX(-18px); } }
+@keyframes glowWin { 0% { border-color: rgba(53, 196, 106, 0.8); background: rgba(53, 196, 106, 0.14); } }
+@keyframes glowLose { 0% { border-color: rgba(239, 107, 107, 0.8); background: rgba(239, 107, 107, 0.14); } }
+.feed .t { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.feed .who { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); white-space: nowrap; }
+.feed .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed .what b { font-weight: 600; }
+.feed .pnl { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.feed-log li { grid-template-columns: 62px 74px 1fr; font: 11.5px/1.5 ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; align-items: start; }
+.feed-log .what { white-space: normal; word-break: break-word; color: var(--text-primary); }
+.feed-log li.warn .what { color: var(--warning); }
+.feed-log li.error .what { color: var(--neg); }
+.feed-log li.new { animation: slideIn 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both, glowLog 2.2s ease both; }
+@keyframes glowLog { 0% { border-color: rgba(216, 183, 101, 0.6); background: rgba(216, 183, 101, 0.1); } }
+
+/* ---------- Notifikasi menang/kalah ---------- */
+.toasts { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 60; display: grid; gap: 10px; justify-items: end; pointer-events: none; }
+.ntoast { min-width: 240px; max-width: min(360px, calc(100vw - 32px)); padding: 12px 16px; border-radius: 14px; background: rgba(26, 26, 29, 0.96); border: 1px solid var(--hairline); box-shadow: 0 18px 40px -14px rgba(0, 0, 0, 0.9); font-size: 13px; display: grid; gap: 2px; animation: toastIn 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
+.ntoast.win { border-color: rgba(53, 196, 106, 0.6); box-shadow: 0 0 30px -10px rgba(53, 196, 106, 0.7), 0 18px 40px -14px rgba(0, 0, 0, 0.9); }
+.ntoast.lose { border-color: rgba(239, 107, 107, 0.6); box-shadow: 0 0 30px -10px rgba(239, 107, 107, 0.7), 0 18px 40px -14px rgba(0, 0, 0, 0.9); }
+.ntoast .h { font-weight: 600; display: flex; justify-content: space-between; gap: 12px; }
+.ntoast .b { color: var(--text-secondary); font-size: 12px; }
+.ntoast.out { animation: toastOut 0.5s ease forwards; }
+@keyframes toastIn { from { opacity: 0; transform: translateX(40px) scale(0.95); } }
+@keyframes toastOut { to { opacity: 0; transform: translateX(40px); } }
+
+/* ---------- Layar kecil ---------- */
+@media (max-width: 1100px) {
+  .hero-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body.semua .kpi-hero { grid-row: auto; }
+  .split-2, .feeds { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .hero-grid { gap: 10px; }
+  body.semua .kpi-hero .kpi-value { font-size: 44px; }
+  body.semua .chart { height: 240px; }
+  body.semua .price .chart { height: 56px; }
+  body.semua .acc .chart { height: 48px; }
+  .feed li { grid-template-columns: 40px 62px 1fr auto; gap: 8px; }
+  .feed-log li { grid-template-columns: 52px 1fr; }
+  .feed-log .who { grid-column: 1 / -1; order: -1; }
+  .round-grid { grid-template-columns: 1fr; }
+}
+
+/* Gerak dikurangi: semua animasi dimatikan (diatur juga di JS) */
+@media (prefers-reduced-motion: reduce) {
+  .tape-track { animation: none; flex-wrap: wrap; width: auto; }
+  .tape-item.dup { display: none; }
+}
+@media (max-width: 640px) {
+  #pingPill { display: none; }
+  .feed:not(.feed-log) .what { white-space: normal; }
+  body.semua .topbar { padding-top: 10px; padding-bottom: 10px; }
+}
