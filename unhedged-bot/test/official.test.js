@@ -160,3 +160,31 @@ test('cocokkan: selisih catatan bot vs Riwayat Pasar per market', async () => {
   assert.match(txt, /dicatat bot 2 @ 0\.80.*tidak ada di Unhedged/);
   assert.match(txt, /Akun2: tidak bisa dibaca \(HTTP 403\)/);
 });
+
+test('cocokkan: detail pembelian di luar bot (kapan, menit sebelum tutup, cara beli) + pola', async () => {
+  const now = Date.now();
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-cocok2-'));
+  fs.writeFileSync(path.join(logDir, 'decisions.jsonl'), '');
+  const endA = now - 3600_000;
+  const endB = now - 7200_000;
+  const api = {
+    history: async () => ({
+      positions: [
+        { marketId: 'A', betAmount: '1.99', payout: '2.84', sharesAtExpiry: 2.84, market: { question: 'CC Up or Down 5 Min', resolutionTime: new Date(endA).toISOString() } },
+        { marketId: 'B', betAmount: '1.98', payout: '0', sharesAtExpiry: 2.75, market: { question: 'BTC Up or Down 5 Min', resolutionTime: new Date(endB).toISOString() } },
+      ],
+    }),
+    trades: async ({ marketId }) =>
+      marketId === 'A'
+        ? [
+            { fill_id: 'a1', market_id: 'A', side: 'bid', qty: 2, price: '0.70', quote_quantity: '1.40', role: 'taker', transact_ts: endA - 180_000 },
+            { fill_id: 'a2', market_id: 'A', side: 'bid', qty: 0.84, price: '0.70', quote_quantity: '0.59', role: 'taker', transact_ts: endA - 180_000 },
+          ]
+        : [{ fill_id: 'b1', market_id: 'B', side: 'bid', qty: 2.75, price: '0.72', quote_quantity: '1.98', role: 'taker', transact_ts: new Date(endB - 240_000).toISOString() }],
+  };
+  const r = await compareAccount({ name: 'Akun1', api, logDir, sinceMs: now - 12 * 3600_000, untilMs: now });
+  const txt = formatCompare([r], 12);
+  assert.match(txt, /dibeli \d\d:\d\d:\d\d WIB \(3\.0 menit sebelum tutup\) · 2\.84 saham @ 0\.70 = \$1\.99 · 2 fill · taker/);
+  assert.match(txt, /dibeli \d\d:\d\d:\d\d WIB \(4\.0 menit sebelum tutup\) · 2\.75 saham @ 0\.72 = \$1\.98 · 1 fill · taker/);
+  assert.match(txt, /POLA PEMBELIAN DI LUAR BOT \(2 contoh\): nominal ±\$1\.99 per market, harga 0\.70-0\.72, dibeli ±4\.0 menit sebelum tutup \(3\.0-4\.0\), taker/);
+});

@@ -119,7 +119,7 @@ test('LiveBook: koneksi putus -> tidak dipakai (bot kembali ke REST), lalu sambu
   const lb = new LiveBook({ WebSocketImpl: gw.WS, url: 'wss://test', sendGapMs: 2, housekeepMs: 20, reconnectMs: 200 });
   lb.start();
   lb.track('M1');
-  await sleep(40);
+  for (let i = 0; i < 150 && !lb.isReady('M1'); i++) await sleep(10); // mesin sibuk: tunggu sampai siap
   assert.ok(lb.isReady('M1'));
   gw.last.close();
   await sleep(2);
