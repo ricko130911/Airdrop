@@ -145,7 +145,7 @@ body.semua .acc .chart { height: 54px; }
 .acc-stats > div { border: 1px solid var(--hairline); border-radius: 12px; padding: 8px 8px; background: rgba(255, 255, 255, 0.02); min-width: 0; }
 .acc-stats .k { font-size: 9.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted); }
 .acc-stats .v { font-size: 13px; font-weight: 600; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.acc-stats .d { font-size: 10.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acc-stats .d { font-size: 10.5px; color: var(--text-secondary); line-height: 1.3; }
 .acc-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11.5px; color: var(--text-secondary); }
 .acc-meta span { display: inline-flex; align-items: center; gap: 5px; }
 .acc-exp { display: grid; gap: 5px; font-size: 11.5px; color: var(--text-secondary); }
