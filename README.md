@@ -292,6 +292,25 @@ Makin mahal harganya, makin besar yang dipertaruhkan untuk untung yang sama. Con
 lebih dari 19 menang untuk setiap 1 kalah. Dengan untung minimal $2, tembakan kecil (biasanya di harga
 ≥ 87¢) jadi jarang. Pantau hasilnya di tabel Live per market.
 
+### Target untung harian (bawaan $50)
+
+Setelah untung uang asli **hari ini** (taruhan yang sudah selesai, sejak 00:00 zona waktu bot) mencapai
+target, bot **berhenti membeli uang asli sampai besok**, supaya hari yang bagus tidak habis lagi.
+Simulasi tetap jalan. Taruhan yang masih terbuka tetap diselesaikan.
+
+- Dashboard: kotak **Target** menunjukkan progres (%), dan muncul spanduk hijau saat tercapai. Atur di
+  **Akun → Target untung harian ($)**; isi 0 untuk mematikan.
+- Telegram (hanya uang asli): setiap hasil menulis "Target hari ini $50 · kurang $X", lalu sekali
+  "🎯 Target harian tercapai!".
+- `btc5m-live`: baris target dan tabel **Per hari** (7 hari terakhir: taruhan, menang/kalah, untung, ROI,
+  🎯 bila tercapai).
+- Tetap jalan setelah target (target hanya ditampilkan): `BOT_TARGET_LANJUT=ya`.
+
+**Target bukan jaminan.** Bot tidak bisa memaksa pasar memberi untung $50; di hari sepi peluang,
+target tidak tercapai. Bot **tidak** menaikkan taruhan untuk mengejar target (mengejar target dengan
+taruhan lebih besar adalah cara tercepat menghabiskan saldo). Untuk menaikkan untung per hari, ubah
+taruhan maks/untung minimal di dashboard sambil memantau tabel Per hari.
+
 ## Multi-aset: BTC, ETH, BNB
 
 Bot memantau market 5 menit **BTC, ETH dan BNB** bersamaan. Setiap aset punya engine sendiri: harga

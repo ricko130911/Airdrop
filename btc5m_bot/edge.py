@@ -76,6 +76,9 @@ class EdgeSettings:
     # aset itu -> hanya taruhan minimal sampai rekornya membaik.
     record_window: int = 10
     record_max_losses: int = 1
+    # Setelah target untung harian (dashboard) tercapai: berhenti beli uang asli sampai besok, atau
+    # tetap jalan bila BOT_TARGET_LANJUT=ya (target hanya ditampilkan).
+    target_continue: bool = False
 
     @classmethod
     def from_env(cls) -> "EdgeSettings":
@@ -115,6 +118,7 @@ class EdgeSettings:
             sure_full=num("BOT_PASTI_PENUH", d.sure_full),
             record_window=max(0, int(num("BOT_REKOR_TARUHAN", d.record_window))),
             record_max_losses=max(0, int(num("BOT_REKOR_MAKS_KALAH", d.record_max_losses))),
+            target_continue=(os.environ.get("BOT_TARGET_LANJUT", "") or "").strip().lower() in TRUE_WORDS,
         )
 
     def for_duration(self, round_seconds: int) -> "EdgeSettings":

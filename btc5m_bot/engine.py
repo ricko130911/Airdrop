@@ -368,10 +368,12 @@ class BotEngine:
                     summary = ledger.summary(self.zone_offset_minutes, now=self.clock.now())
                     cooldown = self.edge.cooldown_after_loss / 60 if self.edge.enabled else None
                     scope = self.asset if ledger.is_minimal(bet) else None
-                    tg.send(tg.fmt_result(bet, summary, cooldown_minutes=cooldown, pause_asset=scope))
+                    tg.send(tg.fmt_result(bet, summary, cooldown_minutes=cooldown, pause_asset=scope,
+                                          target_stop=not self.edge.target_continue))
 
     def account(self, with_recent: bool = False) -> dict:
         data = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
+        data["target_stop"] = not self.edge.target_continue
         if not with_recent:
             data.pop("recent", None)
         return data
@@ -417,7 +419,7 @@ class BotEngine:
         self.sim_ledger.settings = settings
         self.emit("info", f"Pengaturan uang asli disimpan: modal ${settings.modal_awal:,.2f}, taruhan "
                           f"${settings.taruhan_min:,.0f}-${settings.taruhan_maks:,.0f}, batas rugi harian "
-                          f"${settings.batas_rugi_harian:,.0f}.")
+                          f"${settings.batas_rugi_harian:,.0f}, target harian ${settings.target_harian:,.0f}.")
         return self.account()
 
     def _ping_loop(self, every: float = 30.0) -> None:
@@ -643,6 +645,14 @@ class BotEngine:
             self.edge_status = status
             return
         ledger = self.ledger if mode == "nyata" else self.sim_ledger
+        # Target untung harian tercapai: amankan, berhenti beli uang asli sampai besok.
+        if mode == "nyata" and not self.edge.target_continue and ledger.settings.target_harian > 0:
+            today = ledger.pnl_today(self.zone_offset_minutes, now=self.clock.now())
+            if today >= ledger.settings.target_harian:
+                status["reason"] = (f"🎯 target harian ${ledger.settings.target_harian:,.2f} tercapai "
+                                    f"(hari ini +${today:,.2f}): berhenti beli sampai besok")
+                self.edge_status = status
+                return
         # Kalah BESAR: jeda bersama semua market (satu dompet). Kalah taruhan kecil/minimal: hanya aset
         # itu yang dijeda, market lain tetap jalan.
         cool = ledger.last_loss + self.edge.cooldown_after_loss - time.time()

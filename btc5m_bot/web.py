@@ -9,7 +9,7 @@ Rute:
   POST /api/bet/delete   hapus catatan taruhan {"id": 3}
   POST /api/auto         nyalakan/matikan auto-tembak {"enabled": true}
   POST /api/akun         pengaturan modal {"modal_awal", "taruhan_min", "taruhan_maks", "batas_rugi_harian",
-                         "untung_min"}
+                         "untung_min", "target_harian"}
   GET  /api/taruhan.csv  unduh catatan taruhan
   GET  /api/journal.csv  unduh jurnal sinyal
   GET  /healthz          cek hidup tanpa password: 200 "ok", atau 503 bila loop bot macet
@@ -340,7 +340,8 @@ class Dashboard:
                     elif path == "/api/auto":
                         result = {"ok": True, "auto": app.engine.set_auto_enabled(bool(payload.get("enabled")))}
                     elif path == "/api/akun":
-                        fields = ("modal_awal", "taruhan_min", "taruhan_maks", "batas_rugi_harian", "untung_min")
+                        fields = ("modal_awal", "taruhan_min", "taruhan_maks", "batas_rugi_harian", "untung_min",
+                                  "target_harian")
                         values = {k: float(payload[k]) for k in fields if payload.get(k) not in (None, "")}
                         account = app.engine.update_account(**values)
                         app.sync_account_settings()

@@ -647,3 +647,90 @@ def test_record_limited_asset_keeps_trading_at_minimum(fake_api, edge_live):
     eng._edge_scan(checks=[])
     bet = led.summary(420, now=clock.t)["recent"][0]
     assert len(fake_api.orders) == 1 and bet["jumlah"] == 2.0
+
+
+# ---------------------------------------------------------------------------------- target harian
+def test_daily_target_stops_live_buying(fake_api, edge_live):
+    eng, clock = edge_live
+    led = eng.ledger
+    assert led.settings.target_harian == 50.0                    # bawaan $50
+    start = ROUND - 600
+    led.add_bet(start, "NAIK", 20, 75, now=clock.t - 60, source="edge")   # menang +$55 hari ini
+    led.settle_round(start, 100.0, 101.0)
+    assert led.target_hit(eng.zone_offset_minutes, now=clock.t)
+    eng._edge_scan(checks=[])                                    # app 90¢ vs model ~99%
+    assert fake_api.orders == [] and "target harian $50.00 tercapai" in eng.edge_status["reason"]
+    acc = eng.account()
+    assert acc["target_hit"] and acc["target_stop"] is True
+    eng.edge = replace(eng.edge, target_continue=True)           # BOT_TARGET_LANJUT=ya
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1 and eng.account()["target_stop"] is False
+
+
+def test_daily_target_off_or_not_reached_keeps_buying(fake_api, edge_live):
+    eng, clock = edge_live
+    led = eng.ledger
+    start = ROUND - 600
+    led.add_bet(start, "NAIK", 20, 45, now=clock.t - 60, source="edge")   # +$25: belum tercapai
+    led.settle_round(start, 100.0, 101.0)
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1
+    led.update_settings(target_harian=20)
+    assert led.target_hit(eng.zone_offset_minutes, now=clock.t)
+    led.update_settings(target_harian=0)                         # 0 = mati
+    assert not led.target_hit(eng.zone_offset_minutes, now=clock.t)
+
+
+def test_ledger_target_summary_and_days(tmp_path):
+    from btc5m_bot.ledger import Ledger
+
+    led = Ledger(str(tmp_path))
+    day = 86400 * 20000                                          # 00:00 UTC
+    now = day + 12 * 3600
+    for k, (when, final) in enumerate(((day - 3600, 101.0), (day + 3600, 99.0), (day + 7200, 101.0))):
+        start = int(when // 300 * 300) + k
+        led.add_bet(start, "NAIK", 10, 30, now=when)
+        led.settle_round(start, 100.0, final)
+    led.add_bet(day + 9000, "NAIK", 5, 6, now=day + 9000)     # masih terbuka
+    s = led.summary(0, now=now)
+    assert s["pnl_today"] == 10.0 and s["target_today"] == 50.0 and not s["target_hit"]
+    assert s["day_start"] == day
+    assert [(d["day_start"], d["bets"], d["wins"], d["losses"], d["pnl"]) for d in s["by_day"]] == [
+        (day, 2, 1, 1, 10.0), (day - 86400, 1, 1, 0, 20.0)]
+    led.update_settings(target_harian=10)
+    assert led.summary(0, now=now)["target_hit"]
+    with pytest.raises(ValueError, match="target harian"):
+        led.update_settings(target_harian=-1)
+    assert Ledger(str(tmp_path)).settings.target_harian == 10.0    # tersimpan
+
+
+def test_telegram_result_shows_daily_target():
+    from btc5m_bot.telegram import Telegram
+
+    tg = Telegram("t", "c")
+    bet = {"status": "MENANG", "sisi": "NAIK", "ronde_mulai_epoch": ROUND, "jumlah": 10.0,
+           "untuk_dimenangkan": 14.0, "pnl": 4.0, "aset": "BTC", "durasi": 300, "waktu": ROUND + 10}
+    base = {"balance": 150.0, "wins": 5, "losses": 1, "target_today": 50.0, "day_start": ROUND - 3600}
+    text = tg.fmt_result(bet, {**base, "pnl_today": 30.0, "target_hit": False})
+    assert "Target hari ini $50.00 · kurang $20.00" in text
+    text = tg.fmt_result(bet, {**base, "pnl_today": 52.0, "target_hit": True})
+    assert "Target harian $50.00 tercapai!" in text and "berhenti membeli sampai besok" in text
+    text = tg.fmt_result(bet, {**base, "pnl_today": 60.0, "target_hit": True})   # sudah tercapai tadi
+    assert "Target" not in text
+    text = tg.fmt_result(bet, {**base, "pnl_today": 52.0, "target_hit": True}, target_stop=False)
+    assert "Bot tetap jalan." in text
+
+
+def test_status_shows_target_and_days():
+    from btc5m_bot.status import format_status
+
+    day = 86400 * 20000
+    data = {"zone_offset_minutes": 0, "account": {
+        "settings": {"taruhan_min": 2, "taruhan_maks": 20, "batas_rugi_harian": 40, "target_harian": 50},
+        "pnl_today": 12.5, "target_hit": False, "by_day": [
+            {"day_start": day, "bets": 4, "wins": 3, "losses": 1, "pnl": 12.5, "staked": 40.0},
+            {"day_start": day - 86400, "bets": 9, "wins": 9, "losses": 0, "pnl": 55.0, "staked": 120.0}]}}
+    text = format_status(data, now=day + 3600)
+    assert "🎯 Target harian $50.00: hari ini +$12.50, kurang $37.50" in text
+    assert "Per hari (uang asli, 7 hari terakhir):" in text
+    assert "+$55.00  ROI +45.8% 🎯" in text and "+$12.50  ROI +31.2%" in text

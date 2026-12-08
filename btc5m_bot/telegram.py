@@ -146,7 +146,8 @@ class Telegram:
         return "\n".join(lines)
 
     def fmt_result(self, bet: dict, summary: dict | None, simulated: bool = False,
-                   cooldown_minutes: float | None = None, pause_asset: str | None = None) -> str:
+                   cooldown_minutes: float | None = None, pause_asset: str | None = None,
+                   target_stop: bool = True) -> str:
         won = bet.get("status") == "MENANG"
         side = str(bet.get("sisi"))
         start = int(bet.get("ronde_mulai_epoch") or 0)
@@ -174,6 +175,15 @@ class Telegram:
                       + (f" · ROI {summary['roi'] * 100:+.1f}%" if summary.get("roi") is not None else "")]
             if not won and summary.get("stop_today"):
                 lines.append("⛔ <b>Batas rugi harian tercapai</b> — bot berhenti menembak hari ini.")
+            target = float(summary.get("target_today") or 0.0)
+            today = float(summary.get("pnl_today") or 0.0)
+            counted = float(bet.get("waktu") or 0.0) >= float(summary.get("day_start") or 0.0)
+            if target > 0 and summary.get("target_hit"):
+                if won and today - (pnl if counted else 0.0) < target:   # baru saja tercapai
+                    lines.append(f"🎯 <b>Target harian {money(target)} tercapai!</b> "
+                                 + ("Bot berhenti membeli sampai besok." if target_stop else "Bot tetap jalan."))
+            elif target > 0:
+                lines.append(f"🎯 Target hari ini {money(target)} · kurang {money(target - today)}")
         if not won and cooldown_minutes:
             if pause_asset:
                 lines.append(f"⏸ Jeda {cooldown_minutes:.0f} menit untuk {_e(pause_asset.upper())} saja "

@@ -151,7 +151,7 @@
   .tip .lk { width: 12px; height: 2px; border-radius: 2px; display: inline-block; }
 
   /* ---------- stats ---------- */
-  .tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+  .tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
   @media (max-width: 560px) { .tiles { grid-template-columns: repeat(3, minmax(0,1fr)); } }
   .tile { background: var(--surface-2); border: 1px solid var(--hairline); border-radius: 14px; padding: 10px 12px; }
   .tile span { font-size: 11px; color: var(--text-secondary); display: block; }
@@ -185,6 +185,9 @@
   .stop { display: none; margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: rgba(229,56,59,.14);
           border: 1px solid rgba(229,56,59,.55); font-weight: 600; }
   .stop.show { display: block; }
+  .stop.goal { background: rgba(46,160,67,.14); border-color: rgba(46,160,67,.55); }
+  .goal-bar { height: 6px; border-radius: 3px; background: var(--grid); margin-top: 6px; overflow: hidden; }
+  .goal-bar i { display: block; height: 100%; background: #2ea043; width: 0; }
   .bet-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 8px; align-items: end; margin-top: 12px; }
   @media (max-width: 760px) { .bet-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .bet-form .btn { grid-column: span 2; } }
   .bet-form label { font-size: 11px; color: var(--text-secondary); display: flex; flex-direction: column; gap: 4px; }
@@ -368,9 +371,11 @@
         <a class="btn" href="/api/taruhan.csv" download>⬇ CSV taruhan</a>
       </div>
       <div class="stop" id="stopBanner" role="alert"></div>
+      <div class="stop goal" id="goalBanner" role="status"></div>
       <div class="tiles" style="margin-top:12px">
         <div class="tile"><span>Saldo</span><b class="num" id="acBalance">–</b></div>
         <div class="tile"><span>Hari ini</span><b class="num" id="acToday">–</b></div>
+        <div class="tile" title="Target untung harian: setelah tercapai bot berhenti membeli uang asli sampai besok. Target bukan jaminan."><span id="acGoalLabel">Target hari ini</span><b class="num" id="acGoal">–</b><div class="goal-bar"><i id="acGoalBar"></i></div></div>
         <div class="tile"><span>Total untung/rugi</span><b class="num" id="acTotal">–</b></div>
         <div class="tile"><span>Taruhan (menang/kalah)</span><b class="num" id="acCount">–</b></div>
         <div class="tile"><span>ROI</span><b class="num" id="acRoi">–</b></div>
@@ -398,6 +403,7 @@
             <label>Taruhan maksimal ($)<input id="acMax" inputmode="decimal"></label>
             <label>Batas rugi harian ($)<input id="acLimit" inputmode="decimal"></label>
             <label title="Taruhan otomatis dinaikkan (maks = taruhan maksimal) supaya untung bila menang minimal sebesar ini; 0 = mati">Untung minimal per taruhan ($)<input id="acProfit" inputmode="decimal"></label>
+            <label title="Setelah untung hari ini mencapai target, bot berhenti membeli uang asli sampai besok; 0 = mati">Target untung harian ($)<input id="acTarget" inputmode="decimal"></label>
           </div>
           <div class="small" style="margin-top:8px">Saran taruhan: minimal saat jarak ke target 1–1,5× lonjakan terbesar, tengah 1,5–2,5×, maksimal ≥ 2,5×.
             Saran tidak pernah melebihi sisa batas rugi harian atau saldo. Batas 0 = tanpa batas.</div>
@@ -976,7 +982,10 @@ function renderEdge(e) {
       + `→ beli sebesar taruhan minimal (maks ${cfg.small_max_per_end} per waktu selesai); bila selisih lalu ≥ ${Math.round(cfg.min_edge * 100)} poin, `
       + `bot menambah taruhan ¼ Kelly di sisi yang sama.` : "")
     + (S.account && S.account.settings && S.account.settings.untung_min > 0
-      ? ` Untung minimal ${money(S.account.settings.untung_min)} per taruhan: taruhan dinaikkan (maks taruhan maksimal) atau peluang dilewati.` : "");
+      ? ` Untung minimal ${money(S.account.settings.untung_min)} per taruhan: taruhan dinaikkan (maks taruhan maksimal) atau peluang dilewati.` : "")
+    + (S.account && S.account.settings && S.account.settings.target_harian > 0
+      ? ` Target harian ${money(S.account.settings.target_harian)}: ` + (S.account.target_stop === false
+        ? "hanya ditampilkan (BOT_TARGET_LANJUT=ya)." : "setelah tercapai bot berhenti membeli uang asli sampai besok.") : "");
 }
 
 // ---------- uang asli ----------
@@ -994,8 +1003,21 @@ function renderAccount(a) {
   const banner = $("stopBanner");
   if (a.stop_today) { banner.textContent = `⛔ Batas rugi harian ${money(st.batas_rugi_harian)} tercapai (hari ini ${smoney(a.pnl_today)}). Berhenti bertaruh hari ini.`; banner.classList.add("show"); }
   else banner.classList.remove("show");
+  const target = st.target_harian || 0;
+  const goal = $("goalBanner");
+  if (target > 0) {
+    const share = Math.max(0, Math.min(1, (a.pnl_today || 0) / target));
+    $("acGoal").textContent = `${Math.round(share * 100)}%`;
+    $("acGoalLabel").textContent = `Target ${money(target)}` + (a.target_hit ? " 🎯" : "");
+    $("acGoalBar").style.width = (share * 100).toFixed(0) + "%";
+  } else { $("acGoal").textContent = "mati"; $("acGoalLabel").textContent = "Target hari ini"; $("acGoalBar").style.width = "0"; }
+  if (target > 0 && a.target_hit) {
+    goal.textContent = `🎯 Target harian ${money(target)} tercapai (hari ini ${smoney(a.pnl_today)}). `
+      + (a.target_stop === false ? "Bot tetap jalan (BOT_TARGET_LANJUT=ya)." : "Bot berhenti membeli uang asli sampai besok.");
+    goal.classList.add("show");
+  } else goal.classList.remove("show");
   if (!S.acFormTouched && st.modal_awal != null) {
-    $("acModal").value = st.modal_awal; $("acMin").value = st.taruhan_min; $("acMax").value = st.taruhan_maks; $("acLimit").value = st.batas_rugi_harian; $("acProfit").value = st.untung_min ?? 0.4;
+    $("acModal").value = st.modal_awal; $("acMin").value = st.taruhan_min; $("acMax").value = st.taruhan_maks; $("acLimit").value = st.batas_rugi_harian; $("acProfit").value = st.untung_min ?? 2; $("acTarget").value = st.target_harian ?? 0;
   }
   if (a.recent) { renderBets(a.recent); renderHistory(); }
   renderLive();
@@ -1085,7 +1107,7 @@ function updatePreview() {
   box.replaceChildren(...parts);
 }
 for (const id of ["betAmount", "betPayout"]) $(id).addEventListener("input", updatePreview);
-for (const id of ["acModal", "acMin", "acMax", "acLimit", "acProfit"]) $(id).addEventListener("input", () => { S.acFormTouched = true; });
+for (const id of ["acModal", "acMin", "acMax", "acLimit", "acProfit", "acTarget"]) $(id).addEventListener("input", () => { S.acFormTouched = true; });
 $("betForm").onsubmit = async (ev) => {
   ev.preventDefault();
   const body = { jumlah: parseFloat($("betAmount").value), untuk_dimenangkan: parseFloat($("betPayout").value),
@@ -1097,7 +1119,7 @@ $("betForm").onsubmit = async (ev) => {
 $("acForm").onsubmit = async (ev) => {
   ev.preventDefault();
   try {
-    const j = await post("/api/akun", { modal_awal: $("acModal").value, taruhan_min: $("acMin").value, taruhan_maks: $("acMax").value, batas_rugi_harian: $("acLimit").value, untung_min: $("acProfit").value });
+    const j = await post("/api/akun", { modal_awal: $("acModal").value, taruhan_min: $("acMin").value, taruhan_maks: $("acMax").value, batas_rugi_harian: $("acLimit").value, untung_min: $("acProfit").value, target_harian: $("acTarget").value });
     S.acFormTouched = false; renderAccount(j.account); toast("Pengaturan disimpan ✓");
   } catch (e) { toast("Gagal: " + e.message); }
 };

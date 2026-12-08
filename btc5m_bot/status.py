@@ -84,6 +84,16 @@ def format_status(data: dict, now: float | None = None) -> str:
                  + (f" · maks {edge['max_bets_per_round']} taruhan per waktu selesai" if edge.get("max_bets_per_round") else ""))
     if acc.get("stop_today"):
         lines.append("⛔ Batas rugi harian tercapai: bot berhenti membeli sampai besok.")
+    target = st.get("target_harian") or 0
+    if target:
+        today = acc.get("pnl_today") or 0.0
+        if acc.get("target_hit"):
+            lines.append(f"🎯 Target harian {_money(target)} tercapai ({_money(today, True)}): "
+                         + ("bot tetap jalan." if acc.get("target_stop") is False
+                            else "bot berhenti membeli sampai besok."))
+        else:
+            lines.append(f"🎯 Target harian {_money(target)}: hari ini {_money(today, True)}, "
+                         f"kurang {_money(target - today)}")
 
     assets = data.get("assets") or [{"asset": data.get("asset", "BTC"), "price": data.get("price"),
                                      "strike": data.get("strike"), "p_up": data.get("p_up"),
@@ -139,6 +149,16 @@ def format_status(data: dict, now: float | None = None) -> str:
         lines.append(f"  {name.replace('-', ' '):<11} {s.get('bets', 0):>3} taruhan  {s.get('wins', 0)}/{s.get('losses', 0)}  "
                      f"hari ini {_money(s.get('pnl_today', 0.0), True):>8}  total {_money(s.get('pnl_total', 0.0), True)}"
                      + (f"  (terbuka {_money(s.get('open_amount'))})" if s.get("open_amount") else ""))
+
+    days = acc.get("by_day") or []
+    if any(d.get("bets") for d in days):
+        lines += ["", "Per hari (uang asli, 7 hari terakhir):"]
+        for d in days:
+            hit = " 🎯" if target and d.get("pnl", 0.0) >= target else ""
+            staked = d.get("staked") or 0.0
+            roi = f"  ROI {d.get('pnl', 0.0) / staked:+.1%}" if staked else ""
+            lines.append(f"  {_clock(d.get('day_start', 0), zone, '%d-%m')}  {d.get('bets', 0):>3} taruhan  "
+                         f"{d.get('wins', 0)}/{d.get('losses', 0)}  {_money(d.get('pnl', 0.0), True):>9}{roi}{hit}")
 
     orders = data.get("orders") or {}
     if orders.get("total"):

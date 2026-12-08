@@ -28,6 +28,9 @@ class AccountSettings:
     taruhan_maks: float = 40.0
     batas_rugi_harian: float = 40.0
     untung_min: float = 2.0         # untung minimal bila menang per taruhan otomatis (0 = mati)
+    # Target untung per hari: setelah untung hari ini >= target, bot berhenti membeli uang asli sampai
+    # besok (kecuali BOT_TARGET_LANJUT=ya). Target bukan jaminan; 0 = mati.
+    target_harian: float = 50.0
 
     def validate(self) -> None:
         if self.modal_awal <= 0:
@@ -38,6 +41,8 @@ class AccountSettings:
             raise ValueError("batas rugi harian tidak boleh negatif")
         if not 0 <= self.untung_min <= 100:
             raise ValueError("untung minimal harus 0–100 (0 = mati)")
+        if not 0 <= self.target_harian <= 1_000_000:
+            raise ValueError("target harian tidak boleh negatif (0 = mati)")
 
 
 def suggest_stake(guard_ratio: float | None, settings: AccountSettings, balance: float,
@@ -239,10 +244,21 @@ class Ledger:
         return settled
 
     # ------------------------------------------------------------------ ringkasan
+    def pnl_today(self, zone_offset_minutes: int | None = None, now: float | None = None) -> float:
+        """Untung/rugi taruhan yang sudah selesai hari ini (ringan, untuk dicek tiap pindai)."""
+        day_start = _day_start(zone_offset_minutes, now)
+        with self.lock:
+            return round(sum(b["pnl"] for b in self.bets
+                             if b["status"] != OPEN and b["waktu"] >= day_start), 2)
+
+    def target_hit(self, zone_offset_minutes: int | None = None, now: float | None = None) -> bool:
+        target = self.settings.target_harian
+        return target > 0 and self.pnl_today(zone_offset_minutes, now) >= target
+
     def summary(self, zone_offset_minutes: int | None = None, now: float | None = None) -> dict:
         now = now if now is not None else time.time()
         offset = (zone_offset_minutes or 0) * 60
-        day_start = (now + offset) // 86400 * 86400 - offset
+        day_start = _day_start(zone_offset_minutes, now)
         with self.lock:
             bets = [dict(b) for b in self.bets]
             s = self.settings
@@ -274,6 +290,19 @@ class Ledger:
                 a["staked"] = round(a["staked"] + b["jumlah"], 2)
                 if b["waktu"] >= day_start:
                     a["pnl_today"] = round(a["pnl_today"] + b["pnl"], 2)
+        # Rekap per hari (7 hari terakhir yang ada taruhannya + hari ini), terbaru dulu.
+        days: dict[float, dict] = {day_start: {"day_start": day_start, "bets": 0, "wins": 0, "losses": 0,
+                                               "pnl": 0.0, "staked": 0.0}}
+        for b in done:
+            key = (b["waktu"] + offset) // 86400 * 86400 - offset
+            d = days.setdefault(key, {"day_start": key, "bets": 0, "wins": 0, "losses": 0, "pnl": 0.0,
+                                      "staked": 0.0})
+            d["bets"] += 1
+            d["wins" if b["status"] == WIN else "losses"] += 1
+            d["pnl"] = round(d["pnl"] + b["pnl"], 2)
+            d["staked"] = round(d["staked"] + b["jumlah"], 2)
+        by_day = sorted(days.values(), key=lambda d: -d["day_start"])[:7]
+        target = s.target_harian
         return {
             "settings": asdict(s),
             "balance": balance,
@@ -287,10 +316,20 @@ class Ledger:
             "roi": (pnl_total / staked) if staked else None,
             "loss_room_today": round(max(loss_room, 0.0), 2),
             "stop_today": s.batas_rugi_harian > 0 and -pnl_today >= s.batas_rugi_harian,
+            "day_start": day_start,
+            "target_today": target,
+            "target_hit": target > 0 and pnl_today >= target,
+            "by_day": by_day,
             "recent": sorted(bets, key=lambda b: b["id"], reverse=True)[:30],
             "by_asset": by_asset,
             "by_market": by_market,
         }
+
+
+def _day_start(zone_offset_minutes: int | None, now: float | None) -> float:
+    now = now if now is not None else time.time()
+    offset = (zone_offset_minutes or 0) * 60
+    return (now + offset) // 86400 * 86400 - offset
 
 
 def is_small(bet: dict) -> bool:
