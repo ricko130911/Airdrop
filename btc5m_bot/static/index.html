@@ -406,6 +406,211 @@
            background: rgba(35,42,59,.95); box-shadow: 0 12px 40px rgba(0,0,0,.5); }
   .toast.show { transform: translate(-50%, 0); }
 
+  /* ================= tema NEON (gelap, bercahaya) ================= */
+  :root {
+    --bg: #03050a; --surface-1: #080d18; --surface-2: #0d1424; --surface-3: #152036;
+    --hairline: rgba(110,170,255,.13); --grid: #1a2640;
+    --text-primary: #eaf3ff; --text-secondary: #8ea4c8; --text-muted: #5a6b8e;
+    --up: #14e6c0; --down: #ff4566; --series: #00d4ff; --gold: #ffc83d;
+    --good: #39ff88; --warning: #ffb020; --critical: #ff4566;
+    --nc: #00e5ff; --nm: #ff3df2; --nv: #8b5cf6; --ng: #39ff88; --na: #ffb800;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", "Roboto Mono", Menlo, Consolas, monospace;
+  }
+  html { background: var(--bg); }
+  body { padding-bottom: 46px; }
+  .aurora i:nth-child(1) { background: radial-gradient(circle, rgba(0,229,255,.16), transparent 62%); }
+  .aurora i:nth-child(2) { background: radial-gradient(circle, rgba(139,92,246,.20), transparent 62%); }
+  .aurora i:nth-child(3) { background: radial-gradient(circle, rgba(255,61,242,.12), transparent 62%); }
+  .gridfx { background-image: linear-gradient(rgba(0,229,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(0,229,255,.05) 1px, transparent 1px); }
+  .pos { color: #5dffa8; text-shadow: 0 0 12px rgba(57,255,136,.35); } .neg { color: #ff7a90; text-shadow: 0 0 12px rgba(255,69,102,.35); }
+  .res-win { color: #5dffa8; } .res-loss { color: #ff7a90; }
+  .c-up { color: #3dffd8; text-shadow: 0 0 10px rgba(20,230,192,.45); } .c-down { color: #ff6b85; text-shadow: 0 0 10px rgba(255,69,102,.45); }
+
+  .card { background: linear-gradient(160deg, rgba(0,229,255,.055), rgba(139,92,246,.035) 45%, rgba(255,61,242,.03)), rgba(6,10,20,.86);
+          border: 1px solid rgba(0,229,255,.14);
+          box-shadow: 0 18px 50px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.05), 0 0 28px rgba(0,229,255,.05); }
+  @media (hover: hover) { .card:hover { border-color: rgba(0,229,255,.35); box-shadow: 0 18px 55px rgba(0,0,0,.6), 0 0 34px rgba(0,229,255,.12); } }
+  .card.fx-border::before { background: conic-gradient(from var(--spin), transparent 0deg, transparent 200deg, var(--nc) 260deg, var(--nm) 310deg, transparent 360deg); }
+  .card h2 { color: #a9bde0; letter-spacing: 1px; }
+  .card h2::before { background: var(--nc); box-shadow: 0 0 10px var(--nc), 0 0 2px #fff; }
+  .logo { background: linear-gradient(135deg, var(--nc), var(--nv) 55%, var(--nm)); box-shadow: 0 0 26px rgba(0,229,255,.55), 0 0 50px rgba(255,61,242,.25); }
+  .logo svg { stroke: #fff; } .logo svg circle:last-of-type { fill: #fff; }
+  .logo::after { border-color: rgba(0,229,255,.8); }
+  .brand h1 { background: linear-gradient(90deg, #eaf3ff 0%, #eaf3ff 30%, var(--nc) 45%, var(--nm) 55%, #eaf3ff 70%, #eaf3ff 100%); background-size: 250% 100%;
+              -webkit-background-clip: text; background-clip: text; filter: drop-shadow(0 0 10px rgba(0,229,255,.35)); }
+  .chip { background: rgba(8,13,24,.8); border-color: rgba(0,229,255,.15); font-family: var(--mono); font-size: 11.5px; }
+  .dot.live { background: var(--ng); box-shadow: 0 0 8px var(--ng); }
+  .btn { background: rgba(21,32,54,.9); border-color: rgba(0,229,255,.2); }
+  .btn.primary { background: linear-gradient(135deg, var(--nc), var(--nv) 60%, var(--nm)); color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.35);
+                 box-shadow: 0 0 22px rgba(0,229,255,.35), 0 0 40px rgba(255,61,242,.18); }
+  .btn.on { background: rgba(57,255,136,.14); border-color: rgba(57,255,136,.55); color: #b6ffd5; box-shadow: 0 0 16px rgba(57,255,136,.25); }
+  .tab[aria-selected="true"], .tf[aria-selected="true"] { border-color: var(--nc); box-shadow: 0 0 0 1px var(--nc) inset, 0 0 24px rgba(0,229,255,.35); }
+  .tab .t-up, .tf .t-up { color: #3dffd8; } .tab .t-down, .tf .t-down { color: #ff6b85; }
+  .tile::before { background: linear-gradient(90deg, transparent, var(--nc), var(--nm), transparent); }
+  .tile, .kv div, .autobox, .tab, .tf, .state, .advice, details.settings { background: rgba(12,19,34,.82); border-color: rgba(0,229,255,.13); }
+  .hero-price { text-shadow: 0 0 26px rgba(0,229,255,.35); }
+  .ring .time { text-shadow: 0 0 22px rgba(0,229,255,.6); }
+  .seg { box-shadow: 0 0 26px rgba(0,229,255,.18); }
+  .state.s-up { background: rgba(20,230,192,.12); border-color: rgba(20,230,192,.7); }
+  .state.s-down { background: rgba(255,69,102,.12); border-color: rgba(255,69,102,.7); }
+  @keyframes breatheUp { 50% { box-shadow: 0 0 70px rgba(20,230,192,.6); } }
+  @keyframes breatheDown { 50% { box-shadow: 0 0 70px rgba(255,69,102,.6); } }
+  .ticker { background: rgba(6,10,20,.85); border-color: rgba(0,229,255,.18); box-shadow: 0 0 24px rgba(0,229,255,.08); }
+  .tk { font-family: var(--mono); font-size: 12px; border-right-color: rgba(0,229,255,.1); }
+  .tk .tk-dot { width: 7px; height: 7px; border-radius: 50%; box-shadow: 0 0 8px currentColor; background: currentColor; }
+  .goal-bar i { background: linear-gradient(45deg, rgba(255,255,255,.28) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.28) 50%, rgba(255,255,255,.28) 75%, transparent 75%), linear-gradient(90deg, var(--ng), var(--nc));
+                background-size: 16px 16px, auto; box-shadow: 0 0 14px rgba(57,255,136,.8); }
+  th { background: rgba(6,10,20,.98); color: #7f97bf; }
+
+  /* alur bot */
+  .flow { margin: 0 0 14px; padding: 10px 12px 12px; border-radius: 16px; background: rgba(6,10,20,.82); border: 1px solid rgba(0,229,255,.15);
+          box-shadow: 0 0 30px rgba(0,229,255,.06); animation: rise .7s cubic-bezier(.2,.8,.2,1) both; }
+  .flow-head { font: 600 10.5px/1 var(--mono); color: var(--text-muted); letter-spacing: .6px; margin-bottom: 8px; }
+  .flow-head b { color: var(--nc); text-shadow: 0 0 8px rgba(0,229,255,.6); }
+  .flow-row { display: flex; align-items: flex-start; }
+  .node { flex: none; width: 64px; display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; }
+  .node .nic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-size: 19px; position: relative;
+               background: rgba(21,32,54,.95); border: 1px solid rgba(0,229,255,.25); transition: box-shadow .4s, border-color .4s, transform .3s; }
+  .node b { font: 700 10.5px/1.1 var(--mono); color: var(--text-primary); }
+  .node small { font: 500 9.5px/1.15 var(--mono); color: var(--text-secondary); max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .node.on .nic { border-color: var(--nc); box-shadow: 0 0 14px rgba(0,229,255,.55); }
+  .node.hot .nic { border-color: var(--na); box-shadow: 0 0 22px rgba(255,184,0,.8); animation: heartbeat .9s ease-in-out infinite; }
+  .node.fire .nic { border-color: var(--nm); box-shadow: 0 0 26px rgba(255,61,242,.9); animation: heartbeat .5s ease-in-out 5; }
+  .node.win .nic { border-color: var(--ng); box-shadow: 0 0 26px rgba(57,255,136,.9); animation: heartbeat .5s ease-in-out 5; }
+  .link { flex: 1 1 0; position: relative; height: 40px; min-width: 14px; }
+  .link::before { content: ""; position: absolute; left: 2px; right: 2px; top: 20px; border-top: 1.5px dashed rgba(0,229,255,.35); }
+  .link span { position: absolute; left: 50%; top: 2px; transform: translateX(-50%); font: 600 9px/1 var(--mono); color: var(--text-muted);
+               padding: 2px 5px; border-radius: 6px; border: 1px solid rgba(0,229,255,.18); background: rgba(8,13,24,.95); white-space: nowrap; }
+  .link i { position: absolute; top: 17px; left: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--nc); box-shadow: 0 0 8px var(--nc), 0 0 2px #fff;
+            animation: packet 2.2s linear infinite; }
+  .link i:nth-of-type(2) { animation-delay: 1.1s; background: var(--nm); box-shadow: 0 0 8px var(--nm), 0 0 2px #fff; }
+  @keyframes packet { 0% { left: 0; opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { left: calc(100% - 6px); opacity: 0; } }
+  @media (max-width: 520px) { .link span { display: none; } .node { width: 58px; } .node small { max-width: 58px; } }
+
+  /* meja market */
+  .desk { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; }
+  @media (max-width: 420px) { .desk { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
+  .mk { position: relative; padding: 9px 10px; border-radius: 12px; background: rgba(12,19,34,.85); border: 1px solid rgba(0,229,255,.12);
+        cursor: pointer; transition: transform .2s, border-color .3s, box-shadow .3s; overflow: hidden; min-width: 0; }
+  @media (hover: hover) { .mk:hover { transform: translateY(-2px); border-color: rgba(0,229,255,.45); } }
+  .mk.is-cur { border-color: var(--nc); box-shadow: 0 0 0 1px var(--nc) inset, 0 0 22px rgba(0,229,255,.3); }
+  .mk.live::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--ng); box-shadow: 0 0 10px var(--ng); }
+  .mk-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font: 700 12px/1.2 var(--mono); }
+  .mk-name { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mk-name i { width: 8px; height: 8px; border-radius: 50%; flex: none; background: currentColor; box-shadow: 0 0 8px currentColor; }
+  .mk-mode { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: rgba(21,32,54,.95); color: var(--text-secondary); flex: none; }
+  .mk.live .mk-mode { color: #b6ffd5; background: rgba(57,255,136,.14); box-shadow: 0 0 10px rgba(57,255,136,.25); }
+  .eq { display: flex; align-items: flex-end; gap: 2px; height: 20px; margin: 7px 0 5px; }
+  .eq b { flex: 1; border-radius: 2px; background: var(--c, var(--nc)); box-shadow: 0 0 6px var(--c, var(--nc)); height: 100%;
+          transform-origin: bottom; transform: scaleY(.25); animation: eqb 1.2s ease-in-out infinite alternate; opacity: .85; }
+  .eq b:nth-child(2) { animation-delay: -.2s; } .eq b:nth-child(3) { animation-delay: -.5s; } .eq b:nth-child(4) { animation-delay: -.9s; }
+  .eq b:nth-child(5) { animation-delay: -.3s; } .eq b:nth-child(6) { animation-delay: -.7s; } .eq b:nth-child(7) { animation-delay: -1.1s; }
+  .eq b:nth-child(8) { animation-delay: -.4s; } .eq b:nth-child(9) { animation-delay: -.8s; } .eq b:nth-child(10) { animation-delay: -.1s; }
+  @keyframes eqb { from { transform: scaleY(.15); } to { transform: scaleY(var(--amp, .6)); } }
+  .mk-line { display: flex; justify-content: space-between; gap: 6px; font: 500 11px/1.35 var(--mono); color: var(--text-secondary); white-space: nowrap; }
+  .mk-line b { color: var(--text-primary); font-weight: 650; }
+  .mk-why { margin-top: 4px; font: 400 10.5px/1.3 var(--mono); color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.6em; }
+  .mk.sum { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; cursor: default;
+            background: linear-gradient(90deg, rgba(0,229,255,.08), rgba(255,61,242,.06)), rgba(12,19,34,.9); }
+  .mk.sum .big { font: 800 20px/1 var(--mono); }
+  .mk.sum span { font: 500 11.5px/1.3 var(--mono); color: var(--text-secondary); }
+  .mk.quiet { cursor: default; display: flex; align-items: center; font: 500 11px/1.4 var(--mono); color: var(--text-muted); }
+
+  /* buku (untung total) */
+  .book { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 14px; align-items: stretch; margin-top: 12px; padding: 14px;
+          border-radius: 16px; position: relative; overflow: hidden;
+          background: radial-gradient(400px 160px at 0% 0%, rgba(57,255,136,.12), transparent 70%), radial-gradient(500px 200px at 100% 100%, rgba(0,229,255,.10), transparent 70%), rgba(8,13,24,.9);
+          border: 1px solid rgba(57,255,136,.25); box-shadow: 0 0 34px rgba(57,255,136,.08), inset 0 0 30px rgba(0,229,255,.04); }
+  @media (max-width: 640px) { .book { grid-template-columns: 1fr; } }
+  .book-lbl { font: 600 10.5px/1 var(--mono); color: var(--text-muted); letter-spacing: .8px; }
+  .book-num { font: 800 46px/1.05 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: -1px; margin: 8px 0 6px; display: inline-block; }
+  .book-num.pos { color: #4dff9a; text-shadow: 0 0 22px rgba(57,255,136,.6), 0 0 60px rgba(57,255,136,.25); }
+  .book-num.neg { color: #ff6b85; text-shadow: 0 0 22px rgba(255,69,102,.6); }
+  .book-sub { font: 500 12px/1.4 var(--mono); color: var(--text-secondary); }
+  .book-sub b { color: var(--text-primary); }
+  .book-chart { position: relative; min-height: 110px; }
+  .book-chart canvas { position: absolute; inset: 0; }
+  .book-chart span { position: absolute; right: 4px; top: 0; font: 500 10px/1 var(--mono); color: var(--text-muted); }
+
+  /* terminal */
+  .term { margin-top: 12px; border-radius: 14px; overflow: hidden; border: 1px solid rgba(0,229,255,.2); background: #050911;
+          box-shadow: 0 0 30px rgba(0,229,255,.08), 0 14px 40px rgba(0,0,0,.5); font-family: var(--mono); }
+  .term-bar { display: flex; align-items: center; gap: 7px; padding: 8px 12px; background: linear-gradient(180deg, #0d1526, #0a111f); border-bottom: 1px solid rgba(0,229,255,.12);
+              font: 600 11px/1 var(--mono); color: var(--text-secondary); }
+  .term-bar > i { width: 10px; height: 10px; border-radius: 50%; background: #ff5f57; box-shadow: 0 0 6px #ff5f57; }
+  .term-bar > i:nth-of-type(2) { background: #febc2e; box-shadow: 0 0 6px #febc2e; } .term-bar > i:nth-of-type(3) { background: #28c840; box-shadow: 0 0 6px #28c840; }
+  .term-bar .tt { margin-left: 6px; color: #c9d8f2; } .term-bar .tr { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .term-bar .tr em { font-style: normal; display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: 10px; }
+  .term-bar .tr em::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; color: inherit; }
+  .term-body { position: relative; background: repeating-linear-gradient(180deg, rgba(255,255,255,.018) 0 1px, transparent 1px 3px), radial-gradient(600px 200px at 50% 0%, rgba(0,229,255,.06), transparent 70%); }
+  .term-cmd { padding: 8px 12px 4px; font: 500 12px/1.4 var(--mono); color: #c9d8f2; }
+  .term-cmd .pr { color: var(--ng); text-shadow: 0 0 8px rgba(57,255,136,.7); margin-right: 6px; }
+  .term-cmd .fl { color: var(--nc); } .term-cmd .cm { color: var(--text-muted); }
+  .caret { display: inline-block; width: 7px; height: 13px; margin-left: 4px; vertical-align: -2px; background: var(--nc); box-shadow: 0 0 8px var(--nc); animation: caret 1s steps(2) infinite; }
+  @keyframes caret { 50% { opacity: 0; } }
+  .term table { font: 500 12px/1.3 var(--mono); }
+  .term th { background: #050911; font: 600 10.5px/1 var(--mono); color: #5f7398; border-bottom: 1px dashed rgba(0,229,255,.15); }
+  .term td { border-bottom: 1px solid rgba(255,255,255,.035); padding: 6px 8px; }
+  .term .table-wrap { max-height: 320px; }
+  .term .s-naik { color: #3dffd8; } .term .s-turun { color: #ff6b85; }
+  .term .dotm { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: currentColor; box-shadow: 0 0 7px currentColor; vertical-align: 0; }
+  .term .book-col { color: #c9d8f2; }
+  @media (max-width: 480px) {
+    .term .hx, .term .full { display: none; }
+    .term table { font-size: 11px; } .term td, .term th { padding: 6px 5px; }
+    .term-cmd { font-size: 11px; }
+  }
+  .term-status { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: linear-gradient(90deg, rgba(0,229,255,.16), rgba(139,92,246,.14), rgba(255,61,242,.12));
+                 border-top: 1px solid rgba(0,229,255,.2); font: 600 11px/1.2 var(--mono); color: #cfe0ff; white-space: nowrap; overflow: hidden; }
+  .term-status .tsn { background: var(--nc); color: #03050a; padding: 2px 7px; border-radius: 4px; box-shadow: 0 0 10px rgba(0,229,255,.6); }
+  .term-status .tsbar { width: 90px; height: 8px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; flex: none; }
+  .term-status .tsbar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--ng), var(--nc)); box-shadow: 0 0 10px var(--ng); transition: width 1s; }
+  .term-status .tsr { margin-left: auto; }
+  @media (max-width: 480px) { .term-status .tsw { display: none; } }
+  .term .feed { max-height: 380px; padding: 4px 6px; }
+  .term .feed li { grid-template-columns: 58px 20px 1fr; font: 500 11.5px/1.45 var(--mono); border-bottom: 1px dashed rgba(255,255,255,.04); padding: 6px 4px; }
+  .term .feed time { color: #4f6488; font-size: 11px; }
+  .feed .t-signal span:last-child { color: #ffd76a; text-shadow: 0 0 8px rgba(255,200,61,.4); }
+  .feed .t-win span:last-child { color: #5dffa8; } .feed .t-loss span:last-child { color: #ff7a90; }
+  .feed .t-bet span:last-child, .feed .t-auto span:last-child { color: #7fe9ff; }
+  .feed .t-warning span:last-child, .feed .t-cancel span:last-child { color: #ffb020; }
+  .feed .t-strike span:last-child { color: #c4b5fd; } .feed .t-settle span:last-child { color: #dbe7ff; }
+  .feed .t-info span:last-child { color: #8ea4c8; }
+
+  /* kursor agen */
+  #cursors { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 45; pointer-events: none; }
+  .cur { position: absolute; left: 0; top: 0; opacity: 0; transition: transform 1.6s cubic-bezier(.65,0,.25,1), opacity .6s; will-change: transform;
+         filter: drop-shadow(0 0 6px var(--c)); }
+  .cur.show { opacity: .95; }
+  .cur span { position: absolute; left: 12px; top: 15px; font: 700 10px/1 var(--mono); padding: 3px 6px; border-radius: 6px; background: var(--c); color: #03050a;
+              box-shadow: 0 0 12px var(--c); white-space: nowrap; }
+  .clickfx { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%; border: 2px solid var(--c); box-shadow: 0 0 12px var(--c);
+             animation: clickfx .8s ease-out forwards; pointer-events: none; z-index: 44; }
+  @keyframes clickfx { from { transform: scale(.3); opacity: 1; } to { transform: scale(1.9); opacity: 0; } }
+
+  /* pop-up menang */
+  .winpop { position: fixed; left: 50%; top: 42%; z-index: 62; transform: translate(-50%, -50%) scale(.6); opacity: 0; pointer-events: none; text-align: center;
+            padding: 16px 28px 18px; border-radius: 20px; min-width: 260px; background: rgba(6,12,20,.94); border: 1.5px solid rgba(57,255,136,.7);
+            box-shadow: 0 0 60px rgba(57,255,136,.45), 0 0 140px rgba(0,229,255,.2), inset 0 0 40px rgba(57,255,136,.08); transition: opacity .3s, transform .45s cubic-bezier(.2,1.4,.3,1); }
+  .winpop.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  .winpop small { display: block; font: 700 11px/1 var(--mono); letter-spacing: 1.5px; color: #8ea4c8; }
+  .winpop b { display: block; font: 900 52px/1.1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #4dff9a; margin: 6px 0 4px;
+              text-shadow: 0 0 26px rgba(57,255,136,.8), 0 0 70px rgba(57,255,136,.35); }
+  .winpop span { font: 500 12.5px/1.3 var(--mono); color: #cfe0ff; }
+
+  /* bilah status bawah */
+  .statusbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; align-items: center; gap: 10px; padding: 7px 12px calc(7px + env(safe-area-inset-bottom));
+               background: rgba(4,7,14,.92); border-top: 1px solid rgba(0,229,255,.25); box-shadow: 0 -8px 30px rgba(0,229,255,.08);
+               font: 600 11.5px/1.2 var(--mono); color: #cfe0ff; white-space: nowrap; overflow: hidden; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  .statusbar .sb-live { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 5px; background: rgba(57,255,136,.14); color: #8dffbe; }
+  .statusbar .sb-live i { width: 7px; height: 7px; border-radius: 50%; background: var(--ng); box-shadow: 0 0 8px var(--ng); animation: beacon 1.4s ease-in-out infinite; }
+  .statusbar .sb-live.off { background: rgba(255,176,32,.14); color: #ffd27a; } .statusbar .sb-live.off i { background: var(--warning); box-shadow: 0 0 8px var(--warning); }
+  .statusbar .sb-sep { color: #33466b; }
+  .statusbar .sb-prog { width: 70px; height: 7px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; flex: none; }
+  .statusbar .sb-prog i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--ng), var(--nc)); box-shadow: 0 0 10px var(--ng); transition: width 1s; }
+  @media (max-width: 420px) { .statusbar { gap: 7px; font-size: 11px; } .statusbar .sb-wide { display: none; } .statusbar .sb-prog { width: 46px; } }
+  .toast { bottom: 58px; }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
@@ -435,6 +640,20 @@
     </div>
   </header>
   <div class="ticker" id="ticker" hidden><div class="ticker-track" id="tickerTrack"></div></div>
+  <section class="flow" id="flow" aria-label="Alur bot">
+    <div class="flow-head"><b>ALUR BOT</b> · data → keputusan → order → hasil</div>
+    <div class="flow-row">
+      <div class="node" id="nPrice"><div class="nic">📡</div><b>Harga</b><small id="nPriceTxt">–</small></div>
+      <div class="link"><span>live</span><i></i><i></i></div>
+      <div class="node" id="nModel"><div class="nic">🧠</div><b>Model</b><small id="nModelTxt">–</small></div>
+      <div class="link"><span>peluang</span><i></i><i></i></div>
+      <div class="node" id="nEdge"><div class="nic">🔍</div><b>Scan</b><small id="nEdgeTxt">–</small></div>
+      <div class="link"><span>layak?</span><i></i><i></i></div>
+      <div class="node" id="nOrder"><div class="nic">⚡</div><b>Order</b><small id="nOrderTxt">–</small></div>
+      <div class="link"><span>hasil</span><i></i><i></i></div>
+      <div class="node" id="nDone"><div class="nic">🏁</div><b>Untung</b><small id="nDoneTxt">–</small></div>
+    </div>
+  </section>
   <nav class="tfbar" id="groupTabs" role="tablist" aria-label="Pilih kelompok aset" hidden></nav>
   <nav class="tabs" id="assetTabs" role="tablist" aria-label="Pilih aset" hidden></nav>
   <nav class="tfbar" id="tfTabs" role="tablist" aria-label="Pilih durasi market" hidden></nav>
@@ -451,11 +670,11 @@
                 <feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
               </filter>
               <linearGradient id="sweepGrad" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0" stop-color="#338ced" stop-opacity="0"/><stop offset="1" stop-color="#338ced" stop-opacity=".35"/>
+                <stop offset="0" stop-color="#00e5ff" stop-opacity="0"/><stop offset="1" stop-color="#00e5ff" stop-opacity=".4"/>
               </linearGradient>
             </defs>
             <circle class="ring-ticks" cx="75" cy="75" r="73" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="2" stroke-dasharray="1.5 7.1"/>
-            <circle cx="75" cy="75" r="64" fill="none" stroke="#232a3b" stroke-width="10"/>
+            <circle cx="75" cy="75" r="64" fill="none" stroke="#14203a" stroke-width="10"/>
             <path class="ring-sweep" d="M75 75 L131 75 A56 56 0 0 0 114.6 35.4 Z" fill="url(#sweepGrad)" opacity=".55"/>
             <circle id="ringArc" cx="75" cy="75" r="64" fill="none" stroke="#338ced" stroke-width="10" stroke-linecap="round"
                     stroke-dasharray="402.1" stroke-dashoffset="0" filter="url(#glow)"/>
@@ -530,18 +749,12 @@
 
     <!-- live per market -->
     <section class="card span-12" aria-label="Live per market">
-      <h2>Live per market <span class="sub">hasil uang asli tiap aset &amp; durasi · satu saldo bersama</span></h2>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Market</th><th>Mode</th><th class="r">Taruhan</th><th class="r">Menang/kalah</th><th class="r">Win rate</th>
-            <th class="r">Hari ini</th><th class="r">Total</th><th>Edge scan sekarang</th></tr></thead>
-          <tbody id="liveBody"></tbody>
-        </table>
-      </div>
+      <h2>Live per market <span class="sub">meja market · hasil uang asli tiap aset &amp; durasi · ketuk kartu untuk membuka</span></h2>
+      <div class="desk" id="liveGrid"></div>
       <div class="small" id="orderStats" style="margin-top:10px"></div>
       <div class="small" id="missStats" style="margin-top:6px"></div>
       <div class="small" id="simStats" style="margin-top:6px"></div>
-      <div class="small" id="edgeRules" style="margin-top:10px"></div>
+      <details class="settings rules"><summary>📜 Aturan Edge scan &amp; batas</summary><div class="small" id="edgeRules" style="margin-top:8px"></div></details>
     </section>
 
     <!-- uang asli -->
@@ -552,13 +765,36 @@
       </div>
       <div class="stop" id="stopBanner" role="alert"></div>
       <div class="stop goal" id="goalBanner" role="status"></div>
+      <div class="book">
+        <div class="book-main">
+          <div class="book-lbl">BUKU UANG ASLI · TOTAL UNTUNG/RUGI</div>
+          <b class="book-num num" id="acTotal">–</b>
+          <div class="book-sub">ROI <b id="acRoi">–</b> · dari modal <b id="acModalTxt">–</b></div>
+          <div class="book-sub" id="acDays"></div>
+        </div>
+        <div class="book-chart"><canvas id="equity" role="img" aria-label="Grafik saldo uang asli"></canvas><span>saldo · 30 taruhan terakhir</span></div>
+      </div>
       <div class="tiles" style="margin-top:12px">
         <div class="tile"><span>Saldo</span><b class="num" id="acBalance">–</b></div>
         <div class="tile"><span>Hari ini</span><b class="num" id="acToday">–</b></div>
         <div class="tile" title="Target untung harian: setelah tercapai bot berhenti membeli uang asli sampai besok. Target bukan jaminan."><span id="acGoalLabel">Target hari ini</span><b class="num" id="acGoal">–</b><div class="goal-bar"><i id="acGoalBar"></i></div></div>
-        <div class="tile"><span>Total untung/rugi</span><b class="num" id="acTotal">–</b></div>
-        <div class="tile"><span>Taruhan (menang/kalah)</span><b class="num" id="acCount">–</b></div>
-        <div class="tile"><span>ROI</span><b class="num" id="acRoi">–</b></div>
+        <div class="tile"><span>Menang / kalah</span><b class="num" id="acCount">–</b></div>
+        <div class="tile"><span>Win rate</span><b class="num" id="acRate">–</b></div>
+        <div class="tile"><span>Untung terbesar</span><b class="num pos" id="acBest">–</b></div>
+      </div>
+      <div class="term" id="betTerm">
+        <div class="term-bar"><i></i><i></i><i></i><span class="tt">sniper — buku-taruhan</span><span class="tr" id="termTags"></span></div>
+        <div class="term-body">
+          <div class="term-cmd"><span class="pr">$</span>btc5m-live <span class="fl">--taruhan</span> <span class="cm"># uang asli, terbaru di atas</span><span class="caret"></span></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th class="hx">#</th><th>Ronde</th><th>Market</th><th>Sisi</th><th class="r">Jumlah</th><th class="r hx">Harga</th><th>Hasil</th><th class="r">Untung</th><th class="r">Saldo</th><th></th></tr></thead>
+              <tbody id="betBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="term-status"><span class="tsn">sniper</span><span class="tsw">0:taruhan*</span><span class="tsw">1:saldo</span>
+          <span class="tsbar"><i id="tsWinBar"></i></span><span id="tsWin">–</span><span class="tsr" id="tsFills">–</span></div>
       </div>
       <form class="bet-form" id="betForm" autocomplete="off">
         <label>Ronde<select id="betRound"></select></label>
@@ -568,12 +804,6 @@
         <button class="btn primary" type="submit">Catat taruhan</button>
       </form>
       <div class="preview" id="betPreview">Isi dua angka dari app: "Jumlah USDT" dan "Untuk Dimenangkan".</div>
-      <div class="table-wrap" style="margin-top:10px; max-height:300px">
-        <table>
-          <thead><tr><th>#</th><th>Aset</th><th>Ronde</th><th>Sisi</th><th class="r">Jumlah</th><th class="r">Menang jadi</th><th class="r">Harga</th><th>Status</th><th class="r">Untung/rugi</th><th></th></tr></thead>
-          <tbody id="betBody"></tbody>
-        </table>
-      </div>
       <details class="settings">
         <summary>⚙ Pengaturan modal &amp; batas</summary>
         <form id="acForm">
@@ -607,7 +837,13 @@
     <!-- events + manual -->
     <section class="card span-5" aria-label="Aktivitas">
       <h2>Aktivitas bot</h2>
-      <ul class="feed" id="feed"></ul>
+      <div class="term">
+        <div class="term-bar"><i></i><i></i><i></i><span class="tt">sniper — aktivitas</span><span class="tr"><em style="color:#39ff88">live</em></span></div>
+        <div class="term-body">
+          <ul class="feed" id="feed"></ul>
+          <div class="term-cmd"><span class="pr">❯</span><span class="cm">menunggu peristiwa berikutnya</span><span class="caret"></span></div>
+        </div>
+      </div>
       <h2 style="margin-top:16px">Koreksi target manual</h2>
       <div class="small">Pakai hanya jika angka "Harga yang Perlu Dikalahkan" di app berbeda dari bot. Berlaku untuk ronde ini saja.</div>
       <form class="form" id="strikeForm">
@@ -621,6 +857,14 @@
   <footer>Bot memberi sinyal dan bisa menembak otomatis lewat API resmi. Tidak ada jaminan menang. Pakai modal yang siap hilang.</footer>
 </div>
 <div class="toast" id="toast" role="status"></div>
+<div id="cursors" aria-hidden="true"></div>
+<div class="winpop" id="winPop" role="status" aria-live="polite"><small id="winPopTag">UANG ASLI · MENANG</small><b class="num" id="winPopNum">+$0.00</b><span id="winPopSub"></span></div>
+<div class="statusbar" id="statusBar">
+  <span class="sb-live" id="sbLive"><i></i><b id="sbConn">LIVE</b></span>
+  <span id="sbMarket">–</span><span id="sbLeft" class="num">--:--</span><span class="sb-sep">│</span>
+  <span class="sb-wide">hari ini</span><span id="sbToday" class="num">–</span><span class="sb-prog"><i id="sbProg"></i></span><span id="sbGoal" class="num">–</span>
+  <span class="sb-sep sb-wide">│</span><span id="sbWL" class="num sb-wide">–</span>
+</div>
 
 <script>
 "use strict";
@@ -732,12 +976,106 @@ function celebrate(a) {
   if (!prev) return;
   const tile = $("acToday") && $("acToday").closest(".tile");
   const delta = (a.pnl_total ?? 0) - (prev.pnl ?? 0);
-  if (a.wins > prev.wins) { confetti(a.wins - prev.wins > 1 ? 200 : 130); floatText(tile, delta > 0 ? smoney(delta) : "MENANG!", "#7ee787"); }
+  if (a.wins > prev.wins) {
+    confetti(a.wins - prev.wins > 1 ? 200 : 130); floatText(tile, delta > 0 ? smoney(delta) : "MENANG!", "#7ee787");
+    winPopup(delta, a); pulseNode("nDone", "win"); pokeCursor("klaim", ".book");
+  }
   else if (a.losses > prev.losses && tile) {
     tile.classList.remove("shake"); void tile.offsetWidth; tile.classList.add("shake"); setTimeout(() => tile.classList.remove("shake"), 1100);
     floatText(tile, delta < 0 ? smoney(delta) : "KALAH", "#ff8b8d");
   }
   if (a.target_hit && !prev.hit) { confetti(260, ["#2ea043", "#7ee787", "#f0b90b", "#ffffff"]); toast("🎯 Target harian tercapai!"); }
+}
+const ASSET_COLORS = { BTC: "#ff9f1a", ETH: "#9d8cff", BNB: "#ffd23f", SOL: "#d36bff", XAU: "#ffd700", PAXG: "#ffd700" };
+const NEON = ["#00e5ff", "#ff3df2", "#39ff88", "#ffb800", "#5ab0ff", "#ff6b9a", "#8b5cf6"];
+function assetColor(a) {
+  a = String(a || "").toUpperCase();
+  if (ASSET_COLORS[a]) return ASSET_COLORS[a];
+  let h = 7; for (const ch of a) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return NEON[h % NEON.length];
+}
+function typeInto(node, text) {
+  if (FX.reduce || !text) { node.textContent = text; return; }
+  node.textContent = ""; let i = 0; const step = Math.max(1, Math.ceil(text.length / 45));
+  const t = setInterval(() => { i += step; node.textContent = text.slice(0, i); if (i >= text.length) clearInterval(t); }, 18);
+}
+function setText(id, v) { const n = $(id); if (n && n.textContent !== v) n.textContent = v; }
+function updateStatusBar(a) {
+  if (!a) return;
+  setText("sbToday", smoney(a.pnl_today ?? 0));
+  const today = $("sbToday"); today.className = "num " + (a.pnl_today > 0 ? "pos" : a.pnl_today < 0 ? "neg" : "");
+  const target = (a.settings && a.settings.target_harian) || 0;
+  const share = target > 0 ? Math.max(0, Math.min(1, (a.pnl_today || 0) / target)) : 0;
+  $("sbProg").style.width = (share * 100).toFixed(0) + "%";
+  setText("sbGoal", target > 0 ? `🎯${Math.round(share * 100)}%` : "target mati");
+  $("statusBar").title = target > 0 ? `Target harian ${money(target)}: ${Math.round(share * 100)}% tercapai` : "Target harian mati";
+  setText("sbWL", `${a.wins ?? 0}/${a.losses ?? 0} · saldo ${money(a.balance)}`);
+}
+function pulseNode(id, cls) {
+  const n = $(id); if (!n) return;
+  n.classList.remove(cls); void n.offsetWidth; n.classList.add(cls);
+  clearTimeout(n["_t" + cls]); n["_t" + cls] = setTimeout(() => n.classList.remove(cls), 2600);
+}
+function winPopup(delta, a) {
+  const w = $("winPop"); if (!w) return;
+  $("winPopNum").textContent = delta > 0 ? smoney(delta) : "MENANG!";
+  $("winPopSub").textContent = `saldo ${money(a.balance)} · hari ini ${smoney(a.pnl_today)}`;
+  w.classList.remove("show"); void w.offsetWidth; w.classList.add("show");
+  clearTimeout(winPopup.h); winPopup.h = setTimeout(() => w.classList.remove("show"), 2800);
+}
+// Kursor "agen" yang berpindah antar panel: hiasan yang menunjukkan bagian bot yang sedang bekerja.
+const AGENTS = [
+  { name: "scan", color: "#00e5ff", targets: ["#liveGrid .mk[data-key]", "#edgeScan", "#nEdge", "#chartBox"] },
+  { name: "model", color: "#a78bfa", targets: ["#seg", "#ring", "#nModel", "#price"] },
+  { name: "order", color: "#ffb800", targets: ["#autoBox", "#betBody tr", "#nOrder"] },
+  { name: "risk", color: "#ff3df2", targets: [".tile", "#guardFill", "#sbProg"] },
+  { name: "klaim", color: "#39ff88", targets: ["#nDone", ".book", "#acToday"] },
+];
+function visibleTargets(sels) {
+  const out = [];
+  for (const sel of sels) for (const n of document.querySelectorAll(sel)) {
+    const r = n.getBoundingClientRect();
+    if (r.width < 6 || r.height < 6 || r.bottom < 50 || r.top > innerHeight - 70 || r.right < 0 || r.left > innerWidth - 40) continue;
+    out.push(n);
+  }
+  return out;
+}
+function moveCursor(a, node, click) {
+  const r = node.getBoundingClientRect();
+  const x = r.left + scrollX + r.width * (0.15 + Math.random() * 0.55), y = r.top + scrollY + r.height * (0.2 + Math.random() * 0.5);
+  a.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; a.el.classList.add("show");
+  if (click) setTimeout(() => {
+    const c = el("div", "clickfx"); c.style.setProperty("--c", a.color); c.style.left = x + "px"; c.style.top = y + "px";
+    $("cursors").append(c); setTimeout(() => c.remove(), 900);
+  }, 1650);
+}
+function tickCursors() {
+  if (document.hidden) return;
+  const now = performance.now();
+  for (const a of AGENTS) {
+    if (!a.el || now < a.next) continue;
+    a.next = now + 1900 + Math.random() * 2800;
+    const t = visibleTargets(a.targets);
+    if (!t.length) { a.el.classList.remove("show"); continue; }
+    moveCursor(a, t[Math.floor(Math.random() * t.length)], Math.random() < 0.35);
+  }
+}
+function pokeCursor(name, sel) {
+  const a = AGENTS.find((x) => x.name === name); if (!a || !a.el) return;
+  const t = visibleTargets([sel]); if (!t.length) return;
+  moveCursor(a, t[0], true); a.next = performance.now() + 3800;
+}
+function initCursors() {
+  if (FX.reduce) return;
+  const layer = $("cursors");
+  for (const a of AGENTS) {
+    const c = el("div", "cur"); c.style.setProperty("--c", a.color);
+    c.innerHTML = `<svg width="16" height="19" viewBox="0 0 16 19" aria-hidden="true"><path d="M1.5 1.5 L1.5 15.5 L5.3 11.8 L8.2 17.6 L10.8 16.4 L8 10.7 L13.5 10.7 Z" fill="${a.color}" stroke="#03050a" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
+    c.append(el("span", null, a.name));
+    c.style.transform = `translate(${(innerWidth * Math.random()).toFixed(0)}px, ${(scrollY + innerHeight * 0.4).toFixed(0)}px)`;
+    layer.append(c); a.el = c; a.next = performance.now() + 400 + Math.random() * 1500;
+  }
+  setInterval(tickCursors, 350);
 }
 function renderTicker(list) {
   const box = $("ticker"), track = $("tickerTrack");
@@ -752,7 +1090,8 @@ function renderTicker(list) {
       for (const a of items) {
         const k = a.key || a.asset;
         const tk = el("span", "tk"); tk.dataset.key = k;
-        tk.append(el("span", "tk-name", (a.label || k).replace("-", " ")), el("span", "tk-price num", "–"), el("span", "tk-lead num", ""),
+        const dt = el("span", "tk-dot"); dt.style.color = assetColor(a.asset);
+        tk.append(dt, el("span", "tk-name", (a.label || k).replace("-", " ")), el("span", "tk-price num", "–"), el("span", "tk-lead num", ""),
                   el("span", "badge tk-mode", ""));
         tk.onclick = () => switchMarket(a.asset, a.tf);
         track.append(tk);
@@ -829,6 +1168,7 @@ function connect() {
 function setConn(ok, why) {
   $("connDot").className = "dot " + (ok ? "live" : "warn");
   $("connTxt").textContent = ok ? "LIVE" : (why || "menyambung ulang…");
+  const sb = $("sbLive"); if (sb) { sb.classList.toggle("off", !ok); $("sbConn").textContent = ok ? "LIVE" : "SAMBUNG…"; }
 }
 function pushPoint(d) {
   if (d.price == null || !d.round) return;
@@ -995,6 +1335,7 @@ function showMarket(d) {
   document.querySelectorAll(".assetName").forEach((e) => { e.textContent = a; });
   document.querySelectorAll(".tfName").forEach((e) => { e.textContent = big; });
   document.title = `${a} ${big} Sniper`;
+  setText("sbMarket", `${a} ${tf}`);
   $("chart").setAttribute("aria-label", `Grafik harga ${a} dalam ronde ${TF_TXT[tf] || tf} berjalan`);
   $("journalLink").href = `/api/journal.csv?aset=${encodeURIComponent(a)}&durasi=${encodeURIComponent(tf)}`;
 }
@@ -1049,6 +1390,11 @@ function applyState(d) {
   }
   renderGuard(d);
   renderSignal(d);
+  if (d.price != null) { setText("nPriceTxt", usd(d.price, d.price >= 1000 ? 0 : 2)); $("nPrice").classList.add("on"); }
+  if (d.p_up != null) {
+    const up = d.p_up >= 0.5;
+    setText("nModelTxt", `${up ? "▲" : "▼"} ${pct(up ? d.p_up : 1 - d.p_up, 0)}`); $("nModel").classList.add("on");
+  }
 }
 
 function renderTelegram(t) {
@@ -1162,8 +1508,10 @@ function renderFeed(events, reset) {
   if (reset) feed.replaceChildren();
   for (const e of (reset ? events.slice().reverse() : events)) {
     if (e.type === "round") continue;
-    const li = el("li", reset ? null : "in");
-    li.append(el("time", "num", hms(e.time)), el("span", "ic", ICONS[e.type] || "•"), el("span", null, e.message));
+    const cls = e.type === "bet" ? (/MENANG/.test(e.message) ? "t-win" : /KALAH/.test(e.message) ? "t-loss" : "t-bet") : "t-" + e.type;
+    const li = el("li", (reset ? "" : "in ") + cls), msg = el("span", null, e.message);
+    li.append(el("time", "num", hms(e.time)), el("span", "ic", ICONS[e.type] || "•"), msg);
+    if (!reset) typeInto(msg, e.message);
     feed.prepend(li);
   }
   while (feed.children.length > 40) feed.lastChild.remove();
@@ -1171,6 +1519,9 @@ function renderFeed(events, reset) {
 
 function renderOrders(o) {
   const box = $("orderStats"); if (!box) return;
+  setText("nOrderTxt", o && o.total ? `${o.filled}/${o.total} terisi` : "belum ada");
+  setText("tsFills", o && o.total ? `${o.filled}/${o.total} order terisi` : "0 order");
+  if (o && o.total) $("nOrder").classList.add("on");
   if (!o || !o.total) { box.textContent = "Order live: belum ada order tercatat."; return; }
   const bad = Object.entries(o.by_market || {}).filter(([, c]) => c.failed).map(([m, c]) => `${m} ${c.failed}/${c.total}`);
   box.textContent = `Order live: ${o.total} dikirim · ${o.filled} terisi · ${o.failed} gagal`
@@ -1193,7 +1544,8 @@ function handleEvents(events) {
   renderFeed(events, false);
   for (const e of events) {
     if (e.type === "signal") { flash(); alarm("signal", e); prefillFromSignal(e); }
-    else if (e.type === "bet") { refreshAccount(); }
+    else if (e.type === "bet") { refreshAccount(); pulseNode("nOrder", "fire"); pokeCursor("order", "#betBody tr"); }
+    else if (e.type === "auto") { pulseNode("nOrder", "fire"); pokeCursor("order", "#autoBox"); }
     else if (e.type === "cancel") { alarm("cancel", e); }
     else if (e.type === "settle" && e.row) {
       S.history = [e.row].concat(S.history.filter((h) => h.start !== e.row.start)).slice(0, 60);
@@ -1257,6 +1609,11 @@ function renderEdge(e) {
     box.textContent = st.reason || "menunggu data…";
   }
   if (e.note) box.append(el("div", "small", "⏳ " + e.note));
+  const ne = $("nEdge");
+  if (ne) {
+    setText("nEdgeTxt", st.ask != null && st.p != null ? `app ${pct(st.ask, 0)}·${pct(st.p, 0)}` : (st.reason || "menunggu").slice(0, 18));
+    ne.classList.toggle("hot", !!st.ok); ne.classList.toggle("on", e.mode === "nyata" || e.mode === "simulasi");
+  }
   const cfg = e.settings || {};
   const bs = e.basis || {};
   const tr = bs.tracking;
@@ -1296,6 +1653,17 @@ function renderAccount(a) {
   const cnt = $("acCount"), cntTxt = `${a.wins}/${a.losses}`;
   if (cnt.textContent !== cntTxt) { if (cnt.textContent !== "–") bump(cnt, a.wins > (FX.lastAcc ? FX.lastAcc.wins : 0)); cnt.textContent = cntTxt; }
   countTo($("acRoi"), a.roi == null ? null : a.roi * 100, (v) => v == null ? "–" : (v >= 0 ? "+" : "") + v.toFixed(2) + "%");
+  const doneN = (a.wins || 0) + (a.losses || 0);
+  countTo($("acRate"), doneN ? (a.wins || 0) / doneN * 100 : null, (v) => v == null ? "–" : Math.round(v) + "%");
+  if (a.settings && a.settings.modal_awal != null) $("acModalTxt").textContent = money(a.settings.modal_awal);
+  const days = (a.by_day || []).filter((x) => x.bets);
+  $("acDays").textContent = days.length ? "per hari: " + days.slice(0, 4).map((x) => `${dmy(x.day_start)} ${smoney(x.pnl)}`).join(" · ") : "";
+  $("acTotal").classList.add("book-num");
+  updateStatusBar(a);
+  const nd = $("nDoneTxt"); if (nd) nd.textContent = `${a.wins ?? 0}/${a.losses ?? 0} ${smoney(a.pnl_today ?? 0)}`;
+  const nD = $("nDone"); if (nD) nD.classList.toggle("on", (a.pnl_today || 0) > 0);
+  const tw = $("tsWin"); if (tw) tw.textContent = doneN ? `${Math.round((a.wins || 0) / doneN * 100)}% menang · ${a.wins}/${a.losses}` : "belum ada";
+  const tb = $("tsWinBar"); if (tb) tb.style.width = (doneN ? (a.wins || 0) / doneN * 100 : 0) + "%";
   const st = a.settings || {};
   const banner = $("stopBanner");
   if (a.stop_today) { banner.textContent = `⛔ Batas rugi harian ${money(st.batas_rugi_harian)} tercapai (hari ini ${smoney(a.pnl_today)}). Berhenti bertaruh hari ini.`; banner.classList.add("show"); }
@@ -1322,56 +1690,103 @@ function renderAccount(a) {
 }
 const LIVE_MODE_TXT = { nyata: "💰 ASLI", simulasi: "🧪 SIM", off: "⏹ OFF" };
 function renderLive() {
-  const body = $("liveBody"); if (!body) return;
+  const grid = $("liveGrid"); if (!grid) return;
   const a = S.account || {}, by = a.by_market || {};
   const curKey = S.state ? `${S.state.asset}-${S.state.tf || "5m"}` : null;
   const list = (S.assets && S.assets.length) ? S.assets
-    : [{ key: curKey || "BTC-5m", label: (curKey || "BTC-5m").replace("-", " "),
+    : [{ key: curKey || "BTC-5m", asset: (curKey || "BTC-5m").split("-")[0], label: (curKey || "BTC-5m").replace("-", " "),
          mode: S.state && S.state.edge ? S.state.edge.mode : null }];
   const all = list.map((x) => x.key).concat(Object.keys(by).filter((k) => !list.some((x) => x.key === k)));
-  // Market saham/komoditas yang masih simulasi dan belum punya taruhan asli diringkas jadi satu baris.
+  // Market saham/komoditas yang masih simulasi dan belum punya taruhan asli diringkas jadi satu kartu.
   const quiet = (k) => { const x = list.find((y) => y.key === k) || {}; return x.relative && x.mode !== "nyata" && !by[k] && k !== curKey; };
   const names = all.filter((k) => !quiet(k)), hidden = all.filter(quiet);
-  body.replaceChildren();
-  const row = (cells) => { const tr = document.createElement("tr"); tr.append(...cells); body.append(tr); return tr; };
-  const pnlTd = (v) => el("td", "r num " + (v > 0 ? "pos" : v < 0 ? "neg" : ""), smoney(v ?? 0));
-  for (const name of names) {
-    const s = by[name] || {}, info = list.find((x) => x.key === name) || {};
-    const done = (s.wins || 0) + (s.losses || 0);
-    const mode = el("td"); mode.append(el("span", "badge " + (info.mode === "nyata" ? "ok" : ""), LIVE_MODE_TXT[info.mode] || "–"));
-    const tr = row([el("td", null, info.label || name.replace("-", " ")), mode, el("td", "r num", String(s.bets || 0) + (s.open_amount ? ` (+${money(s.open_amount)} terbuka)` : "")),
-      el("td", "r num", `${s.wins || 0}/${s.losses || 0}`), el("td", "r num", done ? pct(s.wins / done, 0) : "–"),
-      pnlTd(s.pnl_today), pnlTd(s.pnl_total), el("td", "small", info.edge_reason || "–")]);
-    if (name === curKey) tr.style.background = "var(--surface-2)";
+  const keys = names.join(",") + "|" + hidden.length;
+  if (grid.dataset.keys !== keys) {
+    grid.replaceChildren();
+    for (const name of names) {
+      const info = list.find((x) => x.key === name) || {};
+      const asset = info.asset || name.split("-")[0];
+      const card = el("div", "mk"); card.dataset.key = name;
+      const head = el("div", "mk-head"), nm = el("span", "mk-name"), dot = el("i");
+      nm.style.color = assetColor(asset); nm.append(dot, el("span", null, info.label || name.replace("-", " ")));
+      head.append(nm, el("span", "mk-mode", "–"));
+      const eq = el("div", "eq"); for (let i = 0; i < 10; i++) eq.append(el("b"));
+      const l1 = el("div", "mk-line"), l2 = el("div", "mk-line"), l3 = el("div", "mk-line");
+      l1.append(el("span", "mk-bets"), el("span", "mk-rate"));
+      l2.append(el("span", null, "hari ini"), el("span", "mk-today"));
+      l3.append(el("span", null, "total"), el("span", "mk-total"));
+      card.append(head, eq, l1, l2, l3, el("div", "mk-why"));
+      if (info.asset) card.onclick = () => { switchMarket(info.asset, info.tf); window.scrollTo({ top: 0, behavior: "smooth" }); };
+      grid.append(card);
+    }
+    if (hidden.length) grid.append(el("div", "mk quiet", `+ ${hidden.length} market saham/komoditas mode simulasi (hasilnya di baris 🧪 Simulasi di bawah)`));
+    const sum = el("div", "mk sum"); sum.id = "deskSum"; grid.append(sum);
+    grid.dataset.keys = keys;
   }
-  if (hidden.length) {
-    const td = el("td", "small", `+ ${hidden.length} market saham/komoditas mode simulasi (hasilnya di baris 🧪 Simulasi di bawah)`);
-    td.colSpan = 8; row([td]);
+  for (const card of grid.querySelectorAll(".mk[data-key]")) {
+    const name = card.dataset.key, s2 = by[name] || {}, info = list.find((x) => x.key === name) || {};
+    const done = (s2.wins || 0) + (s2.losses || 0);
+    card.classList.toggle("is-cur", name === curKey);
+    card.classList.toggle("live", info.mode === "nyata");
+    card.querySelector(".mk-mode").textContent = LIVE_MODE_TXT[info.mode] || "–";
+    const p = info.p_up, up = p == null ? null : p >= 0.5;
+    const eq = card.querySelector(".eq");
+    eq.style.setProperty("--c", up == null ? "var(--text-muted)" : up ? "var(--up)" : "var(--down)");
+    eq.style.setProperty("--amp", p == null ? 0.3 : (0.35 + Math.min(1, Math.abs(p - 0.5) * 2) * 0.65).toFixed(2));
+    const bets = card.querySelector(".mk-bets"); bets.replaceChildren(el("b", null, String(s2.bets || 0)), document.createTextNode(` taruhan · ${s2.wins || 0}/${s2.losses || 0}`));
+    card.querySelector(".mk-rate").textContent = done ? pct(s2.wins / done, 0) : (p == null ? "–" : `${up ? "▲" : "▼"} ${pct(up ? p : 1 - p, 0)}`);
+    const td = card.querySelector(".mk-today"); td.textContent = smoney(s2.pnl_today ?? 0); td.className = "mk-today " + (s2.pnl_today > 0 ? "pos" : s2.pnl_today < 0 ? "neg" : "");
+    const tt = card.querySelector(".mk-total"); tt.textContent = smoney(s2.pnl_total ?? 0) + (s2.open_amount ? ` (+${money(s2.open_amount)})` : ""); tt.className = "mk-total " + (s2.pnl_total > 0 ? "pos" : s2.pnl_total < 0 ? "neg" : "");
+    const why = card.querySelector(".mk-why"), reason = info.edge_reason || "–";
+    if (why.textContent !== reason) why.textContent = reason;
   }
-  const tot = row([el("td", null, "Semua"), el("td"), el("td", "r num", String(a.bets_total ?? 0)),
-    el("td", "r num", `${a.wins ?? 0}/${a.losses ?? 0}`), el("td", "r num", a.bets_total ? pct((a.wins || 0) / a.bets_total, 0) : "–"),
-    pnlTd(a.pnl_today), pnlTd(a.pnl_total), el("td", "small", a.stop_today ? "⛔ batas rugi harian tercapai" : "")]);
-  tot.style.fontWeight = "700";
+  const sum = $("deskSum");
+  if (sum) {
+    sum.replaceChildren(el("span", null, "SEMUA MARKET"),
+      el("b", "big " + (a.pnl_total > 0 ? "pos" : a.pnl_total < 0 ? "neg" : ""), smoney(a.pnl_total ?? 0)),
+      el("span", null, `${a.bets_total ?? 0} taruhan · ${a.wins ?? 0}/${a.losses ?? 0} · win rate ${a.bets_total ? pct((a.wins || 0) / a.bets_total, 0) : "–"}`),
+      el("span", a.pnl_today > 0 ? "pos" : a.pnl_today < 0 ? "neg" : null, "hari ini " + smoney(a.pnl_today ?? 0)),
+      el("span", null, a.stop_today ? "⛔ batas rugi harian tercapai" : ""));
+  }
 }
 function renderBets(bets) {
   const body = $("betBody"); body.replaceChildren();
   const first = !FX.betIds; FX.betIds = FX.betIds || new Set();
+  let book = S.account && S.account.balance != null ? S.account.balance : null;
+  const tags = new Set();
   bets.forEach((b, i) => {
     const tr = document.createElement("tr");
     if (first) { tr.className = "row-in"; tr.style.animationDelay = Math.min(i * 45, 700) + "ms"; }
     else if (!FX.betIds.has(b.id)) tr.className = "row-new";
     FX.betIds.add(b.id);
-    tr.append(el("td", "num", "#" + b.id), el("td", null, `${b.aset || "BTC"} ${tfOf(b.durasi)}`), el("td", "num", hms(b.ronde_mulai_epoch, false)),
-      el("td", null, (b.sisi === "NAIK" ? "▲ " : "▼ ") + b.sisi), el("td", "r num", money(b.jumlah)),
-      el("td", "r num", money(b.untuk_dimenangkan)), el("td", "r num", pct(b.jumlah / b.untuk_dimenangkan)));
-    const stc = el("td", b.status === "MENANG" ? "res-win" : b.status === "KALAH" ? "res-loss" : null,
-      b.status === "MENANG" ? "✓ MENANG" : b.status === "KALAH" ? "✗ KALAH" : "⏳ terbuka");
-    tr.append(stc, el("td", "r num " + (b.pnl > 0 ? "pos" : b.pnl < 0 ? "neg" : ""), b.pnl == null ? "–" : smoney(b.pnl)));
+    const asset = b.aset || "BTC"; tags.add(asset);
+    let after = null;
+    if (b.pnl != null && book != null) { after = book; book -= b.pnl; }
+    const mk = el("td"); const dm = el("span", "dotm"); dm.style.color = assetColor(asset); mk.append(dm, document.createTextNode(`${asset} ${tfOf(b.durasi)}`));
+    const side = el("td", b.sisi === "NAIK" ? "s-naik" : "s-turun", b.sisi === "NAIK" ? "▲" : "▼"); side.append(el("span", "full", " " + b.sisi));
+    tr.append(el("td", "num hx", "#" + b.id), el("td", "num", hms(b.ronde_mulai_epoch, false)), mk, side, el("td", "r num", money(b.jumlah)),
+      el("td", "r num hx", pct(b.jumlah / b.untuk_dimenangkan)));
+    tr.title = `Menang jadi ${money(b.untuk_dimenangkan)}`;
+    const res = el("td", b.status === "MENANG" ? "res-win" : b.status === "KALAH" ? "res-loss" : null,
+      b.status === "MENANG" ? "✓" : b.status === "KALAH" ? "✗" : "⏳");
+    res.append(el("span", "full", b.status === "MENANG" ? " MENANG" : b.status === "KALAH" ? " KALAH" : " terbuka")); tr.append(res);
+    tr.append(el("td", "r num " + (b.pnl > 0 ? "pos" : b.pnl < 0 ? "neg" : ""), b.pnl == null ? "–" : smoney(b.pnl)));
+    tr.append(el("td", "r num book-col", after == null ? "–" : money(after)));
     const del = el("td"); const x = el("button", "xbtn", "✕"); x.title = "hapus catatan"; x.type = "button";
     x.onclick = async () => { if (!confirm(`Hapus catatan taruhan #${b.id}?`)) return; await post("/api/bet/delete", { id: b.id }); refreshAccount(); };
     del.append(x); tr.append(del); body.append(tr);
   });
   if (!bets.length) { const tr = document.createElement("tr"); const td = el("td", null, "Belum ada taruhan tercatat."); td.colSpan = 10; td.style.color = "var(--text-muted)"; tr.append(td); body.append(tr); }
+  const tg = $("termTags");
+  if (tg) { tg.replaceChildren(); for (const t of [...tags].slice(0, 6)) { const e = el("em", null, t); e.style.color = assetColor(t); tg.append(e); } }
+  // grafik saldo: 30 taruhan terakhir yang sudah selesai
+  const done = bets.filter((b) => b.pnl != null).slice().reverse();
+  if (S.account && S.account.balance != null) {
+    let v = S.account.balance - done.reduce((t, b) => t + b.pnl, 0);
+    S.equity = [{ v, win: null }].concat(done.map((b) => ({ v: (v += b.pnl), win: b.status === "MENANG" })));
+  }
+  const best = done.reduce((m, b) => Math.max(m, b.pnl), -Infinity);
+  if ($("acBest")) countTo($("acBest"), isFinite(best) && best > 0 ? best : null, (v) => v == null ? "–" : smoney(v));
 }
 async function post(url, data) {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
@@ -1568,6 +1983,22 @@ function draw() {
     const ly = d.signal.side === "NAIK" ? Math.min(T + ph - 6, sy + 20) : Math.max(T + 12, sy - 12);
     ctx.fillText(sl, Math.max(L + 2, sx - sw - 10), ly);
   }
+  // penanda taruhan uang asli di ronde ini
+  const betsHere = ((S.account && S.account.recent) || []).filter((b) => b.ronde_mulai_epoch === x0
+    && (b.aset || "BTC") === (d.asset || "BTC") && (b.durasi || 300) === (x1 - x0));
+  for (const b of betsHere) {
+    if (!pts.length) break;
+    const t = Math.min(Math.max(b.waktu || x0, x0), x1);
+    let near = pts[0]; for (const p of pts) if (Math.abs(p[0] - t) < Math.abs(near[0] - t)) near = p;
+    const bx = X(t), by = Y(near[1]), upb = b.sisi === "NAIK", colb = upb ? "#14e6c0" : "#ff4566";
+    ctx.save(); ctx.shadowColor = colb; ctx.shadowBlur = 10; ctx.fillStyle = colb; ctx.beginPath();
+    if (upb) { ctx.moveTo(bx, by - 9); ctx.lineTo(bx - 7, by + 4); ctx.lineTo(bx + 7, by + 4); }
+    else { ctx.moveTo(bx, by + 9); ctx.lineTo(bx - 7, by - 4); ctx.lineTo(bx + 7, by - 4); }
+    ctx.closePath(); ctx.fill(); ctx.restore();
+    const lab = `${upb ? "BELI ▲" : "BELI ▼"} ${money(b.jumlah)}`; ctx.font = "700 10px ui-monospace, monospace";
+    const lw = ctx.measureText(lab).width + 10, lx2 = Math.min(Math.max(bx - lw / 2, L), L + pw - lw), ly2 = upb ? by + 10 : by - 24;
+    ctx.fillStyle = colb; ctx.fillRect(lx2, ly2, lw, 15); ctx.fillStyle = "#03050a"; ctx.fillText(lab, lx2 + 5, ly2 + 11);
+  }
   // titik akhir (berdenyut)
   if (price && pts.length) {
     const lx = X(pts[pts.length - 1][0]), ly = Y(price);
@@ -1610,15 +2041,41 @@ function frame() {
     const cfg = S.cfg || { window_start: 20, window_end: 3 };
     const ring = $("ring");
     ring.className = "ring" + (left <= cfg.window_end ? " final" : left <= cfg.window_start ? " window" : "");
-    arc.setAttribute("stroke", left <= cfg.window_end ? "#e5383b" : left <= cfg.window_start ? "#f0b90b" : "#338ced");
+    arc.setAttribute("stroke", left <= cfg.window_end ? "#ff4566" : left <= cfg.window_start ? "#ffc83d" : "#00e5ff");
     $("nowTxt").textContent = hms(now) + (S.zone != null ? ` UTC${S.zone >= 0 ? "+" : "−"}${Math.abs(S.zone / 60)}` : "");
+    setText("sbLeft", countdown(left));
   }
   draw();
+  drawEquity();
   requestAnimationFrame(frame);
+}
+function drawEquity() {
+  const c2 = $("equity"); if (!c2) return;
+  const W = c2.clientWidth, H = c2.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (!W || !H) return;
+  const r = c2.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return;
+  if (c2.width !== Math.round(W * dpr) || c2.height !== Math.round(H * dpr)) { c2.width = Math.round(W * dpr); c2.height = Math.round(H * dpr); }
+  const g = c2.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const pts = S.equity || [];
+  if (pts.length < 2) { g.fillStyle = "#5a6b8e"; g.font = "11px ui-monospace, monospace"; g.fillText("menunggu taruhan selesai…", 8, H / 2); return; }
+  let lo = Infinity, hi = -Infinity; for (const p of pts) { lo = Math.min(lo, p.v); hi = Math.max(hi, p.v); }
+  const pad = Math.max((hi - lo) * 0.12, 1); lo -= pad; hi += pad;
+  const L = 4, R = 8, T = 16, B = 6, X = (i) => L + i / (pts.length - 1) * (W - L - R), Y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
+  const up = pts[pts.length - 1].v >= pts[0].v, col = up ? "57,255,136" : "255,69,102";
+  const grad = g.createLinearGradient(0, T, 0, H); grad.addColorStop(0, `rgba(${col},.32)`); grad.addColorStop(1, `rgba(${col},0)`);
+  g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(X(i), Y(p.v)) : g.moveTo(X(i), Y(p.v))));
+  g.lineTo(X(pts.length - 1), H); g.lineTo(X(0), H); g.closePath(); g.fillStyle = grad; g.fill();
+  g.save(); g.shadowColor = `rgba(${col},.95)`; g.shadowBlur = FX.reduce ? 0 : 12; g.strokeStyle = `rgb(${col})`; g.lineWidth = 2.2; g.lineJoin = "round";
+  g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(X(i), Y(p.v)) : g.moveTo(X(i), Y(p.v)))); g.stroke(); g.restore();
+  pts.forEach((p, i) => { if (p.win == null) return; g.fillStyle = p.win ? "#39ff88" : "#ff4566"; g.beginPath(); g.arc(X(i), Y(p.v), 2.6, 0, 7); g.fill(); });
+  const lx = X(pts.length - 1), ly = Y(pts[pts.length - 1].v);
+  if (!FX.reduce) { const k = (performance.now() % 1600) / 1600; g.fillStyle = `rgba(${col},${0.5 * (1 - k)})`; g.beginPath(); g.arc(lx, ly, 4 + 12 * k, 0, 7); g.fill(); }
+  g.fillStyle = "#fff"; g.beginPath(); g.arc(lx, ly, 3.5, 0, 7); g.fill();
 }
 window.addEventListener("resize", draw);
 loadFull().catch((e) => setConn(false, "error halaman: " + e.message)).finally(connect);
 requestAnimationFrame(frame);
+initCursors();
 </script>
 </body>
 </html>
