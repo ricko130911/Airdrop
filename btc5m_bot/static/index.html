@@ -244,9 +244,177 @@
     .tab .t-head { font-size: 13px; } .tab .t-price { font-size: 13px; }
     .tab .t-mode { font-size: 10px; padding: 1px 6px; }
   }
+
+  /* ================= efek gerak (tampilan hidup) ================= */
+  @property --spin { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+  body { background: var(--bg); overflow-x: hidden; }
+  .aurora { position: fixed; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; }
+  .aurora i { position: absolute; width: 70vmax; height: 70vmax; border-radius: 50%; will-change: transform; opacity: .9; }
+  .aurora i:nth-child(1) { background: radial-gradient(circle, rgba(240,185,11,.16), transparent 62%); top: -35vmax; right: -20vmax; animation: drift1 24s ease-in-out infinite alternate; }
+  .aurora i:nth-child(2) { background: radial-gradient(circle, rgba(51,140,237,.20), transparent 62%); top: -10vmax; left: -35vmax; animation: drift2 30s ease-in-out infinite alternate; }
+  .aurora i:nth-child(3) { background: radial-gradient(circle, rgba(25,167,160,.15), transparent 62%); bottom: -40vmax; left: 10vmax; animation: drift3 36s ease-in-out infinite alternate; }
+  @keyframes drift1 { to { transform: translate(-22vmax, 18vmax) scale(1.2); } }
+  @keyframes drift2 { to { transform: translate(26vmax, 12vmax) scale(.85); } }
+  @keyframes drift3 { to { transform: translate(-14vmax, -22vmax) scale(1.15); } }
+  .gridfx { position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+    background-size: 44px 44px; animation: gridmove 14s linear infinite;
+    -webkit-mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 10%, transparent 75%); mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 10%, transparent 75%); }
+  @keyframes gridmove { to { background-position: 0 44px, 44px 0; } }
+  #fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 60; }
+
+  /* kepala */
+  .logo { position: relative; }
+  .logo svg { animation: spin360 9s linear infinite; }
+  .logo::after { content: ""; position: absolute; inset: -3px; border-radius: 14px; border: 2px solid rgba(240,185,11,.7); animation: ping 2.4s cubic-bezier(0,0,.2,1) infinite; }
+  @keyframes spin360 { to { transform: rotate(360deg); } }
+  @keyframes ping { 0% { transform: scale(1); opacity: .8; } 80%, 100% { transform: scale(1.45); opacity: 0; } }
+  .brand h1 { background: linear-gradient(90deg, #eef1f6 0%, #eef1f6 35%, #f8d33a 50%, #eef1f6 65%, #eef1f6 100%); background-size: 250% 100%;
+              -webkit-background-clip: text; background-clip: text; color: transparent; animation: shineText 6s linear infinite; }
+  @keyframes shineText { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+  .chip { background: rgba(19,24,35,.72); transition: border-color .3s, transform .2s; }
+  .chip:hover { border-color: rgba(240,185,11,.35); }
+
+  /* ticker berjalan */
+  .ticker { position: relative; overflow: hidden; margin: 0 0 14px; border-radius: 14px; background: rgba(19,24,35,.72);
+            border: 1px solid var(--hairline); box-shadow: 0 8px 30px rgba(0,0,0,.25);
+            -webkit-mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent); mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent); }
+  .ticker[hidden] { display: none; }
+  .ticker-track { display: flex; width: max-content; animation: marquee var(--dur, 50s) linear infinite; will-change: transform; }
+  .ticker:hover .ticker-track { animation-play-state: paused; }
+  .tk { display: inline-flex; align-items: center; gap: 7px; padding: 8px 16px; font-size: 12.5px; white-space: nowrap;
+        border-right: 1px solid var(--hairline); cursor: pointer; transition: background .3s; }
+  .tk:hover { background: rgba(255,255,255,.04); }
+  .tk .tk-name { color: var(--text-secondary); font-weight: 700; }
+  .tk .tk-price { color: var(--text-primary); font-weight: 650; }
+  .tk .tk-mode { font-size: 10px; }
+  .tk.f-up .tk-price { animation: tkUp .9s ease; } .tk.f-down .tk-price { animation: tkDown .9s ease; }
+  @keyframes tkUp { 30% { color: #7ee0da; text-shadow: 0 0 12px rgba(25,167,160,.9); } }
+  @keyframes tkDown { 30% { color: #ff8b8d; text-shadow: 0 0 12px rgba(229,56,59,.9); } }
+  @keyframes marquee { to { transform: translateX(-50%); } }
+  .c-up { color: #5fd3cc; } .c-down { color: #ff8b8d; }
+
+  /* kartu */
+  .card { background: linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,.008)), rgba(19,24,35,.80);
+          box-shadow: 0 12px 40px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.05);
+          animation: rise .7s cubic-bezier(.2,.8,.2,1) both; transition: border-color .3s, box-shadow .3s; }
+  .grid > .card:nth-child(2) { animation-delay: .06s; } .grid > .card:nth-child(3) { animation-delay: .12s; }
+  .grid > .card:nth-child(4) { animation-delay: .18s; } .grid > .card:nth-child(5) { animation-delay: .24s; }
+  .grid > .card:nth-child(6) { animation-delay: .30s; } .grid > .card:nth-child(7) { animation-delay: .36s; }
+  .grid > .card:nth-child(8) { animation-delay: .42s; }
+  @keyframes rise { from { opacity: 0; transform: translateY(22px) scale(.985); } }
+  @media (hover: hover) { .card:hover { border-color: rgba(240,185,11,.22); box-shadow: 0 16px 50px rgba(0,0,0,.42), 0 0 30px rgba(240,185,11,.06); } }
+  .card.fx-border::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
+    background: conic-gradient(from var(--spin), transparent 0deg, transparent 220deg, rgba(240,185,11,.85) 280deg, rgba(51,140,237,.85) 320deg, transparent 360deg);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+    animation: spinBorder 7s linear infinite; }
+  @keyframes spinBorder { to { --spin: 360deg; } }
+  .card h2::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--gold); margin-right: 8px;
+                     vertical-align: 2px; box-shadow: 0 0 10px var(--gold); animation: beacon 2.4s ease-in-out infinite; }
+  @keyframes beacon { 50% { opacity: .25; box-shadow: 0 0 2px var(--gold); } }
+
+  /* hitung mundur */
+  .ring-ticks { transform-box: fill-box; transform-origin: center; animation: spin360 40s linear infinite; }
+  .ring-sweep { transform-box: view-box; transform-origin: 75px 75px; animation: spin360 4s linear infinite; }
+  .ring.window { animation: heartbeat 1s ease-in-out infinite; }
+  @keyframes heartbeat { 50% { transform: scale(1.04); } }
+  .ring .time { text-shadow: 0 0 22px rgba(51,140,237,.35); }
+  .ring.window .time { text-shadow: 0 0 22px rgba(240,185,11,.6); }
+  .ring.final .time { text-shadow: 0 0 24px rgba(229,56,59,.8); }
+  .hero-price { display: inline-block; }
+  .hero-price.tick-up { text-shadow: 0 0 26px rgba(25,167,160,.65); animation: tickUp .6s ease; }
+  .hero-price.tick-down { text-shadow: 0 0 26px rgba(229,56,59,.65); animation: tickDown .6s ease; }
+  @keyframes tickUp { from { transform: translateY(5px); } }
+  @keyframes tickDown { from { transform: translateY(-5px); } }
+  .kv div { transition: border-color .3s, transform .25s; background: rgba(26,32,48,.75); }
+  @media (hover: hover) { .kv div:hover { border-color: rgba(51,140,237,.45); transform: translateY(-2px); } }
+
+  /* garis bergaris berjalan */
+  .seg .up { background: linear-gradient(45deg, rgba(255,255,255,.13) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.13) 50%, rgba(255,255,255,.13) 75%, transparent 75%), var(--up);
+             background-size: 26px 26px, auto; animation: bars 1.1s linear infinite; }
+  .seg .down { background: linear-gradient(45deg, rgba(255,255,255,.11) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.11) 50%, rgba(255,255,255,.11) 75%, transparent 75%), var(--down);
+               background-size: 26px 26px, auto; animation: bars 1.1s linear infinite reverse; }
+  .seg { box-shadow: 0 0 24px rgba(51,140,237,.12); }
+  @keyframes bars { from { background-position: 0 0, 0 0; } to { background-position: 26px 0, 0 0; } }
+  .meter .fill { background-image: linear-gradient(45deg, rgba(255,255,255,.18) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.18) 50%, rgba(255,255,255,.18) 75%, transparent 75%);
+                 background-size: 20px 20px; animation: bars2 1s linear infinite; box-shadow: 0 0 12px rgba(251,179,21,.45); }
+  .meter .fill.ok { box-shadow: 0 0 12px rgba(25,167,160,.6); }
+  @keyframes bars2 { to { background-position: 20px 0; } }
+
+  /* sinyal */
+  .state .icon { position: relative; }
+  .state.s-up { animation: breatheUp 1.6s ease-in-out infinite; }
+  .state.s-down { animation: breatheDown 1.6s ease-in-out infinite; }
+  .state.s-up.flash, .state.s-down.flash { animation: glow 1s ease-in-out 4; }
+  @keyframes breatheUp { 50% { box-shadow: 0 0 70px rgba(25,167,160,.5); } }
+  @keyframes breatheDown { 50% { box-shadow: 0 0 70px rgba(229,56,59,.5); } }
+  .state.s-up .icon::after, .state.s-down .icon::after { content: ""; position: absolute; inset: 0; border-radius: 12px; border: 2px solid var(--up); animation: ripple 1.4s ease-out infinite; }
+  .state.s-down .icon::after { border-color: var(--down); }
+  @keyframes ripple { to { transform: scale(1.8); opacity: 0; } }
+  .state:not(.s-up):not(.s-down):not(.s-cancel) .icon { animation: floaty 3s ease-in-out infinite; }
+  @keyframes floaty { 50% { transform: translateY(-3px); } }
+  .autobox { position: relative; overflow: hidden; background: rgba(26,32,48,.75); }
+  .autobox.live::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 35%; pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(25,167,160,.16), transparent); animation: scan 3.2s ease-in-out infinite; }
+  @keyframes scan { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+  .toggle[aria-checked="true"] { box-shadow: 0 0 16px rgba(25,167,160,.45); }
+  .btn { transition: transform .15s, filter .2s, box-shadow .2s; }
+  .btn:active { transform: scale(.96); }
+  .btn.primary { position: relative; overflow: hidden; box-shadow: 0 6px 22px rgba(240,185,11,.28); }
+  .btn.primary::after { content: ""; position: absolute; top: 0; left: 0; width: 40%; height: 100%; pointer-events: none;
+    background: linear-gradient(100deg, transparent, rgba(255,255,255,.55), transparent); animation: sheen 4s ease-in-out infinite; }
+  @keyframes sheen { 0%, 55% { transform: translateX(-120%) skewX(-20deg); } 100% { transform: translateX(320%) skewX(-20deg); } }
+
+  /* kotak angka */
+  .tile { position: relative; overflow: hidden; background: rgba(26,32,48,.78); transition: transform .25s, border-color .3s, box-shadow .3s; }
+  .tile::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; opacity: .7;
+                  background: linear-gradient(90deg, transparent, var(--gold), transparent); background-size: 200% 100%; animation: shineLine 3.5s linear infinite; }
+  @keyframes shineLine { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+  @media (hover: hover) { .tile:hover { transform: translateY(-3px); border-color: rgba(240,185,11,.3); box-shadow: 0 10px 28px rgba(0,0,0,.35); } }
+  .tile b { display: inline-block; }
+  @media (max-width: 560px) { .tile b { font-size: 19px; } .tile { padding: 9px 10px; } }
+  .tile b.bump-up { animation: bumpUp 1s ease; } .tile b.bump-down { animation: bumpDown 1s ease; }
+  @keyframes bumpUp { 30% { transform: scale(1.13); text-shadow: 0 0 20px rgba(46,160,67,.95); } }
+  @keyframes bumpDown { 30% { transform: scale(1.08); text-shadow: 0 0 20px rgba(229,56,59,.95); } }
+  .tile.shake { animation: shake .5s 2; border-color: rgba(229,56,59,.7); }
+  .goal-bar i { background: linear-gradient(45deg, rgba(255,255,255,.25) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.25) 50%, rgba(255,255,255,.25) 75%, transparent 75%), linear-gradient(90deg, #2ea043, #7ee787);
+                background-size: 16px 16px, auto; animation: bars3 .9s linear infinite; transition: width 1.2s cubic-bezier(.2,.8,.2,1); box-shadow: 0 0 12px rgba(46,160,67,.75); }
+  @keyframes bars3 { to { background-position: 16px 0, 0 0; } }
+  .stop.show { animation: drop .5s cubic-bezier(.2,.8,.2,1); }
+  .stop.goal.show { animation: drop .5s cubic-bezier(.2,.8,.2,1), goalGlow 2s ease-in-out .5s infinite; }
+  @keyframes drop { from { opacity: 0; transform: translateY(-10px) scale(.98); } }
+  @keyframes goalGlow { 50% { box-shadow: 0 0 34px rgba(46,160,67,.45); } }
+  .float-pnl { position: fixed; z-index: 61; font-size: 26px; font-weight: 800; pointer-events: none; transform: translate(-50%, 0);
+               text-shadow: 0 0 18px currentColor; animation: floatUp 2s cubic-bezier(.2,.8,.2,1) forwards; }
+  @keyframes floatUp { 0% { opacity: 0; transform: translate(-50%, 10px) scale(.7); } 15% { opacity: 1; transform: translate(-50%, 0) scale(1.15); }
+                       100% { opacity: 0; transform: translate(-50%, -90px) scale(1); } }
+
+  /* tab & tabel & aktivitas */
+  .tab, .tf { transition: transform .2s, border-color .3s, box-shadow .3s, background .3s; background: rgba(26,32,48,.78); }
+  @media (hover: hover) { .tab:hover, .tf:hover { transform: translateY(-2px); } }
+  .tab[aria-selected="true"], .tf[aria-selected="true"] { box-shadow: 0 0 0 1px #f0b90b inset, 0 0 24px rgba(240,185,11,.22); }
+  th { background: rgba(19,24,35,.97); }
+  tbody tr { transition: background .25s; }
+  @media (hover: hover) { tbody tr:hover { background: rgba(255,255,255,.035); } }
+  tr.row-in { animation: rowIn .5s cubic-bezier(.2,.8,.2,1) both; }
+  tr.row-new { animation: rowNew 2.6s ease; }
+  @keyframes rowIn { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes rowNew { 0%, 30% { background: rgba(240,185,11,.22); } 100% { background: transparent; } }
+  .feed li.in { animation: feedIn .6s cubic-bezier(.2,.8,.2,1); }
+  @keyframes feedIn { from { opacity: 0; transform: translateX(-14px); background: rgba(240,185,11,.14); } }
+  .toast { transform: translate(-50%, 16px); transition: opacity .3s, transform .35s cubic-bezier(.2,.8,.2,1);
+           background: rgba(35,42,59,.95); box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  .toast.show { transform: translate(-50%, 0); }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
 </style>
 </head>
 <body>
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="gridfx" aria-hidden="true"></div>
+<canvas id="fx" aria-hidden="true"></canvas>
 <div class="wrap">
   <header class="top">
     <div class="brand">
@@ -266,20 +434,32 @@
       <span class="chip num" id="nowTxt">–</span>
     </div>
   </header>
+  <div class="ticker" id="ticker" hidden><div class="ticker-track" id="tickerTrack"></div></div>
   <nav class="tfbar" id="groupTabs" role="tablist" aria-label="Pilih kelompok aset" hidden></nav>
   <nav class="tabs" id="assetTabs" role="tablist" aria-label="Pilih aset" hidden></nav>
   <nav class="tfbar" id="tfTabs" role="tablist" aria-label="Pilih durasi market" hidden></nav>
 
   <main class="grid">
     <!-- hero -->
-    <section class="card span-7" aria-label="Ronde berjalan">
+    <section class="card span-7 fx-border" aria-label="Ronde berjalan">
       <h2>Ronde berjalan <span class="sub" id="roundTxt"></span></h2>
       <div class="hero">
         <div class="ring" id="ring">
           <svg width="150" height="150" viewBox="0 0 150 150" aria-hidden="true">
+            <defs>
+              <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
+              <linearGradient id="sweepGrad" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#338ced" stop-opacity="0"/><stop offset="1" stop-color="#338ced" stop-opacity=".35"/>
+              </linearGradient>
+            </defs>
+            <circle class="ring-ticks" cx="75" cy="75" r="73" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="2" stroke-dasharray="1.5 7.1"/>
             <circle cx="75" cy="75" r="64" fill="none" stroke="#232a3b" stroke-width="10"/>
+            <path class="ring-sweep" d="M75 75 L131 75 A56 56 0 0 0 114.6 35.4 Z" fill="url(#sweepGrad)" opacity=".55"/>
             <circle id="ringArc" cx="75" cy="75" r="64" fill="none" stroke="#338ced" stroke-width="10" stroke-linecap="round"
-                    stroke-dasharray="402.1" stroke-dashoffset="0"/>
+                    stroke-dasharray="402.1" stroke-dashoffset="0" filter="url(#glow)"/>
+            <circle id="ringHead" cx="139" cy="75" r="5.5" fill="#eef1f6" filter="url(#glow)"/>
           </svg>
           <div class="center"><div><div class="time num" id="countdown">--:--</div><div class="lbl">hitung mundur</div></div></div>
         </div>
@@ -297,7 +477,7 @@
     </section>
 
     <!-- signal -->
-    <section class="card span-5" aria-label="Sinyal" aria-live="polite">
+    <section class="card span-5 fx-border" aria-label="Sinyal" aria-live="polite">
       <h2>Sinyal tembakan</h2>
       <div class="signal">
         <div class="state" id="state">
@@ -488,6 +668,118 @@ function serverNow() { return S.state ? S.state.t + (performance.now() - S.recvA
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 3500); }
 
+// ---------- efek gerak ----------
+const FX = { reduce: !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches), parts: [], running: false };
+function countTo(node, value, fmt) {
+  if (!node) return;
+  if (value == null || !isFinite(value)) { node.textContent = fmt(value); delete node.dataset.v; return; }
+  const prev = node.dataset.v == null ? null : parseFloat(node.dataset.v);
+  if (prev === value) { node.textContent = fmt(value); return; }
+  node.dataset.v = String(value);
+  if (prev != null) {
+    node.classList.remove("bump-up", "bump-down"); void node.offsetWidth;
+    node.classList.add(value > prev ? "bump-up" : "bump-down");
+  }
+  if (FX.reduce) { node.textContent = fmt(value); return; }
+  const from = prev == null ? 0 : prev, t0 = performance.now(), dur = prev == null ? 1100 : 700;
+  cancelAnimationFrame(node._raf);
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+    node.textContent = fmt(from + (value - from) * e);
+    if (k < 1) node._raf = requestAnimationFrame(step); else node.textContent = fmt(value);
+  };
+  node._raf = requestAnimationFrame(step);
+}
+function bump(node, up) {
+  if (!node) return;
+  node.classList.remove("bump-up", "bump-down"); void node.offsetWidth; node.classList.add(up ? "bump-up" : "bump-down");
+}
+function confetti(count = 140, colors = ["#f0b90b", "#f8d33a", "#19a7a0", "#7ee0da", "#338ced", "#ffffff"]) {
+  if (FX.reduce) return;
+  const cv = $("fx"), W = innerWidth, H = innerHeight, dpr = window.devicePixelRatio || 1;
+  cv.width = W * dpr; cv.height = H * dpr;
+  for (let i = 0; i < count; i++) {
+    const side = i % 2 ? 1 : -1;
+    FX.parts.push({ x: side > 0 ? W * 0.1 : W * 0.9, y: H * 0.55, vx: side * (3 + Math.random() * 8), vy: -(10 + Math.random() * 11),
+      r: 4 + Math.random() * 5, rot: Math.random() * 6, vr: (Math.random() - .5) * .4, c: colors[i % colors.length], life: 0,
+      ttl: 110 + Math.random() * 60, shape: Math.random() < .5 ? 0 : 1 });
+  }
+  if (FX.running) return;
+  FX.running = true;
+  const ctx2 = cv.getContext("2d");
+  const tick = () => {
+    ctx2.setTransform(dpr, 0, 0, dpr, 0, 0); ctx2.clearRect(0, 0, W, H);
+    FX.parts = FX.parts.filter((p) => p.life < p.ttl && p.y < H + 40);
+    for (const p of FX.parts) {
+      p.life++; p.vy += 0.38; p.vx *= 0.985; p.x += p.vx; p.y += p.vy; p.rot += p.vr;
+      ctx2.save(); ctx2.globalAlpha = Math.max(0, 1 - p.life / p.ttl); ctx2.translate(p.x, p.y); ctx2.rotate(p.rot); ctx2.fillStyle = p.c;
+      if (p.shape) ctx2.fillRect(-p.r, -p.r / 2.5, p.r * 2, p.r / 1.25); else { ctx2.beginPath(); ctx2.arc(0, 0, p.r / 1.6, 0, 7); ctx2.fill(); }
+      ctx2.restore();
+    }
+    if (FX.parts.length) requestAnimationFrame(tick); else { ctx2.clearRect(0, 0, W, H); FX.running = false; }
+  };
+  requestAnimationFrame(tick);
+}
+function floatText(anchor, text, color) {
+  if (FX.reduce || !anchor) return;
+  const r = anchor.getBoundingClientRect();
+  const n = el("div", "float-pnl num", text); n.style.color = color;
+  n.style.left = (r.left + r.width / 2) + "px"; n.style.top = (r.top + 6) + "px";
+  document.body.append(n); setTimeout(() => n.remove(), 2100);
+}
+function celebrate(a) {
+  const prev = FX.lastAcc; FX.lastAcc = { wins: a.wins, losses: a.losses, pnl: a.pnl_total, hit: a.target_hit };
+  if (!prev) return;
+  const tile = $("acToday") && $("acToday").closest(".tile");
+  const delta = (a.pnl_total ?? 0) - (prev.pnl ?? 0);
+  if (a.wins > prev.wins) { confetti(a.wins - prev.wins > 1 ? 200 : 130); floatText(tile, delta > 0 ? smoney(delta) : "MENANG!", "#7ee787"); }
+  else if (a.losses > prev.losses && tile) {
+    tile.classList.remove("shake"); void tile.offsetWidth; tile.classList.add("shake"); setTimeout(() => tile.classList.remove("shake"), 1100);
+    floatText(tile, delta < 0 ? smoney(delta) : "KALAH", "#ff8b8d");
+  }
+  if (a.target_hit && !prev.hit) { confetti(260, ["#2ea043", "#7ee787", "#f0b90b", "#ffffff"]); toast("🎯 Target harian tercapai!"); }
+}
+function renderTicker(list) {
+  const box = $("ticker"), track = $("tickerTrack");
+  if (!box) return;
+  const items = (list || []).filter((a) => a.price != null || a.p_up != null);
+  if (items.length < 2) { box.hidden = true; return; }
+  box.hidden = false;
+  const keys = items.map((a) => a.key || a.asset).join(",");
+  if (track.dataset.keys !== keys) {
+    track.replaceChildren();
+    for (let copy = 0; copy < 2; copy++) {
+      for (const a of items) {
+        const k = a.key || a.asset;
+        const tk = el("span", "tk"); tk.dataset.key = k;
+        tk.append(el("span", "tk-name", (a.label || k).replace("-", " ")), el("span", "tk-price num", "–"), el("span", "tk-lead num", ""),
+                  el("span", "badge tk-mode", ""));
+        tk.onclick = () => switchMarket(a.asset, a.tf);
+        track.append(tk);
+      }
+    }
+    track.dataset.keys = keys;
+    track.style.setProperty("--dur", Math.max(25, items.length * 4.5) + "s");
+  }
+  for (const a of items) {
+    const k = a.key || a.asset;
+    for (const tk of track.querySelectorAll(`[data-key="${CSS.escape(k)}"]`)) {
+      const pr = tk.querySelector(".tk-price"), old = tk.dataset.p == null ? null : parseFloat(tk.dataset.p);
+      pr.textContent = a.price == null ? "–" : usd(a.price);
+      if (old != null && a.price != null && a.price !== old) {
+        tk.classList.remove("f-up", "f-down"); void tk.offsetWidth; tk.classList.add(a.price > old ? "f-up" : "f-down");
+      }
+      if (a.price != null) tk.dataset.p = String(a.price);
+      const lead = tk.querySelector(".tk-lead");
+      if (a.p_up == null) { lead.textContent = ""; lead.className = "tk-lead num"; }
+      else { const up = a.p_up >= 0.5; lead.textContent = `${up ? "▲" : "▼"} ${pct(up ? a.p_up : 1 - a.p_up, 0)}`; lead.className = "tk-lead num " + (up ? "c-up" : "c-down"); }
+      const md = tk.querySelector(".tk-mode");
+      md.textContent = a.mode === "nyata" ? "💰" : a.mode === "simulasi" ? "🧪" : "";
+      md.style.display = md.textContent ? "" : "none";
+    }
+  }
+}
+
 // ---------- data ----------
 async function loadFull() {
   let r;
@@ -622,6 +914,7 @@ function renderTabs(list) {
     }
   }
   renderTfTabs(list, cur, curTf);
+  renderTicker(list);
   renderLive();
   renderMisses(list);
   renderSims(list);
@@ -737,6 +1030,7 @@ function applyState(d) {
     : `Referensi ${d.asset} sekarang (BID)`;
   $("strike").textContent = usd(d.strike);
   $("diff").textContent = signed(d.diff);
+  $("diff").className = "num " + (d.diff == null ? "" : d.diff >= 0 ? "c-up" : "c-down");
   $("move").textContent = d.move == null ? "–" : "±" + usd(d.move, d.price != null && d.price < 10000 ? 2 : 0);
   $("strikeSrc").textContent = d.strike_source === "manual" ? "koreksi manual" : `Binance ${d.symbol} · ${d.strike_source}`;
   const chk = $("strikeCheck");
@@ -868,7 +1162,7 @@ function renderFeed(events, reset) {
   if (reset) feed.replaceChildren();
   for (const e of (reset ? events.slice().reverse() : events)) {
     if (e.type === "round") continue;
-    const li = el("li");
+    const li = el("li", reset ? null : "in");
     li.append(el("time", "num", hms(e.time)), el("span", "ic", ICONS[e.type] || "•"), el("span", null, e.message));
     feed.prepend(li);
   }
@@ -883,7 +1177,7 @@ function renderOrders(o) {
     + (o.fail_rate != null ? ` (${pct(o.fail_rate, 0)})` : "") + (o.unclear ? ` · ${o.unclear} belum jelas` : "")
     + (bad.length ? ` · gagal per market: ${bad.join(", ")}` : "")
     + ((o.recent_failed || []).find((r) => r.detail) ? ` · gagal terakhir: ${(o.recent_failed || []).find((r) => r.detail).detail}` : "")
-    + (o.failed ? " · order gagal tidak memakai uang; bot mencoba ulang 1x bila peluang masih ada." : "");
+    + (o.failed ? ` · order gagal tidak memakai uang; bot mencoba ulang ${((S.state && S.state.edge && S.state.edge.settings) || {}).order_retries ?? 2}x bila peluang masih ada.` : "");
 }
 function renderConfig(c) {
   S.cfg = c;
@@ -994,11 +1288,14 @@ const smoney = (v) => v == null ? "–" : (v > 0 ? "+" : "") + money(v);
 function renderAccount(a) {
   if (!a) return;
   S.account = Object.assign(S.account || {}, a);
-  $("acBalance").textContent = money(a.balance);
-  const td = $("acToday"); td.textContent = smoney(a.pnl_today); td.className = "num " + (a.pnl_today > 0 ? "pos" : a.pnl_today < 0 ? "neg" : "");
-  const tt = $("acTotal"); tt.textContent = smoney(a.pnl_total); tt.className = "num " + (a.pnl_total > 0 ? "pos" : a.pnl_total < 0 ? "neg" : "");
-  $("acCount").textContent = `${a.wins}/${a.losses}`;
-  $("acRoi").textContent = a.roi == null ? "–" : (a.roi >= 0 ? "+" : "") + (a.roi * 100).toFixed(2) + "%";
+  countTo($("acBalance"), a.balance, money);
+  const td = $("acToday"); td.classList.remove("pos", "neg"); if (a.pnl_today > 0) td.classList.add("pos"); else if (a.pnl_today < 0) td.classList.add("neg");
+  countTo(td, a.pnl_today, smoney);
+  const tt = $("acTotal"); tt.classList.remove("pos", "neg"); if (a.pnl_total > 0) tt.classList.add("pos"); else if (a.pnl_total < 0) tt.classList.add("neg");
+  countTo(tt, a.pnl_total, smoney);
+  const cnt = $("acCount"), cntTxt = `${a.wins}/${a.losses}`;
+  if (cnt.textContent !== cntTxt) { if (cnt.textContent !== "–") bump(cnt, a.wins > (FX.lastAcc ? FX.lastAcc.wins : 0)); cnt.textContent = cntTxt; }
+  countTo($("acRoi"), a.roi == null ? null : a.roi * 100, (v) => v == null ? "–" : (v >= 0 ? "+" : "") + v.toFixed(2) + "%");
   const st = a.settings || {};
   const banner = $("stopBanner");
   if (a.stop_today) { banner.textContent = `⛔ Batas rugi harian ${money(st.batas_rugi_harian)} tercapai (hari ini ${smoney(a.pnl_today)}). Berhenti bertaruh hari ini.`; banner.classList.add("show"); }
@@ -1007,10 +1304,10 @@ function renderAccount(a) {
   const goal = $("goalBanner");
   if (target > 0) {
     const share = Math.max(0, Math.min(1, (a.pnl_today || 0) / target));
-    $("acGoal").textContent = `${Math.round(share * 100)}%`;
+    countTo($("acGoal"), Math.round(share * 100), (v) => `${Math.round(v)}%`);
     $("acGoalLabel").textContent = `Target ${money(target)}` + (a.target_hit ? " 🎯" : "");
     $("acGoalBar").style.width = (share * 100).toFixed(0) + "%";
-  } else { $("acGoal").textContent = "mati"; $("acGoalLabel").textContent = "Target hari ini"; $("acGoalBar").style.width = "0"; }
+  } else { delete $("acGoal").dataset.v; $("acGoal").textContent = "mati"; $("acGoalLabel").textContent = "Target hari ini"; $("acGoalBar").style.width = "0"; }
   if (target > 0 && a.target_hit) {
     goal.textContent = `🎯 Target harian ${money(target)} tercapai (hari ini ${smoney(a.pnl_today)}). `
       + (a.target_stop === false ? "Bot tetap jalan (BOT_TARGET_LANJUT=ya)." : "Bot berhenti membeli uang asli sampai besok.");
@@ -1021,6 +1318,7 @@ function renderAccount(a) {
   }
   if (a.recent) { renderBets(a.recent); renderHistory(); }
   renderLive();
+  celebrate(a);
 }
 const LIVE_MODE_TXT = { nyata: "💰 ASLI", simulasi: "🧪 SIM", off: "⏹ OFF" };
 function renderLive() {
@@ -1057,8 +1355,12 @@ function renderLive() {
 }
 function renderBets(bets) {
   const body = $("betBody"); body.replaceChildren();
-  for (const b of bets) {
+  const first = !FX.betIds; FX.betIds = FX.betIds || new Set();
+  bets.forEach((b, i) => {
     const tr = document.createElement("tr");
+    if (first) { tr.className = "row-in"; tr.style.animationDelay = Math.min(i * 45, 700) + "ms"; }
+    else if (!FX.betIds.has(b.id)) tr.className = "row-new";
+    FX.betIds.add(b.id);
     tr.append(el("td", "num", "#" + b.id), el("td", null, `${b.aset || "BTC"} ${tfOf(b.durasi)}`), el("td", "num", hms(b.ronde_mulai_epoch, false)),
       el("td", null, (b.sisi === "NAIK" ? "▲ " : "▼ ") + b.sisi), el("td", "r num", money(b.jumlah)),
       el("td", "r num", money(b.untuk_dimenangkan)), el("td", "r num", pct(b.jumlah / b.untuk_dimenangkan)));
@@ -1068,7 +1370,7 @@ function renderBets(bets) {
     const del = el("td"); const x = el("button", "xbtn", "✕"); x.title = "hapus catatan"; x.type = "button";
     x.onclick = async () => { if (!confirm(`Hapus catatan taruhan #${b.id}?`)) return; await post("/api/bet/delete", { id: b.id }); refreshAccount(); };
     del.append(x); tr.append(del); body.append(tr);
-  }
+  });
   if (!bets.length) { const tr = document.createElement("tr"); const td = el("td", null, "Belum ada taruhan tercatat."); td.colSpan = 10; td.style.color = "var(--text-muted)"; tr.append(td); body.append(tr); }
 }
 async function post(url, data) {
@@ -1209,7 +1511,8 @@ function draw() {
   }
   // jendela tembak
   const cfg = S.cfg || { window_start: 20, window_end: 3 };
-  ctx.fillStyle = "rgba(240,185,11,.08)";
+  const inWin = now >= x1 - cfg.window_start && now < x1;
+  ctx.fillStyle = `rgba(240,185,11,${inWin && !FX.reduce ? 0.08 + 0.08 * (0.5 + 0.5 * Math.sin(performance.now() / 160)) : 0.08})`;
   ctx.fillRect(X(x1 - cfg.window_start), T, X(x1 - cfg.window_end) - X(x1 - cfg.window_start), ph);
   // grid
   ctx.strokeStyle = C("--grid"); ctx.lineWidth = 1; ctx.fillStyle = C("--text-secondary");
@@ -1239,10 +1542,19 @@ function draw() {
     ctx.fillStyle = C("--surface-3"); ctx.fillRect(L + pw - tw - 12, y - 18, tw + 10, 16);
     ctx.fillStyle = C("--text-primary"); ctx.fillText(label, L + pw - tw - 7, y - 6);
   }
-  // garis harga
+  // garis harga (area bergradasi + cahaya)
   if (pts.length > 1) {
-    ctx.strokeStyle = C("--series"); ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.beginPath();
+    const grad = ctx.createLinearGradient(0, T, 0, T + ph);
+    grad.addColorStop(0, "rgba(51,140,237,.30)"); grad.addColorStop(1, "rgba(51,140,237,0)");
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1]))));
+    ctx.lineTo(X(pts[pts.length - 1][0]), T + ph); ctx.lineTo(X(pts[0][0]), T + ph); ctx.closePath();
+    ctx.fillStyle = grad; ctx.fill();
+    ctx.save();
+    ctx.shadowColor = "rgba(51,140,237,.9)"; ctx.shadowBlur = FX.reduce ? 0 : 12;
+    ctx.strokeStyle = C("--series"); ctx.lineWidth = 2.2; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.beginPath();
     pts.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1])))); ctx.stroke();
+    ctx.restore();
   }
   // sinyal
   if (d.signal) {
@@ -1256,9 +1568,13 @@ function draw() {
     const ly = d.signal.side === "NAIK" ? Math.min(T + ph - 6, sy + 20) : Math.max(T + 12, sy - 12);
     ctx.fillText(sl, Math.max(L + 2, sx - sw - 10), ly);
   }
-  // titik akhir
+  // titik akhir (berdenyut)
   if (price && pts.length) {
     const lx = X(pts[pts.length - 1][0]), ly = Y(price);
+    if (!FX.reduce) {
+      const ph2 = (performance.now() % 1500) / 1500;
+      ctx.fillStyle = `rgba(51,140,237,${0.45 * (1 - ph2)})`; ctx.beginPath(); ctx.arc(lx, ly, 6 + 14 * ph2, 0, 7); ctx.fill();
+    }
     ctx.fillStyle = C("--surface-1"); ctx.beginPath(); ctx.arc(lx, ly, 6, 0, 7); ctx.fill();
     ctx.fillStyle = C("--series"); ctx.beginPath(); ctx.arc(lx, ly, 4, 0, 7); ctx.fill();
   }
@@ -1289,6 +1605,8 @@ function frame() {
     const now = serverNow(), left = Math.max(0, d.round.end - now), total = d.round.end - d.round.start;
     $("countdown").textContent = countdown(left);
     const arc = $("ringArc"); arc.setAttribute("stroke-dashoffset", String(ARC * (1 - left / total)));
+    const th = 2 * Math.PI * (left / total), head = $("ringHead");
+    head.setAttribute("cx", (75 + 64 * Math.cos(th)).toFixed(2)); head.setAttribute("cy", (75 + 64 * Math.sin(th)).toFixed(2));
     const cfg = S.cfg || { window_start: 20, window_end: 3 };
     const ring = $("ring");
     ring.className = "ring" + (left <= cfg.window_end ? " final" : left <= cfg.window_start ? " window" : "");
