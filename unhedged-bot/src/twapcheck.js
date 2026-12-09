@@ -246,6 +246,6 @@ export function formatTwapCheck({ hours, recomputed, logged }) {
   else if (maxRel < 5e-4 && !diffs) L.push(`Kesimpulan: AKURAT untuk dipakai. Selisih terbesar hanya ${pct(maxRel)} dan pemenang UP/DOWN selalu sama dengan hasil resmi.`);
   else L.push(`Kesimpulan: ada selisih (terbesar ${pct(maxRel)}${diffs ? `, ${diffs} beda pemenang` : ''}). Periksa baris di atas.`);
   L.push('Catatan dashboard: sebelum 60 detik terakhir angka TWAP adalah PERKIRAAN (rata-rata 60 dtk terakhir);');
-  L.push('di 60 detik terakhir angka = TWAP resmi yang sedang berjalan, dan berhenti di ±56/60 dtk karena bot berhenti menghitung ±4 dtk sebelum tutup.');
+  L.push('di 60 detik terakhir = TWAP resmi yang sedang berjalan (real-time sampai 60/60 bila TWAP_STREAM aktif), lalu "selesai · hasil versi bot".');
   return L.map((l) => l.trimEnd()).join('\n');
 }

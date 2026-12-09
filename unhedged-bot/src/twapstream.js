@@ -152,7 +152,7 @@ export class TwapStream {
       prev.asset = asset;
       return true;
     }
-    this.symbols.set(symbol, { venue, asset, since: null, last: null, closes: new Map(), trades: [] });
+    this.symbols.set(symbol, { venue, asset, since: null, last: null, lastT: -Infinity, closes: new Map(), trades: [] });
     const conn = this.conn(venue);
     if (conn.open) this.subscribe(conn, [symbol]);
     else conn.start();
@@ -204,6 +204,7 @@ export class TwapStream {
     if (!Number.isFinite(t) || !(c > 0)) return;
     st.closes.set(t, c);
     st.last = this.now();
+    if (t > st.lastT) st.lastT = t;
     if (st.since === null) st.since = t; // detik pertama yang datanya lengkap sejak tersambung
     if (st.closes.size > this.keepMs / 1000 + 120) {
       const cut = this.now() - this.keepMs;
@@ -241,6 +242,8 @@ export class TwapStream {
     const st = this.symbols.get(String(symbol).toUpperCase());
     const conn = this.conns.get('binance');
     if (!st || !conn?.open || st.since === null || st.since > fromMs || this.now() - (st.last ?? 0) > this.staleMs) return null;
+    // Stream tertinggal (detik terakhir jendela belum datang, toleransi 1 detik yang sedang dikirim): pakai REST
+    if (st.lastT < endMs - 2000) return null;
     let last = null;
     let lastT = -Infinity;
     for (const [t, c] of st.closes) if (t < fromMs && t > lastT) [last, lastT] = [c, t];
@@ -260,6 +263,7 @@ export class TwapStream {
     const st = this.symbols.get(String(symbol).toUpperCase());
     const conn = this.conns.get('bybit');
     if (!st || !conn?.open || st.since === null || st.since > fromMs) return null;
+    if (this.now() - (conn.lastMsgAt ?? 0) > 30_000) return null; // tidak ada pesan/pong: koneksi macet
     return st.trades;
   }
 

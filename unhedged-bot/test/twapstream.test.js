@@ -50,6 +50,9 @@ test('Binance kline 1 detik: penutupan per detik real-time, hanya bila stream me
   assert.deepEqual(r, { sum: want, count: 60, source: 'binance-ws' });
   // Jendela dimulai sebelum data stream ada: tidak lengkap -> null (pemanggil memakai REST)
   assert.equal(s.binanceCloses('BTCUSDT', T - 5000, T + 60_000), null);
+  // Stream tertinggal: detik terakhir jendela belum datang (lebih dari 1 detik) -> null (REST)
+  assert.equal(s.binanceCloses('BTCUSDT', T, T + 62_000), null);
+  assert.equal(s.binanceCloses('BTCUSDT', T, T + 61_000).count, 61); // 1 detik yang sedang dikirim: masih boleh
   // Data basi (tidak ada pesan > 5 detik): null
   clock += 6000;
   assert.equal(s.binanceCloses('BTCUSDT', T, T + 60_000), null);
