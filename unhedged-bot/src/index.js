@@ -10,6 +10,7 @@ import { SummaryWatcher, discoverAccounts, collectResults, formatResults, parseE
 import { compareAccount, formatCompare, officialHistory, botOrderMarkets } from './reconcile.js';
 import { botMarketInfo, splitOutside, summarizeOutside, formatOutside } from './outside.js';
 import { collectOpener, summarizeOpener, formatOpener } from './openerreport.js';
+import { formatSmart } from './openersmart.js';
 import { recomputeTwaps, loggedTwaps, fillOfficial, summarizeTwapCheck, strikesFrom, formatTwapCheck } from './twapcheck.js';
 import { summarizePnl, formatPnl, periods } from './pnl.js';
 import { collectLosses, formatLosses } from './losses.js';
@@ -211,8 +212,14 @@ async function main() {
   if (cmd === 'pembuka') {
     // node src/index.js pembuka [jam]  -> hasil strategi pembuka per aset & harga beli (hanya membaca log)
     const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 168);
-    const trades = collectOpener(discoverAccounts(process.cwd()), Date.now() - hours * 3600_000);
+    const nowMs = Date.now();
+    const smartSince = nowMs - cfg.openerSmartDays * 86_400_000;
+    const all = collectOpener(discoverAccounts(process.cwd()), Math.min(nowMs - hours * 3600_000, smartSince));
+    const trades = all.filter((t) => t.endMs >= nowMs - hours * 3600_000);
     console.log(formatOpener(summarizeOpener(trades), { hours, minN: cfg.openerLearnTrades || 20 }));
+    // Pembuka pintar memakai data OPENER_SMART_DAYS hari terakhir (sama seperti bot)
+    const smartTrades = all.filter((t) => t.endMs >= smartSince);
+    console.log('\n' + formatSmart(smartTrades, { enabled: cfg.openerEnabled && cfg.openerSmart, base: cfg.openerUsd, max: cfg.openerSmartMaxUsd, minN: cfg.openerSmartMinN, fullRoi: cfg.openerSmartFullRoi, nowMs }));
     return;
   }
   if (cmd === 'cek-twap') {

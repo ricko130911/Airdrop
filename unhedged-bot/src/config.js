@@ -152,6 +152,13 @@ export function loadConfig() {
       .split(',')
       .map((s) => s.trim().toUpperCase())
       .filter(Boolean),
+    // Pembuka pintar: taruhan dinaikkan sampai OPENER_SMART_MAX_USD hanya di kelompok (aset x harga beli)
+    // yang terbukti untung dalam OPENER_SMART_DAYS hari terakhir (gabungan semua akun). Default mati.
+    openerSmart: bool('OPENER_SMART', false),
+    openerSmartMaxUsd: num('OPENER_SMART_MAX_USD', 6),
+    openerSmartMinN: num('OPENER_SMART_MIN_N', 30),
+    openerSmartFullRoi: num('OPENER_SMART_FULL_ROI', 0.08),
+    openerSmartDays: num('OPENER_SMART_DAYS', 7),
     // Mode pembeli akhir: di jendela sniper (<= SNIPE_MAX_SEC) beli kecil bila untung besar (default mati).
     // Default diambil dari data bot lama: hanya edge >= 6¢, harga <= 0.92, BTC & CC, market 5 & 15 menit.
     lateEnabled: bool('LATE_ENABLED', false),
@@ -238,6 +245,12 @@ export function loadConfig() {
     if (!(cfg.openerUsd >= 1)) throw new Error('OPENER_USD minimal 1');
     if (!['min', 'cal'].includes(cfg.openerProbMode)) throw new Error('OPENER_PROB_MODE harus min atau cal');
     if (!(cfg.openerMinEdge >= 0.02)) throw new Error('OPENER_MIN_EDGE minimal 0.02 (di bawah itu fee memakan untung)');
+    if (cfg.openerSmart) {
+      if (!(cfg.openerSmartMaxUsd >= cfg.openerUsd)) throw new Error('OPENER_SMART_MAX_USD harus >= OPENER_USD');
+      if (!(cfg.openerSmartMinN >= 10)) throw new Error('OPENER_SMART_MIN_N minimal 10 (data terlalu sedikit untuk dipercaya)');
+      if (!(cfg.openerSmartFullRoi > 0 && cfg.openerSmartFullRoi <= 1)) throw new Error('OPENER_SMART_FULL_ROI harus di antara 0 dan 1 (mis. 0.08 = 8%)');
+      if (!(cfg.openerSmartDays >= 1)) throw new Error('OPENER_SMART_DAYS minimal 1');
+    }
     if (!(cfg.openerMinPrice < cfg.openerMaxPrice && cfg.openerMaxPrice <= 0.97)) throw new Error('OPENER_MIN_PRICE harus < OPENER_MAX_PRICE <= 0.97');
   }
   if (cfg.lateEnabled) {

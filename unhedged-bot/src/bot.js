@@ -6,6 +6,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { escapeHtml as h } from './notify.js';
 import { officialHistory } from './reconcile.js';
+import { OpenerSmart, smartUsd } from './openersmart.js';
+import { discoverAccounts } from './summary.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmt = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(x) ? '-' : x.toFixed(d));
@@ -71,6 +73,8 @@ export class Bot {
     this.account = { available: null, total: null, lockedEngine: null, username: null };
     this.lastPriceRefresh = 0;
     this.lastTwapRefresh = 0;
+    this.openerSmart = null; // pembuka pintar (OPENER_SMART=true)
+    this.lastSmartRefresh = 0;
     this.twapRolling = new Map(); // aset -> { avg, count, at }: rata-rata 60 detik terakhir (tampilan dashboard)
     this.stratStats = {}; // statistik per strategi (sniper, sniper-probe, model)
     this.tradingPausedUntil = 0; // trading Unhedged dijeda (maintenance / HTTP 503)
@@ -121,6 +125,7 @@ export class Bot {
   async start() {
     const c = this.cfg;
     this.loadHistory();
+    if (c.strategy === 'sniper' && c.openerEnabled && c.openerSmart) this.initOpenerSmart();
     this.log.info(
       `Bot mulai | mode=${this.live ? 'LIVE' : 'DRY-RUN (simulasi)'} | aset=${c.assets.join(',')} | ` +
         (c.strategy === 'sniper'
@@ -236,6 +241,18 @@ export class Bot {
     if (!this.fastMode && now - this.lastTwapRefresh >= 5000) {
       this.lastTwapRefresh = now;
       this.refreshRollingTwap().catch(() => {});
+    }
+    // Pembuka pintar: baca hasil baru semua akun tiap 10 menit, hanya di awal round (jauh dari detik-detik sniper)
+    if (this.openerSmart && now - this.lastSmartRefresh >= 600_000) {
+      const sinceBoundary = (now % 300_000) / 1000;
+      if (sinceBoundary >= 40 && sinceBoundary <= 150) {
+        this.lastSmartRefresh = now;
+        try {
+          this.openerSmart.refresh(now);
+        } catch (e) {
+          this.log.warn(`Pembuka pintar: gagal membaca hasil terbaru (${e.message})`);
+        }
+      }
     }
 
     for (const entry of byEnd()) {
@@ -1348,6 +1365,28 @@ export class Bot {
     this.simulateFill(entry, tag);
   }
 
+  /** Muat hasil pembuka semua akun untuk pembuka pintar (OPENER_SMART=true). */
+  initOpenerSmart() {
+    const c = this.cfg;
+    let accounts = [];
+    try {
+      accounts = discoverAccounts(process.cwd()).filter((a) => fs.existsSync(path.join(a.logDir, 'decisions.jsonl')));
+    } catch {
+      /* folder tanpa file .env */
+    }
+    if (!accounts.length) accounts = [{ name: c.accountName || 'akun ini', logDir: c.logDir ?? 'logs' }];
+    this.openerSmart = new OpenerSmart({ accounts, days: c.openerSmartDays, minN: c.openerSmartMinN, fullRoi: c.openerSmartFullRoi }).refresh();
+    this.lastSmartRefresh = Date.now();
+    const pro = this.openerSmart.proven();
+    this.log.info(
+      `Pembuka pintar AKTIF: taruhan $${c.openerUsd} → maks $${c.openerSmartMaxUsd} di kelompok terbukti | data ${this.openerSmart.count} posisi ${c.openerSmartDays} hari dari ${accounts.length} akun | ` +
+        (pro.length ? pro.map((g) => `${g.key} ${Math.round(g.scale * 100)}%`).join(', ') : 'belum ada kelompok terbukti (semua pakai taruhan biasa)'),
+    );
+    if (c.openerMaxDailyLossUsd > 0 && c.openerMaxDailyLossUsd < 2 * c.openerSmartMaxUsd) {
+      this.log.warn(`OPENER_MAX_DAILY_LOSS_USD ($${c.openerMaxDailyLossUsd}) kecil dibanding OPENER_SMART_MAX_USD ($${c.openerSmartMaxUsd}): satu-dua kekalahan bisa langsung menghentikan pembuka hari ini.`);
+    }
+  }
+
   /**
    * MODE PEMBUKA: sebelum jendela sniper, beli kecil (OPENER_USD) dari penjual yang ada bila model
    * melihat untung. Belajar sendiri: rentang harga yang terbukti rugi diblokir otomatis.
@@ -1413,15 +1452,26 @@ export class Bot {
       }
       return say(`dilewati, ${verdict.reason}`);
     }
+    if (!late && this.openerSmart && c.openerSmartMaxUsd > r.usd) {
+      // Pembuka pintar: taruhan lebih besar hanya di kelompok aset x harga yang terbukti untung
+      const v = this.openerSmart.verdict(entry.asset, d.price);
+      const smart = { group: v.key, scale: Math.round(v.scale * 100) / 100, n: v.stats?.n ?? 0, roi: v.stats ? Math.round(v.stats.roi * 1000) / 1000 : null, reason: v.reason };
+      if (v.scale > 0) {
+        const d2 = decideOpener({ prob, side, book: entry.book, feeRate: entry.feeRate ?? 0, cfg: { ...rules, openerUsd: smartUsd(r.usd, c.openerSmartMaxUsd, v.scale) }, exposureLeftUsd });
+        if (d2.action === 'buy' && d2.quantity > d.quantity) d = { ...d2, strategy: mode };
+      }
+      d = { ...d, smart };
+    }
     if (entry.bookSource === 'gateway' && c.snipeCapToDepth !== false) {
       const depth = Math.floor(this.liveBook.depth(entry.market.id, side, d.price));
+      d = { ...d, depthAtPrice: depth }; // dicatat: berapa saham tersedia di harga ini (kapasitas)
       if (depth >= 1 && depth < d.quantity) d = { ...d, quantity: depth, stakeUsd: depth * d.price };
     }
     entry[attemptsKey] = (entry[attemptsKey] ?? 0) + 1;
     entry.opener ??= { side, orderIds: [], added: false };
     entry.opener.side = side;
     entry.opener.late = late;
-    say(`BELI ${side.toUpperCase()} @ ${d.price.toFixed(2)} · $${d.stakeUsd.toFixed(2)} · untung ~${(d.ev * 100).toFixed(1)}¢/kontrak`);
+    say(`BELI ${side.toUpperCase()} @ ${d.price.toFixed(2)} · $${d.stakeUsd.toFixed(2)} · untung ~${(d.ev * 100).toFixed(1)}¢/kontrak${d.smart?.scale > 0 ? ` · pintar ${Math.round(d.smart.scale * 100)}%` : ''}`);
     await this.placeOrder(entry, d, `${tag} [${late ? 'AKHIR' : 'PEMBUKA'}]`, info);
     if (entry.order?.id && !entry.order.dry) entry.opener.orderIds.push(entry.order.id);
     this.simulateFill(entry, tag);

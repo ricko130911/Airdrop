@@ -6,27 +6,30 @@ import { forEachRecord, isSettleRecord, tradesFromRecords, openerBucket } from '
 const ASSETS = ['BTC', 'ETH', 'SOL', 'CC'];
 const BUCKETS = ['0.50-0.70', '0.70-0.85', '0.85+'];
 
-/** Posisi pembuka per akun. Memakai bagian bot sendiri (paper.own) bila market juga dibeli bot lain. */
-export function collectOpener(accounts, sinceMs, strategy = 'opener') {
-  const out = [];
-  for (const a of accounts) {
-    const orders = new Map(); // marketId -> order pembuka pertama
-    const mine = [];
-    forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
+const DAY = 86_400_000;
+
+/**
+ * Pengumpul posisi pembuka satu akun dari catatan bot (bisa diberi catatan bertahap).
+ * Memakai bagian bot sendiri (paper.own) bila market juga dibeli bot lain.
+ */
+export function openerCollector(account, strategy = 'opener') {
+  const orders = new Map(); // marketId -> order pembuka pertama
+  const mine = new Map(); // marketId -> posisi
+  return {
+    add(r) {
       if (r?.kind === 'order' && r.live && r.marketId && r.strategy === strategy && !r.probe) {
         if (!orders.has(r.marketId)) orders.set(r.marketId, r);
         return;
       }
       if (!isSettleRecord(r) || !r.live) return;
       const endMs = Number.isFinite(r.endMs) ? r.endMs : Date.parse(r.ts);
-      if (!(endMs >= sinceMs)) return;
       for (const t of tradesFromRecords([r])) {
         if (t.probe || t.strategy !== strategy) continue;
         const own = r.paper?.own?.quantity > 0 ? r.paper.own : null;
         const qty = own ? own.quantity : t.quantity;
         const cost = own ? own.cost : t.cost;
-        mine.push({
-          account: a.name,
+        mine.set(r.marketId, {
+          account,
           marketId: r.marketId,
           asset: r.asset,
           durationSec: r.durationSec ?? t.durationSec ?? 300,
@@ -40,15 +43,38 @@ export function collectOpener(accounts, sinceMs, strategy = 'opener') {
           secondsLeft: t.secondsLeft,
         });
       }
-    });
-    for (const x of mine) {
-      const o = orders.get(x.marketId);
-      if (!o) continue;
-      if (Number.isFinite(o.price)) x.price = o.price;
-      if (Number.isFinite(o.prob)) x.prob = o.prob;
-      if (Number.isFinite(o.secondsLeft)) x.secondsLeft = o.secondsLeft;
-    }
-    out.push(...mine);
+    },
+    /** Posisi yang selesai sejak sinceMs, dengan harga & yakin dari order pembuka. */
+    trades(sinceMs = 0) {
+      const out = [];
+      for (const t of mine.values()) {
+        if (!(t.endMs >= sinceMs)) continue;
+        const x = { ...t };
+        const o = orders.get(t.marketId);
+        if (o) {
+          if (Number.isFinite(o.price)) x.price = o.price;
+          if (Number.isFinite(o.prob)) x.prob = o.prob;
+          if (Number.isFinite(o.secondsLeft)) x.secondsLeft = o.secondsLeft;
+        }
+        out.push(x);
+      }
+      return out;
+    },
+    /** Buang data lama agar memori tetap kecil (proses bot berjalan lama). */
+    prune(sinceMs) {
+      for (const [k, t] of mine) if (t.endMs < sinceMs) mine.delete(k);
+      for (const [k, o] of orders) if (Date.parse(o.ts) < sinceMs - DAY) orders.delete(k);
+    },
+  };
+}
+
+/** Posisi pembuka semua akun sejak sinceMs (membaca log dari awal). */
+export function collectOpener(accounts, sinceMs, strategy = 'opener') {
+  const out = [];
+  for (const a of accounts) {
+    const c = openerCollector(a.name, strategy);
+    forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => c.add(r));
+    out.push(...c.trades(sinceMs));
   }
   return out;
 }

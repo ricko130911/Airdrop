@@ -520,6 +520,24 @@ membeli kecil (`OPENER_USD`, default $2) dari penjual yang ada bila peluang mode
   aset, rentang harga beli, aset × harga, durasi market, dan per hari, lengkap dengan "yakin model" dibanding
   persentase menang sebenarnya. Yakin model jauh di atas menang = model terlalu yakin di kelompok itu. Di akhir
   laporan ada saran `OPENER_ASSETS` bila sebuah aset rugi dengan data cukup (>= `OPENER_LEARN_TRADES` posisi).
+
+### Pembuka pintar: taruhan lebih besar hanya di kelompok yang terbukti (opsional)
+
+`OPENER_SMART=true` (default mati) menaikkan taruhan pembuka dari `OPENER_USD` sampai `OPENER_SMART_MAX_USD`,
+**hanya** di kelompok aset × harga beli (mis. `BTC 0.85+`, `ETH 0.70-0.85`) yang terbukti untung:
+
+- Data: hasil pembuka `OPENER_SMART_DAYS` (7) hari terakhir **gabungan semua akun** (lebih banyak data daripada
+  satu akun), dibaca ulang tiap 10 menit di awal round (jauh dari detik-detik sniper).
+- Syarat: minimal `OPENER_SMART_MIN_N` (30) posisi di kelompok itu, dan ROI "aman" (rata-rata dikurangi satu
+  standard error, jadi tidak terlalu optimis) di atas 0. ROI aman >= `OPENER_SMART_FULL_ROI` (8%) = taruhan
+  maksimal; di bawahnya taruhan naik sebagian (mis. ROI aman 4% = setengah jalan).
+- Kelompok yang belum terbukti atau mulai rugi otomatis kembali ke taruhan biasa. Syarat beli pembuka (yakin,
+  untung minimal, rentang harga) tidak berubah; jumlah saham tetap dibatasi penjual yang ada di order book.
+- Setiap order pembuka mencatat `smart` (kelompok, skala, ROI) dan `depthAtPrice` (saham tersedia di harga itu).
+- Laporan `node src/index.js pembuka` punya bagian **PEMBUKA PINTAR**: skala & taruhan tiap kelompok dan perkiraan
+  untung per hari untuk beberapa batas maksimal. Perkiraan itu optimis (dihitung dari data yang sama).
+- Risiko: kekalahan juga membesar (satu kekalahan bisa sebesar `OPENER_SMART_MAX_USD`, dan satu market sering
+  dibeli di semua akun sekaligus). Naikkan `OPENER_MAX_DAILY_LOSS_USD` secukupnya (mis. 2-3x batas maksimal).
 - Tidak menjamin beli di setiap round: tanpa penjual di harga yang masih untung, bot tidak membeli.
 - Risiko lebih tinggi daripada sniper (di tengah round arah bisa berbalik). Lihat hasilnya dengan
   `node src/index.js analyze --live` (strategi `opener`).
