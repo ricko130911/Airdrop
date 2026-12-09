@@ -147,6 +147,11 @@ export function loadConfig() {
     openerLearnTrades: num('OPENER_LEARN_TRADES', 20),
     openerAddSnipe: bool('OPENER_ADD_SNIPE', true),
     openerNotify: bool('OPENER_NOTIFY', true),
+    // Aset yang boleh dibeli pembuka (kosong = semua aset di ASSETS). Sniper tidak terpengaruh.
+    openerAssets: str('OPENER_ASSETS', '')
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean),
     // Mode pembeli akhir: di jendela sniper (<= SNIPE_MAX_SEC) beli kecil bila untung besar (default mati).
     // Default diambil dari data bot lama: hanya edge >= 6¢, harga <= 0.92, BTC & CC, market 5 & 15 menit.
     lateEnabled: bool('LATE_ENABLED', false),

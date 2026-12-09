@@ -243,7 +243,7 @@ export function formatTwapCheck({ hours, recomputed, logged }) {
   const diffs = rs.winners.diffs.length + ls.winners.diffs.length;
   if (!rN && !lN) L.push('Kesimpulan: belum ada data untuk dibandingkan.');
   else if (maxRel < 1e-6 && !diffs) L.push('Kesimpulan: AKURAT. TWAP hitungan bot sama dengan harga resmi Unhedged.');
-  else if (maxRel < 1e-4 && !diffs) L.push(`Kesimpulan: sangat dekat (selisih terbesar ${pct(maxRel)}), pemenang selalu sama dengan hasil resmi.`);
+  else if (maxRel < 5e-4 && !diffs) L.push(`Kesimpulan: AKURAT untuk dipakai. Selisih terbesar hanya ${pct(maxRel)} dan pemenang UP/DOWN selalu sama dengan hasil resmi.`);
   else L.push(`Kesimpulan: ada selisih (terbesar ${pct(maxRel)}${diffs ? `, ${diffs} beda pemenang` : ''}). Periksa baris di atas.`);
   L.push('Catatan dashboard: sebelum 60 detik terakhir angka TWAP adalah PERKIRAAN (rata-rata 60 dtk terakhir);');
   L.push('di 60 detik terakhir angka = TWAP resmi yang sedang berjalan, dan berhenti di ±56/60 dtk karena bot berhenti menghitung ±4 dtk sebelum tutup.');

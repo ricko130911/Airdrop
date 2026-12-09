@@ -1370,6 +1370,7 @@ export class Bot {
     // Pembeli akhir: alasan sniper tetap terlihat di dashboard, alasan mode akhir ditambahkan di belakangnya
     const base = late && entry.lastDecision ? `${entry.lastDecision} · ` : '';
     const say = (t) => (entry.lastDecision = `${base}${r.name}: ${t}`);
+    if (!late && c.openerAssets?.length && !c.openerAssets.includes(entry.asset)) return say(`${entry.asset} tidak termasuk OPENER_ASSETS (${c.openerAssets.join(',')})`);
     if (Date.now() < this.tradingPausedUntil) return;
     if (!est.dataOk) return say('data per detik belum lengkap');
     const attemptsKey = late ? 'lateAttempts' : 'openerAttempts';

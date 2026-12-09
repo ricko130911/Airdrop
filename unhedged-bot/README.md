@@ -513,6 +513,13 @@ membeli kecil (`OPENER_USD`, default $2) dari penjual yang ada bila peluang mode
   "total" di Telegram, ringkasan gabungan, dan dashboard menghitung sniper + pembuka. Rem pembuka dan rentang harga
   yang diblokir karena terbukti rugi juga dikabarkan lewat Telegram.
 - Rem sendiri: `OPENER_MAX_DAILY_LOSS_USD`. Kekalahan pembuka tidak dihitung ke rem sniper.
+- `OPENER_ASSETS` (default kosong = semua aset): batasi pembuka ke aset tertentu, mis. `OPENER_ASSETS=BTC,ETH,SOL`
+  untuk mengeluarkan CC dari pembuka saja. Sniper tetap memantau semua aset di `ASSETS`. Di dashboard market yang
+  dilewati tertulis `pembuka: CC tidak termasuk OPENER_ASSETS`.
+- Laporan: `node src/index.js pembuka [jam]` (default 168 jam = 7 hari, semua akun) menampilkan hasil pembuka per
+  aset, rentang harga beli, aset × harga, durasi market, dan per hari, lengkap dengan "yakin model" dibanding
+  persentase menang sebenarnya. Yakin model jauh di atas menang = model terlalu yakin di kelompok itu. Di akhir
+  laporan ada saran `OPENER_ASSETS` bila sebuah aset rugi dengan data cukup (>= `OPENER_LEARN_TRADES` posisi).
 - Tidak menjamin beli di setiap round: tanpa penjual di harga yang masih untung, bot tidak membeli.
 - Risiko lebih tinggi daripada sniper (di tengah round arah bisa berbalik). Lihat hasilnya dengan
   `node src/index.js analyze --live` (strategi `opener`).

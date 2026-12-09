@@ -9,6 +9,7 @@ import { LiveBook } from './livebook.js';
 import { SummaryWatcher, discoverAccounts, collectResults, formatResults, parseEnvFile } from './summary.js';
 import { compareAccount, formatCompare, officialHistory, botOrderMarkets } from './reconcile.js';
 import { botMarketInfo, splitOutside, summarizeOutside, formatOutside } from './outside.js';
+import { collectOpener, summarizeOpener, formatOpener } from './openerreport.js';
 import { recomputeTwaps, loggedTwaps, fillOfficial, summarizeTwapCheck, strikesFrom, formatTwapCheck } from './twapcheck.js';
 import { summarizePnl, formatPnl, periods } from './pnl.js';
 import { collectLosses, formatLosses } from './losses.js';
@@ -46,6 +47,7 @@ Perintah:
   node src/index.js cocokkan [jam] Bandingkan catatan bot dengan Riwayat Pasar resmi Unhedged per akun (default 24 jam)
   node src/index.js grok [jam]     Hasil bot lain yang memakai akun ini (mis. bot buatan Grok): semua posisi yang TIDAK dibeli bot ini
   node src/index.js cek-twap [jam] Cek akurasi TWAP 60 detik bot vs harga resmi Unhedged di market yang sudah selesai (default 3 jam)
+  node src/index.js pembuka [jam]  Hasil pembuka per aset, harga beli, durasi & hari + yakin model vs menang (default 168 jam)
   node src/index.js hasil [jam]    Untung/rugi uang asli per akun & strategi (pembuka/akhir/sniper), default 24 jam
   node src/index.js kalah [jam]    Detail posisi bot yang kalah per akun (sisa detik, yakin, harga vs acuan), default 168 jam
   node src/index.js radar [jam]    Peta aktivitas SEMUA market Unhedged + CTM (default 24 jam terakhir, hanya membaca)
@@ -66,7 +68,7 @@ async function main() {
   const cfg = loadConfig();
   // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
   // Proses pendukung memakai folder log sendiri agar tidak bercampur dengan log akun
-  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', luar: 'logs-radar', 'cek-twap': 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
+  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', luar: 'logs-radar', 'cek-twap': 'logs-radar', pembuka: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
   const log = createLogger({ level: cfg.logLevel, dir: logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
@@ -204,6 +206,13 @@ async function main() {
       }
     }
     console.log(formatOutside(rows, { nowMs, hours, name: cmd === 'grok' ? 'Grok' : 'lain' }));
+    return;
+  }
+  if (cmd === 'pembuka') {
+    // node src/index.js pembuka [jam]  -> hasil strategi pembuka per aset & harga beli (hanya membaca log)
+    const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 168);
+    const trades = collectOpener(discoverAccounts(process.cwd()), Date.now() - hours * 3600_000);
+    console.log(formatOpener(summarizeOpener(trades), { hours, minN: cfg.openerLearnTrades || 20 }));
     return;
   }
   if (cmd === 'cek-twap') {
