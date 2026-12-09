@@ -116,7 +116,7 @@ export function condenseAccount(acc, snap, status, now = Date.now()) {
         askUp: m.book?.up?.bestAsk ?? null,
         askDown: m.book?.down?.bestAsk ?? null,
         live: m.bookSource === 'gateway',
-        twap: Number.isFinite(m.twap?.avg) ? { avg: m.twap.avg, seconds: m.twap.seconds ?? null, window: m.twap.window ?? 60, final: !!m.twap.final } : null,
+        twap: Number.isFinite(m.twap?.avg) ? { avg: m.twap.avg, seconds: m.twap.seconds ?? null, window: m.twap.window ?? 60, final: !!m.twap.final, done: !!m.twap.done, live: !!m.twap.live } : null,
       })),
     recent: (snap.tradeHistory ?? snap.history ?? [])
       .filter((h) => h.trade && !h.trade.probe)
@@ -184,7 +184,9 @@ export function combine(views, now = Date.now()) {
       for (const k of ['pUp', 'startMs', 'strike', 'spot', 'askUp', 'askDown']) if (!Number.isFinite(row[k]) && Number.isFinite(m[k])) row[k] = m[k];
       row.live ||= !!m.live;
       // TWAP: utamakan rata-rata resmi yang sedang berjalan (jendela akhir), lalu yang paling banyak detiknya
-      if (m.twap && (!row.twap || (m.twap.final && !row.twap.final) || (m.twap.final === row.twap.final && (m.twap.seconds ?? 0) > (row.twap.seconds ?? 0)))) row.twap = m.twap;
+      const better = (a, b) =>
+        (a.final && !b.final) || (a.final === b.final && ((a.seconds ?? 0) > (b.seconds ?? 0) || ((a.seconds ?? 0) === (b.seconds ?? 0) && a.live && !b.live)));
+      if (m.twap && (!row.twap || better(m.twap, row.twap))) row.twap = m.twap;
       row.cells[v.name] = { decision: m.decision, order: m.order, hasPosition: m.hasPosition, position: m.position };
     }
     recent = recent.concat(v.recent ?? []);

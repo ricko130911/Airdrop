@@ -524,4 +524,7 @@ body.view-only [data-action] { display: none !important; }
 .twap .tw-bar { height: 3px; margin-top: 6px; border-radius: 2px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
 .twap .tw-bar i { display: block; height: 100%; background: var(--gold-2); transition: width 0.6s ease; }
 .twap.final { border-color: rgba(216, 183, 101, 0.45); }
+/* Market sudah tutup: TWAP 60 detik lengkap versi bot (sebelum Unhedged mengumumkan hasil) */
+.twap.done { border-color: var(--gold-2); background: rgba(216, 183, 101, 0.08); }
+.twap.done .tw-s { color: var(--gold-2); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .twap .tw-bar i { transition: none; } }

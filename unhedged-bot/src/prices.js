@@ -4,6 +4,8 @@
 
 const BINANCE_HOSTS = ['https://api.binance.com', 'https://data-api.binance.vision'];
 const BYBIT_HOSTS = ['https://api.bybit.com', 'https://api.bytick.com'];
+import { TwapStream } from './twapstream.js';
+
 const DEFAULT_SOURCES = {
   BTC: { venue: 'binance', symbol: 'BTCUSDT', asset: 'BTC', quote: 'USDT' },
   ETH: { venue: 'binance', symbol: 'ETHUSDT', asset: 'ETH', quote: 'USDT' },
@@ -36,6 +38,40 @@ export class PriceFeed {
     this.warned = new Set();
     this.tradePoints = new Map(); // asset -> [{t,p}] trade terbaru (Bybit)
     this.tradeIds = new Map();
+    this.stream = null; // TWAP real-time (WebSocket), lihat startStream()
+  }
+
+  /** Mulai harga per detik real-time lewat WebSocket untuk aset-aset ini. null bila WebSocket tidak tersedia. */
+  startStream(assets = [], opts = {}) {
+    if (this.stream) return this.stream;
+    const s = new TwapStream({ log: this.log, ...opts });
+    if (!s.available()) return null;
+    this.stream = s;
+    for (const a of assets) s.watch(a, this.sourceFor(a));
+    return s;
+  }
+
+  stopStream() {
+    this.stream?.stop();
+    this.stream = null;
+  }
+
+  /**
+   * Penutupan per detik dari stream real-time (tanpa request), atau null bila stream belum menutup jendela ini.
+   * Bybit: trade dari stream digabung dengan trade REST yang sudah dikumpulkan.
+   */
+  liveCloses(asset, fromMs, toMs) {
+    if (!this.stream) return null;
+    const end = Math.min(toMs, Math.floor(Date.now() / 1000) * 1000);
+    if (end <= fromMs) return null;
+    const src = this.sourceFor(asset);
+    if (src?.venue === 'binance') return this.stream.binanceCloses(src.symbol, fromMs, end);
+    if (src?.venue === 'bybit') {
+      const pts = this.stream.bybitPoints(src.symbol, fromMs);
+      if (!pts) return null;
+      return { ...closesFromPoints(mergePoints(this.tradePoints.get(asset) ?? [], pts), fromMs, end), source: 'bybit-ws' };
+    }
+    return null;
   }
 
   /** Simpan sumber harga resmi untuk aset (dipelajari dari data market). */
@@ -47,6 +83,7 @@ export class PriceFeed {
       this.cache.delete(asset);
       this.log?.info(`Sumber harga ${asset}: ${src.venue} ${src.symbol}`);
     }
+    this.stream?.watch(asset, src);
   }
 
   sourceFor(asset) {
@@ -199,11 +236,16 @@ export class PriceFeed {
   /**
    * Jumlah & banyaknya harga penutupan per detik untuk detik-detik yang SUDAH selesai
    * di rentang [fromMs, toMs). Detik tanpa trade memakai harga terakhir (sesuai aturan Unhedged).
+   * live=true: pakai stream real-time (WebSocket) bila datanya lengkap untuk jendela ini, selain itu REST.
    * @returns {Promise<{sum:number, count:number, source:string}>}
    */
-  async secondCloses(asset, fromMs, toMs) {
+  async secondCloses(asset, fromMs, toMs, { live = false } = {}) {
     const end = Math.min(toMs, Math.floor(Date.now() / 1000) * 1000); // hanya detik yang sudah selesai
     if (end <= fromMs) return { sum: 0, count: 0, source: 'none' };
+    if (live) {
+      const r = this.liveCloses(asset, fromMs, end);
+      if (r && r.count >= Math.round((end - fromMs) / 1000)) return r;
+    }
     const src = this.sourceFor(asset);
     if (src?.venue === 'binance') {
       try {

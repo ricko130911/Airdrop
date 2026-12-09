@@ -45,7 +45,9 @@ const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 const wib = (ms, sec = false) => new Date(ms + 7 * 3600_000).toISOString().slice(11, sec ? 19 : 16);
 const dur = (s) => (!s || s === 300 ? '5m' : s >= 3600 ? `${s / 3600}j` : `${Math.round(s / 60)}m`);
 const qty = (q) => (Math.abs(q - Math.round(q)) < 0.005 ? String(Math.round(q)) : Number(q).toFixed(2));
-const fmtPrice = (x) => (isNum(x) ? '$' + x.toLocaleString('en-US', { minimumFractionDigits: x < 10 ? 4 : 2, maximumFractionDigits: x < 10 ? 4 : 2 }) : '—');
+// Desimal harga: >= 1000 (BTC, ETH) 2 angka · 1-1000 (SOL) 3 angka · < 1 (CC) 5 angka
+const priceDigits = (x) => (Math.abs(x) >= 1000 ? 2 : Math.abs(x) >= 1 ? 3 : 5);
+const fmtPrice = (x) => (isNum(x) ? '$' + x.toLocaleString('en-US', { minimumFractionDigits: priceDigits(x), maximumFractionDigits: priceDigits(x) }) : '—');
 const uptime = (ms) => {
   const m = Math.floor(ms / 60_000);
   return m < 60 ? `${m} mnt` : m < 1440 ? `${Math.floor(m / 60)}j ${m % 60}m` : `${Math.floor(m / 1440)}h ${Math.floor((m % 1440) / 60)}j`;
@@ -651,6 +653,14 @@ function twapBox() {
   const node = el('div', { class: 'twap' }, el('div', { class: 'tw-top' }, el('span', { class: 'tw-k' }, 'TWAP 60 dtk'), val, diff), el('div', { class: 'tw-bot' }, sub), bar);
   return { node, val, diff, sub, bar, fill };
 }
+/** Teks bawah kotak TWAP: perkiraan / resmi berjalan / selesai (hasil versi bot sebelum Unhedged). */
+function twapSub(t, strike) {
+  if (!t || !isNum(t.avg)) return 'menunggu data harga';
+  const rt = t.live ? ' · real-time' : '';
+  if (t.done) return `selesai · ${t.window}/${t.window} dtk · hasil versi bot: ${isNum(strike) ? (t.avg >= strike ? 'UP' : 'DOWN') : '?'}`;
+  if (t.final) return `resmi berjalan · ${t.seconds}/${t.window} dtk${rt}`;
+  return `perkiraan · rata-rata 60 dtk terakhir${rt}`;
+}
 function renderTwap(tw, t, strike) {
   const ok = t && isNum(t.avg);
   tw.node.classList.toggle('final', !!(ok && t.final));
@@ -658,11 +668,14 @@ function renderTwap(tw, t, strike) {
   const d = ok && isNum(strike) && strike ? t.avg / strike - 1 : null;
   setText(tw.diff, isNum(d) ? `${d >= 0 ? '▲ +' : '▼ −'}${Math.abs(d * 100).toFixed(3)}% ${d >= 0 ? 'UP' : 'DOWN'}` : '');
   tw.diff.className = `tw-d ${isNum(d) ? (d >= 0 ? 'arrow-up' : 'arrow-down') : ''}`;
-  setText(tw.sub, !ok ? 'menunggu data harga' : t.final ? `resmi berjalan · ${t.seconds}/${t.window} dtk` : 'perkiraan · rata-rata 60 dtk terakhir');
+  setText(tw.sub, twapSub(t, strike));
+  tw.node.classList.toggle('done', !!(ok && t.done));
   tw.bar.hidden = !(ok && t.final);
   if (ok && t.final) tw.fill.style.width = `${Math.min(100, (t.seconds / (t.window || 60)) * 100).toFixed(1)}%`;
   tw.node.title = ok
-    ? t.final
+    ? t.done
+      ? 'Market sudah tutup: TWAP 60 detik lengkap dihitung bot dari data bursa yang sama, biasanya sebelum Unhedged mengumumkan hasil.'
+      : t.final
       ? 'Rata-rata harga per detik di jendela 60 detik terakhir sebelum tutup (penentu hasil). Di atas acuan = UP menang.'
       : 'Belum masuk 60 detik terakhir: rata-rata harga 60 detik terakhir sebagai gambaran. Hasil ditentukan TWAP 60 detik sebelum tutup.'
     : '';

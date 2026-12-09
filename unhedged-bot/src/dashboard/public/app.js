@@ -332,9 +332,14 @@ function twapRow(m) {
   if (!t || !isNum(t.avg)) return '';
   const d = isNum(m.strike) && m.strike ? t.avg / m.strike - 1 : null;
   const diff = isNum(d) ? `<span class="tw-d ${d >= 0 ? 'arrow-up' : 'arrow-down'}">${d >= 0 ? '▲ +' : '▼ −'}${Math.abs(d * 100).toFixed(3)}% ${d >= 0 ? 'UP' : 'DOWN'}</span>` : '';
-  const sub = t.final ? `resmi berjalan · ${t.seconds}/${t.window} dtk` : 'perkiraan · rata-rata 60 dtk terakhir';
+  const rt = t.live ? ' · real-time' : '';
+  const sub = t.done
+    ? `selesai · ${t.window}/${t.window} dtk · hasil versi bot: ${isNum(m.strike) ? (t.avg >= m.strike ? 'UP' : 'DOWN') : '?'}`
+    : t.final
+      ? `resmi berjalan · ${t.seconds}/${t.window} dtk${rt}`
+      : `perkiraan · rata-rata 60 dtk terakhir${rt}`;
   const bar = t.final ? `<div class="tw-bar"><i style="width:${Math.min(100, (t.seconds / (t.window || 60)) * 100).toFixed(1)}%"></i></div>` : '';
-  return `<div class="twap ${t.final ? 'final' : ''}"><div class="tw-top"><span class="tw-k">TWAP 60 dtk</span><b class="tw-v">${price(t.avg)}</b>${diff}</div><div class="tw-bot"><span class="tw-s">${sub}</span></div>${bar}</div>`;
+  return `<div class="twap ${t.final ? 'final' : ''} ${t.done ? 'done' : ''}"><div class="tw-top"><span class="tw-k">TWAP 60 dtk</span><b class="tw-v">${price(t.avg)}</b>${diff}</div><div class="tw-bot"><span class="tw-s">${sub}</span></div>${bar}</div>`;
 }
 
 /** Baris harga pasar (ask terbaik) + edge model setelah fee + tanda arbitrase. */

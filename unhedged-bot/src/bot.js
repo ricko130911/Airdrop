@@ -25,13 +25,18 @@ const BOT_STRATEGIES = ['sniper', 'sniper-probe', 'opener', 'late'];
  * - Di jendela rata-rata terakhir (60 detik sebelum tutup) = rata-rata RESMI yang sedang berjalan (penentu hasil),
  *   dari evaluasi bot terakhir di jendela itu.
  * - Sebelumnya = perkiraan: rata-rata harga per detik 60 detik terakhir aset itu.
+ * - `live` (TWAP real-time dari stream bursa) diutamakan: diperbarui tiap detik sampai 60/60, dan `done`
+ *   = market sudah tutup, angka akhir versi bot sudah lengkap sebelum Unhedged mengumumkan hasil.
  */
-export function twapView({ endMs, avgSec = 60, lastEval = null, rolling = null, now = Date.now() }) {
+export function twapView({ endMs, avgSec = 60, lastEval = null, rolling = null, live = null, now = Date.now() }) {
   const winStart = endMs - avgSec * 1000;
+  if (now >= winStart && live?.count > 0 && Number.isFinite(live.avg)) {
+    return { avg: live.avg, seconds: Math.min(avgSec, live.seconds), window: avgSec, final: true, done: now >= endMs && live.seconds >= avgSec, live: true, at: live.at };
+  }
   if (now >= winStart && lastEval?.knownCount > 0 && Number.isFinite(lastEval.knownAvg) && lastEval.at >= winStart) {
     return { avg: lastEval.knownAvg, seconds: Math.min(avgSec, lastEval.knownCount), window: avgSec, final: true, at: lastEval.at };
   }
-  if (rolling && Number.isFinite(rolling.avg)) return { avg: rolling.avg, seconds: rolling.count, window: 60, final: false, at: rolling.at };
+  if (rolling && Number.isFinite(rolling.avg)) return { avg: rolling.avg, seconds: rolling.count, window: 60, final: false, ...(rolling.live ? { live: true } : {}), at: rolling.at };
   return null;
 }
 
@@ -453,7 +458,7 @@ export class Bot {
     let known = null;
     if (avgSec > 0) {
       const endWindowStart = entry.window.endMs - avgSec * 1000;
-      if (Date.now() > endWindowStart) known = await this.prices.secondCloses(entry.asset, endWindowStart, entry.window.endMs);
+      if (Date.now() > endWindowStart) known = await this.prices.secondCloses(entry.asset, endWindowStart, entry.window.endMs, { live: !!this.cfg.twapStreamTrade });
       const twapArgs = {
         ...common,
         threshold: entry.strike.value,
@@ -791,7 +796,7 @@ export class Bot {
       // Hanya pencatatan; tidak memengaruhi keputusan beli.
       const avgSec = resolverInfo(entry.market).averagingSeconds || 60;
       try {
-        const c = await this.prices.secondCloses(entry.asset, entry.window.endMs - avgSec * 1000, entry.window.endMs);
+        const c = await this.prices.secondCloses(entry.asset, entry.window.endMs - avgSec * 1000, entry.window.endMs, { live: true });
         entry.twap60 = { ours: c.count ? c.sum / c.count : null, count: c.count, expected: avgSec, source: c.source };
       } catch {
         entry.twap60 = { ours: null, count: 0, expected: avgSec, source: 'gagal' };
@@ -1680,6 +1685,7 @@ export class Bot {
       const end = Math.floor(Date.now() / 1000) * 1000;
       await Promise.all(
         this.cfg.assets.map(async (a) => {
+          if (this.prices.liveCloses?.(a, end - 60_000, end)?.count >= 45) return; // stream real-time aktif: tidak perlu REST
           const r = await this.prices.secondCloses(a, end - 60_000, end).catch(() => null);
           if (r?.count >= 45) this.twapRolling.set(a, { avg: r.sum / r.count, count: r.count, at: end });
         }),
@@ -1689,9 +1695,35 @@ export class Bot {
     }
   }
 
+  /**
+   * TWAP jendela resmi satu market dari stream real-time (tanpa request): detik-detik jendela yang sudah lewat,
+   * sampai 60/60 saat market tutup. null bila stream tidak aktif / belum menutup jendela.
+   */
+  liveWindowTwap(e, now = Date.now()) {
+    if (typeof this.prices?.liveCloses !== 'function') return null;
+    const avgSec = e.avgSec ?? 60;
+    const ws = e.window.endMs - avgSec * 1000;
+    const upto = Math.min(e.window.endMs, Math.floor(now / 1000) * 1000);
+    if (upto <= ws) return null;
+    const seconds = Math.round((upto - ws) / 1000);
+    const r = this.prices.liveCloses(e.asset, ws, upto);
+    if (!r?.count || r.count < seconds) return null; // harus lengkap tiap detik, kalau tidak pakai angka evaluasi bot
+    return { avg: r.sum / r.count, seconds, count: r.count, at: upto, source: r.source };
+  }
+
   /** Data ringkas untuk dashboard (tanpa API key/rahasia). */
   snapshot() {
     const now = Date.now();
+    // Perkiraan TWAP (rata-rata 60 detik terakhir) real-time per aset, dihitung sekali per snapshot
+    const rollingCache = new Map();
+    const liveRolling = (asset) => {
+      if (!rollingCache.has(asset)) {
+        const end = Math.floor(now / 1000) * 1000;
+        const r = typeof this.prices?.liveCloses === 'function' ? this.prices.liveCloses(asset, end - 60_000, end) : null;
+        rollingCache.set(asset, r?.count >= 45 ? { avg: r.sum / r.count, count: r.count, at: end, live: true } : null);
+      }
+      return rollingCache.get(asset);
+    };
     const c = this.cfg;
     const s = this.stats;
     const markets = [...this.markets.values()]
@@ -1710,7 +1742,7 @@ export class Bot {
         strike: e.strike?.value ?? null,
         strikeSource: e.strike?.source ?? null,
         twapKnown: e.lastEval?.knownCount ? { avg: e.lastEval.knownAvg, count: e.lastEval.knownCount } : null,
-        twap: twapView({ endMs: e.window.endMs, avgSec: (e.avgSec ??= resolverInfo(e.market).averagingSeconds || 60), lastEval: e.lastEval, rolling: this.twapRolling.get(e.asset), now }),
+        twap: twapView({ endMs: e.window.endMs, avgSec: (e.avgSec ??= resolverInfo(e.market).averagingSeconds || 60), lastEval: e.lastEval, rolling: liveRolling(e.asset) ?? this.twapRolling.get(e.asset), live: this.liveWindowTwap(e, now), now }),
         book: e.book ?? null,
         bookSource: e.bookSource ?? null,
         feeRate: e.feeRate ?? null,

@@ -296,6 +296,10 @@ async function main() {
 
   if (!cfg.dryRun && !cfg.apiKey) throw new Error('DRY_RUN=false membutuhkan UNHEDGED_API_KEY di .env');
   const prices = new PriceFeed({ api, logger: log });
+  if (cfg.twapStream) {
+    if (prices.startStream(cfg.assets)) log.info(`TWAP real-time aktif: harga per detik langsung dari bursa (WebSocket)${cfg.twapStreamTrade ? ', juga dipakai untuk keputusan beli' : ' untuk dashboard & cek-twap'}`);
+    else log.warn('TWAP_STREAM butuh Node 22 atau lebih baru (WebSocket). TWAP memakai REST.');
+  }
   const notifier = new Telegram({ token: cfg.telegramBotToken, chatId: cfg.telegramChatId, log });
   if (notifier.enabled) log.info('Notifikasi Telegram aktif');
   else if (cfg.telegramBotToken) log.warn('TELEGRAM_CHAT_ID kosong: jalankan `node src/index.js telegram` untuk mengisinya');
@@ -320,6 +324,7 @@ async function main() {
     log.info(`${sig} diterima, berhenti...`);
     await bot.stop().catch((e) => log.error(e.message));
     liveBook?.stop();
+    prices.stopStream();
     await notifier.flush().catch(() => {});
     process.exit(0);
   };
@@ -377,7 +382,7 @@ async function runSummary(cfg, log) {
       const env = parseEnvFile(path.join(process.cwd(), a.file));
       return { name: a.name, logDir: a.logDir, port: Number(env.DASHBOARD_PORT) || 3005, user: env.DASHBOARD_USER || 'admin', password: env.DASHBOARD_PASSWORD || undefined };
     });
-    combined = startCombinedDashboard({ accounts: list, cfg, log });
+    combined = startCombinedDashboard({ accounts: list, cfg, log, intervalMs: cfg.dashboardPushMs });
   }
   const notifier = new Telegram({ token: cfg.telegramBotToken, chatId: cfg.telegramChatId, log });
   if (!notifier.enabled) {
@@ -579,6 +584,30 @@ async function check(api, cfg, log) {
     );
   }
   console.log(ok ? '\nSemua sumber harga OK.' : '\nAda sumber yang gagal. Kemungkinan diblokir dari lokasi VPS ini; bot akan memakai cadangan yang kurang presisi.');
+
+  // TWAP real-time (WebSocket): tersambung, data mengalir, dan sama dengan REST
+  console.log(`\nCek TWAP real-time (WebSocket, TWAP_STREAM=${cfg.twapStream}):`);
+  const stream = prices.startStream(cfg.assets);
+  if (!stream) {
+    console.log('- WebSocket tidak tersedia (butuh Node 22+). TWAP memakai REST.');
+    return;
+  }
+  await new Promise((r) => setTimeout(r, 15_000));
+  const st = stream.status();
+  for (const [venue, v] of Object.entries(st)) console.log(`- ${venue.padEnd(7)} ${v.connected ? 'TERSAMBUNG' : 'GAGAL     '} ${v.url}${v.lastError ? ` (${v.lastError})` : ''}`);
+  const end = Math.floor(Date.now() / 1000) * 1000;
+  for (const asset of cfg.assets) {
+    const live = prices.liveCloses(asset, end - 10_000, end);
+    const rest = await prices.secondCloses(asset, end - 10_000, end).catch(() => null);
+    const avg = (x) => (x?.count ? x.sum / x.count : null);
+    const diff = avg(live) && avg(rest) ? Math.abs(avg(live) / avg(rest) - 1) : null;
+    console.log(
+      `- ${asset.padEnd(4)} ${live?.count >= 10 ? 'OK   ' : 'BELUM'} real-time ${live ? `${live.count}/10 dtk (${live.source})` : 'belum ada data'}` +
+        (diff !== null ? ` · selisih dengan REST ${(diff * 100).toFixed(5)}%` : ''),
+    );
+  }
+  stream.stop();
+  console.log('Bila GAGAL: bursa memblokir WebSocket dari VPS ini; bot tetap jalan dengan REST seperti sebelumnya.');
 }
 
 async function status(api) {

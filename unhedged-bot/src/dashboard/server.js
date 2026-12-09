@@ -227,7 +227,7 @@ export function startDashboard({ bot, cfg, log }) {
   const timer = setInterval(() => {
     if (!clients.size) return;
     broadcast(clients, (admin) => `data: ${JSON.stringify(viewFor(admin))}\n\n`);
-  }, 2000);
+  }, Math.max(500, cfg.dashboardPushMs ?? 1000)); // DASHBOARD_PUSH_MS (default tiap detik)
   timer.unref();
 
   server.on('error', (e) => log.error(`Dashboard gagal listen di ${host}:${port}: ${e.message}`));

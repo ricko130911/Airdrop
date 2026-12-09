@@ -238,7 +238,15 @@ export function loadConfig() {
     dashboardPassword: str('DASHBOARD_PASSWORD'),
     // true = halaman utama bisa dilihat tanpa login (mis. Smart TV); tombol kontrol tetap di /admin
     dashboardPublicView: bool('DASHBOARD_PUBLIC_VIEW', true),
+    // Dashboard: data dikirim ke browser tiap sekian ms (per akun & gabungan)
+    dashboardPushMs: num('DASHBOARD_PUSH_MS', 1000),
+    // TWAP real-time: harga per detik langsung dari bursa lewat WebSocket (Binance kline 1 dtk, trade Bybit)
+    // untuk TWAP di dashboard & catatan cek-twap. Bila putus otomatis kembali ke REST.
+    twapStream: bool('TWAP_STREAM', true),
+    // Keputusan beli (sniper/pembuka) juga memakai TWAP real-time. Default mati: cek dulu dengan cek-twap.
+    twapStreamTrade: bool('TWAP_STREAM_TRADE', false),
   };
+  cfg.dashboardPushMs = Math.max(500, cfg.dashboardPushMs || 1000);
   // Order book langsung harus sudah diikuti sebelum jendela tembak dibuka
   cfg.liveBookLeadSec = Math.min(3600, Math.max(cfg.liveBookLeadSec, cfg.snipeMaxSec + 30, cfg.openerEnabled ? cfg.openerMaxSec + 15 : 0));
   if (cfg.openerEnabled) {

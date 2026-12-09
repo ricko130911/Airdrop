@@ -265,7 +265,22 @@ tutup, dibanding harga acuan. Setiap kartu market (dashboard per akun dan dashbo
   gambaran bila market tutup sekarang (disegarkan tiap ±5 detik).
 - Selisih dengan acuan dalam persen: ▲ di atas acuan = UP, ▼ di bawah acuan = DOWN.
 
-Angka di 60 detik terakhir berhenti di ±56/60 dtk karena bot berhenti menghitung ±4 detik sebelum tutup.
+**TWAP real-time (`TWAP_STREAM=true`, default aktif).** Harga per detik diambil langsung dari bursa lewat
+WebSocket, sumber yang sama dengan resolusi Unhedged: kline 1 detik Binance (BTC/ETH/SOL) dan setiap trade Bybit
+(CC, tidak lagi terbatas 60 trade per permintaan). Hasilnya:
+
+- Kotak TWAP diperbarui **tiap detik** (tanda `real-time`), di 60 detik terakhir sampai **60/60** (tidak berhenti
+  di ±56/60 lagi).
+- Saat market tutup, kotak berubah emas: `selesai · 60/60 dtk · hasil versi bot: UP/DOWN`. Angka ini lengkap
+  di detik penutupan, sebelum Unhedged mengumumkan harga akhir (biasanya beberapa detik kemudian).
+- Data dashboard dikirim tiap detik (`DASHBOARD_PUSH_MS=1000`, dashboard per akun & gabungan).
+- Data real-time hanya dipakai bila koneksi tersambung terus sejak sebelum jendela dimulai. Bila putus, bot
+  tersambung ulang otomatis dan sementara memakai REST seperti sebelumnya.
+- Keputusan beli tetap memakai REST, kecuali `TWAP_STREAM_TRADE=true`. Catatan `cek-twap` bagian 2 kini memakai
+  data real-time, jadi bisa dibuktikan dulu sama persis dengan harga resmi sebelum menyalakannya.
+- Cek koneksi dari VPS: `node src/index.js check` (bagian "Cek TWAP real-time").
+
+Desimal harga di dashboard: BTC/ETH 2 angka, SOL 3 angka (mis. $59.553), CC 5 angka (mis. $0.06742).
 
 #### Cek akurasi TWAP: `cek-twap`
 

@@ -30,9 +30,12 @@ test('dashboard gabungan: TWAP per market, utamakan angka resmi berjalan dari ak
   });
   const a1 = condenseAccount({ name: 'Akun1', port: 3005 }, mk('Akun1', { avg: 100.4, seconds: 60, window: 60, final: false }), null, now);
   const a2 = condenseAccount({ name: 'Akun2', port: 3006 }, mk('Akun2', { avg: 101.2, seconds: 31, window: 60, final: true }), null, now);
-  assert.deepEqual(a1.markets[0].twap, { avg: 100.4, seconds: 60, window: 60, final: false });
+  assert.deepEqual(a1.markets[0].twap, { avg: 100.4, seconds: 60, window: 60, final: false, done: false, live: false });
   const d = combine([a1, a2], now);
-  assert.deepEqual(d.rounds[0].twap, { avg: 101.2, seconds: 31, window: 60, final: true });
+  assert.deepEqual(d.rounds[0].twap, { avg: 101.2, seconds: 31, window: 60, final: true, done: false, live: false });
+  // Sama-sama 31 detik: yang real-time (stream) diutamakan
+  const a3 = condenseAccount({ name: 'Akun3', port: 3007 }, mk('Akun3', { avg: 101.3, seconds: 31, window: 60, final: true, live: true }), null, now);
+  assert.equal(combine([a2, a3], now).rounds[0].twap.avg, 101.3);
   // Bot versi lama tanpa twap: null, tidak error
   const old = condenseAccount({ name: 'Akun3', port: 3007 }, mk('Akun3', undefined), null, now);
   assert.equal(old.markets[0].twap, null);
