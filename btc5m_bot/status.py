@@ -94,6 +94,10 @@ def format_status(data: dict, now: float | None = None) -> str:
                      + (f"; berhenti bila rugi hari ini {_money(limit)}" if limit else "")
                      + (f" · terbuka sekarang {acc['open_min_count']} ({_money(acc.get('open_min_amount'))})"
                         if acc.get("open_min_count") else ""))
+    if edge.get("hedge_enabled"):
+        lines.append(f"🔄 Balik arah: aktif · harga berbalik & model yakin sisi lawan (uji stres ≥ "
+                     f"{float(edge.get('hedge_min_stress') or 0.9):.0%}) & harganya di app masih murah -> beli "
+                     f"sisi lawan, maks {float(edge.get('hedge_max_ratio') or 1.0):g}× posisi terbuka")
     eff = acc.get("effective") or {}
     if st.get("ikut_saldo") and eff.get("faktor") is not None:
         lines.append(f"📈 Taruhan ikut saldo ×{eff['faktor']:.2f} (dasar {_money(st['ikut_saldo'])}): "

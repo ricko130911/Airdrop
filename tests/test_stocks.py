@@ -1058,13 +1058,16 @@ def test_free_min_env(monkeypatch):
 def test_status_shows_free_min_bets():
     from btc5m_bot.status import format_status
 
-    data = {"assets": [], "edge": {"settings": {"min_free": True, "min_open_max": 0, "max_bets_per_round": 2}},
+    data = {"assets": [], "edge": {"settings": {"min_free": True, "min_open_max": 0, "max_bets_per_round": 2,
+                                                "hedge_enabled": True, "hedge_min_stress": 0.9,
+                                                "hedge_max_ratio": 1.0}},
             "account": {"settings": {"taruhan_min": 2, "taruhan_maks": 20, "batas_rugi_harian": 20},
                         "loss_room_today": 2.0, "loss_room_big": 4.0, "loss_room_min": 20.0,
                         "open_min_count": 3, "open_min_amount": 6.0}}
     out = format_status(data, now=ROUND)
     assert "sisa $4.00 untuk taruhan besar" in out and "maks 2 taruhan besar per waktu selesai" in out
     assert "Taruhan $2 bebas" in out and "terbuka sekarang 3 ($6.00)" in out
+    assert "🔄 Balik arah: aktif" in out and "uji stres ≥ 90%" in out and "maks 1× posisi terbuka" in out
 
 
 def test_no_repeat_min_bets_after_skipped_staged_order(fake_api, edge_live):
