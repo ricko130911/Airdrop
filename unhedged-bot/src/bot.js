@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { escapeHtml as h } from './notify.js';
 import { officialHistory } from './reconcile.js';
 import { OpenerSmart, smartUsd } from './openersmart.js';
+import { freshCheck } from './sniperguard.js';
 import { discoverAccounts } from './summary.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1326,6 +1327,20 @@ export class Bot {
       }
     }
     if (d.action === 'buy' && trend) d = { ...d, trend: { zStart: trend.zStart, zNow: trend.zNow, sec: this.cfg.snipeShrinkSec } };
+    // Pengaman data segar: cek ulang dengan harga per detik TERBARU (juga untuk tembakan kilat yang memakai
+    // estimasi tick sebelumnya). Data tidak lengkap = tidak menembak.
+    if (d.action === 'buy' && this.cfg.snipeFreshGuard) {
+      const g = await this.freshGuard(entry, side, est).catch((e) => ({ ok: false, code: 'fresh_data', reason: `data segar gagal: ${e.message}` }));
+      if (!g) d = { action: 'skip', code: 'fresh_data', reason: 'pengaman: data harga per detik terbaru tidak lengkap' };
+      else if (!g.ok) d = { action: 'skip', code: g.code ?? 'fresh', reason: `pengaman: ${g.reason}` };
+      else d = { ...d, fresh: { z: Number.isFinite(g.z) ? Math.round(g.z * 10) / 10 : null, roomPct: Math.round(g.roomPct * 1e4) / 1e4, movePct: Math.round(((g.move / entry.strike.value) * 100) * 1e4) / 1e4 } };
+      if (d.action !== 'buy') {
+        const key = d.code;
+        entry.freshLogged ??= new Set();
+        if (!entry.freshLogged.has(key)) this.log.info(`${tag} ${info} -> sniper DITAHAN: ${d.reason}`);
+        entry.freshLogged.add(key);
+      }
+    }
     // Mode kilat: beli sebanyak yang benar-benar dijual saja, agar tidak ada sisa order beli menggantung
     // (sisa order yang menunggu bisa diambil penjual yang lebih tahu arah harga)
     if (d.action === 'buy' && entry.bookSource === 'gateway' && this.cfg.snipeCapToDepth !== false) {
@@ -1371,6 +1386,30 @@ export class Bot {
     entry.snipeAttempts = (entry.snipeAttempts ?? 0) + 1;
     await this.placeOrder(entry, d, `${tag} [SNIPER${d.sizing.scaled ? ' +' : ''}${d.fast ? ' ⚡' : ''}]`, info + sizeNote);
     this.simulateFill(entry, tag);
+  }
+
+  /** Pengaman data segar sniper (SNIPE_FRESH_GUARD): hasil freshCheck dengan harga per detik terbaru. */
+  async freshGuard(entry, side, est) {
+    const c = this.cfg;
+    const avgSec = resolverInfo(entry.market).averagingSeconds || 60;
+    const nowMs = Date.now();
+    const toMs = Math.floor(nowMs / 1000) * 1000;
+    const fromMs = Math.min(toMs - 75_000, entry.window.endMs - avgSec * 1000);
+    const data = await this.prices.recentCloses(entry.asset, fromMs, toMs);
+    if (!data) return null;
+    return freshCheck({
+      closes: data.closes,
+      fromMs: data.fromMs,
+      nowMs: toMs,
+      endMs: entry.window.endMs,
+      strike: entry.strike.value,
+      side,
+      avgSec,
+      sigmaFloor: Number.isFinite(est.sigma) ? est.sigma : 0,
+      minZ: c.snipeFreshMinZ,
+      momentumSec: c.snipeMomentumSec,
+      momentumFrac: c.snipeMomentumFrac,
+    });
   }
 
   /** Muat hasil pembuka semua akun untuk pembuka pintar (OPENER_SMART=true). */

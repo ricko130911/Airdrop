@@ -74,6 +74,37 @@ export class PriceFeed {
     return null;
   }
 
+  /**
+   * Harga TIAP detik [fromMs, toMs) untuk pengaman sniper: stream real-time bila tersedia & lengkap,
+   * selain itu REST (Binance 1s klines / trade Bybit). null bila tidak lengkap.
+   */
+  async recentCloses(asset, fromMs, toMs) {
+    const end = Math.min(toMs, Math.floor(Date.now() / 1000) * 1000);
+    if (end <= fromMs) return null;
+    const n = Math.round((end - fromMs) / 1000);
+    const src = this.sourceFor(asset);
+    if (src?.venue === 'binance') {
+      const live = this.stream?.binanceSeries(src.symbol, fromMs, end);
+      if (live?.length === n) return { closes: live, fromMs, source: 'binance-ws' };
+      const r = await this.binanceSecondPath(asset, fromMs, end);
+      if (r && r.closes.length === n && r.closes.every((c) => c > 0)) return { closes: r.closes, fromMs, source: 'binance-1s' };
+      return null;
+    }
+    if (src?.venue === 'bybit') {
+      const pts = this.stream?.bybitPoints(src.symbol, fromMs);
+      let points = pts ? mergePoints(this.tradePoints.get(asset) ?? [], pts) : null;
+      let source = 'bybit-ws';
+      if (!points) {
+        await this.collectBybitTrades(asset, src).catch(() => {});
+        points = mergePoints(this.tradePoints.get(asset) ?? [], this.samples.get(asset) ?? []);
+        source = 'bybit-trades';
+      }
+      const closes = closesArrayFromPoints(points, fromMs, end);
+      return closes.length === n && closes.every((c) => c > 0) ? { closes, fromMs, source } : null;
+    }
+    return null;
+  }
+
   /** Simpan sumber harga resmi untuk aset (dipelajari dari data market). */
   setAssetSource(asset, src) {
     if (!src) return;
@@ -357,6 +388,18 @@ export function mergePoints(a, b) {
  * @param {{t:number,p:number}[]} points urut naik
  * @returns {{sum:number, count:number}}
  */
+/** Harga penutupan tiap detik [fromMs, endMs) dari titik harga (carry-forward); detik tanpa data awal = null. */
+export function closesArrayFromPoints(points, fromMs, endMs) {
+  let i = 0;
+  let last = null;
+  const out = [];
+  for (let t = fromMs; t < endMs; t += 1000) {
+    while (i < points.length && points[i].t < t + 1000) last = points[i++].p;
+    out.push(last);
+  }
+  return out;
+}
+
 export function closesFromPoints(points, fromMs, endMs) {
   let i = 0;
   let last = null;

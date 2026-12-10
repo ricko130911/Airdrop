@@ -258,6 +258,24 @@ export class TwapStream {
     return { sum, count, source: 'binance-ws' };
   }
 
+  /** Seperti binanceCloses, tetapi mengembalikan harga TIAP detik [fromMs, endMs) (untuk pengaman sniper). */
+  binanceSeries(symbol, fromMs, endMs) {
+    const st = this.symbols.get(String(symbol).toUpperCase());
+    const conn = this.conns.get('binance');
+    if (!st || !conn?.open || st.since === null || st.since > fromMs || this.now() - (st.last ?? 0) > this.staleMs) return null;
+    if (st.lastT < endMs - 2000) return null;
+    let last = null;
+    let lastT = -Infinity;
+    for (const [t, c] of st.closes) if (t < fromMs && t > lastT) [last, lastT] = [c, t];
+    const out = [];
+    for (let t = fromMs; t < endMs; t += 1000) {
+      if (st.closes.has(t)) last = st.closes.get(t);
+      if (last === null) return null;
+      out.push(last);
+    }
+    return out;
+  }
+
   /** Trade Bybit sejak sebelum fromMs atau null bila koneksi tidak menutup seluruh jendela. */
   bybitPoints(symbol, fromMs) {
     const st = this.symbols.get(String(symbol).toUpperCase());

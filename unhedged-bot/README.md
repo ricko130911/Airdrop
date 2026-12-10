@@ -637,6 +637,29 @@ TWAP berjalan saat tembak (sebenarnya vs yang dilihat bot), batas rata-rata sisa
 dan kesimpulan: data bot tertinggal, harga sudah bergerak sebelum tembak, harga berbalik **setelah** tembak, atau
 hasil resmi memakai data yang berbeda.
 
+## Pengaman sniper data segar (SNIPE_FRESH_GUARD)
+
+Model memperkirakan volatilitas dari candle 1 menit. Saat harga bergerak cepat di detik-detik terakhir, bot bisa
+"yakin 99.9%" padahal harga sedang menuju batas, dan penjual yang muncul saat itu biasanya sudah melihat gerakannya
+(contoh 10/12: ETH 12:10 & 12:20, BTC 12:25, semuanya kalah ±$27-$29 per akun). Dengan `SNIPE_FRESH_GUARD=true`,
+tepat sebelum menembak (termasuk tembakan kilat) bot mengambil harga per detik terbaru (stream, atau REST) lalu:
+
+- menghitung ulang TWAP berjalan dan **batas rata-rata sisa detik** agar sisi yang dibeli kalah;
+- **ruang aman** = jarak harga terbaru ke batas itu, dibagi simpangan rata-rata sisa detik dari volatilitas
+  1 detik terakhir (75 dtk) atau volatilitas model bila lebih besar. Di bawah `SNIPE_FRESH_MIN_Z` → tidak menembak;
+- **arah harga**: bergerak ke arah batas >= `SNIPE_MOMENTUM_FRAC` × ruang aman dalam `SNIPE_MOMENTUM_SEC` detik
+  → tidak menembak. Data per detik tidak lengkap → tidak menembak.
+
+Di log: `sniper DITAHAN: pengaman: ...`. Uji dulu setelannya pada tembakan sniper yang sudah terjadi:
+
+```bash
+node src/index.js cek-pengaman            # 7 hari, setelan dari .env
+node src/index.js cek-pengaman 72 --z 4 --frac 0.5 --sec 10
+```
+
+Laporan: kekalahan yang akan ditahan (rugi dihindari) vs kemenangan yang ikut ditahan (untung hilang), detail tiap
+kekalahan, dan perbandingan beberapa setelan. CC (Bybit) tidak bisa diuji karena riwayat per detik tidak tersedia.
+
 ## Cek: PnL semua akun (hanya membaca)
 
 ```bash
@@ -773,6 +796,8 @@ Hasil dipakai untuk memutuskan arah: tetap di crypto Up/Down, pindah ke market l
 | `SNIPE_CHEAP_PRICE` / `SNIPE_CHEAP_MIN_PROB` | `0.93` / `0.995` | Pengaman harga murah: ask di bawah 0.93 (pasar kurang yakin) hanya ditembak bila bot yakin ≥ 99.5%. `SNIPE_CHEAP_PRICE=0` = mati |
 | `SNIPE_BLOCK_SHRINK` | `true` | Pengaman: tunda tembakan bila harga sedang bergerak mendekati batas (jarak aman turun > 10% dalam 3 dtk & < 5σ) |
 | `SNIPE_SHRINK_SEC` / `SNIPE_SHRINK_TOL` / `SNIPE_SHRINK_MAX_Z` | `3` / `0.9` / `5` | Lama pengamatan, batas penyusutan, dan jarak aman maksimum tempat pengaman berlaku |
+| `SNIPE_FRESH_GUARD` | `false` | Pengaman data segar: cek ulang dengan harga per detik terbaru tepat sebelum menembak (lihat "Pengaman sniper data segar") |
+| `SNIPE_FRESH_MIN_Z` / `SNIPE_MOMENTUM_SEC` / `SNIPE_MOMENTUM_FRAC` | `5` / `10` / `0.3` | Ruang aman minimum (× gerak 1 dtk terakhir), lama & batas gerak harga ke arah batas |
 | `LATENCY_INTERVAL_MS` | `15000` | Seberapa sering ping VPS → Unhedged diukur (tampil di bar paling atas dashboard) |
 | `SNIPE_MAX_LOSSES_PER_DAY` | `2` | Rem: berhenti sampai besok setelah kalah sebanyak ini |
 | `DAILY_PROFIT_TARGET_USD` | `0` | Berhenti menembak setelah untung hari ini (hari UTC, berganti 07:00 WIB) mencapai angka ini (0 = tanpa target) |

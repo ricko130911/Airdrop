@@ -272,6 +272,10 @@ export const SNIPE_REASON_LABEL = {
   shrinking: 'harga bergerak mendekati batas',
   cheap_unsure: 'harga murah, bot kurang yakin',
   min_profit: 'untung per tembakan di bawah target',
+  fresh_room: 'pengaman: harga terbaru di sisi kalah',
+  fresh_move: 'pengaman: harga bergerak ke arah batas',
+  fresh_z: 'pengaman: ruang aman terlalu sempit',
+  fresh_data: 'pengaman: data per detik tidak lengkap',
 };
 
 /**

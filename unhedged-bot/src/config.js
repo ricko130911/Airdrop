@@ -121,6 +121,13 @@ export function loadConfig() {
     snipeShrinkTol: num('SNIPE_SHRINK_TOL', 0.9),
     // Pengaman hanya berlaku bila jarak aman sekarang < nilai ini (di atasnya hasil praktis pasti)
     snipeShrinkMaxZ: num('SNIPE_SHRINK_MAX_Z', 5),
+    // Pengaman DATA SEGAR (default mati): tepat sebelum menembak, cek ulang dengan harga per detik terbaru.
+    // Tidak menembak bila ruang aman < SNIPE_FRESH_MIN_Z x gerak 1 detik terakhir, atau harga sudah bergerak
+    // >= SNIPE_MOMENTUM_FRAC x ruang aman ke arah batas dalam SNIPE_MOMENTUM_SEC detik. Uji dulu: cek-pengaman.
+    snipeFreshGuard: bool('SNIPE_FRESH_GUARD', false),
+    snipeFreshMinZ: num('SNIPE_FRESH_MIN_Z', 5),
+    snipeMomentumSec: num('SNIPE_MOMENTUM_SEC', 10),
+    snipeMomentumFrac: num('SNIPE_MOMENTUM_FRAC', 0.3),
     snipePollMs: num('SNIPE_POLL_MS', 1000),
     // Sumber order book: 'rest' (default, seperti sebelumnya) atau 'gateway' = MODE KILAT:
     // order book langsung dari WebSocket gateway Unhedged, penjual terlihat seketika & bot langsung menembak.
@@ -296,6 +303,9 @@ function validate(cfg) {
   if (!(cfg.snipeCheapPrice >= 0 && cfg.snipeCheapPrice < 1)) errs.push('SNIPE_CHEAP_PRICE harus di antara 0 dan 1 (0 = mati)');
   if (!(cfg.snipeCheapMinProb > 0.5 && cfg.snipeCheapMinProb <= 1)) errs.push('SNIPE_CHEAP_MIN_PROB harus di antara 0.5 dan 1');
   if (cfg.snipeMaxUsd < cfg.snipeUsd) errs.push('SNIPE_MAX_USD harus >= SNIPE_USD');
+  if (!(cfg.snipeFreshMinZ > 0)) errs.push('SNIPE_FRESH_MIN_Z harus > 0 (mis. 5)');
+  if (!(Number.isInteger(cfg.snipeMomentumSec) && cfg.snipeMomentumSec >= 2 && cfg.snipeMomentumSec <= 60)) errs.push('SNIPE_MOMENTUM_SEC harus bilangan bulat 2..60');
+  if (!(cfg.snipeMomentumFrac > 0)) errs.push('SNIPE_MOMENTUM_FRAC harus > 0 (mis. 0.3)');
   if (!(cfg.snipeMinProfitUsd >= 0)) errs.push('SNIPE_MIN_PROFIT_USD harus >= 0 (0 = mati)');
   if (cfg.snipeMinProfitUsd > 0 && !(cfg.snipeMinProfitMaxUsd > 0)) errs.push('SNIPE_MIN_PROFIT_MAX_USD harus > 0');
   if (!(cfg.publicRps >= 1 && cfg.publicRps <= 10)) errs.push('PUBLIC_RPS harus di antara 1 dan 10');

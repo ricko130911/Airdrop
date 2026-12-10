@@ -13,7 +13,8 @@ import { collectOpener, summarizeOpener, formatOpener, strikeBook, summarizeTren
 import { formatSmart } from './openersmart.js';
 import { recomputeTwaps, loggedTwaps, fillOfficial, summarizeTwapCheck, strikesFrom, formatTwapCheck } from './twapcheck.js';
 import { summarizePnl, formatPnl, periods } from './pnl.js';
-import { collectLosses, formatLosses } from './losses.js';
+import { collectLosses, formatLosses, shotPath } from './losses.js';
+import { collectSniperShots, attachPaths, formatGuardCheck } from './guardcheck.js';
 import { feesFromTrades, xpReport, formatXp, seasonBounds } from './xp.js';
 import { UsdIdrRate } from './fx.js';
 import { watchOrderBook } from './bookwatch.js';
@@ -52,6 +53,7 @@ Perintah:
   node src/index.js hasil [jam]    Untung/rugi uang asli per akun & strategi (pembuka/akhir/sniper), default 24 jam
   node src/index.js kalah [jam]    Detail posisi bot yang kalah per akun (sisa detik, yakin, harga vs acuan), default 168 jam
                                    Tambah --harga untuk jejak harga per detik di 60 dtk terakhir tiap tembakan yang kalah
+  node src/index.js cek-pengaman [jam]   Uji pengaman sniper data segar pada tembakan sniper yang sudah terjadi (default 168 jam)
   node src/index.js radar [jam]    Peta aktivitas SEMUA market Unhedged + CTM (default 24 jam terakhir, hanya membaca)
   node src/index.js arbitrase [menit] [batas]
                                    Cari peluang beli UP + DOWN sekaligus dengan total harga < batas (default 0.96), hanya membaca
@@ -70,7 +72,7 @@ async function main() {
   const cfg = loadConfig();
   // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
   // Proses pendukung memakai folder log sendiri agar tidak bercampur dengan log akun
-  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', luar: 'logs-radar', 'cek-twap': 'logs-radar', pembuka: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
+  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', luar: 'logs-radar', 'cek-twap': 'logs-radar', 'cek-pengaman': 'logs-radar', pembuka: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
   const log = createLogger({ level: cfg.logLevel, dir: logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
@@ -232,6 +234,23 @@ async function main() {
       }
     }
     console.log(formatOutside(rows, { nowMs, hours, name: cmd === 'grok' ? 'Grok' : 'lain' }));
+    return;
+  }
+  if (cmd === 'cek-pengaman') {
+    // node src/index.js cek-pengaman [jam] [--z 5] [--frac 0.3] [--sec 10]  -> uji pengaman sniper data segar
+    const args = process.argv.slice(3);
+    const opt = (name, def) => {
+      const i = args.indexOf(name);
+      const v = i >= 0 ? Number(args[i + 1]) : NaN;
+      return Number.isFinite(v) ? v : def;
+    };
+    const hours = Number(args.find((a, i) => /^\d+(\.\d+)?$/.test(a) && !String(args[i - 1] ?? '').startsWith('--')) ?? 168);
+    const setting = { minZ: opt('--z', cfg.snipeFreshMinZ), momentumSec: opt('--sec', cfg.snipeMomentumSec), momentumFrac: opt('--frac', cfg.snipeMomentumFrac) };
+    const shots = collectSniperShots(discoverAccounts(process.cwd()), Date.now() - hours * 3600_000);
+    await attachPaths(new PriceFeed({ api, logger: log }), shots);
+    const grid = [];
+    for (const minZ of [3, 4, 5, 6]) for (const momentumFrac of [0.2, 0.3, 0.5]) grid.push({ minZ, momentumSec: setting.momentumSec, momentumFrac });
+    console.log(formatGuardCheck(shots, { hours, setting, grid }));
     return;
   }
   if (cmd === 'pembuka') {

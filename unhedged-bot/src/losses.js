@@ -20,8 +20,11 @@ export function collectLosses(dir, sinceMs) {
         return;
       }
       if (!isSettleRecord(r) || !r.live || !(Date.parse(r.ts) >= sinceMs)) return;
-      for (const t of tradesFromRecords([r])) {
-        if (t.probe || !(t.pnl < 0)) continue;
+      for (const t0 of tradesFromRecords([r])) {
+        if (t0.probe || !(t0.pnl < 0)) continue;
+        // Bot di-restart sebelum market selesai: posisi tercatat "di luar bot", padahal ada order bot di market itu
+        const botOrder = BOT.has(t0.strategy) ? null : (orders.get(r.marketId) ?? []).find((o) => !o.probe && BOT.has(o.strategy) && o.side === t0.side);
+        const t = botOrder ? { ...t0, strategy: botOrder.strategy } : t0;
         if (!BOT.has(t.strategy)) {
           other.n++;
           other.pnl += t.pnl;
