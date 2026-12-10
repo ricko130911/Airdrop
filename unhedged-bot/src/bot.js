@@ -1476,8 +1476,9 @@ export class Bot {
       const remKey = late ? 'lateRemDay' : 'openerRemDay';
       if (this[remKey] !== today.day) {
         this[remKey] = today.day;
-        this.log.warn(`Rem ${r.title} aktif: rugi ${r.title} hari ini $${(-lossToday).toFixed(2)} >= $${r.maxLoss}. Pembelian kecil ${r.title} berhenti sampai 07:00 WIB; sniper tetap jalan.`);
-        this.notify(`🛑 <b>Rem ${r.title} aktif</b>: rugi ${r.title} hari ini ${usd(lossToday, true)}. Pembelian kecil ${r.title} berhenti sampai 07:00 WIB, sniper tetap jalan.`);
+        const snipeNote = c.snipeEnabled === false ? 'sniper tetap mode pantau (tidak membeli)' : 'sniper tetap jalan';
+        this.log.warn(`Rem ${r.title} aktif: rugi ${r.title} hari ini $${(-lossToday).toFixed(2)} >= $${r.maxLoss}. Pembelian kecil ${r.title} berhenti sampai 07:00 WIB; ${snipeNote}.`);
+        this.notify(`🛑 <b>Rem ${r.title} aktif</b>: rugi ${r.title} hari ini ${usd(lossToday, true)} (batas $${r.maxLoss}). Pembelian kecil ${r.title} berhenti sampai 07:00 WIB, ${snipeNote}.`);
       }
       return say(`rem: rugi ${r.title} hari ini $${(-lossToday).toFixed(2)}, lanjut besok`);
     }
