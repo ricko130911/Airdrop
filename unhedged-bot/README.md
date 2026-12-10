@@ -522,6 +522,9 @@ membeli kecil (`OPENER_USD`, default $2) dari penjual yang ada bila peluang mode
 - Belajar sendiri: hasil dicatat per rentang harga (0.50-0.70, 0.70-0.85, 0.85+); rentang yang setelah
   `OPENER_LEARN_TRADES` trade (7 hari terakhir) totalnya rugi diblokir otomatis. Peluang di sisa 150 dan 90 detik
   ikut dikalibrasi dari hasil nyata.
+- `OPENER_LEARN_BY_SIDE=true` (default mati): belajar per **arah**. Rentang harga dihitung terpisah untuk beli UP
+  dan beli DOWN (mis. hanya "DOWN 0.70-0.85" yang diblokir bila beli DOWN di harga itu rugi, sementara UP di
+  harga yang sama tetap jalan). Blokir dibuka lagi bila hasilnya membaik atau datanya lewat 7 hari.
 - `OPENER_PROB_MODE=cal` memakai peluang yang sudah dikoreksi dari hasil nyata (lebih sering membeli);
   default `min` memakai yang paling hati-hati. Kalibrasi kini juga dipelajari di sisa 600 & 240 detik.
 - Telegram: tiap pembelian pembuka dikirim sebagai 🟦 PEMBUKA (matikan dengan `OPENER_NOTIFY=false`). PnL "hari ini" &
@@ -535,7 +538,7 @@ membeli kecil (`OPENER_USD`, default $2) dari penjual yang ada bila peluang mode
   aset, rentang harga beli, aset × harga, durasi market, dan per hari, lengkap dengan "yakin model" dibanding
   persentase menang sebenarnya. Yakin model jauh di atas menang = model terlalu yakin di kelompok itu. Di akhir
   laporan ada saran `OPENER_ASSETS` bila sebuah aset rugi dengan data cukup (>= `OPENER_LEARN_TRADES` posisi).
-- Bagian **ARAH BELI** di laporan yang sama memisahkan beli UP vs DOWN, dan beli *searah* vs *melawan* gerak
+- Bagian **ARAH BELI** di laporan yang sama memisahkan beli UP vs DOWN (juga UP/DOWN per aset dan per hari), dan beli *searah* vs *melawan* gerak
   harga ronde 5 menit terakhir yang sudah selesai saat membeli (strike batas terakhir dibanding strike 5 menit
   sebelumnya, diambil dari catatan semua market). Contoh melawan: ronde sebelumnya naik, pembuka beli DOWN. Bila
   yang melawan rugi dan yang searah untung dengan data cukup, laporan menyarankan filter arah. Hanya laporan;

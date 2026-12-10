@@ -155,6 +155,8 @@ export function loadConfig() {
     openerMaxAttempts: num('OPENER_MAX_ATTEMPTS', 2),
     openerMaxDailyLossUsd: num('OPENER_MAX_DAILY_LOSS_USD', 6),
     openerLearnTrades: num('OPENER_LEARN_TRADES', 20),
+    // true = belajar per ARAH: rentang harga diblokir terpisah untuk beli UP dan beli DOWN (mis. hanya "DOWN 0.85+")
+    openerLearnBySide: bool('OPENER_LEARN_BY_SIDE', false),
     openerAddSnipe: bool('OPENER_ADD_SNIPE', true),
     openerNotify: bool('OPENER_NOTIFY', true),
     // Aset yang boleh dibeli pembuka (kosong = semua aset di ASSETS). Sniper tidak terpengaruh.

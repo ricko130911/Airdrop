@@ -210,9 +210,17 @@ export function trendOf(t, strikes) {
 
 /** Ringkasan pembuka per arah beli (UP/DOWN) & searah/melawan ronde sebelumnya, total dan per aset. */
 export function summarizeTrend(trades, strikes) {
-  const out = { up: blank(), down: blank(), with: blank(), against: blank(), unknown: blank(), asset: new Map() };
+  const out = { up: blank(), down: blank(), with: blank(), against: blank(), unknown: blank(), asset: new Map(), sideAsset: new Map(), sideDay: new Map() };
+  const put = (m, k, t) => {
+    if (!m.has(k)) m.set(k, blank());
+    add(m.get(k), t);
+  };
   for (const t of trades) {
-    if (t.side === 'up' || t.side === 'down') add(out[t.side], t);
+    if (t.side === 'up' || t.side === 'down') {
+      add(out[t.side], t);
+      put(out.sideAsset, `${t.asset} ${t.side}`, t);
+      if (Number.isFinite(t.endMs)) put(out.sideDay, `${dayKey(t.endMs)} ${t.side}`, t);
+    }
     const k = trendOf(t, strikes)?.dir ?? 'unknown';
     add(out[k], t);
     if (k === 'unknown') continue;
@@ -238,7 +246,16 @@ export function formatTrend(sum, { minN = 20 } = {}) {
   L.push(line('Searah', sum.with));
   L.push(line('Melawan', sum.against));
   if (sum.unknown.n) L.push(`  ${'Tanpa data'.padEnd(15)} ${String(sum.unknown.n).padStart(3)} posisi (strike ronde sebelumnya tidak tercatat)`);
-  L.push('Per aset:');
+  if (sum.sideAsset?.size) {
+    L.push('UP / DOWN per aset:');
+    for (const a of ASSETS) for (const sd of ['up', 'down']) if (sum.sideAsset.get(`${a} ${sd}`)) L.push(line(`${a} ${sd.toUpperCase()}`, sum.sideAsset.get(`${a} ${sd}`)));
+  }
+  if (sum.sideDay?.size) {
+    L.push('UP / DOWN per hari (mulai 07:00 WIB):');
+    const days = [...new Set([...sum.sideDay.keys()].map((k) => k.slice(0, 10)))].sort();
+    for (const d of days) for (const sd of ['up', 'down']) if (sum.sideDay.get(`${d} ${sd}`)) L.push(line(`${d.slice(8, 10)}/${d.slice(5, 7)} ${sd.toUpperCase()}`, sum.sideDay.get(`${d} ${sd}`)));
+  }
+  L.push('Searah / melawan per aset:');
   for (const a of ASSETS) {
     L.push(line(`${a} searah`, sum.asset.get(`${a} with`)));
     L.push(line(`${a} melawan`, sum.asset.get(`${a} against`)));

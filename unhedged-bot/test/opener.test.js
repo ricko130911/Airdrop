@@ -128,6 +128,17 @@ test('pembuka belajar: rentang harga yang terbukti rugi diblokir; rem rugi haria
   assert.equal(L.openerVerdict(0.6, 20).blocked, false); // rentang lain tidak terpengaruh
   assert.equal(L.openerVerdict(0.8, 20, now + 8 * 86400_000).blocked, false); // data lama kedaluwarsa
 
+  // Belajar per arah: hanya DOWN 0.70-0.85 yang rugi; UP di rentang sama untung -> tidak diblokir
+  const S = new Learner();
+  for (let i = 0; i < 20; i++) S.trades.push({ strategy: 'opener', side: 'down', price: 0.8, pnl: i % 2 ? 0.38 : -1.62, won: !!(i % 2), ts: new Date(now - i * 60_000).toISOString() });
+  for (let i = 0; i < 40; i++) S.trades.push({ strategy: 'opener', side: 'up', price: 0.8, pnl: 0.38, won: true, ts: new Date(now - i * 60_000).toISOString() });
+  assert.equal(S.openerVerdict(0.8, 20).blocked, false); // gabungan untung
+  const dn = S.openerVerdict(0.8, 20, now, 'opener', 'down');
+  assert.equal(dn.blocked, true);
+  assert.equal(dn.bucket, 'DOWN 0.70-0.85');
+  assert.equal(dn.n, 20);
+  assert.equal(S.openerVerdict(0.8, 20, now, 'opener', 'up').blocked, false);
+
   const a = await setup();
   a.bot.learner.trades.push(...L.trades);
   await a.bot.tick();

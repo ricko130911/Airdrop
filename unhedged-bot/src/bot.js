@@ -1496,7 +1496,7 @@ export class Bot {
     let d = decideOpener({ prob, side, book: entry.book, feeRate: entry.feeRate ?? 0, cfg: rules, exposureLeftUsd });
     if (d.action !== 'buy') return say(d.reason);
     d = { ...d, strategy: mode };
-    const verdict = this.learner.openerVerdict(d.price, r.learn, Date.now(), mode);
+    const verdict = this.learner.openerVerdict(d.price, r.learn, Date.now(), mode, !late && c.openerLearnBySide ? d.side : null);
     if (verdict.blocked) {
       const key = `${mode}:${today.day}:${verdict.bucket}`;
       this.openerBlockLogged ??= new Set();

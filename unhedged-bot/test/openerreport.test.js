@@ -122,4 +122,10 @@ test('arah beli vs ronde 5 menit sebelumnya: searah/melawan dari strike semua ma
   assert.match(txt, /Tanpa data\s+1 posisi/);
   assert.match(txt, /MELAWAN arah ronde sebelumnya rugi \(ROI -100\.0%\), yang searah untung/);
   assert.match(formatTrend(sum, { minN: 5 }), /Data belum cukup/);
+  // UP / DOWN per aset & per hari
+  assert.equal(sum.sideAsset.get('BTC down').n, 1);
+  assert.equal(sum.sideAsset.get('BTC down').wins, 1);
+  assert.equal([...sum.sideDay.values()].reduce((a, x) => a + x.n, 0), 4);
+  assert.match(txt, /UP \/ DOWN per aset:\n(.|\n)*BTC DOWN\s+1 posisi · menang 100%/);
+  assert.match(txt, /UP \/ DOWN per hari \(mulai 07:00 WIB\):\n\s+\d\d\/\d\d (UP|DOWN)/);
 });
