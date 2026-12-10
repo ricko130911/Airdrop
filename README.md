@@ -196,7 +196,7 @@ layak. Yang bisa dilakukan adalah membuat lebih banyak order terisi:
 - **`btc5m-order`**: analisis kapan order gagal. Hasilnya dipecah per sisa waktu, ruang harga (quote vs
   batas), toleransi, harga, jumlah, jumlah ÷ likuiditas, percobaan ke-, dan durasi market. Ada juga
   "Kesimpulan otomatis" yang menandai kelompok yang gagalnya jauh di atas rata-rata. Satu market saja:
-  `btc5m-order --market "BTC 5m"`.
+  `btc5m-order --market "BTC 5m"`. Hanya 24 jam terakhir (mis. sesudah update): `btc5m-order --jam 24`.
 - **Quote "lacks enough liquidity"** sering berarti lapisan termurah order book tipis sehingga order
   tidak bisa terisi dalam toleransi 1%, padahal masih ada penjual di bawah harga batas. Bot langsung
   meminta quote lagi dengan toleransi sampai harga batas layak sebelum menyerah.

@@ -171,6 +171,8 @@ def build_parser() -> argparse.ArgumentParser:
     oc.add_argument("--file", default="data/order_live.csv",
                     help="file catatan order (bawaan data/order_live.csv)")
     oc.add_argument("--market", default=None, help="hanya satu market, mis. 'BTC 5m'")
+    oc.add_argument("--jam", type=float, default=None,
+                    help="hanya order N jam terakhir, mis. --jam 24 (bandingkan sebelum/sesudah update)")
 
     hv = sub.add_parser("cek-vps", help="cek kesehatan VPS & bot: server, layanan, dashboard, data, Telegram, log")
     hv.add_argument("--url", default="http://127.0.0.1:8080", help="alamat dashboard lokal (bawaan port 8080)")
@@ -394,6 +396,12 @@ def main(argv: list[str] | None = None) -> int:
         rows = _read_order_rows(args.file)
         if args.market:
             rows = [r for r in rows if (r.get("market") or "").lower() == args.market.lower()]
+        if args.jam:
+            import time
+
+            since = time.time() - args.jam * 3600
+            rows = [r for r in rows if _order_time(r) >= since]
+            print(f"(hanya order {args.jam:g} jam terakhir)")
         failed = [r for r in rows if r.get("hasil") == "GAGAL"][-8:][::-1]
         print(format_analysis(analyze(rows), recent=failed))
         return 0
@@ -827,3 +835,10 @@ def _read_order_rows(path: str) -> list[dict]:
 
     with open(path, newline="", encoding="utf-8") as fh:
         return [r for r in csv.DictReader(fh) if r.get("hasil")]
+
+
+def _order_time(row: dict) -> float:
+    try:
+        return float(row.get("waktu") or 0)
+    except ValueError:
+        return 0.0
