@@ -322,6 +322,28 @@ BOT_MIN_BEBAS=ya                  # tidak = taruhan $2 ikut semua batas seperti 
 BOT_MAKS_MIN_TERBUKA=0            # maks taruhan $2 terbuka bersamaan (0 = tanpa batas)
 ```
 
+### Balik arah (lindung nilai, bawaan aktif)
+
+Bot sudah membeli NAIK, lalu harga berbalik ke bawah target. Bila **model kini yakin TURUN** (syarat
+normal: peluang ≥ 80%, selisih ≥ 3 poin, plus uji stres ≥ 90%) **dan harga TURUN di app masih murah**,
+bot membeli TURUN (Telegram: "🔄 BALIK ARAH"). Contoh: NAIK $10 di 80¢, harga berbalik, TURUN dijual 70¢
+padahal model 95% → beli TURUN $10: bila TURUN menang +$4.29 − $10 = rugi $5.71 (bukan $10); bila NAIK
+ternyata pulih +$2.50 − $10 = rugi $7.50. Balik arah **memperkecil** rugi rata-rata (menurut model: dari
+±$9.38 ke ±$5.79), **tidak menghapus** rugi.
+
+- Ukuran ¼ Kelly, **paling besar sebesar posisi yang terbuka** (`BOT_BALIK_MAKS_RASIO`, 1.0); sekali per
+  market per ronde; menunggu order sebelumnya terisi.
+- Tidak memakai batas rugi harian, target, atau jeda setelah kalah: dua sisi di ronde yang sama saling
+  meniadakan, jadi rugi terburuk tidak bertambah.
+- Bila harga TURUN di app sudah mahal (sudah ikut berbalik), bot **tidak** membeli: membeli sisi lawan
+  yang mahal hanya mengunci rugi dan rata-rata menambah rugi (biaya).
+- Rekor & rapor memakai hasil bersih ronde itu (NAIK + TURUN).
+
+```bash
+BOT_BALIK_ARAH=ya                 # tidak = matikan
+BOT_BALIK_MIN_PASTI=0.90          # uji stres minimal sisi lawan
+```
+
 ### Untung minimal per taruhan (bawaan $2)
 
 Taruhan $2 di harga 95¢ hanya untung ±$0,10 bila menang. Karena itu setiap taruhan otomatis (kecil,

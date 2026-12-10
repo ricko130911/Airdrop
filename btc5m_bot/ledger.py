@@ -255,7 +255,8 @@ class Ledger:
             r = rounds.setdefault(key, {"id": b["id"], "pnl": 0.0, "loss": False})
             r["id"] = b["id"]
             r["pnl"] = round(r["pnl"] + b["pnl"], 2)
-            r["loss"] = r["loss"] or b["status"] == LOSS
+        for r in rounds.values():
+            r["loss"] = r["pnl"] < 0         # balik arah: satu sisi kalah, hasil ronde = jumlah keduanya
         return sorted(rounds.values(), key=lambda r: r["id"])
 
     def recent_record(self, asset: str, n: int = 10) -> tuple[int, int]:

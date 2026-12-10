@@ -195,6 +195,17 @@ BOT_MIN_BEBAS=ya
 BOT_MAKS_MIN_TERBUKA=0
 ENVMINBEBAS
 fi
+if ! grep -q 'BOT_BALIK_ARAH' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVBALIK'
+
+# --- Balik arah (lindung nilai) ---
+# Bot memegang NAIK lalu harga berbalik: bila model kini yakin TURUN (peluang >= 80%, selisih >= 3 poin,
+# uji stres >= BOT_BALIK_MIN_PASTI) DAN harga TURUN di app masih murah, bot membeli TURUN maks sebesar
+# posisi yang terbuka. Sekali per market per ronde. Matikan: BOT_BALIK_ARAH=tidak
+BOT_BALIK_ARAH=ya
+BOT_BALIK_MIN_PASTI=0.90
+ENVBALIK
+fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering
 # disalin/dibagikan untuk minta bantuan).

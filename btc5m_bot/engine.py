@@ -20,7 +20,7 @@ from .binance import BinanceError, BinanceRest, PriceFeed
 from .clock import ServerClock
 from .config import Settings
 from .edge import EdgeSettings, EdgeView, assess, assess_small, kelly_stake, precheck, sure_cap
-from .ledger import Ledger, is_small, suggest_stake
+from .ledger import OPEN, Ledger, is_small, suggest_stake
 from .orderlog import OrderLog
 
 try:  # hanya untuk anotasi tipe
@@ -58,6 +58,7 @@ class RoundState:
     basis_recorded: bool = False
     relative: bool = False          # aset saham/komoditas: harga token dibandingkan relatif
     small_done: bool = False        # tembakan kecil sudah dikirim di ronde ini
+    hedge_done: bool = False        # balik arah (beli sisi lawan) sudah dikirim di ronde ini
     small_side: str | None = None
     signal: Decision | None = None
     signal_left: float = 0.0
@@ -661,40 +662,17 @@ class BotEngine:
             return
         if rs is None or view is None or view.round_start != rs.start:
             return
-        if rs.edge_done:
+        ledger = self.ledger if mode == "nyata" else self.sim_ledger
+        # Balik arah: market ini memegang sisi lawan dari arah model sekarang (harga berbalik).
+        held = self._held_against(ledger, rs, view.side, checks)
+        if rs.edge_done and not held:
             status["reason"] = "sudah menembak di ronde ini"
             self.edge_status = status
             return
-        ledger = self.ledger if mode == "nyata" else self.sim_ledger
-        # Target untung harian tercapai: amankan, berhenti beli uang asli sampai besok.
-        if mode == "nyata" and not self.edge.target_continue and ledger.settings.target_harian > 0:
-            today = ledger.pnl_today(self.zone_offset_minutes, now=self.clock.now())
-            if today >= ledger.settings.target_harian:
-                status["reason"] = (f"🎯 target harian ${ledger.settings.target_harian:,.2f} tercapai "
-                                    f"(hari ini +${today:,.2f}): berhenti beli sampai besok")
-                self.edge_status = status
-                return
-        # Kalah BESAR: jeda bersama semua market (satu dompet). Kalah taruhan kecil/minimal: hanya aset
-        # itu yang dijeda, market lain tetap jalan.
-        cool = ledger.last_loss + self.edge.cooldown_after_loss - time.time()
-        if cool > 0:
-            status["reason"] = f"jeda setelah kalah besar, {cool / 60:.0f} menit lagi (semua market)"
-            self.edge_status = status
-            return
-        now, pause = time.time(), self.edge.cooldown_after_loss
-        cool = ledger.last_loss_asset.get(self.asset, 0.0) + pause - now
-        if not self.edge.min_free:       # tanpa taruhan $2 bebas: kalah $2 juga menjeda seluruh aset
-            cool = max([cool] + [t + pause - now for (a, _), t in list(ledger.last_loss_market.items())
-                                 if a == self.asset])
-        if cool > 0:
-            status["reason"] = (f"jeda {self.asset} setelah kalah taruhan kecil, {cool / 60:.0f} menit lagi "
-                                "(market lain tetap jalan)")
-            self.edge_status = status
-            return
-        cool = ledger.last_loss_market.get((self.asset, self.cfg.round_seconds), 0.0) + pause - now
-        if self.edge.min_free and cool > 0:
-            status["reason"] = (f"jeda {self.label} setelah kalah taruhan $2, {cool / 60:.0f} menit lagi "
-                                f"(market lain, termasuk {self.asset} durasi lain, tetap jalan)")
+        # Jeda & target hanya menahan taruhan BARU; balik arah mengurangi risiko posisi yang sudah ada.
+        pause_reason = "" if held else self._pause_reason(ledger, mode)
+        if pause_reason:
+            status["reason"] = pause_reason
             self.edge_status = status
             return
         left = rs.end - self.clock.now()
@@ -724,7 +702,16 @@ class BotEngine:
         ask = book["best_ask"]
         verdict = assess(view, ask, self.edge)
         tier = "normal" if verdict.ok and verdict.limit_price is not None else None
-        if tier is None and not rs.small_done:
+        if held:
+            stress = view.p_stress or 0.0
+            if tier and stress >= self.edge.hedge_min_stress:
+                tier = "balik"
+            else:
+                why = (verdict.reason if tier is None
+                       else f"uji stres {stress:.1%} < {self.edge.hedge_min_stress:.0%}")
+                tier, verdict = None, replace_reason(verdict, f"posisi {other_side(view.side)} ${held:,.2f} "
+                                                              f"terbuka; balik arah ke {view.side} belum: {why}")
+        elif tier is None and not rs.small_done:
             small = assess_small(view, ask, self.edge)
             if small.ok and small.limit_price is not None:
                 verdict, tier = small, "kecil"
@@ -735,8 +722,15 @@ class BotEngine:
                        "tier": tier})
         if tier == "kecil":
             status["reason"] = f"tembakan kecil: {verdict.reason}"
+        elif tier == "balik":
+            status["reason"] = f"balik arah ke {view.side}: {verdict.reason}"
         self.edge_status = status
         if tier is None:
+            return
+        if tier == "balik":
+            with ledger.shot_lock:
+                self._edge_shoot(rs, view, verdict, ask, raw_book, left, mode, ledger, status, checks, tier,
+                                 held=held)
             return
         if mode != "nyata":
             self._edge_shoot(rs, view, verdict, ask, raw_book, left, mode, ledger, status, checks, tier)
@@ -795,9 +789,10 @@ class BotEngine:
 
     def _edge_shoot(self, rs: RoundState, view: EdgeView, verdict, ask: float, raw_book, left: float,
                     mode: str, ledger: Ledger, status: dict, checks: list, tier: str = "normal",
-                    only_min: str = "") -> None:
+                    only_min: str = "", held: float = 0.0) -> None:
         """Hitung ukuran taruhan lalu kirim order. ``only_min`` (teks alasan) = hanya taruhan minimal:
-        taruhan besar terhalang batas per waktu selesai tapi taruhan $2 bebas (BOT_MIN_BEBAS)."""
+        taruhan besar terhalang batas per waktu selesai tapi taruhan $2 bebas (BOT_MIN_BEBAS).
+        ``tier`` "balik" = balik arah: beli sisi lawan dari posisi terbuka ``held`` (lindung nilai)."""
         from .autotrade import summarize_book
 
         trader = self.trader
@@ -807,8 +802,8 @@ class BotEngine:
         liquidity = summarize_book(raw_book, verdict.limit_price)["depth_le"]
         rm = (getattr(trader, "markets", None) or {}).get(rs.start)
         fee = (rm.fee_rate_bps if rm is not None else None) or 0
-        free = mode == "nyata" and self.edge.min_free
-        record = self.record_limit() if mode == "nyata" else ""
+        free = mode == "nyata" and self.edge.min_free and tier != "balik"
+        record = self.record_limit() if mode == "nyata" and tier != "balik" else ""
         limit = only_min or record
         full = self.edge.min_open_max > 0 and acc.get("open_min_count", 0) >= self.edge.min_open_max
         if free and limit and full:
@@ -817,8 +812,11 @@ class BotEngine:
             self.edge_status = status
             self._miss(rs, "batas")
             return
-        stake, cap, why, min_profit, miss = self._stake_size(rs, view, tier, ask, acc, st, liquidity, fee,
-                                                             limit, free)
+        if tier == "balik":
+            stake, cap, why, min_profit, miss = self._hedge_size(rs, view, ask, acc, st, liquidity, held)
+        else:
+            stake, cap, why, min_profit, miss = self._stake_size(rs, view, tier, ask, acc, st, liquidity, fee,
+                                                                 limit, free)
         if stake <= 0 and free and not limit and not full:
             # Taruhan besar tidak bisa (sisa batas rugi terpakai posisi terbuka, likuiditas tipis, untung
             # minimal tidak tercapai): taruhan $2 bebas tetap dicoba.
@@ -834,7 +832,9 @@ class BotEngine:
             self._miss(rs, miss)
             return
         planned = False
-        if limit:
+        if tier == "balik":
+            self._end_plan(rs)               # sisi lama tidak ditambah lagi
+        elif limit:
             # Taruhan minimal: paling banyak SATU per market per ronde (pengaman: tidak pernah mengulang
             # $2 di market & ronde yang sama), dan bukan bagian order bertahap.
             self._end_plan(rs)
@@ -862,16 +862,19 @@ class BotEngine:
         kind = miss_kind(result)
         self._miss(rs, "kecil" if tier == "kecil" and kind == "dikirim" else kind)
         stake = float(result.get("stake") or stake)
-        name = "EDGE KECIL" if tier == "kecil" else ("EDGE TAMBAH" if rs.small_done else "EDGE")
+        name = ("BALIK ARAH" if tier == "balik" else "EDGE KECIL" if tier == "kecil"
+                else ("EDGE TAMBAH" if rs.small_done else "EDGE"))
         head = (f"{name} {self.label} {view.side}: app {ask:.0%} vs model {view.p_side:.1%} (stres {view.p_stress:.1%}), "
                 f"selisih {verdict.edge * 100:+.1f} poin, sisa {left:.0f} dtk, {why}.")
         label = {"TERKIRIM": "🤖 ORDER DIKIRIM", "SIMULASI": "🧪 SIMULASI", "DILEWATI": "⏭ DILEWATI",
                  "GAGAL": "❌ GAGAL"}.get(result["status"], result["status"])
         self.emit("auto", f"{label} {head} {result['reason']}.", result=result, edge=status)
-        source = "edge-kecil" if tier == "kecil" else "edge"
+        source = {"kecil": "edge-kecil", "balik": "edge-balik"}.get(tier, "edge")
         if result["status"] in ("TERKIRIM", "SIMULASI") and result.get("shares"):
             if tier == "kecil":
                 rs.small_done, rs.small_side = True, view.side
+            elif tier == "balik":
+                rs.hedge_done = rs.edge_done = rs.small_done = True
             else:
                 rs.edge_done = True
             if result["status"] == "SIMULASI":
@@ -895,17 +898,84 @@ class BotEngine:
                         "best_ask": (result.get("book") or {}).get("best_ask")}
                 checks.append([bet["id"], result.get("order_id"), now + 90, now + ORDER_POLL, info])
             self.emit("bet", f"{'🧪 Simulasi' if result['status'] == 'SIMULASI' else 'Taruhan'}"
-                             f"{' kecil' if tier == 'kecil' else ''} dicatat: "
+                             f"{' kecil' if tier == 'kecil' else ' balik arah' if tier == 'balik' else ''} dicatat: "
                              f"{self.label} {view.side} ${stake:,.2f} -> menang jadi ${result['shares']:,.2f}.")
         elif result["status"] == "GAGAL":
             # jangan ulangi order gagal terus-menerus di ronde yang sama
             if tier == "kecil":
                 rs.small_done, rs.small_side = True, view.side
+            elif tier == "balik":
+                rs.hedge_done = True
             else:
                 rs.edge_done = True
             if self.telegram is not None and mode == "nyata":
                 self.telegram.send(self.telegram.fmt_fail(view.side, rs.start, stake, result["reason"],
                                                           asset=self.asset, duration=self.cfg.round_seconds))
+
+    def _pause_reason(self, ledger: Ledger, mode: str) -> str:
+        """Alasan tidak membuka taruhan BARU: target harian tercapai atau jeda setelah kalah ("" = boleh)."""
+        # Target untung harian tercapai: amankan, berhenti beli uang asli sampai besok.
+        if mode == "nyata" and not self.edge.target_continue and ledger.settings.target_harian > 0:
+            today = ledger.pnl_today(self.zone_offset_minutes, now=self.clock.now())
+            if today >= ledger.settings.target_harian:
+                return (f"🎯 target harian ${ledger.settings.target_harian:,.2f} tercapai "
+                        f"(hari ini +${today:,.2f}): berhenti beli sampai besok")
+        # Kalah BESAR: jeda bersama semua market (satu dompet). Kalah taruhan kecil/minimal: hanya aset
+        # itu yang dijeda, market lain tetap jalan.
+        cool = ledger.last_loss + self.edge.cooldown_after_loss - time.time()
+        if cool > 0:
+            return f"jeda setelah kalah besar, {cool / 60:.0f} menit lagi (semua market)"
+        now, pause = time.time(), self.edge.cooldown_after_loss
+        cool = ledger.last_loss_asset.get(self.asset, 0.0) + pause - now
+        if not self.edge.min_free:       # tanpa taruhan $2 bebas: kalah $2 juga menjeda seluruh aset
+            cool = max([cool] + [t + pause - now for (a, _), t in list(ledger.last_loss_market.items())
+                                 if a == self.asset])
+        if cool > 0:
+            return (f"jeda {self.asset} setelah kalah taruhan kecil, {cool / 60:.0f} menit lagi "
+                    "(market lain tetap jalan)")
+        cool = ledger.last_loss_market.get((self.asset, self.cfg.round_seconds), 0.0) + pause - now
+        if self.edge.min_free and cool > 0:
+            return (f"jeda {self.label} setelah kalah taruhan $2, {cool / 60:.0f} menit lagi "
+                    f"(market lain, termasuk {self.asset} durasi lain, tetap jalan)")
+        return ""
+
+    def _held_against(self, ledger: Ledger, rs: RoundState, side: str, checks: list) -> float:
+        """Jumlah taruhan TERBUKA market ini di ronde ini pada sisi lawan ``side`` (kandidat balik arah).
+
+        0 bila balik arah mati / sudah dilakukan, atau order sebelumnya di ronde ini belum jelas statusnya."""
+        if not self.edge.hedge_enabled or rs.hedge_done:
+            return 0.0
+        held = round(sum(float(b["jumlah"]) for b in self._own_bets(ledger, rs)
+                         if b["status"] == OPEN and b["sisi"] != side), 2)
+        if held <= 0:
+            return 0.0
+        if any(len(item) > 4 and (item[4] or {}).get("start") == rs.start for item in checks):
+            return 0.0                   # tunggu order sebelumnya TERISI/GAGAL dulu
+        return held
+
+    def _hedge_size(self, rs: RoundState, view: EdgeView, ask: float, acc: dict, st, liquidity,
+                    held: float) -> tuple[float, float, str, float, str]:
+        """Ukuran balik arah: 1/4 Kelly sisi lawan, paling besar hedge_max_ratio x posisi terbuka.
+
+        Tidak memakai batas rugi harian: hasil dua sisi di ronde yang sama saling meniadakan, jadi rugi
+        terburuk tidak bertambah (maks. sebesar posisi lama). Tanpa syarat untung minimal: tujuannya
+        memangkas rugi, dan selisih >= 3 poin dari model sudah menutup biaya."""
+        stake, why = kelly_stake(view.p_side, ask, acc["available"], self.edge, st.taruhan_min,
+                                 st.taruhan_maks, None, liquidity)
+        if stake <= 0:
+            return 0.0, 0.0, f"balik arah: {why}", 0.0, "ukuran"
+        cap = min(held * self.edge.hedge_max_ratio, st.taruhan_maks, acc["available"],
+                  liquidity * 0.9 if liquidity is not None else math.inf)
+        if rs.fail_stake:
+            cap = min(cap, max(st.taruhan_min, round(rs.fail_stake * RETRY_SHRINK, 2)))
+        cap = math.floor(cap * 100) / 100
+        if cap < st.taruhan_min:
+            return 0.0, cap, (f"balik arah: hanya ${cap:,.2f} bisa dibeli (posisi/saldo/likuiditas), di bawah "
+                              f"taruhan minimal ${st.taruhan_min:,.2f}"), 0.0, "ukuran"
+        stake = min(max(stake, st.taruhan_min), cap)
+        why = (f"balik arah: posisi {other_side(view.side)} ${held:,.2f} terbuka, harga berbalik; {why}, "
+               f"maks sebesar posisi -> ${stake:,.2f}")
+        return stake, cap, why, 0.0, ""
 
     def _stake_size(self, rs: RoundState, view: EdgeView, tier: str, ask: float, acc: dict, st, liquidity,
                     fee: float, limit: str, free: bool) -> tuple[float, float, str, float, str]:
@@ -1031,7 +1101,7 @@ class BotEngine:
                                    bet["untuk_dimenangkan"], info.get("p"), info.get("edge"), info.get("left"),
                                    info.get("price"), info.get("strike"), balance=acc["balance"],
                                    today=acc["pnl_today"], asset=bet.get("aset", self.asset),
-                                   p_stress=info.get("p_stress"), summary=acc))
+                                   p_stress=info.get("p_stress"), summary=acc, kind=str(info.get("tier") or "")))
         elif status and status["state"] == "GAGAL":
             checks.remove(item)
             self.ledger.delete_bet(bet_id)
@@ -1131,6 +1201,8 @@ class BotEngine:
         rs.fail_stake = float(info.get("stake") or 0.0) or None
         if info.get("tier") == "kecil":
             rs.small_done, rs.small_side = False, None
+        elif info.get("tier") == "balik":
+            rs.hedge_done = False
         else:
             rs.edge_done = False
         return True
@@ -1564,6 +1636,10 @@ def profit_stake(stake: float, price: float, min_profit: float, cap: float,
     best = max(math.floor(cap * 100) / 100, 0.0)
     return 0.0, (f"untung bila menang hanya ${best * (1 / eff - 1):,.2f} di harga {price:.1%} dengan taruhan "
                  f"${best:,.2f} (batas taruhan maks/saldo/batas rugi/likuiditas); minimal ${min_profit:,.2f}")
+
+
+def other_side(side: str) -> str:
+    return "TURUN" if side == "NAIK" else "NAIK"
 
 
 def replace_reason(verdict, reason: str):

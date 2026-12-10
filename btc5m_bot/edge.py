@@ -76,6 +76,13 @@ class EdgeSettings:
     # taruhan minimal yang terbuka bersamaan (0 = tanpa batas).
     min_free: bool = True
     min_open_max: int = 0
+    # Balik arah (lindung nilai): market ini punya taruhan terbuka di satu sisi, lalu harga berbalik dan
+    # model kini yakin sisi LAWAN menang (syarat normal: peluang >= 80%, selisih >= 3 poin, PLUS uji stres
+    # >= hedge_min_stress) -> beli sisi lawan, paling besar hedge_max_ratio x taruhan yang terbuka.
+    # Hanya bila harga sisi lawan di app masih murah menurut model; sekali per market per ronde.
+    hedge_enabled: bool = True
+    hedge_min_stress: float = 0.90
+    hedge_max_ratio: float = 1.0
     # Batas "hanya saat pasti": di atas taruhan minimal baru boleh bila peluang uji stres >= sure_start,
     # naik bertahap sampai taruhan maksimal di >= sure_full. Selalu dipakai untuk tembakan kecil;
     # untuk taruhan normal hanya bila sure_only (BOT_HANYA_PASTI=ya). Bawaan "Seimbang": taruhan
@@ -132,6 +139,9 @@ class EdgeSettings:
             small_max_per_end=max(0, int(num("BOT_MAX_KECIL_PER_WAKTU", d.small_max_per_end))),
             min_free=(os.environ.get("BOT_MIN_BEBAS", "ya") or "ya").strip().lower() in TRUE_WORDS,
             min_open_max=max(0, int(num("BOT_MAKS_MIN_TERBUKA", d.min_open_max))),
+            hedge_enabled=(os.environ.get("BOT_BALIK_ARAH", "ya") or "ya").strip().lower() in TRUE_WORDS,
+            hedge_min_stress=num("BOT_BALIK_MIN_PASTI", d.hedge_min_stress),
+            hedge_max_ratio=max(0.0, num("BOT_BALIK_MAKS_RASIO", d.hedge_max_ratio)),
             sure_only=(os.environ.get("BOT_HANYA_PASTI", "") or "").strip().lower() in TRUE_WORDS,
             sure_start=num("BOT_PASTI_MULAI", d.sure_start),
             sure_full=num("BOT_PASTI_PENUH", d.sure_full),

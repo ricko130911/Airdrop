@@ -223,8 +223,9 @@ class Telegram:
                 p_model: float | None = None, edge: float | None = None, left: float | None = None,
                 price: float | None = None, strike: float | None = None, simulated: bool = False,
                 balance: float | None = None, today: float | None = None, asset: str = "BTC",
-                p_stress: float | None = None, summary: dict | None = None) -> str:
-        head = "🧪 <b>SIMULASI BELI</b>" if simulated else "🟢 <b>BELI</b>"
+                p_stress: float | None = None, summary: dict | None = None, kind: str = "") -> str:
+        head = ("🧪 <b>SIMULASI BELI</b>" if simulated else "🔄 <b>BALIK ARAH</b>" if kind == "balik"
+                else "🟢 <b>BELI</b>")
         market = f"{_e(asset.upper())} {tf_label(round_end - round_start)}"
         asset = _e(asset.upper())
         lines = [f"{head} {self._arrow(side)} <b>{_e(side)}</b> · {market}", LINE,

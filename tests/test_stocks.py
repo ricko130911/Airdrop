@@ -207,6 +207,7 @@ def test_small_shot_respects_limits(fake_api, edge_live):
 
 def test_top_up_blocked_on_opposite_small_bet(fake_api, edge_live):
     eng, clock = edge_live
+    eng.edge = replace(eng.edge, hedge_enabled=False)            # balik arah diuji terpisah
     eng.ledger.add_bet(eng.current.start, "TURUN", 2, 4, now=clock.t, source="edge-kecil")
     eng._edge_scan(checks=[])                                    # normal NAIK, tapi BTC punya TURUN kecil
     assert fake_api.orders == [] and "sisi lain" in eng.edge_status["reason"]
@@ -983,6 +984,7 @@ def test_min_bets_do_not_use_up_slots(fake_api, edge_live):
 
 def test_own_market_opposite_side_still_blocked(fake_api, edge_live):
     eng, clock = edge_live
+    eng.edge = replace(eng.edge, hedge_enabled=False)            # balik arah diuji terpisah
     eng.ledger.add_bet(eng.current.start, "TURUN", 2, 4, now=clock.t, source="edge")
     eng._edge_scan(checks=[])                                    # market ini sendiri, sisi lain: tidak dibeli
     assert fake_api.orders == [] and "sisi lain" in eng.edge_status["reason"]
@@ -1101,3 +1103,89 @@ def test_record_counts_market_rounds_not_orders(tmp_path):
     assert led.recent_record("BTC", 10) == (4, 1)                # dulu: (9, 6)
     assert led.market_record("BTC", 900, 10) == (1, -12.0)
     assert led.market_record("BTC", 300, 2) == (2, 4.0)
+
+
+# ------------------------------------------------------------------ balik arah (lindung nilai)
+def _held_down(eng, clock, amount=10.0):
+    """Posisi TURUN terbuka di market & ronde ini; harga lalu naik -> model kini yakin NAIK."""
+    return eng.ledger.add_bet(eng.current.start, "TURUN", amount, amount * 1.3, now=clock.t, source="edge")
+
+
+def test_hedge_buys_other_side_when_price_reverses(fake_api, edge_live):
+    eng, clock = edge_live
+    eng.ledger.update_settings(batas_rugi_harian=10)             # sisa batas rugi 0: balik arah tetap boleh
+    _held_down(eng, clock, 10.0)
+    eng.ledger.last_loss = time.time()                           # jeda setelah kalah tidak menahan balik arah
+    events, checks = [], []
+    eng.add_listener(events.append)
+    eng._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 1 and eng.edge_status["tier"] == "balik"
+    hedge = [b for b in eng.ledger.bets_ending_at(eng.current.end) if b["sisi"] == "NAIK"]
+    assert hedge[0]["sumber"] == "edge-balik" and 2.0 <= hedge[0]["jumlah"] <= 10.0
+    assert checks[0][4]["tier"] == "balik" and checks[0][4]["plan"] is False
+    assert any("BALIK ARAH BTC 5m NAIK" in e["message"] for e in events if e["type"] == "auto")
+    assert eng.current.hedge_done and eng.current.edge_done
+    _filled(eng)
+    while checks:
+        eng._check_order(checks[0], checks)
+    eng._edge_scan(checks=checks)                                # sekali per market per ronde
+    assert len(fake_api.orders) == 1
+
+
+def test_hedge_needs_certainty_and_cheap_price(fake_api, edge_live):
+    eng, clock = edge_live
+    _held_down(eng, clock)
+    eng.edge = replace(eng.edge, hedge_min_stress=0.9999)
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "balik arah ke NAIK belum: uji stres" in eng.edge_status["reason"]
+    eng.edge = replace(eng.edge, hedge_min_stress=0.90)
+    fake_api.price = 0.999                                       # sisi NAIK di app sudah mahal: tidak dibeli
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "balik arah ke NAIK belum" in eng.edge_status["reason"]
+
+
+def test_hedge_waits_for_pending_order_and_can_be_disabled(fake_api, edge_live):
+    eng, clock = edge_live
+    bet = _held_down(eng, clock)
+    pending = [[bet["id"], "o-1", time.time() + 90, time.time(), {"start": eng.current.start}]]
+    eng._edge_scan(checks=pending)                               # order TURUN belum jelas: tunggu
+    assert fake_api.orders == []
+    eng.edge = replace(eng.edge, hedge_enabled=False)
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "sisi lain" in eng.edge_status["reason"]
+
+
+def test_hedge_size_capped_by_held_position(fake_api, edge_live):
+    eng, clock = edge_live
+    _held_down(eng, clock, 3.0)                                  # Kelly ingin >$20, posisi hanya $3
+    checks = []
+    eng._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 1 and checks[0][4]["stake"] <= 3.0
+
+
+def test_hedged_round_counts_by_net_result(tmp_path):
+    from btc5m_bot.ledger import Ledger
+
+    led = Ledger(str(tmp_path))
+    led.add_bet(ROUND, "NAIK", 10, 12, now=ROUND, source="edge")
+    led.add_bet(ROUND, "TURUN", 10, 40, now=ROUND + 1, source="edge-balik")
+    led.settle_round(ROUND, 100.0, 99.0)                         # TURUN menang: -10 + 30 = +20
+    assert led.recent_record("BTC", 10) == (1, 0) and led.market_record("BTC", 300, 10) == (1, 20.0)
+
+
+def test_telegram_hedge_label():
+    from btc5m_bot.telegram import Telegram
+
+    text = Telegram("1:x", "2", 420).fmt_buy("NAIK", ROUND, ROUND + 300, 5, 6, kind="balik")
+    assert "🔄 <b>BALIK ARAH</b>" in text
+
+
+def test_hedge_env(monkeypatch):
+    from btc5m_bot.edge import EdgeSettings
+
+    s = EdgeSettings.from_env()
+    assert s.hedge_enabled and s.hedge_min_stress == 0.90 and s.hedge_max_ratio == 1.0
+    monkeypatch.setenv("BOT_BALIK_ARAH", "tidak")
+    monkeypatch.setenv("BOT_BALIK_MIN_PASTI", "0.95")
+    s = EdgeSettings.from_env()
+    assert not s.hedge_enabled and s.hedge_min_stress == 0.95
