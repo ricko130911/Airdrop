@@ -1667,9 +1667,13 @@ function renderEdge(e) {
     + (cfg.sure_only ? `taruhan di atas minimal hanya bila arah pasti (uji stres ≥ ${pct(cfg.sure_start ?? 0.9, 0)}, penuh di ≥ ${pct(cfg.sure_full ?? 0.97, 0)}) · `
        : `tembakan kecil naik hanya bila arah pasti (uji stres ≥ ${pct(cfg.sure_start ?? 0.9, 0)}) · aset dengan rekor buruk hanya taruhan minimal · `)
     + `jeda ${Math.round(cfg.cooldown_after_loss / 60)} mnt setelah kalah besar (kalah taruhan kecil: hanya aset itu) · `
-    + `maks ${cfg.max_bets_per_round || 1} taruhan uang asli per waktu selesai, gabungan semua market.`
+    + `maks ${cfg.max_bets_per_round || 1} taruhan uang asli${cfg.min_free ? " besar" : ""} per waktu selesai, gabungan semua market.`
+    + (cfg.min_free ? ` Taruhan $2 bebas: taruhan minimal boleh di semua market yang ada peluang, tidak memakai jatah per waktu selesai `
+      + `dan tidak terhalang posisi terbuka (berhenti bila rugi hari ini mencapai batas rugi harian`
+      + (cfg.min_open_max ? `, maks ${cfg.min_open_max} terbuka bersamaan` : "") + `); bila taruhan besar terhalang batas, bot membeli taruhan minimal. `
+      + `Kalah taruhan $2 hanya menjeda market itu.` : "")
     + (cfg.small_enabled ? ` Tembakan kecil: peluang ≥ ${pct(cfg.small_min_prob, 0)} & selisih ≥ ${Math.round(cfg.small_min_edge * 100)} poin `
-      + `→ beli sebesar taruhan minimal (maks ${cfg.small_max_per_end} per waktu selesai); bila selisih lalu ≥ ${Math.round(cfg.min_edge * 100)} poin, `
+      + `→ beli sebesar taruhan minimal (${cfg.min_free ? "tembakan yang dinaikkan" : "tembakan"} maks ${cfg.small_max_per_end} per waktu selesai); bila selisih lalu ≥ ${Math.round(cfg.min_edge * 100)} poin, `
       + `bot menambah taruhan ¼ Kelly di sisi yang sama.` : "")
     + (S.account && S.account.settings && S.account.settings.untung_min > 0
       ? ` Untung minimal ${money(S.account.settings.untung_min)} per taruhan: taruhan dinaikkan (maks taruhan maksimal) atau peluang dilewati.` : "")

@@ -78,11 +78,22 @@ def format_status(data: dict, now: float | None = None) -> str:
     st = acc.get("settings") or {}
     edge = (data.get("edge") or {}).get("settings") or {}
     limit = st.get("batas_rugi_harian")
+    free = bool(edge.get("min_free")) and acc.get("loss_room_big") is not None
+    room = acc.get("loss_room_big") if free else acc.get("loss_room_today")
     lines.append(f"Pengaturan: taruhan {_money(st.get('taruhan_min'))}–{_money(st.get('taruhan_maks'))} · "
                  + (f"untung minimal {_money(st.get('untung_min'))} · " if st.get("untung_min") else "")
-                 + (f"batas rugi harian {_money(limit)} (sisa {_money(acc.get('loss_room_today'))})"
-                    if limit else "tanpa batas rugi harian")
-                 + (f" · maks {edge['max_bets_per_round']} taruhan per waktu selesai" if edge.get("max_bets_per_round") else ""))
+                 + (f"batas rugi harian {_money(limit)} (sisa {_money(room)}"
+                    + (" untuk taruhan besar)" if free else ")") if limit else "tanpa batas rugi harian")
+                 + (f" · maks {edge['max_bets_per_round']} taruhan{' besar' if free else ''} per waktu selesai"
+                    if edge.get("max_bets_per_round") else ""))
+    if free:
+        cap = edge.get("min_open_max") or 0
+        lines.append("💸 Taruhan $2 bebas: taruhan minimal boleh di semua market yang ada peluang "
+                     "(tanpa jatah per waktu selesai)"
+                     + (f", maks {cap} terbuka bersamaan" if cap else "")
+                     + (f"; berhenti bila rugi hari ini {_money(limit)}" if limit else "")
+                     + (f" · terbuka sekarang {acc['open_min_count']} ({_money(acc.get('open_min_amount'))})"
+                        if acc.get("open_min_count") else ""))
     eff = acc.get("effective") or {}
     if st.get("ikut_saldo") and eff.get("faktor") is not None:
         lines.append(f"📈 Taruhan ikut saldo ×{eff['faktor']:.2f} (dasar {_money(st['ikut_saldo'])}): "

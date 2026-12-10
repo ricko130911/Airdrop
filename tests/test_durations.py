@@ -139,6 +139,7 @@ def test_one_real_bet_per_end_time_across_durations(fake_api, tmp_path):
     from test_autotrade import _edge_engine
 
     eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
+    eng.edge.min_free = False                         # taruhan $2 bebas diuji terpisah
     end = eng.current.end
     # 15m BTC yang berakhir bersamaan dengan ronde 5m ini sudah dibeli -> 5m tidak boleh menembak
     blocker = eng.ledger.add_bet(end - 900, "NAIK", 10, 11, now=clock.t, source="edge", duration=900)

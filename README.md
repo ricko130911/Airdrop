@@ -210,9 +210,9 @@ selesai. Dari situ terlihat pengaturan mana yang paling sering menahan pembelian
 
 - Jendela pindai: 5m = 180 dtk terakhir, **15m = 300 dtk**, **1h = 600 dtk** (`BOT_EDGE_START`,
   `BOT_EDGE_START_15M`, `BOT_EDGE_START_1H`). Uji stres ×1.5 makin ketat saat sisa waktu panjang.
-- `BOT_MAX_TARUHAN_PER_RONDE` = batas taruhan normal per waktu selesai, gabungan semua market. Satu aset
-  tetap maksimal 1 taruhan normal per waktu selesai (5m/15m/1h satu aset memakai harga akhir yang sama),
-  ditambah tembakan kecil $2 (lihat "Tembakan kecil" di bawah).
+- `BOT_MAX_TARUHAN_PER_RONDE` = batas taruhan **besar** per waktu selesai, gabungan semua market. Satu aset
+  tetap maksimal 1 taruhan besar per waktu selesai (5m/15m/1h satu aset memakai harga akhir yang sama).
+  Taruhan $2 tidak terkena batas ini (lihat "Taruhan $2 bebas" di bawah).
 
 ## Strategi Edge scan (bawaan)
 
@@ -278,7 +278,7 @@ sampai syarat normal (≥ 3 poin, peluang ≥ 80%), bot **menambah** di sisi yan
 
 - Satu aset maksimal 1 tembakan kecil + 1 tambahan per waktu selesai; gabungan semua market maksimal
   `BOT_MAX_KECIL_PER_WAKTU` (4) tembakan kecil per waktu selesai.
-- Kalah di taruhan kecil hanya menjeda aset itu 30 menit; aset lain tetap jalan.
+- Kalah di tembakan kecil yang dinaikkan (> $2) hanya menjeda aset itu 30 menit; aset lain tetap jalan.
 - Uji stres, target resmi API, harga live WebSocket dan batas rugi harian tetap berlaku. **Sisa batas
   rugi harian dihitung seolah semua taruhan yang masih terbuka kalah**, jadi beberapa taruhan bersamaan
   tidak bisa melewati batas rugi harian.
@@ -287,8 +287,36 @@ sampai syarat normal (≥ 3 poin, peluang ≥ 80%), bot **menambah** di sisi yan
 
 ```bash
 BOT_EDGE_KECIL=ya                 # tidak = matikan tembakan kecil
-BOT_MAX_KECIL_PER_WAKTU=4         # batas tembakan kecil per waktu selesai (gabungan)
+BOT_MAX_KECIL_PER_WAKTU=4         # batas tembakan kecil yang DINAIKKAN (> $2) per waktu selesai
 # lanjutan: BOT_EDGE_KECIL_MIN_PROB=0.90, BOT_EDGE_KECIL_MIN_EDGE=0.01
+```
+
+### Taruhan $2 bebas (bawaan aktif)
+
+Taruhan sebesar **taruhan minimal** (bawaan $2) boleh dibeli di **semua market yang ada peluang**:
+
+| Batas | Taruhan besar | Taruhan $2 |
+|---|---|---|
+| `BOT_MAX_TARUHAN_PER_RONDE` aset per waktu selesai | berlaku | **tidak** (dan tidak memakai jatahnya) |
+| Satu aset satu market per waktu selesai (5m/15m/1h) | berlaku | **tidak** |
+| `BOT_MAX_KECIL_PER_WAKTU` tembakan kecil | berlaku | **tidak** |
+| Posisi terbuka dihitung di batas rugi harian | hanya taruhan besar yang terbuka | **tidak** |
+| Rugi hari ini mencapai batas rugi harian | berhenti | **berhenti** |
+| Target harian tercapai, jeda setelah kalah besar | berhenti | **berhenti** |
+| Satu market satu taruhan per ronde, tidak dua sisi di market yang sama | berlaku | berlaku |
+| Model, uji stres, selisih harga, likuiditas, rapor market | berlaku | berlaku |
+
+- Bila taruhan besar **terhalang** batas di atas (atau sisa batas rugi habis karena posisi terbuka,
+  likuiditas tipis), bot tetap membeli **$2** di market itu.
+- Taruhan $2 memakai untung minimal **$0,40** (taruhan $2 tidak bisa untung $2 kecuali harga ≤ 50¢);
+  sama seperti taruhan $2 dari rapor market.
+- Kalah taruhan $2 hanya menjeda **market itu** (mis. BTC 15m) 30 menit; BTC 5m/1h dan aset lain tetap jalan.
+- Rugi terburuk satu hari = batas rugi harian + taruhan $2 yang masih terbuka saat batas tercapai.
+  Bila ingin dibatasi, isi `BOT_MAKS_MIN_TERBUKA` (mis. 10 = paling banyak 10 taruhan $2 terbuka bersamaan).
+
+```bash
+BOT_MIN_BEBAS=ya                  # tidak = taruhan $2 ikut semua batas seperti dulu
+BOT_MAKS_MIN_TERBUKA=0            # maks taruhan $2 terbuka bersamaan (0 = tanpa batas)
 ```
 
 ### Untung minimal per taruhan (bawaan $2)

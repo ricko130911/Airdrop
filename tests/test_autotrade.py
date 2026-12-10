@@ -767,6 +767,7 @@ def test_scan_window_per_duration(tmp_path):
 def test_one_bet_per_asset_per_end_time_even_with_higher_limit(fake_api, tmp_path):
     eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
     eng.edge.max_bets_per_round = 2
+    eng.edge.min_free = False                                        # taruhan $2 bebas diuji terpisah
     end = eng.current.end
     blocker = eng.ledger.add_bet(end - 3600, "NAIK", 10, 11, now=clock.t, source="edge", duration=3600)
     eng._edge_scan(checks=[])

@@ -196,8 +196,13 @@ def test_small_shot_respects_limits(fake_api, edge_live):
     end = eng.current.end
     for asset in ("ETH", "BNB", "NVDA", "QQQ"):
         eng.ledger.add_bet(end - 300, "NAIK", 2, 2.05, now=clock.t, source="edge-kecil", asset=asset)
+    eng.edge = replace(eng.edge, min_free=False)
     eng._edge_scan(checks=[])
     assert fake_api.orders == [] and "batas 4 tembakan kecil" in eng.edge_status["reason"]
+    # taruhan $2 bebas (bawaan): tembakan $2 tidak memakai jatah, market ini tetap membeli $2
+    eng.edge = replace(eng.edge, min_free=True)
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1 and eng.ledger.bets_ending_at(end)[-1]["jumlah"] == 2.0
 
 
 def test_top_up_blocked_on_opposite_small_bet(fake_api, edge_live):
@@ -229,9 +234,12 @@ def test_small_loss_pauses_only_that_asset(tmp_path):
     led.update_settings(taruhan_min=2, taruhan_maks=20)
     led.add_bet(ROUND, "NAIK", 2, 2.05, source="edge-kecil", asset="BNB")
     led.settle_round(ROUND, 100.0, 99.0)
-    assert led.last_loss == 0.0 and led.last_loss_asset.get("BNB", 0) > 0
-    led.add_bet(ROUND + 300, "NAIK", 1.95, 2.61, source="edge", asset="ETH")      # taruhan minimal (normal)
+    assert led.last_loss == 0.0 and led.last_loss_market.get(("BNB", 300), 0) > 0
+    led.add_bet(ROUND + 300, "NAIK", 1.95, 2.61, source="edge", asset="ETH", duration=3600)  # minimal (normal)
     led.settle_round(ROUND + 300, 100.0, 99.0)
+    assert led.last_loss == 0.0 and led.last_loss_market.get(("ETH", 3600), 0) > 0
+    led.add_bet(ROUND + 450, "NAIK", 12, 13, source="edge-kecil", asset="ETH")    # tembakan kecil dinaikkan
+    led.settle_round(ROUND + 450, 100.0, 99.0)
     assert led.last_loss == 0.0 and led.last_loss_asset.get("ETH", 0) > 0
     led.add_bet(ROUND + 600, "NAIK", 10, 12, source="edge")                       # kalah besar
     led.settle_round(ROUND + 600, 100.0, 99.0)
@@ -920,7 +928,7 @@ def test_staged_order_keeps_min_profit_per_piece(fake_api, edge_live):
 def test_staged_order_off_and_other_market_still_blocked(fake_api, edge_live):
     eng, clock = edge_live
     _filled(eng)
-    eng.edge = replace(eng.edge, order_chunk=8.0)
+    eng.edge = replace(eng.edge, order_chunk=8.0, min_free=False)    # taruhan $2 bebas diuji terpisah
     end = eng.current.end
     # BTC 15m yang selesai bersamaan sudah punya taruhan: market ini tetap ditolak (harga akhir sama)
     other = eng.ledger.add_bet(end - 900, "NAIK", 10, 12, now=clock.t, source="edge", duration=900)
@@ -931,3 +939,127 @@ def test_staged_order_off_and_other_market_still_blocked(fake_api, edge_live):
     checks = []
     eng._edge_scan(checks=checks)
     assert len(fake_api.orders) == 1 and checks[0][4]["stake"] > 10 and eng.current.plan_total == 0
+
+
+# ------------------------------------------------------------------ taruhan $2 bebas
+def test_free_min_bet_when_correlation_limit_blocks(fake_api, edge_live):
+    eng, clock = edge_live
+    end = eng.current.end
+    # BTC 15m yang selesai bersamaan sudah punya taruhan besar: dulu dilewati, sekarang tetap beli $2
+    eng.ledger.add_bet(end - 900, "NAIK", 10, 12, now=clock.t, source="edge", duration=900)
+    events, checks = [], []
+    eng.add_listener(events.append)
+    eng._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 1 and checks[0][4]["stake"] == 2.0
+    assert eng.ledger.bets_ending_at(end)[-1]["jumlah"] == 2.0 and eng.current.edge_done
+    auto = [e["message"] for e in events if e["type"] == "auto"]
+    assert "BTC 15m" in auto[0] and "taruhan $2 bebas: hanya taruhan minimal" in auto[0]
+    eng._edge_scan(checks=checks)                                # satu market tetap satu taruhan per ronde
+    assert len(fake_api.orders) == 1
+
+
+def test_free_min_bet_when_asset_limit_full(fake_api, edge_live):
+    eng, clock = edge_live
+    end = eng.current.end
+    for asset in ("ETH", "BNB"):                                 # batas aset per waktu selesai penuh
+        eng.ledger.add_bet(end - 300, "NAIK", 10, 12, now=clock.t, source="edge", asset=asset)
+    eng.edge.max_bets_per_round = 2
+    checks = []
+    eng._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 1 and checks[0][4]["stake"] == 2.0
+
+
+def test_min_bets_do_not_use_up_slots(fake_api, edge_live):
+    eng, clock = edge_live
+    end = eng.current.end
+    # taruhan $2 (mis. masa uji saham/BNB) tidak memakai jatah: BTC tetap boleh taruhan besar
+    for asset in ("ETH", "BNB", "NVDA"):
+        eng.ledger.add_bet(end - 300, "NAIK", 2, 2.4, now=clock.t, source="edge", asset=asset)
+    eng.ledger.add_bet(end - 900, "NAIK", 2, 2.4, now=clock.t, source="edge", duration=900)
+    checks = []
+    eng._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 1 and checks[0][4]["stake"] > 10
+
+
+def test_own_market_opposite_side_still_blocked(fake_api, edge_live):
+    eng, clock = edge_live
+    eng.ledger.add_bet(eng.current.start, "TURUN", 2, 4, now=clock.t, source="edge")
+    eng._edge_scan(checks=[])                                    # market ini sendiri, sisi lain: tidak dibeli
+    assert fake_api.orders == [] and "sisi lain" in eng.edge_status["reason"]
+
+
+def test_free_min_bets_ignore_open_positions_in_loss_limit(fake_api, edge_live):
+    eng, clock = edge_live
+    eng.ledger.update_settings(batas_rugi_harian=20)
+    # taruhan $20 yang masih terbuka (waktu selesai lain) menghabiskan sisa batas rugi taruhan besar
+    eng.ledger.add_bet(eng.current.end + 300 - 3600, "NAIK", 20, 24, now=clock.t, source="edge",
+                       asset="ETH", duration=3600)
+    acc = eng.ledger.summary(420, now=clock.t)
+    assert acc["loss_room_today"] == 0 and acc["loss_room_big"] == 0 and acc["loss_room_min"] == 20
+    checks = []
+    eng._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 1 and checks[0][4]["stake"] == 2.0
+    acc = eng.ledger.summary(420, now=clock.t)
+    # taruhan $2 yang terbuka tidak mengurangi ruang taruhan besar
+    assert acc["open_min_count"] == 1 and acc["loss_room_big"] == 0 and acc["loss_room_today"] == 0
+
+
+def test_free_min_bets_stop_after_real_daily_loss(fake_api, edge_live):
+    eng, clock = edge_live
+    eng.ledger.update_settings(batas_rugi_harian=20)
+    old = eng.ledger.add_bet(eng.current.start - 600, "NAIK", 20, 24, now=clock.t, source="edge", asset="ETH")
+    eng.ledger.settle_round(old["ronde_mulai_epoch"], 100.0, 99.0, asset="ETH")   # rugi $20 hari ini
+    eng.ledger.last_loss = 0.0                                   # tanpa jeda 30 menit
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "batas rugi harian" in eng.edge_status["reason"]
+
+
+def test_free_min_open_cap(fake_api, edge_live):
+    eng, clock = edge_live
+    end = eng.current.end
+    eng.ledger.add_bet(end - 900, "NAIK", 10, 12, now=clock.t, source="edge", duration=900)
+    eng.ledger.add_bet(end - 300, "NAIK", 2, 2.4, now=clock.t, source="edge", asset="ETH")
+    eng.edge = replace(eng.edge, min_open_max=1)
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "BOT_MAKS_MIN_TERBUKA" in eng.edge_status["reason"]
+
+
+def test_min_loss_pauses_only_that_market(fake_api, edge_live):
+    eng, _ = edge_live
+    eng.ledger.last_loss_market[("BTC", 900)] = time.time()      # BTC 15m kalah $2: BTC 5m tetap jalan
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1
+    eng.current.edge_done = False
+    eng.ledger.last_loss_market[("BTC", 300)] = time.time()
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1 and "jeda BTC 5m setelah kalah taruhan $2" in eng.edge_status["reason"]
+
+
+def test_min_loss_pauses_asset_when_free_off(fake_api, edge_live):
+    eng, _ = edge_live
+    eng.edge = replace(eng.edge, min_free=False)
+    eng.ledger.last_loss_market[("BTC", 900)] = time.time()
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "jeda BTC setelah kalah taruhan kecil" in eng.edge_status["reason"]
+
+
+def test_free_min_env(monkeypatch):
+    from btc5m_bot.edge import EdgeSettings
+
+    assert EdgeSettings.from_env().min_free and EdgeSettings.from_env().min_open_max == 0
+    monkeypatch.setenv("BOT_MIN_BEBAS", "tidak")
+    monkeypatch.setenv("BOT_MAKS_MIN_TERBUKA", "6")
+    s = EdgeSettings.from_env()
+    assert not s.min_free and s.min_open_max == 6
+
+
+def test_status_shows_free_min_bets():
+    from btc5m_bot.status import format_status
+
+    data = {"assets": [], "edge": {"settings": {"min_free": True, "min_open_max": 0, "max_bets_per_round": 2}},
+            "account": {"settings": {"taruhan_min": 2, "taruhan_maks": 20, "batas_rugi_harian": 20},
+                        "loss_room_today": 2.0, "loss_room_big": 4.0, "loss_room_min": 20.0,
+                        "open_min_count": 3, "open_min_amount": 6.0}}
+    out = format_status(data, now=ROUND)
+    assert "sisa $4.00 untuk taruhan besar" in out and "maks 2 taruhan besar per waktu selesai" in out
+    assert "Taruhan $2 bebas" in out and "terbuka sekarang 3 ($6.00)" in out

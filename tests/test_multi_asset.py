@@ -107,6 +107,7 @@ def test_real_money_only_for_listed_assets(fake_api, tmp_path):
 
 def test_one_real_bet_per_round_across_assets(fake_api, tmp_path):
     eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
+    eng.edge.min_free = False                                         # taruhan $2 bebas diuji terpisah
     # engine ETH sudah membeli di ronde ini (pembukuan uang asli dipakai bersama)
     eng.ledger.add_bet(ROUND, "NAIK", 10, 11, now=clock.t, source="edge", asset="ETH")
     eng._edge_scan(checks=[])

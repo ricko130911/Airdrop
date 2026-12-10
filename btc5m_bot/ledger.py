@@ -101,7 +101,10 @@ class Ledger:
         self.bets: list[dict] = []
         self.settings = AccountSettings()
         self.last_loss = 0.0          # kekalahan BESAR terakhir: jeda bersama semua market
-        self.last_loss_asset: dict[str, float] = {}   # kekalahan taruhan kecil/minimal: jeda aset itu saja
+        self.last_loss_asset: dict[str, float] = {}   # kekalahan tembakan kecil (dinaikkan): jeda aset itu
+        # kekalahan taruhan seukuran taruhan minimal ($2), per (aset, durasi): jeda market itu saja
+        # (BOT_MIN_BEBAS=ya) atau aset itu (BOT_MIN_BEBAS=tidak)
+        self.last_loss_market: dict[tuple[str, int], float] = {}
         # Dipegang selama cek batas per ronde -> kirim order -> catat, supaya dua aset tidak
         # menembak bersamaan melewati batas.
         self.shot_lock = threading.Lock()
@@ -234,7 +237,10 @@ class Ledger:
 
     def is_minimal(self, bet: dict) -> bool:
         """Taruhan kecil: tembakan kecil, atau jumlahnya sekitar taruhan minimal (<= 1,25x)."""
-        return is_small(bet) or float(bet.get("jumlah") or 0.0) <= self.settings.taruhan_min * 1.25 + 1e-9
+        return is_small(bet) or self.is_min_size(bet)
+
+    def is_min_size(self, bet: dict) -> bool:
+        return is_min_size(bet, self.settings.taruhan_min)
 
     def recent_record(self, asset: str, n: int = 10) -> tuple[int, int]:
         """(jumlah, kalah) dari ``n`` taruhan selesai terakhir untuk satu aset (semua durasi)."""
@@ -299,8 +305,11 @@ class Ledger:
                 bet["pnl"] = round(bet["untuk_dimenangkan"] - bet["jumlah"], 2) if won else -bet["jumlah"]
                 bet["target"], bet["harga_akhir"] = strike, final
                 if not won:
-                    if self.is_minimal(bet):
-                        self.last_loss_asset[str(bet.get("aset") or "BTC").upper()] = time.time()
+                    name = str(bet.get("aset") or "BTC").upper()
+                    if self.is_min_size(bet):
+                        self.last_loss_market[(name, int(bet.get("durasi") or 300))] = time.time()
+                    elif self.is_minimal(bet):
+                        self.last_loss_asset[name] = time.time()
                     else:
                         self.last_loss = time.time()
                 settled.append(dict(bet))
@@ -333,6 +342,8 @@ class Ledger:
         today = [b for b in done if b["waktu"] >= day_start]
         pnl_today = round(sum(b["pnl"] for b in today), 2)
         open_amount = round(sum(b["jumlah"] for b in bets if b["status"] == OPEN), 2)
+        open_min = [b for b in bets if b["status"] == OPEN and is_min_size(b, s.taruhan_min)]
+        open_min_amount = round(sum(b["jumlah"] for b in open_min), 2)
         balance = round(s.modal_awal + pnl_total, 2)
         wins = sum(1 for b in done if b["status"] == WIN)
         staked = sum(b["jumlah"] for b in done)
@@ -341,6 +352,10 @@ class Ledger:
         eff = s.scaled(balance)              # taruhan ikut saldo: batas rugi ikut berubah
         loss_room = (eff.batas_rugi_harian + min(pnl_today, 0.0) - open_amount
                      if eff.batas_rugi_harian > 0 else balance)
+        # Taruhan $2 bebas (BOT_MIN_BEBAS): taruhan besar tidak menghitung taruhan $2 yang terbuka, dan
+        # taruhan $2 hanya berhenti bila rugi yang SUDAH terjadi hari ini mencapai batas rugi harian.
+        realized_room = (eff.batas_rugi_harian + min(pnl_today, 0.0)
+                         if eff.batas_rugi_harian > 0 else balance)
         by_asset: dict[str, dict] = {}
         by_market: dict[str, dict] = {}
         for b in bets:
@@ -383,6 +398,10 @@ class Ledger:
             "losses": len(done) - wins,
             "roi": (pnl_total / staked) if staked else None,
             "loss_room_today": round(max(loss_room, 0.0), 2),
+            "loss_room_big": round(max(realized_room - (open_amount - open_min_amount), 0.0), 2),
+            "loss_room_min": round(max(realized_room, 0.0), 2),
+            "open_min_count": len(open_min),
+            "open_min_amount": open_min_amount,
             "stop_today": eff.batas_rugi_harian > 0 and -pnl_today >= eff.batas_rugi_harian,
             "effective": {"taruhan_maks": eff.taruhan_maks, "batas_rugi_harian": eff.batas_rugi_harian,
                           "faktor": s.growth(balance)},
@@ -424,6 +443,11 @@ def fmt_uptime(seconds: float | None, with_seconds: bool = False) -> str:
 def is_small(bet: dict) -> bool:
     """Taruhan dari "tembakan kecil" Edge scan (sumber edge-kecil / simulasi-edge-kecil)."""
     return str(bet.get("sumber") or "").endswith("kecil")
+
+
+def is_min_size(bet: dict, stake_min: float) -> bool:
+    """Taruhan seukuran taruhan minimal (mis. $2; <= 1,25x untuk isi sebagian / pembulatan)."""
+    return float(bet.get("jumlah") or 0.0) <= stake_min * 1.25 + 1e-9
 
 
 def _parse_row(row: dict) -> dict:

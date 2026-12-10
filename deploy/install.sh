@@ -183,6 +183,18 @@ if ! grep -q 'BOT_MIGRASI_ORDER_ULANG_2' "$ENV_FILE"; then
   sed -i 's/^BOT_ORDER_ULANG=1$/BOT_ORDER_ULANG=2/' "$ENV_FILE"
   echo "BOT_MIGRASI_ORDER_ULANG_2=selesai" >> "$ENV_FILE"
 fi
+if ! grep -q 'BOT_MIN_BEBAS' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVMINBEBAS'
+
+# --- Taruhan $2 bebas ---
+# Taruhan sebesar taruhan minimal ($2) boleh di SEMUA market yang ada peluang: tidak memakai jatah
+# batas per waktu selesai dan tidak terhalang posisi yang masih terbuka. Bila taruhan besar terhalang
+# batas, bot tetap membeli $2. Berhenti bila rugi hari ini mencapai batas rugi harian.
+# BOT_MAKS_MIN_TERBUKA = maks taruhan $2 terbuka bersamaan (0 = tanpa batas). Matikan: BOT_MIN_BEBAS=tidak
+BOT_MIN_BEBAS=ya
+BOT_MAKS_MIN_TERBUKA=0
+ENVMINBEBAS
+fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering
 # disalin/dibagikan untuk minta bantuan).
