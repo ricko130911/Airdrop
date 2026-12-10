@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { collectLosses, formatLosses } from '../src/losses.js';
+import { collectLosses, formatLosses, shotPath, formatPath } from '../src/losses.js';
 import { fillMs } from '../src/reconcile.js';
 import { RECORD_VERSION } from '../src/analytics.js';
 
@@ -60,4 +60,46 @@ test('kalah: daftar posisi bot yang kalah dengan detail order & jarak ke acuan; 
   assert.match(text, /acuan 68714\.62 · harga terakhir dilihat bot 68716\.1 \(sisa 2 dtk\) · selisih \+0\.002%/);
   assert.match(text, /hitungan bot/); // pembuka tanpa angka resmi
   assert.match(text, /lebih dari satu akun[^\n]*\n\s+\S+ \S+ WIB BTC 5m UP · Akun1, Akun2/);
+});
+
+test('kalah --harga: jejak harga per detik membedakan data tertinggal, berbalik setelah tembak, dan sudah bergerak', () => {
+  const S = 3300;
+  const at = (pct) => S * (1 + pct / 100);
+  // 1) Stabil +0.05% sampai tembak (sisa 17 dtk), lalu jatuh tajam ke -0.4%: berbalik SETELAH tembakan
+  const rev = Array.from({ length: 60 }, (_, i) => at(i < 43 ? 0.05 : -0.4));
+  const p1 = shotPath({ closes: rev, strike: S, side: 'up', shotLeft: 17, order: { knownAvg: at(0.05), knownCount: 43 } });
+  assert.equal(p1.k, 43);
+  assert.equal(p1.shotLeft, 17);
+  assert.equal(p1.verdict, 'reversal');
+  assert.ok(Math.abs(p1.twapAtShotPct - 0.05) < 1e-9);
+  assert.ok(Math.abs(p1.thresholdPct - (-0.05 * 43) / 17) < 1e-9); // batas rata-rata sisa detik
+  assert.ok(p1.finalPct < 0);
+  const txt = formatPath(p1).join('\n');
+  assert.match(txt, />-17s \+0\.050% · -16s -0\.400%/);
+  assert.match(txt, /saat tembak \(sisa 17 dtk\): TWAP berjalan \+0\.050% \(43 dtk\) · bot melihat TWAP \+0\.050% \(43 dtk\)/);
+  assert.match(txt, /agar UP kalah, rata-rata 17 dtk terakhir harus di bawah -0\.126%; yang terjadi -0\.400%/);
+  assert.match(txt, /SETELAH tembakan/);
+  // 2) Sudah turun dalam 5 dtk sebelum tembak dan terus turun
+  const mov = Array.from({ length: 60 }, (_, i) => at(i < 37 ? 0.1 : 0.1 - (i - 36) * 0.03));
+  assert.equal(shotPath({ closes: mov, strike: S, side: 'up', shotLeft: 17 }).verdict, 'moving');
+  // 3) TWAP berjalan sebenarnya sudah di bawah acuan saat bot membeli UP
+  const stale = Array.from({ length: 60 }, () => at(-0.02));
+  assert.equal(shotPath({ closes: stale, strike: S, side: 'up', shotLeft: 10 }).verdict, 'stale');
+  // 4) Menurut Binance seharusnya menang (DOWN dibeli, harga tetap di bawah acuan)
+  const src = Array.from({ length: 60 }, () => at(-0.05));
+  assert.equal(shotPath({ closes: src, strike: S, side: 'down', shotLeft: 10 }).verdict, 'source');
+  assert.equal(shotPath({ closes: [null, ...src.slice(1)], strike: S, side: 'down', shotLeft: 10 }), null);
+  assert.deepEqual(formatPath({ error: 'x' }), ['jejak harga: x']);
+  // Di laporan: baris TWAP 60 dtk (bot vs resmi), umur data order, lalu jejak harga
+  const l = {
+    marketId: 'E1', endMs: Date.UTC(2026, 11, 10, 5, 10), asset: 'ETH', durationSec: 300, side: 'up', quantity: 31, price: 0.88, pnl: -27.26,
+    official: true, strategy: 'sniper', outcomeUp: 0, source: 'unhedged', strike: S, lastSpot: at(-0.3), lastLeft: 3,
+    twap60: { ours: at(-0.05), count: 60, expected: 60, official: at(-0.05) },
+    orders: [{ strategy: 'sniper', quantity: 31, price: 0.96, secondsLeft: 17, prob: 0.998, ev: 0.03, fast: true, evalAgeMs: 1800 }],
+    path: p1,
+  };
+  const rep = formatLosses([{ name: 'Akun1', losses: [l], byStrategy: { sniper: { n: 1, pnl: -27.26 } }, other: { n: 0, pnl: 0 } }], 3);
+  assert.match(rep, /order: sniper 31 @ 0\.96 · sisa 17 dtk · yakin 99\.8% · untung 3\.0¢\/kontrak · kilat · umur data 1\.8 dtk/);
+  assert.match(rep, /TWAP 60 dtk akhir: hitungan bot 3298\.35 \(-0\.050%, 60\/60 dtk\) · resmi 3298\.35 \(-0\.050%\)/);
+  assert.match(rep, /kesimpulan: Harga stabil saat menembak/);
 });

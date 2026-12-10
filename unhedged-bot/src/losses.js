@@ -48,6 +48,7 @@ export function collectLosses(dir, sinceMs) {
           strike: Number.isFinite(strike) ? strike : null,
           lastSpot: Number.isFinite(spot) ? spot : null,
           lastLeft: Number.isFinite(r.lastEval?.secondsLeft) ? r.lastEval.secondsLeft : null,
+          twap60: r.twap60 ?? null,
           orders: [],
         });
       }
@@ -72,6 +73,7 @@ function orderLine(o) {
   if (Number.isFinite(o.prob)) parts.push(`yakin ${(o.prob * 100).toFixed(1)}%`);
   if (Number.isFinite(o.ev)) parts.push(`untung ${(o.ev * 100).toFixed(1)}¢/kontrak`);
   if (o.fast) parts.push('kilat');
+  if (Number.isFinite(o.evalAgeMs)) parts.push(`umur data ${(o.evalAgeMs / 1000).toFixed(1)} dtk`);
   return parts.join(' · ');
 }
 
@@ -96,6 +98,12 @@ export function formatLosses(rows, hours) {
         const gap = ((l.lastSpot - l.strike) / l.strike) * 100;
         L.push(`     acuan ${l.strike} · harga terakhir dilihat bot ${l.lastSpot}${l.lastLeft !== null ? ` (sisa ${Math.round(l.lastLeft)} dtk)` : ''} · selisih ${gap >= 0 ? '+' : ''}${gap.toFixed(3)}%`);
       }
+      const tw = l.twap60;
+      if (tw && Number.isFinite(tw.ours) && l.strike !== null) {
+        const off = Number.isFinite(tw.official) ? ` · resmi ${round6(tw.official)} (${pctOf(tw.official, l.strike)})` : '';
+        L.push(`     TWAP 60 dtk akhir: hitungan bot ${round6(tw.ours)} (${pctOf(tw.ours, l.strike)}, ${tw.count}/${tw.expected ?? 60} dtk)${off}`);
+      }
+      if (l.path) for (const x of formatPath(l.path)) L.push(`     ${x}`);
     }
   }
   const shared = [...markets.values()].filter((m) => m.accounts.length > 1);
@@ -104,4 +112,81 @@ export function formatLosses(rows, hours) {
     for (const m of shared) L.push(`  ${wib(m.l.endMs)} WIB ${m.l.asset} ${dur(m.l.durationSec)} ${m.l.side.toUpperCase()} · ${m.accounts.join(', ')}`);
   }
   return L.join('\n');
+}
+
+const round6 = (x) => Number(x.toPrecision(7));
+const sgn = (x, d = 3) => `${x >= 0 ? '+' : ''}${x.toFixed(d)}%`;
+const pctOf = (x, strike) => sgn(((x - strike) / strike) * 100);
+
+/**
+ * Analisis jejak harga per detik di jendela TWAP (60 dtk terakhir) untuk satu tembakan yang kalah.
+ * closes[i] = harga penutupan detik ke-i jendela (i = 0 = 60 dtk sebelum tutup).
+ * Dibandingkan: TWAP berjalan saat tembak, harga saat tembak, dan rata-rata sisa detik yang
+ * diperlukan agar sisi yang dibeli kalah.
+ */
+export function shotPath({ closes, strike, side, shotLeft, order = null }) {
+  const n = closes.length;
+  if (!(strike > 0) || !n || closes.some((c) => !(c > 0)) || !Number.isFinite(shotLeft)) return null;
+  const pct = (x) => ((x - strike) / strike) * 100;
+  const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  const k = Math.max(1, Math.min(n - 1, n - Math.ceil(shotLeft))); // detik yang sudah selesai saat tembak
+  const before = closes.slice(0, k);
+  const after = closes.slice(k);
+  const twapAtShot = avg(before);
+  const priceAtShot = closes[k - 1];
+  const price5Before = closes[Math.max(0, k - 6)];
+  const finalAvg = avg(closes);
+  // Batas rata-rata sisa detik: di bawah ini (UP) / di atas ini (DOWN) sisi yang dibeli kalah
+  const threshold = (n * strike - k * twapAtShot) / (n - k);
+  const up = side === 'up';
+  const margin = up ? twapAtShot - strike : strike - twapAtShot;
+  const wonByPath = up ? finalAvg >= strike : finalAvg < strike;
+  let verdict;
+  if (margin <= 0) verdict = 'stale';
+  else if (wonByPath) verdict = 'source';
+  else {
+    const priceMove = up ? price5Before - priceAtShot : priceAtShot - price5Before; // >0 = sudah bergerak melawan
+    const room = Math.abs(priceAtShot - threshold);
+    verdict = priceMove > 0.5 * room ? 'moving' : 'reversal';
+  }
+  const seen = order && Number.isFinite(order.knownAvg) ? { avgPct: pct(order.knownAvg), count: order.knownCount ?? null } : null;
+  return {
+    n,
+    k,
+    shotLeft: n - k,
+    side,
+    marks: closes.map((c, i) => ({ left: n - i - 1, pct: pct(c) })), // left = detik tersisa di akhir detik itu
+    twapAtShotPct: pct(twapAtShot),
+    priceAtShotPct: pct(priceAtShot),
+    price5BeforePct: pct(price5Before),
+    thresholdPct: pct(threshold),
+    restPct: pct(avg(after)),
+    finalPct: pct(finalAvg),
+    seen,
+    verdict,
+  };
+}
+
+const VERDICT = {
+  stale: 'Saat menembak, TWAP berjalan yang sebenarnya SUDAH di sisi kalah: data bot tertinggal atau berbeda.',
+  source: 'Menurut harga Binance sisi yang dibeli seharusnya menang: hasil resmi memakai data yang berbeda.',
+  moving: 'Harga sudah bergerak melawan dalam 5 dtk sebelum tembakan, lalu terus berlanjut sampai membalik hasil.',
+  reversal: 'Harga stabil saat menembak, lalu jatuh/melonjak tajam SETELAH tembakan sampai membalik hasil.',
+};
+
+/** Baris teks jejak harga (hasil shotPath, atau { error }). */
+export function formatPath(p) {
+  if (!p) return [];
+  if (p.error) return [`jejak harga: ${p.error}`];
+  const L = [];
+  const every5 = p.marks.filter((m) => m.left % 5 === 0).map((m) => `-${m.left}s ${sgn(m.pct)}`);
+  L.push(`jejak harga Binance per 5 dtk (selisih dari acuan): ${every5.join(' · ')}`);
+  const tail = p.marks.filter((m) => m.left <= p.shotLeft + 5).map((m) => `${m.left === p.shotLeft ? '>' : ''}-${m.left}s ${sgn(m.pct)}`);
+  L.push(`per detik sejak 5 dtk sebelum tembak (> = saat tembak): ${tail.join(' · ')}`);
+  const seen = p.seen ? ` · bot melihat TWAP ${sgn(p.seen.avgPct)}${p.seen.count ? ` (${p.seen.count} dtk)` : ''}` : '';
+  L.push(`saat tembak (sisa ${p.shotLeft} dtk): TWAP berjalan ${sgn(p.twapAtShotPct)} (${p.k} dtk)${seen} · harga ${sgn(p.priceAtShotPct)} · 5 dtk sebelumnya ${sgn(p.price5BeforePct)}`);
+  const cmp = p.side === 'up' ? 'di bawah' : 'di atas';
+  L.push(`agar ${p.side.toUpperCase()} kalah, rata-rata ${p.shotLeft} dtk terakhir harus ${cmp} ${sgn(p.thresholdPct)}; yang terjadi ${sgn(p.restPct)} → TWAP akhir ${sgn(p.finalPct)}`);
+  L.push(`kesimpulan: ${VERDICT[p.verdict]}`);
+  return L;
 }

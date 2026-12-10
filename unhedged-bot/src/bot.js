@@ -648,7 +648,10 @@ export class Bot {
     const outcome = this.outcomeParam(entry, d.side);
     const priceStr = d.price.toFixed(2);
     const msg = `${tag} ${info} -> BELI ${d.side.toUpperCase()} (${entry.sides[d.side].label}) ${d.quantity} kontrak @ ${priceStr} (~$${d.stakeUsd.toFixed(2)}, p=${fmt(d.prob)})${d.probe ? ' [PROBE]' : ''}`;
-    this.log.journal({ kind: 'order', live: this.live, marketId: entry.market.id, asset: entry.asset, ...d, strike: entry.strike, secondsLeft: entry.lastEval?.secondsLeft });
+    const ev = entry.lastEval;
+    // Data yang dilihat bot saat memutuskan (untuk diagnosis kekalahan: umur data, harga, TWAP berjalan)
+    const seen = ev ? { evalAgeMs: Number.isFinite(ev.at) ? Date.now() - ev.at : null, spot: ev.spot ?? null, knownAvg: ev.knownAvg ?? null, knownCount: ev.knownCount ?? null } : {};
+    this.log.journal({ kind: 'order', live: this.live, marketId: entry.market.id, asset: entry.asset, ...d, strike: entry.strike, secondsLeft: entry.lastEval?.secondsLeft, ...seen });
 
     if (!this.live) {
       this.log.info(`[DRY] ${msg}`);

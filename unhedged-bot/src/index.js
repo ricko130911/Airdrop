@@ -51,6 +51,7 @@ Perintah:
   node src/index.js pembuka [jam]  Hasil pembuka per aset, harga beli, durasi & hari + yakin model vs menang (default 168 jam)
   node src/index.js hasil [jam]    Untung/rugi uang asli per akun & strategi (pembuka/akhir/sniper), default 24 jam
   node src/index.js kalah [jam]    Detail posisi bot yang kalah per akun (sisa detik, yakin, harga vs acuan), default 168 jam
+                                   Tambah --harga untuk jejak harga per detik di 60 dtk terakhir tiap tembakan yang kalah
   node src/index.js radar [jam]    Peta aktivitas SEMUA market Unhedged + CTM (default 24 jam terakhir, hanya membaca)
   node src/index.js arbitrase [menit] [batas]
                                    Cari peluang beli UP + DOWN sekaligus dengan total harga < batas (default 0.96), hanya membaca
@@ -115,7 +116,31 @@ async function main() {
   if (cmd === 'kalah') {
     // node src/index.js kalah [jam]  -> detail posisi bot yang kalah (hanya membaca log)
     const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 168);
-    console.log(formatLosses(collectLosses(process.cwd(), Date.now() - hours * 3600_000), hours));
+    const rows = collectLosses(process.cwd(), Date.now() - hours * 3600_000);
+    // --harga: jejak harga per detik di 60 dtk terakhir untuk tembakan di jendela TWAP (maks 10 terbaru)
+    if (process.argv.includes('--harga')) {
+      const prices = new PriceFeed({ api, logger: log });
+      const shots = rows
+        .flatMap((a) => a.losses)
+        .filter((l) => l.orders.some((o) => Number.isFinite(o.secondsLeft) && o.secondsLeft <= 60))
+        .sort((x, y) => y.endMs - x.endMs)
+        .slice(0, 10);
+      const cache = new Map();
+      for (const l of shots) {
+        const o = l.orders.find((x) => Number.isFinite(x.secondsLeft) && x.secondsLeft <= 60);
+        const key = `${l.asset}:${l.endMs}`;
+        try {
+          if (!cache.has(key)) cache.set(key, await prices.binanceSecondPath(l.asset, l.endMs - 60_000, l.endMs));
+          const got = cache.get(key);
+          l.path = !got
+            ? { error: `${l.asset} bukan dari Binance; riwayat harga per detik tidak tersedia` }
+            : shotPath({ closes: got.closes, strike: l.strike, side: l.side, shotLeft: o.secondsLeft, order: o }) ?? { error: 'data harga tidak lengkap' };
+        } catch (e) {
+          l.path = { error: `gagal mengambil harga: ${e.message}` };
+        }
+      }
+    }
+    console.log(formatLosses(rows, hours));
     return;
   }
   if (cmd === 'pnl') {

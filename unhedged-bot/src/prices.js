@@ -239,6 +239,25 @@ export class PriceFeed {
    * live=true: pakai stream real-time (WebSocket) bila datanya lengkap untuk jendela ini, selain itu REST.
    * @returns {Promise<{sum:number, count:number, source:string}>}
    */
+  /**
+   * Harga penutupan TIAP detik [fromMs, toMs) dari 1s klines Binance (carry-forward), untuk diagnosis.
+   * null bila sumber aset bukan Binance (mis. CC dari Bybit: riwayat per detik tidak tersedia).
+   */
+  async binanceSecondPath(asset, fromMs, toMs) {
+    const src = this.sourceFor(asset);
+    if (src?.venue !== 'binance') return null;
+    const rows = await this.binanceGet(`/api/v3/klines?symbol=${src.symbol}&interval=1s&startTime=${fromMs - 5000}&endTime=${toMs - 1}&limit=1000`);
+    const byT = new Map(rows.map((k) => [k[0], +k[4]]));
+    let last = null;
+    for (const k of rows) if (k[0] < fromMs) last = +k[4];
+    const closes = [];
+    for (let t = fromMs; t < toMs; t += 1000) {
+      if (byT.has(t)) last = byT.get(t);
+      closes.push(last);
+    }
+    return { closes, source: 'binance-1s' };
+  }
+
   async secondCloses(asset, fromMs, toMs, { live = false } = {}) {
     const end = Math.min(toMs, Math.floor(Date.now() / 1000) * 1000); // hanya detik yang sudah selesai
     if (end <= fromMs) return { sum: 0, count: 0, source: 'none' };

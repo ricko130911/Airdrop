@@ -623,11 +623,19 @@ Strategi `manual` = posisi di market yang dikirimi order bot tetapi bukan dari o
 ```bash
 node src/index.js kalah        # 7 hari terakhir
 node src/index.js kalah 24     # 24 jam terakhir
+node src/index.js kalah 3 --harga   # + jejak harga per detik tiap tembakan yang kalah
 ```
 
 Tiap posisi bot yang kalah: jam (WIB), aset, sisi, saham @ harga, rugi (angka resmi Unhedged bila ada), lalu order
-saat membeli (sisa detik, seberapa yakin, untung per kontrak, kilat) dan selisih harga terakhir yang dilihat bot
-terhadap harga acuan. Market yang kalah di beberapa akun sekaligus ditandai sebagai satu kejadian.
+saat membeli (sisa detik, seberapa yakin, untung per kontrak, kilat, umur data yang dipakai) dan selisih harga
+terakhir yang dilihat bot terhadap harga acuan, serta TWAP 60 detik akhir hitungan bot vs resmi. Market yang kalah
+di beberapa akun sekaligus ditandai sebagai satu kejadian.
+
+`--harga` (BTC/ETH/SOL, maks 10 tembakan terbaru di 60 detik terakhir) mengambil harga Binance per detik untuk
+jendela TWAP lalu menampilkan: selisih harga dari acuan tiap 5 detik dan tiap detik sejak 5 detik sebelum tembak,
+TWAP berjalan saat tembak (sebenarnya vs yang dilihat bot), batas rata-rata sisa detik agar sisi yang dibeli kalah,
+dan kesimpulan: data bot tertinggal, harga sudah bergerak sebelum tembak, harga berbalik **setelah** tembak, atau
+hasil resmi memakai data yang berbeda.
 
 ## Cek: PnL semua akun (hanya membaca)
 
