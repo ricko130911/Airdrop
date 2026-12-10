@@ -83,6 +83,12 @@ def format_status(data: dict, now: float | None = None) -> str:
                  + (f"batas rugi harian {_money(limit)} (sisa {_money(acc.get('loss_room_today'))})"
                     if limit else "tanpa batas rugi harian")
                  + (f" · maks {edge['max_bets_per_round']} taruhan per waktu selesai" if edge.get("max_bets_per_round") else ""))
+    eff = acc.get("effective") or {}
+    if st.get("ikut_saldo") and eff.get("faktor") is not None:
+        lines.append(f"📈 Taruhan ikut saldo ×{eff['faktor']:.2f} (dasar {_money(st['ikut_saldo'])}): "
+                     f"taruhan maks sekarang {_money(eff.get('taruhan_maks'))}"
+                     + (f", batas rugi harian {_money(eff.get('batas_rugi_harian'))}"
+                        if eff.get("batas_rugi_harian") else ""))
     if acc.get("live_since"):
         lines.append(f"⏱ Uang asli berjalan: {fmt_uptime(now - acc['live_since'])} "
                      f"(sejak {_clock(acc['live_since'], zone, '%d-%m-%Y %H:%M')})")

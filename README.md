@@ -217,6 +217,13 @@ Jadi tembak detik akhir hampir tidak pernah bisa terisi. Edge scan mencari pelua
   Untuk aset itu untung minimal diturunkan ke $0,40 (taruhan $2 hanya dibeli di harga ≤ ±83¢).
   Dashboard dan `btc5m-live` menulis "rekor BNB: 3 kalah dari 10 taruhan terakhir". Atur dengan
   `BOT_REKOR_TARUHAN` (10) dan `BOT_REKOR_MAKS_KALAH` (1); `BOT_REKOR_TARUHAN=0` mematikannya.
+- **Rapor market: modal besar hanya untuk market yang terbukti.** Dua aturan lain juga membatasi ke
+  taruhan minimal (untung minimal $0,40):
+  - **Market rugi:** market (aset + durasi, mis. BNB 15m) yang totalnya rugi di 10 taruhan terakhirnya.
+    Pesannya "rapor BNB 15m: rugi $18.64 di 5 taruhan terakhir". Normal lagi setelah 10 taruhan
+    terakhirnya untung. Atur dengan `BOT_REKOR_MARKET` (10, 0 = mati).
+  - **Masa uji:** aset yang belum punya 5 taruhan uang asli selesai (mis. saham baru). Pesannya
+    "masa uji SPY: baru 1/5 taruhan uang asli". Atur dengan `BOT_BUKTI_TARUHAN` (5, 0 = mati).
 - **Ukuran taruhan:** ¼ Kelly dari saldo, dibatasi taruhan min/maks (atur di dashboard, mis. $10–$20),
   sisa batas rugi harian, saldo dan likuiditas order book. Keunggulan yang terlalu kecil dilewati.
   **Taruhan minimal dipegang ketat:** jika likuiditas, saldo atau sisa batas rugi harian hanya cukup untuk
@@ -291,6 +298,27 @@ $20 satu taruhan $20 yang terbuka menahan semua taruhan lain.
 Makin mahal harganya, makin besar yang dipertaruhkan untuk untung yang sama. Contoh: di 95¢ butuh
 lebih dari 19 menang untuk setiap 1 kalah. Dengan untung minimal $2, tembakan kecil (biasanya di harga
 ≥ 87¢) jadi jarang. Pantau hasilnya di tabel Live per market.
+
+### Taruhan ikut saldo (compounding, pilihan)
+
+Centang **📈 Taruhan ikut saldo** di **Akun → Pengaturan modal & batas**, lalu **Simpan**. Saldo saat itu
+menjadi *saldo dasar*. Sesudahnya taruhan maksimal dan batas rugi harian dikalikan
+`saldo sekarang ÷ saldo dasar`:
+
+| Saldo (dasar $310) | Faktor | Taruhan maks (atur $20) | Batas rugi (atur $40) |
+|---|---|---|---|
+| $310 | ×1.00 | $20 | $40 |
+| $620 | ×2.00 | $40 | $80 |
+| $200 | ×0.65 | $12.90 | $25.81 |
+
+- Saat saldo naik, taruhan ikut naik, jadi untung per hari bisa ikut tumbuh. Saat saldo turun, taruhan
+  **ikut mengecil** untuk melindungi modal.
+- Paling besar 10× pengaturan. Taruhan minimal dan target harian tidak berubah.
+- Dashboard (buku uang asli) dan `btc5m-live` menulis faktor dan taruhan maks yang berlaku sekarang.
+- Hilangkan centang lalu Simpan untuk mematikan.
+
+Ini **tidak menambah peluang menang**: rugi per kekalahan ikut membesar sebanding saldo, dan likuiditas
+order book bisa membatasi taruhan besar.
 
 ### Uptime uang asli
 

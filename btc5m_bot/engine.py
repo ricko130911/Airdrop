@@ -419,7 +419,9 @@ class BotEngine:
         self.sim_ledger.settings = settings
         self.emit("info", f"Pengaturan uang asli disimpan: modal ${settings.modal_awal:,.2f}, taruhan "
                           f"${settings.taruhan_min:,.0f}-${settings.taruhan_maks:,.0f}, batas rugi harian "
-                          f"${settings.batas_rugi_harian:,.0f}, target harian ${settings.target_harian:,.0f}.")
+                          f"${settings.batas_rugi_harian:,.0f}, target harian ${settings.target_harian:,.0f}"
+                          + (f", taruhan ikut saldo (dasar ${settings.ikut_saldo:,.2f})" if settings.ikut_saldo > 0
+                             else "") + ".")
         return self.account()
 
     def _ping_loop(self, every: float = 30.0) -> None:
@@ -538,15 +540,29 @@ class BotEngine:
             self.emit("warning", f"Gagal menyimpan jejak harga {self.label}: {exc}")
 
     def record_limit(self) -> str:
-        """Uang asli: aset yang sering kalah akhir-akhir ini hanya boleh taruhan minimal."""
-        n, most = self.edge.record_window, self.edge.record_max_losses
-        if n <= 0:
-            return ""
-        count, losses = self.ledger.recent_record(self.asset, n)
-        if losses <= most:
-            return ""
-        return (f"rekor {self.asset}: {losses} kalah dari {count} taruhan terakhir -> hanya taruhan minimal "
-                f"(normal lagi bila <= {most} kalah dari {n} terakhir)")
+        """Uang asli, "rapor" aset & market. Hanya taruhan minimal (syarat untung diturunkan) bila:
+        1. aset sering kalah akhir-akhir ini (> record_max_losses kalah di record_window taruhan terakhir),
+        2. market ini (aset + durasi) rugi di market_window taruhan terakhirnya, atau
+        3. aset masih masa uji: belum punya proof_bets taruhan uang asli yang selesai.
+        Hasilnya modal besar hanya dipakai di market yang terbukti untung."""
+        e = self.edge
+        n, most = e.record_window, e.record_max_losses
+        if n > 0:
+            count, losses = self.ledger.recent_record(self.asset, n)
+            if losses > most:
+                return (f"rekor {self.asset}: {losses} kalah dari {count} taruhan terakhir -> hanya taruhan minimal "
+                        f"(normal lagi bila <= {most} kalah dari {n} terakhir)")
+        if e.market_window > 0:
+            count, pnl = self.ledger.market_record(self.asset, self.cfg.round_seconds, e.market_window)
+            if pnl < 0:
+                return (f"rapor {self.label}: rugi ${-pnl:,.2f} di {count} taruhan terakhir -> hanya taruhan "
+                        f"minimal (normal lagi bila {e.market_window} taruhan terakhirnya untung)")
+        if e.proof_bets > 0:
+            count, _ = self.ledger.recent_record(self.asset, e.proof_bets)
+            if count < e.proof_bets:
+                return (f"masa uji {self.asset}: baru {count}/{e.proof_bets} taruhan uang asli -> hanya taruhan "
+                        f"minimal sampai terbukti")
+        return ""
 
     def official_frozen(self) -> bool:
         """Aset relatif: harga resmi (Chainlink saham/emas) TIDAK bergerak sama sekali di ronde sebelumnya.
@@ -747,7 +763,7 @@ class BotEngine:
         trader = self.trader
         assert trader is not None
         acc = ledger.summary(self.zone_offset_minutes, now=self.clock.now())
-        st = ledger.settings
+        st = ledger.settings.scaled(acc["balance"])       # taruhan ikut saldo (bila aktif)
         liquidity = summarize_book(raw_book, verdict.limit_price)["depth_le"]
         loss_room = acc["loss_room_today"] if st.batas_rugi_harian > 0 else None
         if tier == "kecil":
@@ -1186,7 +1202,7 @@ class BotEngine:
             rs.signal_time = self.clock.now()
             self.stats["signals"] += 1
             acc = self.ledger.summary(self.zone_offset_minutes, now=rs.signal_time)
-            rs.signal_stake = suggest_stake(decision.guard_ratio, self.ledger.settings,
+            rs.signal_stake = suggest_stake(decision.guard_ratio, self.ledger.settings.scaled(acc["balance"]),
                                             acc["available"], acc["loss_room_today"])
             min_payout = min_payout_for(rs.signal_stake, decision.max_price)
             stake_txt = (f"Taruhan ${rs.signal_stake:,.0f}: 'Untuk Dimenangkan' minimal ${min_payout:,.2f}. "

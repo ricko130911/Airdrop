@@ -14,11 +14,12 @@ import json
 import os
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 FIELDS = ["id", "waktu", "ronde_mulai_epoch", "sisi", "jumlah", "untuk_dimenangkan",
           "status", "pnl", "target", "harga_akhir", "sumber", "order_id", "aset", "durasi"]
 OPEN, WIN, LOSS = "TERBUKA", "MENANG", "KALAH"
+MAX_GROWTH = 10.0      # "taruhan ikut saldo": taruhan maks paling besar 10x pengaturan
 
 
 @dataclass
@@ -31,6 +32,24 @@ class AccountSettings:
     # Target untung per hari: setelah untung hari ini >= target, bot berhenti membeli uang asli sampai
     # besok (kecuali BOT_TARGET_LANJUT=ya). Target bukan jaminan; 0 = mati.
     target_harian: float = 50.0
+    # Taruhan ikut saldo (compounding): saldo dasar saat diaktifkan, 0 = mati. Bila aktif, taruhan
+    # maksimal dan batas rugi harian dikalikan saldo sekarang / saldo dasar: naik saat saldo naik,
+    # TURUN saat saldo turun. Taruhan minimal dan target harian tetap.
+    ikut_saldo: float = 0.0
+
+    def scaled(self, balance: float) -> "AccountSettings":
+        """Pengaturan yang berlaku untuk saldo ``balance`` (sama persis bila ikut saldo mati)."""
+        k = self.growth(balance)
+        if k is None:
+            return self
+        limit = max(round(self.batas_rugi_harian * k, 2), 0.01) if self.batas_rugi_harian > 0 else 0.0
+        return replace(self, taruhan_maks=max(self.taruhan_min, round(self.taruhan_maks * k, 2)),
+                       batas_rugi_harian=limit)
+
+    def growth(self, balance: float) -> float | None:
+        if self.ikut_saldo <= 0:
+            return None
+        return min(max(balance, 0.0) / self.ikut_saldo, MAX_GROWTH)
 
     def validate(self) -> None:
         if self.modal_awal <= 0:
@@ -43,6 +62,8 @@ class AccountSettings:
             raise ValueError("untung minimal harus 0–100 (0 = mati)")
         if not 0 <= self.target_harian <= 1_000_000:
             raise ValueError("target harian tidak boleh negatif (0 = mati)")
+        if not 0 <= self.ikut_saldo <= 10_000_000:
+            raise ValueError("saldo dasar 'ikut saldo' tidak boleh negatif (0 = mati)")
 
 
 def suggest_stake(guard_ratio: float | None, settings: AccountSettings, balance: float,
@@ -223,6 +244,15 @@ class Ledger:
         last = sorted(done, key=lambda b: b["id"])[-n:] if n > 0 else []
         return len(last), sum(1 for b in last if b["status"] == LOSS)
 
+    def market_record(self, asset: str, duration: int, n: int = 10) -> tuple[int, float]:
+        """(jumlah, untung/rugi) dari ``n`` taruhan selesai terakhir satu market (aset + durasi)."""
+        with self.lock:
+            done = [b for b in self.bets if b["status"] in (WIN, LOSS)
+                    and str(b.get("aset") or "BTC").upper() == asset.upper()
+                    and int(b.get("durasi") or 300) == int(duration)]
+        last = sorted(done, key=lambda b: b["id"])[-n:] if n > 0 else []
+        return len(last), round(sum(b["pnl"] for b in last), 2)
+
     def bets_ending_at(self, round_end: int) -> list[dict]:
         """Taruhan (semua aset & durasi) yang rondenya berakhir di detik ini — untuk batas korelasi:
         5m, 15m dan 1h yang berakhir bersamaan pada dasarnya taruhan yang sama."""
@@ -308,8 +338,9 @@ class Ledger:
         staked = sum(b["jumlah"] for b in done)
         # Sisa batas rugi dihitung seolah semua taruhan terbuka kalah: beberapa taruhan di waktu selesai
         # yang sama tidak bisa bersama-sama melewati batas rugi harian.
-        loss_room = (s.batas_rugi_harian + min(pnl_today, 0.0) - open_amount
-                     if s.batas_rugi_harian > 0 else balance)
+        eff = s.scaled(balance)              # taruhan ikut saldo: batas rugi ikut berubah
+        loss_room = (eff.batas_rugi_harian + min(pnl_today, 0.0) - open_amount
+                     if eff.batas_rugi_harian > 0 else balance)
         by_asset: dict[str, dict] = {}
         by_market: dict[str, dict] = {}
         for b in bets:
@@ -352,7 +383,9 @@ class Ledger:
             "losses": len(done) - wins,
             "roi": (pnl_total / staked) if staked else None,
             "loss_room_today": round(max(loss_room, 0.0), 2),
-            "stop_today": s.batas_rugi_harian > 0 and -pnl_today >= s.batas_rugi_harian,
+            "stop_today": eff.batas_rugi_harian > 0 and -pnl_today >= eff.batas_rugi_harian,
+            "effective": {"taruhan_maks": eff.taruhan_maks, "batas_rugi_harian": eff.batas_rugi_harian,
+                          "faktor": s.growth(balance)},
             "day_start": day_start,
             "target_today": target,
             "target_hit": target > 0 and pnl_today >= target,

@@ -133,7 +133,8 @@ def test_stock_real_money_needs_tracking_proof(tmp_path):
     t = eng.tracking()
     assert t["pairs"] == 11 and t["clear"] == 11 and t["agree"] == 11
     assert t["drift_max"] == pytest.approx(0.0001, rel=0.05)
-    assert eng.tracking_ok() and eng.edge_mode() == "nyata" and eng.mode_note() == ""
+    assert eng.tracking_ok() and eng.edge_mode() == "nyata"
+    assert eng.mode_note().startswith("masa uji NVDA: baru 0/5")  # saham baru: taruhan minimal dulu
     assert eng.basis_buffer() < wide
     # arah sering berlawanan -> kembali simulasi
     eng.anchors.clear()
@@ -163,6 +164,7 @@ def edge_live(fake_api, tmp_path):
 
     eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
     eng.ledger.update_settings(taruhan_min=2, untung_min=0)      # tes untung minimal di bawah
+    eng.edge = replace(eng.edge, proof_bets=0, market_window=0)  # rapor market diuji terpisah
     return eng, clock
 
 
@@ -796,3 +798,74 @@ def test_fmt_uptime_and_messages():
                          now=day + 2 * 86400 + 5 * 3600 + 61)
     assert "⏱ Uang asli berjalan: 2 hari 5 jam 1 menit (sejak 04-10-2024 07:00)" in text
     assert "belum ada taruhan uang asli" in format_status({"account": {"settings": {}}}, now=day)
+
+
+def test_market_report_card_limits_unproven_and_losing_markets(fake_api, edge_live):
+    eng, clock = edge_live
+    eng.edge = replace(eng.edge, proof_bets=5, market_window=10)
+    led = eng.ledger
+    assert eng.record_limit().startswith("masa uji BTC: baru 0/5 taruhan uang asli")
+
+    def bet(k, amount, payout, final, duration=300):
+        start = ROUND - 7200 + k * 300
+        led.add_bet(start, "NAIK", amount, payout, now=clock.t - 8000 + k, source="edge", duration=duration)
+        led.settle_round(start, 100.0, final, duration=duration)
+
+    for k in range(5):                                           # 5 menang kecil: aset terbukti
+        bet(k, 20, 21, 101.0)
+    assert eng.record_limit() == ""
+    bet(5, 20, 25, 99.0)                                         # 1 kalah $20: market rugi -$15
+    led.last_loss, led.last_loss_asset = 0.0, {}
+    assert led.market_record("BTC", 300, 10) == (6, -15.0)
+    assert led.market_record("BTC", 900, 10) == (0, 0.0)         # market lain aset sama tidak ikut
+    assert eng.record_limit().startswith("rapor BTC 5m: rugi $15.00 di 6 taruhan terakhir")
+    assert "rapor BTC 5m" in eng.mode_note()
+    eng.edge = replace(eng.edge, market_window=0)                # dimatikan
+    assert eng.record_limit() == ""
+    eng.edge = replace(eng.edge, market_window=10)
+    eng._edge_scan(checks=[])                                    # app 90¢ vs model ~99%: normalnya besar
+    assert len(fake_api.orders) == 1 and led.summary(420, now=clock.t)["recent"][0]["jumlah"] == 2.0
+    for k in range(6, 9):                                        # untung lagi -> normal kembali
+        bet(k, 20, 26, 101.0)
+    assert led.market_record("BTC", 300, 10)[1] > 0 and eng.record_limit() == ""
+
+
+def test_stakes_follow_balance_when_enabled(tmp_path):
+    from btc5m_bot.ledger import AccountSettings, Ledger
+
+    s = AccountSettings(taruhan_min=2, taruhan_maks=20, batas_rugi_harian=20)
+    assert s.scaled(500) is s and s.growth(500) is None             # mati: tidak berubah
+    s = AccountSettings(taruhan_min=2, taruhan_maks=20, batas_rugi_harian=20, ikut_saldo=300)
+    up, down = s.scaled(600), s.scaled(150)
+    assert (up.taruhan_maks, up.batas_rugi_harian) == (40.0, 40.0)
+    assert (down.taruhan_maks, down.batas_rugi_harian) == (10.0, 10.0)
+    assert (down.taruhan_min, down.target_harian) == (2.0, s.target_harian)
+    assert s.scaled(10_000).taruhan_maks == 200.0                   # paling besar 10x
+    broke = s.scaled(0)
+    assert broke.taruhan_maks == 2.0 and broke.batas_rugi_harian == 0.01   # batas tidak jadi "tanpa batas"
+    with pytest.raises(ValueError, match="ikut saldo"):
+        AccountSettings(ikut_saldo=-1).validate()
+
+    led = Ledger(str(tmp_path))
+    led.update_settings(modal_awal=100, taruhan_min=2, taruhan_maks=20, batas_rugi_harian=20, ikut_saldo=50)
+    led.add_bet(ROUND, "NAIK", 10, 12, now=ROUND + 5)
+    led.settle_round(ROUND, 100.0, 99.0)                             # rugi $10: saldo $90 -> x1.8
+    acc = led.summary(0, now=ROUND + 60)
+    assert acc["effective"] == {"taruhan_maks": 36.0, "batas_rugi_harian": 36.0, "faktor": 1.8}
+    assert acc["loss_room_today"] == 26.0 and not acc["stop_today"]
+    assert acc["settings"]["taruhan_maks"] == 20.0                   # pengaturan asli tetap
+    assert Ledger(str(tmp_path)).settings.ikut_saldo == 50.0         # tersimpan
+
+
+def test_edge_stake_shrinks_with_balance(fake_api, edge_live):
+    from btc5m_bot.status import format_status
+
+    eng, clock = edge_live
+    eng.ledger.update_settings(modal_awal=100, taruhan_maks=40, batas_rugi_harian=40, ikut_saldo=400)
+    acc = eng.account()
+    assert acc["effective"]["taruhan_maks"] == 10.0                  # saldo $100 / dasar $400 = x0.25
+    eng._edge_scan(checks=[])                                        # app 90¢ vs model ~99%: Kelly ~$22
+    bet = eng.ledger.summary(420, now=clock.t)["recent"][0]
+    assert len(fake_api.orders) == 1 and 2.0 < bet["jumlah"] <= 10.0
+    text = format_status({"account": acc}, now=clock.t)
+    assert "📈 Taruhan ikut saldo ×0.25 (dasar $400.00): taruhan maks sekarang $10.00, batas rugi harian $10.00" in text
