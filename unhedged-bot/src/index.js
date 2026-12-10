@@ -15,7 +15,7 @@ import { recomputeTwaps, loggedTwaps, fillOfficial, summarizeTwapCheck, strikesF
 import { summarizePnl, formatPnl, periods } from './pnl.js';
 import { collectLosses, formatLosses, shotPath } from './losses.js';
 import { collectSniperShots, attachPaths, formatGuardCheck } from './guardcheck.js';
-import { collectHistory, summarizeHistory, formatHistory } from './sniperhistory.js';
+import { collectHistory, summarizeHistory, formatHistory, collectRoundCauses, formatRoundCauses } from './sniperhistory.js';
 import { feesFromTrades, xpReport, formatXp, seasonBounds } from './xp.js';
 import { UsdIdrRate } from './fx.js';
 import { watchOrderBook } from './bookwatch.js';
@@ -241,8 +241,11 @@ async function main() {
   if (cmd === 'riwayat') {
     // node src/index.js riwayat [hari]  -> hasil per minggu & strategi sejak awal + rincian sniper (hanya membaca log)
     const days = Number(process.argv.slice(3).find((a) => /^\d+$/.test(a)) ?? 14);
-    const trades = collectHistory(discoverAccounts(process.cwd()));
-    console.log(formatHistory(summarizeHistory(trades, { days })));
+    const accounts = discoverAccounts(process.cwd());
+    console.log(formatHistory(summarizeHistory(collectHistory(accounts), { days })));
+    const since = Date.now() - days * 86_400_000;
+    const opts = { maxPrice: cfg.snipeMaxPrice, minProb: cfg.snipeMinProb };
+    console.log('\n' + formatRoundCauses(collectRoundCauses(accounts, since, opts), opts));
     return;
   }
   if (cmd === 'cek-pengaman') {

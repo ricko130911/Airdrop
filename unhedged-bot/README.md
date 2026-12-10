@@ -672,6 +672,11 @@ per minggu, kilat ⚡ vs biasa, per harga beli, per besar taruhan, per sisa deti
 win rate vs win rate **minimum agar impas** di harga itu, rata-rata menang vs rata-rata kalah. Gunanya melihat apa yang
 berubah antara minggu yang untung dan minggu yang rugi (harga beli lebih mahal, taruhan lebih besar, dst).
 
+Bagian terakhir, **KENAPA SNIPER (TIDAK) MENEMBAK**, menggolongkan setiap round yang dipantau tiap akun per hari:
+menembak, sudah ada posisi, tidak dievaluasi (posisi bot lain / rem / bot mati), tidak pernah yakin, yakin tapi tanpa
+penjual, penjual di atas harga maksimal, atau penjual ada tapi ditahan syarat lain (dengan alasan teratas). Dari sini
+terlihat apakah tembakan berkurang karena penjualnya hilang atau karena bot sendiri yang menahan.
+
 ## Cek: PnL semua akun (hanya membaca)
 
 ```bash

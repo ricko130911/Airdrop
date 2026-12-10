@@ -3,6 +3,7 @@
 // dengan angka: apa yang berubah antara minggu yang untung dan minggu yang rugi. Hanya membaca log.
 import path from 'node:path';
 import { forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
+import { SNIPE_REASON_LABEL } from './strategy.js';
 
 const DAY = 86_400_000;
 const WIB = 7 * 3600_000;
@@ -236,5 +237,80 @@ export function formatHistory(h) {
     `Inti sniper: ${s.n} posisi, menang ${pct(s.winrate)}, hasil ${usd(s.pnl)}. Rata-rata menang ${usd(s.avgWin)}, rata-rata kalah ${usd(s.avgLoss)}` +
       (Number.isFinite(s.winsPerLoss) ? ` → 1 kekalahan menghapus ±${Math.round(s.winsPerLoss)} kemenangan.` : '.'),
   );
+  return L.join('\n');
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// KENAPA SNIPER (TIDAK) MENEMBAK: tiap round yang dipantau tiap akun digolongkan dari catatan "scan" sniper
+// di catatan settle (peluang tertinggi, penjual terbaik saat yakin, alasan tidak menembak).
+
+const ROUND_CATS = [
+  { key: 'fired', short: 'tembak', label: 'tembak = sniper mengirim order' },
+  { key: 'held', short: 'posisi', label: 'posisi = sudah ada posisi (pembuka / di luar bot), sniper tidak dievaluasi' },
+  { key: 'idle', short: 'tak-eval', label: 'tak-eval = tidak ada data sniper (posisi bot lain, rem harian, atau bot mati)' },
+  { key: 'unsure', short: 'tak-yakin', label: 'tak-yakin = peluang tidak pernah mencapai batas yakin' },
+  { key: 'noSeller', short: 'tanpa-jual', label: 'tanpa-jual = yakin, tapi tidak ada penjual di sisi pemenang' },
+  { key: 'pricey', short: 'jual>max', label: 'jual>max = yakin, penjual termurah di atas harga maksimal sniper' },
+  { key: 'blocked', short: 'ditahan', label: 'ditahan = penjual <= harga maksimal ada, tapi syarat lain menahan' },
+];
+// Alasan yang bukan "penahan" (tidak menjelaskan kenapa penjual yang ada tidak dibeli)
+const PASSIVE = new Set(['unsure', 'no_ask', 'no_prob', 'data']);
+
+/** Golongkan satu catatan settle: { cat, reason } (reason = alasan penahan teratas untuk 'blocked'). */
+export function roundCategory(r, { maxPrice = 0.97, minProb = 0.97 } = {}) {
+  const scan = r.scan && r.scan.ticks > 0 ? r.scan : null;
+  const strat = r.paper?.strategy;
+  if (scan?.fired || strat === 'sniper') return { cat: 'fired' };
+  if (!scan) return { cat: r.paper ? 'held' : 'idle' };
+  const b = scan.bestEligible;
+  if (b) {
+    if (b.ask > maxPrice + 1e-9) return { cat: 'pricey' };
+    const top = Object.entries(scan.reasons ?? {})
+      .filter(([k]) => !PASSIVE.has(k))
+      .sort((x, y) => y[1] - x[1])[0];
+    return { cat: 'blocked', reason: top ? top[0] : 'lain' };
+  }
+  return { cat: (scan.maxProb ?? 0) < minProb ? 'unsure' : 'noSeller' };
+}
+
+/** Hitung golongan round per hari (WIB) sejak sinceMs, semua akun. */
+export function collectRoundCauses(accounts, sinceMs, opts = {}) {
+  const days = new Map(); // dayStart -> { n, cats, reasons }
+  for (const a of accounts) {
+    forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
+      if (r?.kind !== 'settle' || !r.live) return;
+      const endMs = Number.isFinite(r.endMs) ? r.endMs : Date.parse(r.ts);
+      if (!(endMs >= sinceMs)) return;
+      const k = dayStartMs(endMs);
+      if (!days.has(k)) days.set(k, { n: 0, cats: {}, reasons: {} });
+      const d = days.get(k);
+      const { cat, reason } = roundCategory(r, opts);
+      d.n++;
+      d.cats[cat] = (d.cats[cat] ?? 0) + 1;
+      if (reason) d.reasons[reason] = (d.reasons[reason] ?? 0) + 1;
+    });
+  }
+  return [...days.entries()].sort((x, y) => x[0] - y[0]).map(([start, d]) => ({ start, ...d }));
+}
+
+export function formatRoundCauses(rows, { maxPrice = 0.97 } = {}) {
+  const L = [];
+  L.push(`KENAPA SNIPER (TIDAK) MENEMBAK · per hari · 1 hitungan = 1 round di 1 akun · harga maksimal ${maxPrice}`);
+  if (!rows.length) {
+    L.push('  (tidak ada round)');
+    return L.join('\n');
+  }
+  const w = 11;
+  L.push(`  ${'Tanggal'.padEnd(7)} ${'Round'.padStart(6)} ` + ROUND_CATS.map((c) => c.short.padStart(w)).join('') + '  alasan ditahan teratas');
+  for (const d of rows) {
+    const cells = ROUND_CATS.map((c) => String(d.cats[c.key] ?? 0).padStart(w)).join('');
+    const top = Object.entries(d.reasons)
+      .sort((x, y) => y[1] - x[1])
+      .slice(0, 2)
+      .map(([k, n]) => `${SNIPE_REASON_LABEL[k] ?? k} ${n}`)
+      .join(', ');
+    L.push(`  ${ddmm(d.start).padEnd(7)} ${String(d.n).padStart(6)} ${cells}  ${top}`.trimEnd());
+  }
+  for (const c of ROUND_CATS) L.push(`  ${c.label}`);
   return L.join('\n');
 }

@@ -81,3 +81,38 @@ test('riwayat: tanpa posisi', () => {
   const out = formatHistory(summarizeHistory([], { nowMs: Date.now() }));
   assert.match(out, /Belum ada posisi/);
 });
+
+test('riwayat: golongan round sniper (tembak, ada posisi, tak dievaluasi, tak yakin, tanpa penjual, mahal, ditahan)', async () => {
+  const { roundCategory, collectRoundCauses, formatRoundCauses } = await import('../src/sniperhistory.js');
+  const scan = (x) => ({ ticks: 10, maxProb: 0.99, bestEligible: null, reasons: {}, fired: false, ...x });
+  assert.deepEqual(roundCategory({ scan: scan({ fired: true }) }), { cat: 'fired' });
+  assert.deepEqual(roundCategory({ scan: null, paper: { strategy: 'sniper' } }), { cat: 'fired' });
+  assert.deepEqual(roundCategory({ scan: null, paper: { strategy: 'manual' } }), { cat: 'held' });
+  assert.deepEqual(roundCategory({ scan: { ticks: 0 }, paper: null }), { cat: 'idle' });
+  assert.deepEqual(roundCategory({ scan: scan({ maxProb: 0.9, reasons: { unsure: 10 } }) }), { cat: 'unsure' });
+  assert.deepEqual(roundCategory({ scan: scan({ reasons: { no_ask: 10 } }) }), { cat: 'noSeller' });
+  assert.deepEqual(roundCategory({ scan: scan({ bestEligible: { ask: 0.99, prob: 0.995 } }) }), { cat: 'pricey' });
+  assert.deepEqual(
+    roundCategory({ scan: scan({ bestEligible: { ask: 0.96, prob: 0.995 }, reasons: { unsure: 9, thin_ev: 2, fresh_move: 3 } }) }),
+    { cat: 'blocked', reason: 'fresh_move' },
+  );
+
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-sebab-'));
+  const D = Date.UTC(2026, 11, 1, 5);
+  const rec = (i, x) => ({ kind: 'settle', v: 3, live: true, ts: iso(D + i * 300_000), marketId: `m${i}`, endMs: D + i * 300_000, outcomeUp: 1, ...x });
+  const rows = [
+    rec(0, { scan: scan({ fired: true }), paper: { side: 'up', quantity: 10, price: 0.97, strategy: 'sniper' } }),
+    rec(1, { scan: scan({ bestEligible: { ask: 0.99, prob: 0.995 } }) }),
+    rec(2, { scan: scan({ bestEligible: { ask: 0.95, prob: 0.995 }, reasons: { thin_ev: 4 } }) }),
+    rec(3, { scan: null, paper: null }),
+    { ...rec(4, {}), live: false }, // simulasi: diabaikan
+  ];
+  fs.writeFileSync(path.join(logDir, 'decisions.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const out = collectRoundCauses([{ name: 'Akun1', logDir }], D - 3600_000);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].n, 4);
+  assert.deepEqual(out[0].cats, { fired: 1, pricey: 1, blocked: 1, idle: 1 });
+  const txt = formatRoundCauses(out);
+  assert.match(txt, /KENAPA SNIPER/);
+  assert.match(txt, /01\/12 +4 +1 +0 +1 +0 +0 +1 +1  untung tipis setelah fee 1/);
+});
