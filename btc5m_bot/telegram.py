@@ -1,7 +1,9 @@
 """Notifikasi Telegram KHUSUS order live uang asli: beli (terisi), menang/kalah, order gagal.
 
 Aktif otomatis bila TELEGRAM_BOT_TOKEN dan TELEGRAM_CHAT_ID terisi (di VPS: /etc/btc5m-bot.env).
-Simulasi, sinyal, dan pesan "bot aktif" tidak dikirim.
+Simulasi, sinyal, dan pesan "bot aktif" tidak dikirim. Setiap pesan diberi judul (TELEGRAM_JUDUL,
+bawaan "EXCHANGE BINANCE"); pesan menang/kalah memuat total untung sejak taruhan uang asli pertama dan
+ringkasan semua koin.
 """
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ import requests
 from .ledger import fmt_uptime
 
 LINE = "━━━━━━━━━━━━━━━━━━"
+TITLE = "EXCHANGE BINANCE"
+TABLE_WIDTH = 32                 # lebar tabel koin (huruf monospace): muat di layar HP
 
 
 def tf_label(seconds: int) -> str:
@@ -37,6 +41,54 @@ def _e(value: object) -> str:
     return html.escape(str(value), quote=False)
 
 
+def progress_bar(fraction: float, width: int = 10) -> str:
+    """'███░░░░░░░' (fraction 0–1)."""
+    filled = int(round(min(max(fraction, 0.0), 1.0) * width))
+    return "█" * filled + "░" * (width - filled)
+
+
+def coin_rows(summary: dict | None) -> list[dict]:
+    """Ringkasan per koin dari ``summary['by_asset']``: kripto & komoditas per aset, saham digabung.
+
+    Urut dari total untung terbesar. Hanya aset yang pernah bertaruh atau masih punya taruhan terbuka."""
+    from . import assets
+
+    rows: dict[str, dict] = {}
+    for name, a in ((summary or {}).get("by_asset") or {}).items():
+        if not a.get("bets") and not a.get("open_amount"):
+            continue
+        key = "SAHAM" if assets.group(str(name)) == assets.STOCK else str(name).upper()
+        row = rows.setdefault(key, {"name": key, "wins": 0, "losses": 0, "pnl_today": 0.0, "pnl_total": 0.0,
+                                    "open_amount": 0.0, "count": 0})
+        row["count"] += 1
+        for field in ("wins", "losses"):
+            row[field] += int(a.get(field) or 0)
+        for field in ("pnl_today", "pnl_total", "open_amount"):
+            row[field] = round(row[field] + float(a.get(field) or 0.0), 2)
+    return sorted(rows.values(), key=lambda r: (-r["pnl_total"], r["name"]))
+
+
+def coin_table(summary: dict | None) -> str:
+    """Tabel monospace ringkasan semua koin (untuk <pre> Telegram)."""
+    rows = coin_rows(summary)
+    if not rows:
+        return ""
+
+    def line(name: str, wl: str, today: str, total: str) -> str:
+        return f"{name[:6]:<6}{wl:>6}{today:>10}{total:>10}"
+
+    out = [line("KOIN", "M/K", "HARI INI", "TOTAL"), "─" * TABLE_WIDTH]
+    for r in rows:
+        out.append(line(r["name"], f"{r['wins']}/{r['losses']}", f"{r['pnl_today']:+,.2f}",
+                        f"{r['pnl_total']:+,.2f}"))
+    wins = sum(r["wins"] for r in rows)
+    losses = sum(r["losses"] for r in rows)
+    out += ["─" * TABLE_WIDTH,
+            line("TOTAL", f"{wins}/{losses}", f"{sum(r['pnl_today'] for r in rows):+,.2f}",
+                 f"{sum(r['pnl_total'] for r in rows):+,.2f}")]
+    return "<pre>" + _e("\n".join(out)) + "</pre>"
+
+
 def money(v: float | None, sign: bool = False) -> str:
     if v is None:
         return "–"
@@ -53,9 +105,10 @@ def pct(v: float | None, digits: int = 1) -> str:
 class Telegram:
     def __init__(self, token: str, chat_id: str, zone_offset_minutes: int | None = None,
                  send_sim: bool = False, session: requests.Session | None = None,
-                 on_error: Callable[[str], None] | None = None) -> None:
+                 on_error: Callable[[str], None] | None = None, title: str = TITLE) -> None:
         self.token = token.strip()
         self.chat_id = chat_id.strip()
+        self.title = (title or "").strip()
         self.zone_offset_minutes = zone_offset_minutes
         self.send_sim = send_sim
         self.session = session or requests.Session()
@@ -72,7 +125,9 @@ class Telegram:
         chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
         if not token or not chat:
             return None
-        return cls(token, chat, zone_offset_minutes, on_error=on_error)
+        title = os.environ.get("TELEGRAM_JUDUL")
+        return cls(token, chat, zone_offset_minutes, on_error=on_error,
+                   title=TITLE if title is None else title)
 
     # ------------------------------------------------------------------ kirim
     def send_sync(self, text: str) -> tuple[bool, str]:
@@ -129,11 +184,46 @@ class Telegram:
     def _arrow(side: str) -> str:
         return "▲" if side == "NAIK" else "▼"
 
+    def _date(self, ts: float) -> str:
+        if self.zone_offset_minutes is None:
+            return datetime.fromtimestamp(ts).astimezone().strftime("%d-%m-%Y")
+        zone = timezone(timedelta(minutes=self.zone_offset_minutes))
+        return datetime.fromtimestamp(ts, tz=zone).strftime("%d-%m-%Y")
+
+    def _head(self, text: str) -> str:
+        """Judul di atas setiap pesan: '🔶 EXCHANGE BINANCE 🔶' (TELEGRAM_JUDUL, kosong = tanpa judul)."""
+        if not self.title:
+            return text
+        return f"🔶 <b>{_e(self.title.upper())}</b> 🔶\n{text}"
+
+    @staticmethod
+    def total_line(summary: dict | None, date: Callable[[float], str] | None = None) -> str:
+        """'🚀 Total PnL +$217.57 (+217.6% modal) sejak 02-12-2026' — sejak taruhan uang asli pertama."""
+        if not summary or summary.get("pnl_total") is None:
+            return ""
+        total = float(summary["pnl_total"])
+        since = summary.get("live_since")
+        base = float(((summary.get("settings") or {}).get("modal_awal")) or 0.0)
+        return (f"🚀 Total PnL <b>{money(total, True)}</b>"
+                + (f" (<b>{total / base * 100:+.1f}%</b> modal)" if base > 0 else "")
+                + (f" sejak {date(float(since))}" if since and date else ""))
+
+    def _account(self, summary: dict) -> list[str]:
+        wins, losses = int(summary.get("wins") or 0), int(summary.get("losses") or 0)
+        rate = wins / (wins + losses) if wins + losses else None
+        return [f"💼 Saldo <b>{money(summary.get('balance'))}</b> · Hari ini "
+                f"<b>{money(summary.get('pnl_today'), True)}</b>",
+                self.total_line(summary, self._date),
+                f"📊 {wins} menang / {losses} kalah"
+                + (f" ({rate * 100:.0f}%)" if rate is not None else "")
+                + (f" · ROI {summary['roi'] * 100:+.1f}%" if summary.get("roi") is not None else ""),
+                uptime_line(summary)]
+
     def fmt_buy(self, side: str, round_start: int, round_end: int, amount: float, payout: float,
                 p_model: float | None = None, edge: float | None = None, left: float | None = None,
                 price: float | None = None, strike: float | None = None, simulated: bool = False,
                 balance: float | None = None, today: float | None = None, asset: str = "BTC",
-                p_stress: float | None = None) -> str:
+                p_stress: float | None = None, summary: dict | None = None) -> str:
         head = "🧪 <b>SIMULASI BELI</b>" if simulated else "🟢 <b>BELI</b>"
         market = f"{_e(asset.upper())} {tf_label(round_end - round_start)}"
         asset = _e(asset.upper())
@@ -150,9 +240,13 @@ class Telegram:
         if price is not None and strike is not None:
             lines.append(f"📍 {asset} <code>{price:,.2f}</code> vs target <code>{strike:,.2f}</code> "
                          f"({price - strike:+,.2f})")
+        if summary is not None:
+            balance = summary.get("balance", balance)
+            today = summary.get("pnl_today", today)
         if balance is not None:
             lines += [LINE, f"💼 Saldo {money(balance)}" + (f" · Hari ini {money(today, True)}" if today is not None else "")]
-        return "\n".join(lines)
+        lines.append(self.total_line(summary, self._date))
+        return self._head("\n".join(line for line in lines if line))
 
     def fmt_result(self, bet: dict, summary: dict | None, simulated: bool = False,
                    cooldown_minutes: float | None = None, pause_asset: str | None = None,
@@ -178,11 +272,7 @@ class Telegram:
         else:
             lines.append(f"💸 Rugi <b>{money(pnl, True)}</b>")
         if summary:
-            lines += [LINE, f"💼 Saldo <b>{money(summary.get('balance'))}</b> · Hari ini "
-                            f"<b>{money(summary.get('pnl_today'), True)}</b>",
-                      f"📊 {summary.get('wins', 0)} menang / {summary.get('losses', 0)} kalah"
-                      + (f" · ROI {summary['roi'] * 100:+.1f}%" if summary.get("roi") is not None else ""),
-                      uptime_line(summary)]
+            lines += [LINE] + self._account(summary)
             if not won and summary.get("stop_today"):
                 lines.append("⛔ <b>Batas rugi harian tercapai</b> — bot berhenti menembak hari ini.")
             target = float(summary.get("target_today") or 0.0)
@@ -193,22 +283,26 @@ class Telegram:
                     lines.append(f"🎯 <b>Target harian {money(target)} tercapai!</b> "
                                  + ("Bot berhenti membeli sampai besok." if target_stop else "Bot tetap jalan."))
             elif target > 0:
-                lines.append(f"🎯 Target hari ini {money(target)} · kurang {money(target - today)}")
+                lines.append(f"🎯 Target hari ini {money(target)} · kurang {money(target - today)}\n"
+                             f"<code>{progress_bar(today / target)}</code> {max(today / target, 0.0) * 100:.0f}%")
         if not won and cooldown_minutes:
             if pause_asset:
                 lines.append(f"⏸ Jeda {cooldown_minutes:.0f} menit untuk {_e(pause_asset.upper())} saja "
                              "(taruhan kecil); market lain tetap jalan.")
             else:
                 lines.append(f"⏸ Jeda {cooldown_minutes:.0f} menit sebelum menembak lagi (semua market).")
-        return "\n".join(line for line in lines if line)
+        table = coin_table(summary)
+        if table:
+            lines += [LINE, "📋 <b>Ringkasan semua koin</b> (USD)", table]
+        return self._head("\n".join(line for line in lines if line))
 
     def fmt_fail(self, side: str, round_start: int, amount: float, reason: str, asset: str = "BTC",
                  duration: int = 300) -> str:
-        return "\n".join([f"⚠️ <b>Order gagal</b> {self._arrow(side)} {_e(side)} · {_e(asset.upper())} "
-                          f"{tf_label(duration)}", LINE,
-                          f"🕐 Ronde <b>{self._round(round_start, round_start + duration)}</b>",
-                          f"💵 Taruhan <code>{money(amount)}</code> (tidak terpakai)",
-                          f"📝 {_e(reason)[:300]}"])
+        return self._head("\n".join([f"⚠️ <b>Order gagal</b> {self._arrow(side)} {_e(side)} · "
+                                     f"{_e(asset.upper())} {tf_label(duration)}", LINE,
+                                     f"🕐 Ronde <b>{self._round(round_start, round_start + duration)}</b>",
+                                     f"💵 Taruhan <code>{money(amount)}</code> (tidak terpakai)",
+                                     f"📝 {_e(reason)[:300]}"]))
 
     def fmt_start(self, mode: str, strategy: str, wallet: str, balance: float | None,
                   summary: dict | None = None, today_bets: list[dict] | None = None) -> str:
@@ -229,5 +323,10 @@ class Telegram:
                              f"{self._arrow(str(b.get('sisi')))} {_e(b.get('sisi'))} "
                              f"<code>{money(float(b.get('jumlah') or 0))}</code>"
                              + (f" → <b>{money(pnl, True)}</b>" if pnl is not None else " (terbuka)"))
+        if summary is not None:
+            lines.append(self.total_line(summary, self._date))
+            table = coin_table(summary)
+            if table:
+                lines += ["📋 <b>Ringkasan semua koin</b> (USD)", table]
         lines += [LINE, "Notifikasi: beli · menang · kalah · order gagal"]
-        return "\n".join(line for line in lines if line)
+        return self._head("\n".join(line for line in lines if line))

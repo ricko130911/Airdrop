@@ -790,6 +790,32 @@ def _api_daftar(api, length: int, start: int, end: int, zone) -> int:
     return 0
 
 
+def _telegram_sample_summary(offset: int | None, now: float) -> tuple[dict, bool]:
+    """Ringkasan akun untuk pesan tes Telegram: data uang asli di ./data bila ada, selain itu contoh."""
+    import os
+    import time
+
+    from .ledger import Ledger
+
+    data_dir = os.path.abspath("data")
+    if all(os.path.exists(os.path.join(data_dir, f)) for f in ("taruhan.csv", "mulai.json")):
+        try:
+            summary = Ledger(data_dir).summary(offset, now=time.time())
+            if summary.get("bets_total"):
+                return summary, True
+        except (OSError, ValueError, KeyError):
+            pass
+    coin = {"bets": 0, "wins": 0, "losses": 0, "pnl_today": 0.0, "pnl_total": 0.0, "open_amount": 0.0}
+    by_asset = {"BTC": {**coin, "bets": 31, "wins": 30, "losses": 1, "pnl_today": 18.55, "pnl_total": 168.41},
+                "ETH": {**coin, "bets": 21, "wins": 19, "losses": 2, "pnl_today": 9.87, "pnl_total": 59.16},
+                "BNB": {**coin, "bets": 46, "wins": 31, "losses": 15, "pnl_today": -2.44, "pnl_total": -1.19},
+                "XAU": {**coin, "bets": 3, "wins": 2, "losses": 1, "pnl_today": -2.0, "pnl_total": 7.52},
+                "NVDA": {**coin, "bets": 1, "wins": 1, "pnl_total": 0.82}}
+    return {"balance": 334.72, "pnl_today": 23.98, "pnl_total": 234.72, "wins": 83, "losses": 19, "roi": 0.21,
+            "live_since": now - 8 * 86400, "live_for": 8 * 86400 + 1380, "settings": {"modal_awal": 100.0},
+            "by_asset": by_asset}, False
+
+
 def _telegram_tes(args: argparse.Namespace, zone) -> int:
     import time as _time
 
@@ -807,20 +833,22 @@ def _telegram_tes(args: argparse.Namespace, zone) -> int:
         print(f"        Perbaiki dengan: nano {args.env_file}")
         return 1
     now = int(_time.time()) // 300 * 300
+    summary, real = _telegram_sample_summary(offset, now)
+    win = {"status": "MENANG", "sisi": "NAIK", "ronde_mulai_epoch": now, "jumlah": 19.49,
+           "untuk_dimenangkan": 25.17, "pnl": 5.68, "target": 60007.68, "harga_akhir": 60054.69}
+    loss = {"status": "KALAH", "sisi": "TURUN", "ronde_mulai_epoch": now, "jumlah": 20.0,
+            "untuk_dimenangkan": 26.0, "pnl": -20.0, "target": 60007.68, "harga_akhir": 60012.10}
     samples = [
         tg.fmt_buy("NAIK", now, now + 300, 19.49, 25.17, 0.883, 0.093, 58, 60044.33, 60007.68,
-                   balance=105.68, today=5.68),
-        tg.fmt_result({"status": "MENANG", "sisi": "NAIK", "ronde_mulai_epoch": now, "jumlah": 19.49,
-                       "untuk_dimenangkan": 25.17, "pnl": 5.68, "target": 60007.68, "harga_akhir": 60054.69},
-                      {"balance": 111.36, "pnl_today": 11.36, "wins": 2, "losses": 0, "roi": 0.291}),
-        tg.fmt_result({"status": "KALAH", "sisi": "TURUN", "ronde_mulai_epoch": now, "jumlah": 20.0,
-                       "untuk_dimenangkan": 26.0, "pnl": -20.0, "target": 60007.68, "harga_akhir": 60012.10},
-                      {"balance": 91.36, "pnl_today": -8.64, "wins": 2, "losses": 1, "roi": -0.15},
-                      cooldown_minutes=30),
+                   summary=summary),
+        tg.fmt_result(win, summary),
+        tg.fmt_result(loss, summary, cooldown_minutes=30),
     ]
+    note = ("contoh taruhan; saldo, total PnL &amp; ringkasan koin = data asli Anda" if real
+            else "contoh tampilan")
     ok_all = True
     for i, text in enumerate(samples, 1):
-        ok, err = tg.send_sync("🧪 <b>TES</b> (contoh tampilan)\n" + text)
+        ok, err = tg.send_sync(f"🧪 <b>TES</b> ({note})\n" + text)
         print(f"  pesan {i}: " + ("[OK] terkirim" if ok else f"[GAGAL] {err}"))
         ok_all &= ok
     if not ok_all:

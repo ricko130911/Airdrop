@@ -1013,7 +1013,7 @@ class BotEngine:
                                    bet["untuk_dimenangkan"], info.get("p"), info.get("edge"), info.get("left"),
                                    info.get("price"), info.get("strike"), balance=acc["balance"],
                                    today=acc["pnl_today"], asset=bet.get("aset", self.asset),
-                                   p_stress=info.get("p_stress")))
+                                   p_stress=info.get("p_stress"), summary=acc))
         elif status and status["state"] == "GAGAL":
             checks.remove(item)
             self.ledger.delete_bet(bet_id)

@@ -369,6 +369,22 @@ menjadi *saldo dasar*. Sesudahnya taruhan maksimal dan batas rugi harian dikalik
 Ini **tidak menambah peluang menang**: rugi per kekalahan ikut membesar sebanding saldo, dan likuiditas
 order book bisa membatasi taruhan besar.
 
+### Tampilan Telegram
+
+Setiap pesan diawali judul **🔶 EXCHANGE BINANCE 🔶**. Pesan menang/kalah memuat:
+
+- 💼 saldo & untung hari ini, **🚀 Total PnL sejak taruhan uang asli pertama** (dan % dari modal awal),
+  📊 menang/kalah (% menang), ⏱ uptime uang asli, 🎯 target harian dengan bar kemajuan `███░░░░░░░`;
+- **📋 Ringkasan semua koin**: tabel M/K, untung hari ini dan total per koin (kripto & emas per aset,
+  semua saham digabung jadi "SAHAM"), diurutkan dari total terbesar, plus baris TOTAL.
+
+Pesan beli juga menulis saldo dan Total PnL. Lihat contohnya dengan `btc5m-telegram-tes` (bila sudah ada
+taruhan uang asli, saldo, total & ringkasan koin di pesan tes memakai data asli Anda).
+
+```bash
+TELEGRAM_JUDUL="EXCHANGE BINANCE"   # judul pesan; kosongkan (TELEGRAM_JUDUL=) untuk tanpa judul
+```
+
 ### Uptime uang asli
 
 Menunjukkan sudah berapa lama bot berjalan dengan uang asli, dihitung dari **taruhan uang asli pertama**
