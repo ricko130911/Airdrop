@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { collectOpener, summarizeOpener, formatOpener } from '../src/openerreport.js';
+import { collectOpener, summarizeOpener, formatOpener, strikeBook, trendOf, summarizeTrend, formatTrend } from '../src/openerreport.js';
 import { Bot } from '../src/bot.js';
 import { loadConfig } from '../src/config.js';
 
@@ -74,4 +74,52 @@ test('OPENER_ASSETS: kosong = semua aset; diisi = pembuka hanya di aset itu', as
   };
   assert.equal(await run(['BTC', 'ETH', 'SOL']), 'pembuka: CC tidak termasuk OPENER_ASSETS (BTC,ETH,SOL)');
   assert.equal(await run([]), 'pembuka: data per detik belum lengkap'); // lanjut ke pemeriksaan biasa
+});
+
+test('arah beli vs ronde 5 menit sebelumnya: searah/melawan dari strike semua market', () => {
+  const B = Date.UTC(2026, 11, 10, 4, 0); // batas 5 menit
+  const mk = (id, asset, startMs, strike, outcomeUp, paper = null, durationSec = 300) => ({
+    kind: 'settle', v: 3, live: true, ts: iso(startMs + durationSec * 1000 + 30_000), marketId: id, asset,
+    endMs: startMs + durationSec * 1000, durationSec, outcomeUp, strike: { value: strike, source: 'unhedged' }, paper,
+  });
+  const buy = (id, ms) => ({ kind: 'order', live: true, ts: iso(ms), marketId: id, strategy: 'opener', price: 0.8, prob: 0.9, secondsLeft: 200, quantity: 2 });
+  const op = (side) => ({ side, quantity: 2, price: 0.8, fee: 0, strategy: 'opener' });
+  const rows = [
+    // CC naik: 0.0700 -> 0.0705 (ronde B-5m UP), market B: beli DOWN (melawan) -> kalah
+    mk('P0', 'CC', B - 600_000, 0.07, 1),
+    mk('P1', 'CC', B - 300_000, 0.07, 1),
+    buy('M1', B + 100_000),
+    mk('M1', 'CC', B, 0.0705, 1, op('down')),
+    // ronde berikut: strike naik lagi, beli UP (searah) -> menang
+    buy('M2', B + 400_000),
+    mk('M2', 'CC', B + 300_000, 0.0707, 1, op('up')),
+    // BTC turun, beli DOWN (searah) -> menang; dibeli di market 15 mnt (batas 5 mnt di dalamnya)
+    mk('Q0', 'BTC', B - 300_000, 50000, 0),
+    mk('Q1', 'BTC', B, 49900, 0),
+    buy('M3', B + 100_000),
+    mk('M3', 'BTC', B - 600_000, 50100, 0, op('down'), 900),
+    // tanpa strike ronde sebelumnya
+    buy('M4', B + 100_000),
+    mk('M4', 'ETH', B, 3000, 1, op('up')),
+  ];
+  const strikes = strikeBook();
+  const acc = account('AkunT', rows);
+  const trades = collectOpener([acc], 0, 'opener', (r) => strikes.add(r));
+  assert.equal(trades.length, 4);
+  const by = Object.fromEntries(trades.map((t) => [t.marketId, trendOf(t, strikes)]));
+  assert.equal(by.M1.dir, 'against');
+  assert.equal(by.M1.prev, 'up');
+  assert.equal(by.M2.dir, 'with');
+  assert.equal(by.M3.dir, 'with');
+  assert.equal(by.M3.prev, 'down');
+  assert.equal(by.M4, null);
+  const sum = summarizeTrend(trades, strikes);
+  assert.deepEqual([sum.with.n, sum.with.wins, sum.against.n, sum.against.wins, sum.unknown.n], [2, 2, 1, 0, 1]);
+  assert.deepEqual([sum.up.n, sum.down.n], [2, 2]);
+  assert.equal(sum.asset.get('CC against').n, 1);
+  const txt = formatTrend(sum, { minN: 1 });
+  assert.match(txt, /Melawan\s+1 posisi · menang   0%/);
+  assert.match(txt, /Tanpa data\s+1 posisi/);
+  assert.match(txt, /MELAWAN arah ronde sebelumnya rugi \(ROI -100\.0%\), yang searah untung/);
+  assert.match(formatTrend(sum, { minN: 5 }), /Data belum cukup/);
 });

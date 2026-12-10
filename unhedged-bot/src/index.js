@@ -9,7 +9,7 @@ import { LiveBook } from './livebook.js';
 import { SummaryWatcher, discoverAccounts, collectResults, formatResults, parseEnvFile } from './summary.js';
 import { compareAccount, formatCompare, officialHistory, botOrderMarkets } from './reconcile.js';
 import { botMarketInfo, splitOutside, summarizeOutside, formatOutside } from './outside.js';
-import { collectOpener, summarizeOpener, formatOpener } from './openerreport.js';
+import { collectOpener, summarizeOpener, formatOpener, strikeBook, summarizeTrend, formatTrend } from './openerreport.js';
 import { formatSmart } from './openersmart.js';
 import { recomputeTwaps, loggedTwaps, fillOfficial, summarizeTwapCheck, strikesFrom, formatTwapCheck } from './twapcheck.js';
 import { summarizePnl, formatPnl, periods } from './pnl.js';
@@ -214,9 +214,13 @@ async function main() {
     const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 168);
     const nowMs = Date.now();
     const smartSince = nowMs - cfg.openerSmartDays * 86_400_000;
-    const all = collectOpener(discoverAccounts(process.cwd()), Math.min(nowMs - hours * 3600_000, smartSince));
+    const since = Math.min(nowMs - hours * 3600_000, smartSince);
+    const strikes = strikeBook({ sinceMs: since - 3600_000 });
+    const all = collectOpener(discoverAccounts(process.cwd()), since, 'opener', (r) => strikes.add(r));
     const trades = all.filter((t) => t.endMs >= nowMs - hours * 3600_000);
     console.log(formatOpener(summarizeOpener(trades), { hours, minN: cfg.openerLearnTrades || 20 }));
+    // Apakah pembuka yang melawan arah ronde 5 menit sebelumnya lebih sering kalah?
+    console.log('\n' + formatTrend(summarizeTrend(trades, strikes), { minN: cfg.openerLearnTrades || 20 }));
     // Pembuka pintar memakai data OPENER_SMART_DAYS hari terakhir (sama seperti bot)
     const smartTrades = all.filter((t) => t.endMs >= smartSince);
     console.log('\n' + formatSmart(smartTrades, { enabled: cfg.openerEnabled && cfg.openerSmart, base: cfg.openerUsd, max: cfg.openerSmartMaxUsd, minN: cfg.openerSmartMinN, fullRoi: cfg.openerSmartFullRoi, nowMs }));

@@ -32,6 +32,7 @@ export function openerCollector(account, strategy = 'opener') {
           account,
           marketId: r.marketId,
           asset: r.asset,
+          side: own?.side ?? t.side,
           durationSec: r.durationSec ?? t.durationSec ?? 300,
           endMs,
           won: t.won,
@@ -55,6 +56,8 @@ export function openerCollector(account, strategy = 'opener') {
           if (Number.isFinite(o.price)) x.price = o.price;
           if (Number.isFinite(o.prob)) x.prob = o.prob;
           if (Number.isFinite(o.secondsLeft)) x.secondsLeft = o.secondsLeft;
+          const at = Date.parse(o.ts);
+          if (Number.isFinite(at)) x.buyMs = at;
         }
         out.push(x);
       }
@@ -68,12 +71,15 @@ export function openerCollector(account, strategy = 'opener') {
   };
 }
 
-/** Posisi pembuka semua akun sejak sinceMs (membaca log dari awal). */
-export function collectOpener(accounts, sinceMs, strategy = 'opener') {
+/** Posisi pembuka semua akun sejak sinceMs (membaca log dari awal). onRecord: dipanggil untuk tiap catatan. */
+export function collectOpener(accounts, sinceMs, strategy = 'opener', onRecord = null) {
   const out = [];
   for (const a of accounts) {
     const c = openerCollector(a.name, strategy);
-    forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => c.add(r));
+    forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
+      c.add(r);
+      onRecord?.(r);
+    });
     out.push(...c.trades(sinceMs));
   }
   return out;
@@ -156,5 +162,99 @@ export function formatOpener(sum, { hours, minN = 20 } = {}) {
     L.push(`Belum ada aset yang rugi dengan data cukup (>= ${minN} posisi).`);
   }
   if (few.length) L.push(`Data masih sedikit (< ${minN} posisi): ${few.join(', ')}; belum bisa disimpulkan.`);
+  return L.filter((l) => l !== null).map((l) => l.trimEnd()).join('\n');
+}
+
+// ---- Arah beli vs gerak harga ronde 5 menit sebelumnya ----
+const STEP = 300_000;
+
+/**
+ * Harga acuan (strike) tiap market per aset & waktu mulai, dari catatan "selesai" SEMUA market
+ * (juga yang tidak dibeli). Strike market yang mulai di batas B = TWAP 60 detik sebelum B.
+ */
+export function strikeBook({ sinceMs = 0 } = {}) {
+  const map = new Map();
+  return {
+    add(r) {
+      if (!isSettleRecord(r) || !r.asset) return;
+      const v = r.strike?.value;
+      if (!(v > 0) || !Number.isFinite(r.endMs) || !(r.durationSec > 0) || r.endMs < sinceMs) return;
+      const key = `${r.asset}:${r.endMs - r.durationSec * 1000}`;
+      const final = r.strike.final !== false;
+      const prev = map.get(key);
+      if (!prev || (final && !prev.final)) map.set(key, { value: v, final });
+    },
+    get(asset, startMs) {
+      return map.get(`${asset}:${startMs}`)?.value ?? null;
+    },
+    get size() {
+      return map.size;
+    },
+  };
+}
+
+/**
+ * Arah ronde 5 menit terakhir yang sudah selesai saat pembuka membeli (strike di batas terakhir
+ * dibanding strike 5 menit sebelumnya). dir: 'with' = beli searah gerak itu, 'against' = melawan.
+ */
+export function trendOf(t, strikes) {
+  const at = Number.isFinite(t.buyMs) ? t.buyMs : Number.isFinite(t.secondsLeft) && Number.isFinite(t.endMs) ? t.endMs - t.secondsLeft * 1000 : null;
+  if (at === null || (t.side !== 'up' && t.side !== 'down')) return null;
+  const b1 = Math.floor(at / STEP) * STEP;
+  const s1 = strikes.get(t.asset, b1);
+  const s0 = strikes.get(t.asset, b1 - STEP);
+  if (!(s1 > 0) || !(s0 > 0) || s1 === s0) return null;
+  const prev = s1 > s0 ? 'up' : 'down';
+  return { dir: prev === t.side ? 'with' : 'against', prev, movePct: ((s1 - s0) / s0) * 100 };
+}
+
+/** Ringkasan pembuka per arah beli (UP/DOWN) & searah/melawan ronde sebelumnya, total dan per aset. */
+export function summarizeTrend(trades, strikes) {
+  const out = { up: blank(), down: blank(), with: blank(), against: blank(), unknown: blank(), asset: new Map() };
+  for (const t of trades) {
+    if (t.side === 'up' || t.side === 'down') add(out[t.side], t);
+    const k = trendOf(t, strikes)?.dir ?? 'unknown';
+    add(out[k], t);
+    if (k === 'unknown') continue;
+    const key = `${t.asset} ${k}`;
+    if (!out.asset.has(key)) out.asset.set(key, blank());
+    add(out.asset.get(key), t);
+  }
+  return out;
+}
+
+const roi = (s) => (s.cost > 0 ? s.pnl / s.cost : 0);
+const roiTxt = (s) => `${roi(s) >= 0 ? '+' : ''}${(roi(s) * 100).toFixed(1)}%`;
+
+/** Teks bagian "arah beli" pada laporan `pembuka`. */
+export function formatTrend(sum, { minN = 20 } = {}) {
+  const L = ['ARAH BELI & GERAK HARGA 5 MENIT SEBELUMNYA (ronde terakhir yang sudah selesai saat membeli)'];
+  if (!sum.up.n && !sum.down.n) {
+    L.push('Belum ada posisi pembuka di jendela ini.');
+    return L.join('\n');
+  }
+  L.push(line('Beli UP', sum.up));
+  L.push(line('Beli DOWN', sum.down));
+  L.push(line('Searah', sum.with));
+  L.push(line('Melawan', sum.against));
+  if (sum.unknown.n) L.push(`  ${'Tanpa data'.padEnd(15)} ${String(sum.unknown.n).padStart(3)} posisi (strike ronde sebelumnya tidak tercatat)`);
+  L.push('Per aset:');
+  for (const a of ASSETS) {
+    L.push(line(`${a} searah`, sum.asset.get(`${a} with`)));
+    L.push(line(`${a} melawan`, sum.asset.get(`${a} against`)));
+  }
+  L.push('');
+  L.push('Searah = beli UP setelah ronde sebelumnya naik, atau DOWN setelah turun. Melawan = kebalikannya.');
+  const w = sum.with;
+  const a = sum.against;
+  if (w.n < minN || a.n < minN) {
+    L.push(`Data belum cukup untuk menyimpulkan (perlu >= ${minN} posisi searah dan melawan).`);
+  } else if (a.pnl < 0 && w.pnl > 0) {
+    L.push(`Pembuka yang MELAWAN arah ronde sebelumnya rugi (ROI ${roiTxt(a)}), yang searah untung (ROI ${roiTxt(w)}). Filter arah layak dipertimbangkan.`);
+  } else if (roi(a) < roi(w) - 0.05) {
+    L.push(`Melawan lebih lemah (ROI ${roiTxt(a)} vs searah ${roiTxt(w)}), tetapi belum rugi. Belum perlu filter; pantau terus.`);
+  } else {
+    L.push(`Tidak ada perbedaan yang berarti (melawan ROI ${roiTxt(a)}, searah ${roiTxt(w)}). Filter arah tidak diperlukan.`);
+  }
   return L.filter((l) => l !== null).map((l) => l.trimEnd()).join('\n');
 }

@@ -535,6 +535,11 @@ membeli kecil (`OPENER_USD`, default $2) dari penjual yang ada bila peluang mode
   aset, rentang harga beli, aset × harga, durasi market, dan per hari, lengkap dengan "yakin model" dibanding
   persentase menang sebenarnya. Yakin model jauh di atas menang = model terlalu yakin di kelompok itu. Di akhir
   laporan ada saran `OPENER_ASSETS` bila sebuah aset rugi dengan data cukup (>= `OPENER_LEARN_TRADES` posisi).
+- Bagian **ARAH BELI** di laporan yang sama memisahkan beli UP vs DOWN, dan beli *searah* vs *melawan* gerak
+  harga ronde 5 menit terakhir yang sudah selesai saat membeli (strike batas terakhir dibanding strike 5 menit
+  sebelumnya, diambil dari catatan semua market). Contoh melawan: ronde sebelumnya naik, pembuka beli DOWN. Bila
+  yang melawan rugi dan yang searah untung dengan data cukup, laporan menyarankan filter arah. Hanya laporan;
+  cara bot membeli tidak berubah.
 
 ### Pembuka pintar: taruhan lebih besar hanya di kelompok yang terbukti (opsional)
 
