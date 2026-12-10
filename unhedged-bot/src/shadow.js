@@ -1,0 +1,227 @@
+// MODE BAYANGAN: membandingkan bot ASLI (uang asli) dengan versi yang lebih hati-hati, TANPA memakai uang.
+//
+// 1) Pembuka + KOREKSI YAKIN per aset x arah. Model kadang terlalu yakin di satu kelompok (mis. CC DOWN: model
+//    93%, nyata 76%). Dari hasil nyata gabungan semua akun (satu sampel per market) dihitung faktor koreksi k
+//    (temperature scaling, k <= 1: koreksi hanya MENURUNKAN rasa yakin). Pembelian pembuka dilewati versi bayangan
+//    bila untung yang diharapkan setelah koreksi < OPENER_MIN_EDGE. Diuji walk-forward: koreksi untuk tiap
+//    pembelian hanya memakai hasil yang SUDAH selesai sebelum pembelian itu (tidak mengintip masa depan).
+// 2) Sniper MODE PANTAU (SNIPE_ENABLED=false): tembakan yang AKAN dikirim (dicatat bot sebagai kind 'shadow')
+//    + hasil round sesungguhnya = untung/rugi seandainya sniper menyala.
+import path from 'node:path';
+import { forEachRecord, isSettleRecord, fitTemperature } from './analytics.js';
+import { feeFor } from './strategy.js';
+
+const DAY = 86_400_000;
+const WIB = 7 * 3600_000;
+const clip = (p) => Math.min(1 - 1e-6, Math.max(1e-6, p));
+const logit = (p) => Math.log(clip(p) / (1 - clip(p)));
+const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+
+/** Peluang setelah koreksi k (k <= 1 menurunkan rasa yakin ke arah 50%). */
+export const corrected = (p, k) => sigmoid(k * logit(p));
+
+/**
+ * Faktor koreksi per aset x arah dari posisi yang sudah selesai (semua akun digabung, satu sampel per market+arah).
+ * @returns {Map<string,{k:number,n:number,model:number,real:number}>} kunci "CC down"
+ */
+export function sideCalibration(trades, { minMarkets = 30 } = {}) {
+  const markets = new Map(); // "asset side marketId" -> { asset, side, pSum, pN, y }
+  for (const t of trades) {
+    if (!Number.isFinite(t.prob) || (t.side !== 'up' && t.side !== 'down')) continue;
+    const key = `${t.asset} ${t.side} ${t.marketId}`;
+    const m = markets.get(key) ?? { asset: t.asset, side: t.side, pSum: 0, pN: 0, y: t.won ? 1 : 0 };
+    m.pSum += t.prob;
+    m.pN++;
+    markets.set(key, m);
+  }
+  const groups = new Map();
+  for (const m of markets.values()) {
+    const g = `${m.asset} ${m.side}`;
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push({ p: m.pSum / m.pN, y: m.y });
+  }
+  const out = new Map();
+  for (const [g, list] of groups) {
+    const n = list.length;
+    const model = list.reduce((a, s) => a + s.p, 0) / n;
+    const real = list.reduce((a, s) => a + s.y, 0) / n;
+    // Data kurang -> tanpa koreksi. k dibatasi <= 1: hanya menurunkan rasa yakin, tidak pernah menaikkan.
+    const k = n >= minMarkets ? Math.min(1, fitTemperature(list, { minK: 0.2, maxK: 1 }).k) : 1;
+    out.set(g, { k, n, model, real });
+  }
+  return out;
+}
+
+/**
+ * Uji walk-forward pembuka: tiap posisi asli diputuskan ulang oleh versi bayangan dengan koreksi dari hasil yang
+ * selesai SEBELUM posisi itu dibeli (jendela trainDays hari). Hanya posisi sejak sinceMs yang dinilai.
+ */
+export function openerShadow(trades, { sinceMs, minEdge = 0.06, feeRate = 0.05, feeModel = 'official', trainDays = 7, minMarkets = 30 } = {}) {
+  const sorted = [...trades].sort((a, b) => (a.buyMs ?? a.endMs) - (b.buyMs ?? b.endMs));
+  const rows = [];
+  for (const t of sorted) {
+    if (!(t.endMs >= sinceMs)) continue;
+    const at = Number.isFinite(t.buyMs) ? t.buyMs : t.endMs - (t.secondsLeft ?? 0) * 1000;
+    const train = sorted.filter((x) => x.endMs <= at && x.endMs >= at - trainDays * DAY);
+    const g = sideCalibration(train, { minMarkets }).get(`${t.asset} ${t.side}`);
+    let skip = false;
+    let pc = null;
+    if (g && g.k < 1 && Number.isFinite(t.prob)) {
+      pc = corrected(t.prob, g.k);
+      const edge = pc - t.price - feeFor(t.price, feeRate, feeModel);
+      skip = edge < minEdge;
+    }
+    rows.push({ ...t, k: g?.k ?? 1, pc, skip });
+  }
+  return rows;
+}
+
+const blank = () => ({ n: 0, wins: 0, pnl: 0, cost: 0 });
+function add(s, t) {
+  s.n++;
+  if (t.won) s.wins++;
+  s.pnl += t.pnl;
+  s.cost += t.cost ?? 0;
+}
+const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10); // hari mulai 07:00 WIB = 00:00 UTC
+
+export function summarizeOpenerShadow(rows) {
+  const real = blank();
+  const shadow = blank();
+  const skipped = blank();
+  const byGroup = new Map();
+  const byDay = new Map();
+  for (const t of rows) {
+    add(real, t);
+    if (t.skip) add(skipped, t);
+    else add(shadow, t);
+    const g = `${t.asset} ${t.side}`;
+    if (!byGroup.has(g)) byGroup.set(g, { real: blank(), skipped: blank() });
+    add(byGroup.get(g).real, t);
+    if (t.skip) add(byGroup.get(g).skipped, t);
+    const d = dayKey(t.endMs);
+    if (!byDay.has(d)) byDay.set(d, { real: blank(), shadow: blank() });
+    add(byDay.get(d).real, t);
+    if (!t.skip) add(byDay.get(d).shadow, t);
+  }
+  return { real, shadow, skipped, byGroup, byDay };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Sniper mode pantau
+
+/** Tembakan bayangan sniper (kind 'shadow') + hasil round dari catatan settle, semua akun. */
+export function collectSniperShadow(accounts, sinceMs, { feeModel = 'official' } = {}) {
+  const out = [];
+  for (const a of accounts) {
+    const shots = new Map(); // marketId -> catatan bayangan pertama
+    forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
+      if (r?.kind === 'shadow' && r.live !== false && r.strategy === 'sniper' && r.marketId) {
+        if (!shots.has(r.marketId)) shots.set(r.marketId, r);
+        return;
+      }
+      if (!isSettleRecord(r) || !r.live || !shots.has(r.marketId)) return;
+      const s = shots.get(r.marketId);
+      shots.delete(r.marketId);
+      const endMs = Number.isFinite(r.endMs) ? r.endMs : Date.parse(r.ts);
+      if (!(endMs >= sinceMs)) return;
+      const q = Number(s.quantity);
+      const price = Number(s.price);
+      if (!(q > 0) || !(price > 0)) return;
+      const won = (s.side === 'up' ? 1 : 0) === r.outcomeUp;
+      const fee = feeFor(price, Number.isFinite(s.feeRate) ? s.feeRate : 0.05, feeModel) * q;
+      const cost = q * price + fee;
+      out.push({ account: a.name, marketId: r.marketId, asset: r.asset ?? s.asset, side: s.side, price, qty: q, cost, won, pnl: (won ? q : 0) - cost, prob: s.prob ?? null, secondsLeft: s.secondsLeft ?? null, shotMs: Date.parse(s.ts), endMs });
+    });
+  }
+  return out.sort((x, y) => x.endMs - y.endMs);
+}
+
+export function summarizeSniperShadow(shots) {
+  const all = blank();
+  const byDay = new Map();
+  const byAsset = new Map();
+  const markets = new Set();
+  let winSum = 0;
+  let lossSum = 0;
+  for (const t of shots) {
+    add(all, t);
+    markets.add(t.marketId);
+    if (t.won) winSum += t.pnl;
+    else lossSum += t.pnl;
+    const d = dayKey(t.endMs);
+    if (!byDay.has(d)) byDay.set(d, blank());
+    add(byDay.get(d), t);
+    if (!byAsset.has(t.asset)) byAsset.set(t.asset, blank());
+    add(byAsset.get(t.asset), t);
+  }
+  const losses = all.n - all.wins;
+  return { all, byDay, byAsset, markets: markets.size, avgWin: all.wins ? winSum / all.wins : null, avgLoss: losses ? lossSum / losses : null };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Teks laporan
+
+const usd = (x) => `${x < 0 ? '-' : '+'}$${Math.abs(x).toFixed(2)}`;
+const pct = (a, b) => (b ? `${((a / b) * 100).toFixed(0)}%` : '-');
+const roi = (s) => (s.cost > 0 ? `${s.pnl >= 0 ? '+' : ''}${((s.pnl / s.cost) * 100).toFixed(1)}%` : '-');
+const ddmm = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+const wib = (ms) => new Date(ms + WIB).toISOString().slice(5, 16).replace('T', ' ').replace(/^(\d\d)-(\d\d)/, '$2/$1');
+const line = (label, s) => `  ${label.padEnd(26)} ${String(s.n).padStart(4)} posisi · menang ${pct(s.wins, s.n).padStart(4)} · ${usd(s.pnl).padStart(8)} · ROI ${roi(s)}`;
+
+export function formatShadow({ opener, calNow, sniper, days, minEdge, sniperOn }) {
+  const L = [`MODE BAYANGAN · ${days} hari terakhir · semua akun · hanya membaca (tidak ada uang yang dipakai)`];
+  L.push('');
+  L.push('1) PEMBUKA: BOT ASLI vs BOT KOREKSI YAKIN (bayangan)');
+  L.push(`   Koreksi per aset x arah dari hasil nyata gabungan semua akun; tiap pembelian hanya memakai hasil yang sudah`);
+  L.push(`   selesai SEBELUM pembelian itu (walk-forward). Dilewati bila untung setelah koreksi < ${minEdge} per kontrak.`);
+  if (!opener.real.n) L.push('  Belum ada posisi pembuka di jendela ini.');
+  else {
+    L.push(line('Bot ASLI (uang asli)', opener.real));
+    L.push(line('Bot KOREKSI (bayangan)', opener.shadow));
+    const sk = opener.skipped;
+    L.push(line('  dilewati bayangan', sk));
+    L.push(`  → kalah yang dihindari ${sk.n - sk.wins} · menang yang ikut hilang ${sk.wins} · selisih ${usd(opener.shadow.pnl - opener.real.pnl)}`);
+    L.push('  Per aset x arah (asli → yang dilewati bayangan):');
+    for (const [g, v] of [...opener.byGroup.entries()].sort()) {
+      const [a, sd] = g.split(' ');
+      L.push(`    ${`${a} ${sd.toUpperCase()}`.padEnd(10)} asli ${String(v.real.n).padStart(3)} posisi ${usd(v.real.pnl).padStart(8)} · dilewati ${String(v.skipped.n).padStart(3)} (${v.skipped.n - v.skipped.wins} kalah) ${usd(v.skipped.pnl).padStart(8)}`);
+    }
+    L.push('  Per hari (mulai 07:00 WIB):');
+    for (const d of [...opener.byDay.keys()].sort()) {
+      const v = opener.byDay.get(d);
+      L.push(`    ${ddmm(d)}  asli ${usd(v.real.pnl).padStart(8)} (${v.real.n})  ·  bayangan ${usd(v.shadow.pnl).padStart(8)} (${v.shadow.n})`);
+    }
+  }
+  L.push('  Faktor koreksi SEKARANG (7 hari terakhir, per market unik):');
+  const cal = [...calNow.entries()].sort();
+  if (!cal.length) L.push('    (belum ada data)');
+  for (const [g, c] of cal) {
+    const [a, sd] = g.split(' ');
+    const ex = c.k < 1 ? ` · yakin 90% jadi ${(corrected(0.9, c.k) * 100).toFixed(0)}%` : c.n < 30 ? ' · data < 30 market, tanpa koreksi' : ' · tidak perlu koreksi';
+    L.push(`    ${`${a} ${sd.toUpperCase()}`.padEnd(10)} ${String(c.n).padStart(3)} market · model ${(c.model * 100).toFixed(0)}% · nyata ${(c.real * 100).toFixed(0)}% · k=${c.k.toFixed(2)}${ex}`);
+  }
+
+  L.push('');
+  L.push(`2) SNIPER MODE PANTAU: seandainya sniper menyala (sekarang ${sniperOn ? 'MENYALA' : 'MATI = $0'})`);
+  if (!sniper.all.n) {
+    L.push('  Belum ada tembakan bayangan yang selesai (dicatat sejak update ini; sniper harus SNIPE_ENABLED=false).');
+  } else {
+    const s = sniper.all;
+    L.push(line('Sniper bayangan', s) + ` · ${sniper.markets} market`);
+    L.push(`  rata-rata menang ${sniper.avgWin === null ? '-' : usd(sniper.avgWin)} · rata-rata kalah ${sniper.avgLoss === null ? '-' : usd(sniper.avgLoss)}`);
+    L.push('  Per hari:');
+    for (const d of [...sniper.byDay.keys()].sort()) L.push(line(ddmm(d), sniper.byDay.get(d)));
+    L.push('  Per aset:');
+    for (const [a, v] of [...sniper.byAsset.entries()].sort()) L.push(line(a, v));
+  }
+  if (sniper.recent?.length) {
+    L.push('  Tembakan bayangan terbaru:');
+    for (const t of sniper.recent) {
+      L.push(`    ${wib(t.shotMs)} WIB ${t.account} ${t.asset} ${t.side.toUpperCase()} @ ${t.price.toFixed(2)} sisa ${t.secondsLeft ?? '?'} dtk → ${t.won ? 'MENANG' : 'KALAH'} ${usd(t.pnl)}`);
+    }
+  }
+  L.push('');
+  L.push('Catatan: bayangan menganggap order terisi penuh di harga yang dilihat bot. Hasil nyata bisa sedikit berbeda.');
+  return L.join('\n');
+}

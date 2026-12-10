@@ -1371,9 +1371,27 @@ export class Bot {
     // MODE PANTAU (SNIPE_ENABLED=false): semua syarat & pengaman sudah dihitung, tembakan dicatat tapi tidak dikirim
     if (d.action === 'buy' && this.cfg.snipeEnabled === false) {
       const would = `${side.toUpperCase()} @ ${d.price.toFixed(2)}`;
-      d = { action: 'skip', code: 'off', reason: `sniper dimatikan (mode pantau): akan menembak ${would}` };
-      if (!entry.offLogged) this.log.info(`${tag} ${info} -> sniper MODE PANTAU: akan menembak ${would}, tidak dikirim`);
+      if (!entry.offLogged) {
+        this.log.info(`${tag} ${info} -> sniper MODE PANTAU: akan menembak ${would}, tidak dikirim`);
+        // Catatan bayangan (sekali per market): dinilai di laporan `bayangan` dengan hasil round sesungguhnya
+        this.log.journal({
+          kind: 'shadow',
+          live: this.live,
+          strategy: 'sniper',
+          marketId: entry.market.id,
+          asset: entry.asset,
+          side: d.side,
+          price: d.price,
+          quantity: d.quantity,
+          stakeUsd: d.stakeUsd,
+          prob,
+          secondsLeft: Math.round(secondsLeft),
+          feeRate: entry.feeRate ?? 0,
+          fresh: d.fresh ?? null,
+        });
+      }
       entry.offLogged = true;
+      d = { action: 'skip', code: 'off', reason: `sniper dimatikan (mode pantau): akan menembak ${would}` };
     }
     entry.scan = updateSnipeScan(entry.scan, { prob, side, ask, feeRate: entry.feeRate ?? 0, secondsLeft, code: d.action === 'buy' ? null : d.code, minProb: this.cfg.snipeMinProb });
     entry.lastDecision =

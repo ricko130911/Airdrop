@@ -16,6 +16,7 @@ import { summarizePnl, formatPnl, periods } from './pnl.js';
 import { collectLosses, formatLosses, shotPath } from './losses.js';
 import { collectSniperShots, attachPaths, formatGuardCheck } from './guardcheck.js';
 import { collectHistory, summarizeHistory, formatHistory, collectRoundCauses, formatRoundCauses } from './sniperhistory.js';
+import { openerShadow, summarizeOpenerShadow, sideCalibration, collectSniperShadow, summarizeSniperShadow, formatShadow } from './shadow.js';
 import { feesFromTrades, xpReport, formatXp, seasonBounds } from './xp.js';
 import { UsdIdrRate } from './fx.js';
 import { watchOrderBook } from './bookwatch.js';
@@ -56,6 +57,7 @@ Perintah:
                                    Tambah --harga untuk jejak harga per detik di 60 dtk terakhir tiap tembakan yang kalah
   node src/index.js cek-pengaman [jam]   Uji pengaman sniper data segar pada tembakan sniper yang sudah terjadi (default 168 jam)
   node src/index.js riwayat [hari] Hasil per minggu & strategi sejak awal + rincian sniper (harga, taruhan, sisa detik, per hari; default 14 hari)
+  node src/index.js bayangan [hari] MODE BAYANGAN: bot asli vs pembuka koreksi yakin per aset x arah + hasil sniper mode pantau (default 7 hari, tanpa uang)
   node src/index.js radar [jam]    Peta aktivitas SEMUA market Unhedged + CTM (default 24 jam terakhir, hanya membaca)
   node src/index.js arbitrase [menit] [batas]
                                    Cari peluang beli UP + DOWN sekaligus dengan total harga < batas (default 0.96), hanya membaca
@@ -74,7 +76,7 @@ async function main() {
   const cfg = loadConfig();
   // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
   // Proses pendukung memakai folder log sendiri agar tidak bercampur dengan log akun
-  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', luar: 'logs-radar', 'cek-twap': 'logs-radar', 'cek-pengaman': 'logs-radar', riwayat: 'logs-radar', pembuka: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
+  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', luar: 'logs-radar', 'cek-twap': 'logs-radar', 'cek-pengaman': 'logs-radar', riwayat: 'logs-radar', bayangan: 'logs-radar', pembuka: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
   const log = createLogger({ level: cfg.logLevel, dir: logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
@@ -246,6 +248,22 @@ async function main() {
     const since = Date.now() - days * 86_400_000;
     const opts = { maxPrice: cfg.snipeMaxPrice, minProb: cfg.snipeMinProb };
     console.log('\n' + formatRoundCauses(collectRoundCauses(accounts, since, opts), opts));
+    return;
+  }
+  if (cmd === 'bayangan') {
+    // node src/index.js bayangan [hari]  -> bot asli vs versi bayangan (hanya membaca log, tidak memakai uang)
+    const days = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 7);
+    const nowMs = Date.now();
+    const sinceMs = nowMs - days * 86_400_000;
+    const accounts = discoverAccounts(process.cwd());
+    // +7 hari sebelum jendela: bahan koreksi walk-forward untuk pembelian paling awal
+    const trades = collectOpener(accounts, sinceMs - 7 * 86_400_000, 'opener');
+    const minEdge = cfg.openerMinEdge ?? 0.06;
+    const rows = openerShadow(trades, { sinceMs, minEdge, feeRate: 0.05, feeModel: cfg.feeModel });
+    const calNow = sideCalibration(trades.filter((t) => t.endMs >= nowMs - 7 * 86_400_000));
+    const shots = collectSniperShadow(accounts, sinceMs, { feeModel: cfg.feeModel });
+    const sniper = { ...summarizeSniperShadow(shots), recent: shots.slice(-10) };
+    console.log(formatShadow({ opener: summarizeOpenerShadow(rows), calNow, sniper, days, minEdge, sniperOn: cfg.snipeEnabled !== false }));
     return;
   }
   if (cmd === 'cek-pengaman') {

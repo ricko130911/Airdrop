@@ -673,6 +673,31 @@ Di log: `sniper MODE PANTAU: akan menembak UP @ 0.97, tidak dikirim` (sekali per
 itu jumlah round per hari yang AKAN ditembak. Bila angka itu kembali tinggi (penjual 0.97 kembali), sniper bisa
 dinyalakan lagi dengan `SNIPE_ENABLED=true`.
 
+Tiap tembakan mode pantau juga dicatat (`kind: 'shadow'`, sekali per market) agar laporan `bayangan` bisa menilai
+hasilnya dengan hasil round sesungguhnya.
+
+## Mode bayangan: bot asli vs versi lebih hati-hati (hanya membaca, tanpa uang)
+
+```bash
+node src/index.js bayangan        # 7 hari terakhir
+node src/index.js bayangan 14
+```
+
+1. **Pembuka + koreksi yakin per aset x arah.** Dari hasil nyata gabungan semua akun (satu sampel per market)
+   dihitung faktor koreksi `k` per kelompok, mis. CC DOWN (temperature scaling; `k <= 1`, jadi koreksi hanya
+   **menurunkan** rasa yakin, tidak pernah menaikkan; butuh >= 30 market selesai). Tiap posisi pembuka yang benar-benar
+   dibeli diputuskan ulang: dilewati bila untung yang diharapkan setelah koreksi < `OPENER_MIN_EDGE`. Uji ini
+   **walk-forward**: koreksi untuk sebuah pembelian hanya memakai hasil yang sudah selesai SEBELUM pembelian itu
+   (7 hari ke belakang), jadi tidak mengintip masa depan. Laporan membandingkan bot ASLI vs bot KOREKSI: jumlah posisi,
+   menang, untung/rugi, ROI, kalah yang dihindari vs menang yang ikut hilang, per aset x arah, per hari, dan faktor
+   koreksi saat ini.
+2. **Sniper mode pantau.** Tembakan yang AKAN dikirim saat `SNIPE_ENABLED=false` dinilai dengan hasil round:
+   untung/rugi seandainya sniper menyala (dengan fee), per hari, per aset, dan 10 tembakan terakhir. Baru terisi
+   setelah bot di-restart dengan versi ini.
+
+Tidak ada pengaturan baru dan tidak ada yang dibeli: ini hanya laporan. Bayangan menganggap order terisi penuh di
+harga yang dilihat bot, jadi hasil nyata bisa sedikit berbeda.
+
 ## Cek: riwayat hasil sejak awal (hanya membaca)
 
 ```bash
@@ -886,6 +911,7 @@ src/
   radar.js     Peta aktivitas semua market Unhedged + CTM (hanya membaca)
   model.js     Model probabilitas (TWAP 60 detik), volatilitas, drift, Kelly
   analytics.js Pembelajaran: kalibrasi peluang, zona rugi, ringkasan hasil
+  shadow.js    Mode bayangan: bot asli vs koreksi yakin pembuka + hasil sniper mode pantau (laporan `bayangan`)
   strategy.js  Keputusan beli/lewati (fungsi murni)
   markets.js   Pencarian & parsing market dari feed
   prices.js    Sumber harga (Binance, Coinbase, Unhedged)

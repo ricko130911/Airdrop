@@ -99,7 +99,8 @@ test('bot: SNIPE_FRESH_GUARD menahan tembakan saat harga terbaru menuju batas; a
         return { closes, fromMs, source: 'tes' };
       },
     };
-    const bot = new Bot({ cfg: c, api, prices, log: { info() {}, warn() {}, error() {}, debug() {}, journal() {} } });
+    const journal = [];
+    const bot = new Bot({ cfg: c, api, prices, log: { info() {}, warn() {}, error() {}, debug() {}, journal: (r) => journal.push(r) } });
     bot.account.available = 1000;
     bot.lastRisk = Date.now();
     await bot.refreshMarkets();
@@ -107,8 +108,8 @@ test('bot: SNIPE_FRESH_GUARD menahan tembakan saat harga terbaru menuju batas; a
     entry.strike = { value: strike, final: true, source: 'tes' };
     entry.zHist = [6, 5, 4, 3, 2, 1].map((s) => ({ at: Date.now() - s * 1000, z: 6 }));
     bot.liveBook = { top: () => ({ up: { bestAsk: 0.96 }, down: { bestAsk: null } }), depth: () => 100 };
-    await bot.handleSnipe(entry, 30, { pUp: 0.999, zUp: 6, dataOk: true, knownCount: 30, elapsed: 30, sigma: 0 }, 0.999, '[t]', '', 100);
-    return { orders, entry, asked };
+    for (let i = 0; i < (extra.rounds ?? 1); i++) await bot.handleSnipe(entry, 30, { pUp: 0.999, zUp: 6, dataOk: true, knownCount: 30, elapsed: 30, sigma: 0 }, 0.999, '[t]', '', 100);
+    return { orders, entry, asked, shadow: journal.filter((r) => r.kind === 'shadow') };
   };
   // Harga turun cepat ke acuan dalam 10 dtk terakhir
   const falling = (left) => (left > 40 ? strike + 40 : strike + 40 - (40 - left) * 3);
@@ -122,13 +123,22 @@ test('bot: SNIPE_FRESH_GUARD menahan tembakan saat harga terbaru menuju batas; a
   assert.equal(off.orders.length, 1);
   assert.equal(off.asked.length, 0);
   // SNIPE_ENABLED=false (mode pantau): syarat & pengaman tetap dihitung, tembakan dicatat tapi tidak dikirim, tanpa probe
-  const watch = await run(true, () => strike + 200, { snipeEnabled: false, snipeProbeEveryRound: true, snipeProbeAtSec: 60, snipeProbeMinProb: 0.5, snipeProbeMaxPrice: 0.99 });
+  const watch = await run(true, () => strike + 200, { rounds: 2, snipeEnabled: false, snipeProbeEveryRound: true, snipeProbeAtSec: 60, snipeProbeMinProb: 0.5, snipeProbeMaxPrice: 0.99 });
   assert.equal(watch.orders.length, 0);
   assert.match(watch.entry.lastDecision, /mode pantau\): akan menembak UP @ 0\.96/);
-  assert.equal(watch.entry.scan.reasons.off, 1);
+  assert.equal(watch.entry.scan.reasons.off, 2); // 2 kali dicek
   assert.equal(watch.entry.scan.fired, false);
   assert.equal(watch.entry.scan.probe, false);
-  assert.equal(watch.asked.length, 1); // pengaman tetap diperiksa
+  assert.equal(watch.asked.length, 2); // pengaman tetap diperiksa (2 kali dicek)
+  // Tembakan bayangan dicatat SEKALI per market (untuk laporan `bayangan`), walau dicek berulang
+  assert.equal(watch.shadow.length, 1);
+  assert.deepEqual(
+    { strategy: watch.shadow[0].strategy, marketId: watch.shadow[0].marketId, asset: watch.shadow[0].asset, side: watch.shadow[0].side, price: watch.shadow[0].price, live: watch.shadow[0].live },
+    { strategy: 'sniper', marketId: 'MKT1', asset: 'BTC', side: 'up', price: 0.96, live: true },
+  );
+  assert.ok(watch.shadow[0].quantity >= 1);
+  // Sniper menyala -> tidak ada catatan bayangan
+  assert.equal(safe.shadow.length, 0);
 });
 
 test('cek-pengaman: tembakan sniper dari log (termasuk yang tercatat di luar bot) + ringkasan & perbandingan setelan', async () => {
