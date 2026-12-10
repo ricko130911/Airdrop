@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import threading
+import time
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlsplit
@@ -374,7 +375,7 @@ def test_liquidity_error_retries_smaller(fake_api):
     amounts = [Decimal(q["amountIn"]) / WEI for m, p, q in fake_api.calls if p.endswith("get-quote")]
     assert amounts == [40, 40, 20, 20, 10]                   # tiap jumlah: toleransi 1%, lalu lebar
     slips = [int(q["slippageBps"]) for m, p, q in fake_api.calls if p.endswith("get-quote")]
-    assert slips == [100, 500, 100, 500, 100]
+    assert slips == [100, 1500, 100, 1500, 100]
 
 
 def test_thin_liquidity_skips(fake_api):
@@ -660,7 +661,7 @@ def test_snapshot_reports_telegram_status(fake_api, tmp_path):
 
 
 def test_slippage_widens_up_to_limit_price(fake_api):
-    """Order FOK 1% sering FAILED; toleransi dinaikkan sampai harga terburuk = batas layak (maks 5%)."""
+    """Order FOK 1% sering FAILED; toleransi dinaikkan sampai harga terburuk = batas layak (maks 15%)."""
     fake_api.price = 0.90
     trader = make_trader(fake_api)
     res = trader.execute("NAIK", 20, 0.93, ROUND, ROUND + 300)
@@ -669,10 +670,17 @@ def test_slippage_widens_up_to_limit_price(fake_api):
     assert fake_api.quotes == [100, room] and res["slippage_bps"] == room
     assert fake_api.orders[0]["slippageBps"] == str(room)
     assert res["worst_price"] <= 0.93 and res["worst_price"] == pytest.approx(0.90 / (1 - room / 10_000), abs=1e-4)
-    # ruang besar: dibatasi BOT_SLIPPAGE_MAKS_BPS (bawaan 500)
+    # ruang besar: seluruh ruang sampai batas layak dipakai (harga terburuk tetap <= batas)
     fake_api.quotes.clear()
     res = trader.execute("NAIK", 20, 0.99, ROUND, ROUND + 300)
-    assert fake_api.quotes == [100, 500] and res["slippage_bps"] == 500
+    room = int((1 - 0.90 / 0.99) * 10_000) - 5                        # 904 bps
+    assert fake_api.quotes == [100, room] and res["slippage_bps"] == room and res["worst_price"] <= 0.99
+    # ruang sangat besar: dibatasi BOT_SLIPPAGE_MAKS_BPS (bawaan 1500)
+    fake_api.quotes.clear()
+    fake_api.price = 0.60
+    res = trader.execute("NAIK", 20, 0.95, ROUND, ROUND + 300)
+    assert fake_api.quotes == [100, 1500] and res["slippage_bps"] == 1500 and res["worst_price"] <= 0.95
+    fake_api.price = 0.90
     # ruang kurang dari 1%: toleransi dipersempit supaya harga terburuk tetap <= batas
     fake_api.quotes.clear()
     res = trader.execute("NAIK", 20, 0.905, ROUND, ROUND + 300)
@@ -687,7 +695,7 @@ def test_failed_order_retried_once_then_reported(fake_api, tmp_path):
     from dataclasses import replace
 
     eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
-    assert eng.edge.order_retries == 2                              # bawaan: coba ulang 2x
+    assert eng.edge.order_retries == 3                              # bawaan: coba ulang 3x
     eng.edge = replace(eng.edge, order_retries=1)
     sent = []
     eng.telegram = Telegram("token", "1", zone_offset_minutes=420)
@@ -783,3 +791,57 @@ def test_missed_opportunities_counted(fake_api, tmp_path):
     out = format_status({"assets": [{"label": "BTC 5m", "asset": "BTC", "misses": eng.edge_misses}],
                          "account": {}}, now=ROUND)
     assert "Peluang lolos model" in out and "BTC 5m      taruhan < minimal 1" in out
+
+
+
+def test_failed_order_retried_smaller_and_logged_with_liquidity(fake_api, tmp_path):
+    from decimal import Decimal
+
+    from btc5m_bot.engine import ORDER_POLL, RETRY_SHRINK
+    from btc5m_bot.orderlog import analyze, format_analysis
+
+    from dataclasses import replace
+
+    eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
+    eng.ledger.update_settings(taruhan_min=2, untung_min=0)
+    eng.edge = replace(eng.edge, proof_bets=0, market_window=0)     # tanpa masa uji: taruhan normal
+    fake_api.history_status = "FAILED"
+    checks = []
+    eng._edge_scan(checks=checks)
+    first = float(checks[0][4]["stake"])
+    assert checks[0][3] - time.time() <= ORDER_POLL + 0.1           # status dicek cepat
+    eng._check_order(checks[0], checks)
+    assert eng.current.fail_stake == first and eng.current.order_retries == 1
+    eng._edge_scan(checks=checks)                                   # percobaan ulang: 60% dari sebelumnya
+    second = float(checks[0][4]["stake"])
+    assert second <= max(2.0, round(first * RETRY_SHRINK, 2)) + 1e-9 and second < first
+    amounts = [Decimal(q["amountIn"]) / WEI for m, p, q in fake_api.calls if p.endswith("get-quote")]
+    assert float(amounts[-1]) == pytest.approx(second, abs=0.01)
+    fake_api.history_status = "FILLED"
+    eng._check_order(checks[0], checks)
+    rows = eng.order_log.rows
+    assert [r["hasil"] for r in rows] == ["GAGAL", "TERISI"]
+    assert rows[0]["likuiditas"] and rows[0]["ask_terbaik"]          # kolom baru untuk analisis
+    data = analyze(rows, min_rows=1)
+    assert data["failed"] == 1 and data["fail_rate"] == 0.5
+    text = format_analysis(data, recent=[rows[0]])
+    assert "Sisa waktu saat order dikirim:" in text and "Percobaan ke-:" in text and "Gagal terakhir:" in text
+
+
+def test_order_analysis_flags_bad_groups(tmp_path):
+    from btc5m_bot.orderlog import analyze, format_analysis
+
+    rows = []
+    for k in range(20):
+        late = k < 8
+        rows.append({"market": "BTC 5m", "jumlah": "20", "harga_quote": "0.90", "harga_batas": "0.93",
+                     "slippage_bps": "300", "sisa_detik": "12" if late else "90", "percobaan": "1",
+                     "hasil": "GAGAL" if (late and k < 7) or k == 10 else "TERISI", "likuiditas": "40"})
+    rows.append({"market": "BTC 5m", "hasil": "TIDAK JELAS"})
+    data = analyze(rows)
+    assert (data["total"], data["decided"], data["failed"], data["unclear"]) == (21, 20, 8, 1)
+    text = format_analysis(data)
+    assert "⚠ gagal tinggi — sisa waktu saat order dikirim: < 15 dtk (7/8 = 88%)" in text
+    assert "✓ jarang gagal — sisa waktu saat order dikirim: 60–120 dtk (1/12 = 8%)" in text
+    assert "Jumlah ÷ likuiditas:" in text and "50–75%" in text
+    assert "Belum ada order" in format_analysis(analyze([]))

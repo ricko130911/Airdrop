@@ -243,6 +243,12 @@ cat > /usr/local/bin/btc5m-cek <<HCEK
 cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot cek-vps --url "http://127.0.0.1:$PORT" --zona "$ZONA" --env-file "$ENV_FILE" "\$@"
 HCEK
 chmod 755 /usr/local/bin/btc5m-cek
+cat > /usr/local/bin/btc5m-order <<ORD
+#!/usr/bin/env bash
+# Analisis order uang asli yang gagal (per sisa waktu, ruang harga, slippage, ukuran, likuiditas...).
+cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot order-cek "\$@"
+ORD
+chmod 755 /usr/local/bin/btc5m-order
 cat > /usr/local/bin/btc5m-telegram-tes <<TGT
 #!/usr/bin/env bash
 # Kirim pesan contoh ke Telegram (cek TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID di $ENV_FILE).
@@ -305,6 +311,7 @@ cat <<DONE
   Update    : jalankan ulang perintah instal yang sama
   Telegram  : isi token di $ENV_FILE, tes dengan: btc5m-telegram-tes
   Auto-tembak: isi API key di $ENV_FILE, cek dengan: btc5m-api-cek
+  Cek live  : btc5m-live   ·   Analisis order gagal: btc5m-order
 
   PENTING: segera ganti password root VPS dengan perintah:  passwd
 ==================================================================

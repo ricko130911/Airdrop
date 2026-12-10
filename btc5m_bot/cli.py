@@ -166,6 +166,12 @@ def build_parser() -> argparse.ArgumentParser:
     stt.add_argument("--password", default=None, help="password dashboard (bawaan: dari file env)")
     stt.add_argument("--pantau", action="store_true", help="tampilkan terus, diperbarui tiap 5 detik (Ctrl+C keluar)")
 
+    oc = sub.add_parser("order-cek", help="analisis order uang asli yang gagal: per sisa waktu, ruang harga, "
+                                          "slippage, harga, ukuran, likuiditas, percobaan, durasi")
+    oc.add_argument("--file", default="data/order_live.csv",
+                    help="file catatan order (bawaan data/order_live.csv)")
+    oc.add_argument("--market", default=None, help="hanya satu market, mis. 'BTC 5m'")
+
     hv = sub.add_parser("cek-vps", help="cek kesehatan VPS & bot: server, layanan, dashboard, data, Telegram, log")
     hv.add_argument("--url", default="http://127.0.0.1:8080", help="alamat dashboard lokal (bawaan port 8080)")
     hv.add_argument("--env-file", default=ENV_FILE, help=f"file berisi BOT_DASHBOARD_PASSWORD (bawaan {ENV_FILE})")
@@ -376,6 +382,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "cek-vps":
         return _cek_vps(args, zone)
+
+    if args.cmd == "order-cek":
+        import os
+
+        from .orderlog import analyze, format_analysis
+
+        if not os.path.exists(args.file):
+            print(f"File {args.file} belum ada: belum ada order uang asli yang tercatat.")
+            return 0
+        rows = _read_order_rows(args.file)
+        if args.market:
+            rows = [r for r in rows if (r.get("market") or "").lower() == args.market.lower()]
+        failed = [r for r in rows if r.get("hasil") == "GAGAL"][-8:][::-1]
+        print(format_analysis(analyze(rows), recent=failed))
+        return 0
 
     if args.cmd == "telegram-tes":
         load_env_file(args.env_file)
@@ -799,3 +820,10 @@ def _telegram_tes(args: argparse.Namespace, zone) -> int:
     else:
         print("\n  Berhasil. PENTING: restart bot supaya notifikasi aktif:  systemctl restart btc5m-bot")
     return 0 if ok_all else 1
+
+
+def _read_order_rows(path: str) -> list[dict]:
+    import csv
+
+    with open(path, newline="", encoding="utf-8") as fh:
+        return [r for r in csv.DictReader(fh) if r.get("hasil")]

@@ -167,15 +167,27 @@ lebih dulu), Binance membatalkan order dengan status FAILED. Alasan dari riwayat
 "Failed to execute the market order" (vendor PREDICT_FUN), dengan status akhir ±10–15 detik setelah
 dikirim. Uang tidak terpakai.
 
-- **Toleransi harga otomatis.** Bot mulai dari `BOT_SLIPPAGE_BPS` (1%), lalu menaikkannya sampai
-  harga terburuk sama dengan **harga batas layak** Edge scan, maksimal `BOT_SLIPPAGE_MAKS_BPS`
-  (bawaan 500 = 5%). Selisih minimal 3 poin terhadap model tetap terjaga. Market sendiri memakai 10%.
-- **Coba ulang 2x** (`BOT_ORDER_ULANG=2`). Jika order FAILED saat ronde masih berjalan, bot memindai
-  lagi dan menembak lagi hanya bila semua syarat masih lolos. Telegram "Order gagal" hanya
-  dikirim untuk kegagalan akhir.
+Order gagal **tidak memakai uang**; kerugiannya hanya peluang yang terlewat. Kegagalan tidak bisa
+dibuat nol, karena perlindungan harga FOK memang harus membatalkan order bila harga sudah lewat batas
+layak. Yang bisa dilakukan adalah membuat lebih banyak order terisi:
+
+- **Toleransi harga otomatis sampai batas layak.** Bot mulai dari `BOT_SLIPPAGE_BPS` (1%), lalu
+  menaikkannya sampai harga terburuk sama dengan **harga batas layak** Edge scan, maksimal
+  `BOT_SLIPPAGE_MAKS_BPS` (bawaan 1500 = 15%; dulu 5%). Order jadi tetap terisi walau harga bergeser
+  selama ±10–15 detik eksekusi, tetapi tidak pernah lebih mahal dari batas layak, jadi selisih
+  minimal 3 poin terhadap model tetap terjaga.
+- **Coba ulang 3x, lebih kecil** (`BOT_ORDER_ULANG=3`). Status order dicek tiap 1,5 detik. Jika
+  FAILED saat ronde masih berjalan, bot memindai lagi dan menembak lagi hanya bila semua syarat masih
+  lolos, dengan jumlah **60% dari percobaan sebelumnya** (minimal taruhan minimal) supaya muat di
+  likuiditas yang tersisa. Telegram "Order gagal" hanya dikirim untuk kegagalan akhir.
 - **Catatan order** di `data/order_live.csv` (terisi/gagal, harga quote, harga terburuk, toleransi,
   lama proses, dan kolom **detail** dari riwayat order Binance: persen terisi, biaya, dan kolom alasan
-  bila ada). Ringkasannya tampil di `btc5m-live` dan di kartu Live per market ("gagal terakhir: ...").
+  bila ada), plus likuiditas order book dan harga jual termurah saat order dikirim. Ringkasannya
+  tampil di `btc5m-live` dan di kartu Live per market ("gagal terakhir: ...").
+- **`btc5m-order`**: analisis kapan order gagal. Hasilnya dipecah per sisa waktu, ruang harga (quote vs
+  batas), toleransi, harga, jumlah, jumlah ÷ likuiditas, percobaan ke-, dan durasi market. Ada juga
+  "Kesimpulan otomatis" yang menandai kelompok yang gagalnya jauh di atas rata-rata. Satu market saja:
+  `btc5m-order --market "BTC 5m"`.
 - **Quote "lacks enough liquidity"** sering berarti lapisan termurah order book tipis sehingga order
   tidak bisa terisi dalam toleransi 1%, padahal masih ada penjual di bawah harga batas. Bot langsung
   meminta quote lagi dengan toleransi sampai harga batas layak sebelum menyerah.

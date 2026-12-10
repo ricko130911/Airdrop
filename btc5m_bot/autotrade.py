@@ -359,8 +359,9 @@ class AutoSettings:
     mode: str = "off"              # off | simulasi | nyata
     slippage_bps: int = 100        # toleransi slippage minimal 1%
     # Toleransi dinaikkan otomatis sampai harga terburuk = harga batas layak (edge tetap terjaga),
-    # paling besar nilai ini. 1% saja membuat order FOK sering FAILED saat order book bergerak.
-    max_slippage_bps: int = 500
+    # paling besar nilai ini. Toleransi sempit membuat order FOK sering FAILED saat order book
+    # bergerak sebelum order dieksekusi; harga terburuk tetap tidak pernah melewati batas layak.
+    max_slippage_bps: int = 1500
     funding_source: str = "MPC"    # MPC (dompet Binance Wallet) | CEX (saldo exchange)
     account_type: str = "SPOT"     # SPOT | FUNDING
     topic_id: int | None = None    # paksa topik (salah satu ronde dalam seri 5 menit aset ini)
@@ -388,7 +389,7 @@ class AutoSettings:
         return cls(
             mode=mode,
             slippage_bps=int(os.environ.get("BOT_SLIPPAGE_BPS", "100") or 100),
-            max_slippage_bps=int(os.environ.get("BOT_SLIPPAGE_MAKS_BPS", "500") or 500),
+            max_slippage_bps=int(os.environ.get("BOT_SLIPPAGE_MAKS_BPS", "1500") or 1500),
             funding_source=(os.environ.get("BINANCE_FUNDING_SOURCE", "MPC").strip().upper() or "MPC"),
             account_type=(os.environ.get("BINANCE_ACCOUNT_TYPE", "SPOT").strip().upper() or "SPOT"),
             topic_id=int(topic) if topic.isdigit() else None,

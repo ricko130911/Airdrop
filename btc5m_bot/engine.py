@@ -51,6 +51,7 @@ class RoundState:
     final_api: float | None = None
     edge_done: bool = False
     order_retries: int = 0          # order Edge scan yang FAILED lalu dicoba ulang di ronde ini
+    fail_stake: float | None = None  # jumlah order terakhir yang FAILED di ronde ini (coba lagi lebih kecil)
     basis_recorded: bool = False
     relative: bool = False          # aset saham/komoditas: harga token dibandingkan relatif
     small_done: bool = False        # tembakan kecil sudah dikirim di ronde ini
@@ -797,6 +798,13 @@ class BotEngine:
         cap = min(st.taruhan_maks, max(sure, st.taruhan_min), acc["available"],
                   loss_room if loss_room is not None else math.inf,
                   liquidity * 0.9 if liquidity is not None else math.inf)
+        if rs.fail_stake:
+            # Order sebelumnya di ronde ini FAILED: order book berubah sebelum order FOK dieksekusi.
+            # Coba lagi lebih kecil (60%) supaya masih muat di likuiditas yang tersisa.
+            cap = min(cap, max(st.taruhan_min, round(rs.fail_stake * RETRY_SHRINK, 2)))
+            if stake > cap:
+                stake = cap
+                why = f"{why}; percobaan ulang lebih kecil ${cap:,.2f}"
         stake, note = profit_stake(stake, ask, min_profit, cap,
                                    fee_bps=(rm.fee_rate_bps if rm is not None else None) or 0)
         if stake <= 0:
@@ -838,8 +846,9 @@ class BotEngine:
                         "stake": stake, "quote_price": result.get("price"),
                         "worst_price": result.get("worst_price"), "limit": verdict.limit_price,
                         "slippage_bps": result.get("slippage_bps"), "try": rs.order_retries + 1,
-                        "edge_scan": True, "tier": tier}
-                checks.append([bet["id"], result.get("order_id"), now + 90, now + 2, info])
+                        "edge_scan": True, "tier": tier, "liquidity": result.get("liquidity"),
+                        "best_ask": (result.get("book") or {}).get("best_ask")}
+                checks.append([bet["id"], result.get("order_id"), now + 90, now + ORDER_POLL, info])
             self.emit("bet", f"{'🧪 Simulasi' if result['status'] == 'SIMULASI' else 'Taruhan'}"
                              f"{' kecil' if tier == 'kecil' else ''} dicatat: "
                              f"{self.label} {view.side} ${stake:,.2f} -> menang jadi ${result['shares']:,.2f}.")
@@ -894,8 +903,9 @@ class BotEngine:
                     "left": rs.end - self.clock.now(), "price": rs.signal_price, "strike": rs.strike,
                     "stake": stake, "quote_price": result.get("price"),
                     "worst_price": result.get("worst_price"), "limit": max_price,
-                    "slippage_bps": result.get("slippage_bps"), "try": 1}
-            checks.append([bet["id"], result.get("order_id"), now + 90, now + 2, info])
+                    "slippage_bps": result.get("slippage_bps"), "try": 1,
+                    "liquidity": result.get("liquidity"), "best_ask": (result.get("book") or {}).get("best_ask")}
+            checks.append([bet["id"], result.get("order_id"), now + 90, now + ORDER_POLL, info])
             self.emit("bet", f"Taruhan otomatis dicatat: {side} ${stake:,.2f} -> menang jadi "
                              f"${result['shares']:,.2f}.", bet=bet)
 
@@ -944,7 +954,7 @@ class BotEngine:
                                     "Status order belum jelas setelah 90 detik; cek riwayat order di app.",
                                     asset=bet.get("aset", self.asset), duration=duration))
         else:
-            item[3] = time.time() + 3
+            item[3] = time.time() + ORDER_POLL
 
     def _retry_after_fail(self, info: dict) -> bool:
         """Izinkan Edge scan menembak lagi di ronde yang sama setelah order FAILED (maks BOT_ORDER_ULANG)."""
@@ -956,6 +966,7 @@ class BotEngine:
         if rs.end - self.clock.now() < self.edge.end_left + 2:
             return False
         rs.order_retries += 1
+        rs.fail_stake = float(info.get("stake") or 0.0) or None
         if info.get("tier") == "kecil":
             rs.small_done, rs.small_side = False, None
         else:
@@ -982,6 +993,7 @@ class BotEngine:
                                harga_terburuk=info.get("worst_price"), harga_batas=info.get("limit"),
                                slippage_bps=info.get("slippage_bps"), sisa_detik=info.get("left"),
                                percobaan=info.get("try") or 1, order_id=order_id, hasil=result,
+                               likuiditas=info.get("liquidity"), ask_terbaik=info.get("best_ask"),
                                status_binance=(status or {}).get("raw_status"),
                                detik_proses=(status or {}).get("seconds"),
                                detail=(status or {}).get("detail"))
@@ -1364,6 +1376,8 @@ def small_stake(stake_min: float, available: float, loss_room: float | None,
 
 # Untung minimal untuk aset yang sedang dibatasi rekornya (taruhan minimal $2 tidak bisa untung $2).
 RECORD_MIN_PROFIT = 0.40
+ORDER_POLL = 1.5         # detik antar cek status order (gagal cepat diketahui -> cepat dicoba ulang)
+RETRY_SHRINK = 0.6       # percobaan ulang setelah FAILED: 60% dari jumlah sebelumnya
 
 
 def profit_stake(stake: float, price: float, min_profit: float, cap: float,
