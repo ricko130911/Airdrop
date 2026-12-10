@@ -2,7 +2,7 @@
 
 Aktif otomatis bila TELEGRAM_BOT_TOKEN dan TELEGRAM_CHAT_ID terisi (di VPS: /etc/btc5m-bot.env).
 Simulasi, sinyal, dan pesan "bot aktif" tidak dikirim. Setiap pesan diberi judul (TELEGRAM_JUDUL,
-bawaan "EXCHANGE BINANCE"); pesan menang/kalah memuat total untung sejak taruhan uang asli pertama dan
+bawaan "BINANCE PREDICT"); pesan menang/kalah memuat total untung sejak taruhan uang asli pertama dan
 ringkasan semua koin.
 """
 
@@ -20,7 +20,7 @@ import requests
 from .ledger import fmt_uptime
 
 LINE = "━━━━━━━━━━━━━━━━━━"
-TITLE = "EXCHANGE BINANCE"
+TITLE = "BINANCE PREDICT"
 TABLE_WIDTH = 32                 # lebar tabel koin (huruf monospace): muat di layar HP
 
 
@@ -191,7 +191,7 @@ class Telegram:
         return datetime.fromtimestamp(ts, tz=zone).strftime("%d-%m-%Y")
 
     def _head(self, text: str) -> str:
-        """Judul di atas setiap pesan: '🔶 EXCHANGE BINANCE 🔶' (TELEGRAM_JUDUL, kosong = tanpa judul)."""
+        """Judul di atas setiap pesan: '🔶 BINANCE PREDICT 🔶' (TELEGRAM_JUDUL, kosong = tanpa judul)."""
         if not self.title:
             return text
         return f"🔶 <b>{_e(self.title.upper())}</b> 🔶\n{text}"

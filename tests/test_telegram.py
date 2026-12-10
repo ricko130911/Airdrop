@@ -113,7 +113,7 @@ def test_title_on_every_message():
     for text in (t.fmt_buy("NAIK", ROUND, ROUND + 300, 10, 12), t.fmt_fail("NAIK", ROUND, 10, "x"),
                  t.fmt_result({"status": "MENANG", "sisi": "NAIK", "ronde_mulai_epoch": ROUND, "jumlah": 10,
                                "untuk_dimenangkan": 12, "pnl": 2}, None)):
-        assert text.startswith("🔶 <b>EXCHANGE BINANCE</b> 🔶\n")
+        assert text.startswith("🔶 <b>BINANCE PREDICT</b> 🔶\n")
     plain = Telegram("1:x", "2", title="")
     assert plain.fmt_fail("NAIK", ROUND, 10, "x").startswith("⚠️")
 
@@ -124,7 +124,7 @@ def test_title_from_env(monkeypatch):
     monkeypatch.setenv("TELEGRAM_JUDUL", "Binance <Bot>")
     assert "🔶 <b>BINANCE &lt;BOT&gt;</b> 🔶" in Telegram.from_env(420).fmt_fail("NAIK", ROUND, 10, "x")
     monkeypatch.delenv("TELEGRAM_JUDUL")
-    assert "EXCHANGE BINANCE" in Telegram.from_env(420).fmt_fail("NAIK", ROUND, 10, "x")
+    assert "BINANCE PREDICT" in Telegram.from_env(420).fmt_fail("NAIK", ROUND, 10, "x")
 
 
 def test_result_shows_total_pnl_and_coin_summary():

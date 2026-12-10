@@ -371,7 +371,7 @@ order book bisa membatasi taruhan besar.
 
 ### Tampilan Telegram
 
-Setiap pesan diawali judul **🔶 EXCHANGE BINANCE 🔶**. Pesan menang/kalah memuat:
+Setiap pesan diawali judul **🔶 BINANCE PREDICT 🔶**. Pesan menang/kalah memuat:
 
 - 💼 saldo & untung hari ini, **🚀 Total PnL sejak taruhan uang asli pertama** (dan % dari modal awal),
   📊 menang/kalah (% menang), ⏱ uptime uang asli, 🎯 target harian dengan bar kemajuan `███░░░░░░░`;
@@ -382,7 +382,7 @@ Pesan beli juga menulis saldo dan Total PnL. Lihat contohnya dengan `btc5m-teleg
 taruhan uang asli, saldo, total & ringkasan koin di pesan tes memakai data asli Anda).
 
 ```bash
-TELEGRAM_JUDUL="EXCHANGE BINANCE"   # judul pesan; kosongkan (TELEGRAM_JUDUL=) untuk tanpa judul
+TELEGRAM_JUDUL="BINANCE PREDICT"   # judul pesan; kosongkan (TELEGRAM_JUDUL=) untuk tanpa judul
 ```
 
 ### Uptime uang asli
