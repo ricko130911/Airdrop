@@ -1,0 +1,224 @@
+// RIWAYAT: hasil uang asli per minggu & per strategi sejak bot pertama berjalan, plus rincian sniper
+// (harga beli, besar taruhan, sisa detik, per hari). Tujuannya menjawab "dulu untung, kenapa sekarang rugi?"
+// dengan angka: apa yang berubah antara minggu yang untung dan minggu yang rugi. Hanya membaca log.
+import path from 'node:path';
+import { forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
+
+const DAY = 86_400_000;
+const WIB = 7 * 3600_000;
+const BOT = new Set(['sniper', 'opener', 'late']);
+const LABEL = { sniper: 'sniper', opener: 'pembuka', late: 'akhir', model: 'model awal', manual: 'di luar bot' };
+
+/**
+ * Semua posisi live (bukan probe) yang sudah selesai sejak sinceMs, semua akun.
+ * Posisi yang tercatat "di luar bot" di market yang dikirimi order sniper (sisi sama) dihitung sniper:
+ * itu terjadi bila bot di-restart sebelum market selesai.
+ */
+export function collectHistory(accounts, sinceMs = 0) {
+  const out = [];
+  for (const a of accounts) {
+    const sniperOrders = new Map(); // marketId -> sisi
+    forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
+      if (r?.kind === 'order' && r.live && r.marketId && r.strategy === 'sniper' && !r.probe) {
+        if (!sniperOrders.has(r.marketId)) sniperOrders.set(r.marketId, r.side);
+        return;
+      }
+      if (!isSettleRecord(r) || !r.live) return;
+      const endMs = Number.isFinite(r.endMs) ? r.endMs : Date.parse(r.ts);
+      if (!(endMs >= sinceMs)) return;
+      for (const t of tradesFromRecords([r])) {
+        if (t.probe) continue;
+        const strategy = !BOT.has(t.strategy) && t.strategy !== 'model' && sniperOrders.get(r.marketId) === t.side ? 'sniper' : t.strategy;
+        out.push({ ...t, strategy, account: a.name, endMs });
+      }
+    });
+  }
+  return out.sort((x, y) => x.endMs - y.endMs);
+}
+
+/** Ringkasan sekumpulan posisi: jumlah, menang, hasil, harga & taruhan rata-rata, rata-rata menang/kalah. */
+export function stats(list) {
+  const n = list.length;
+  let wins = 0;
+  let pnl = 0;
+  let cost = 0;
+  let qty = 0;
+  let px = 0;
+  let winSum = 0;
+  let lossSum = 0;
+  let worst = 0;
+  for (const t of list) {
+    pnl += t.pnl;
+    cost += t.cost;
+    qty += t.quantity;
+    px += t.price;
+    if (t.won) {
+      wins++;
+      winSum += t.pnl;
+    } else lossSum += t.pnl;
+    worst = Math.min(worst, t.pnl);
+  }
+  const losses = n - wins;
+  return {
+    n,
+    wins,
+    losses,
+    pnl,
+    cost,
+    winrate: n ? wins / n : null,
+    // Win rate minimum agar impas = biaya per kontrak (harga + fee), dibobot jumlah kontrak
+    breakeven: qty > 0 ? cost / qty : null,
+    avgPrice: n ? px / n : null,
+    avgStake: n ? cost / n : null,
+    avgWin: wins ? winSum / wins : null,
+    avgLoss: losses ? lossSum / losses : null,
+    worst,
+    // Berapa kemenangan rata-rata yang dihapus oleh SATU kekalahan rata-rata
+    winsPerLoss: wins && losses && winSum > 0 ? -lossSum / losses / (winSum / wins) : null,
+  };
+}
+
+/** Awal minggu (Senin 00:00 WIB) dalam ms UTC. */
+export function weekStartMs(ms) {
+  const d = Math.floor((ms + WIB) / DAY);
+  return (d - ((d + 3) % 7)) * DAY - WIB; // 1 Jan 1970 = Kamis
+}
+
+const dayStartMs = (ms) => Math.floor((ms + WIB) / DAY) * DAY - WIB;
+
+function groupBy(list, keyFn) {
+  const m = new Map();
+  for (const t of list) {
+    const k = keyFn(t);
+    if (k === null || k === undefined) continue;
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(t);
+  }
+  return m;
+}
+
+const PRICE_BUCKETS = [
+  { label: '< 0.85', test: (p) => p < 0.85 },
+  { label: '0.85-0.90', test: (p) => p >= 0.85 && p < 0.9 },
+  { label: '0.90-0.93', test: (p) => p >= 0.9 && p < 0.93 },
+  { label: '0.93-0.95', test: (p) => p >= 0.93 && p < 0.95 },
+  { label: '0.95-0.97', test: (p) => p >= 0.95 && p < 0.97 },
+  { label: '>= 0.97', test: (p) => p >= 0.97 },
+];
+const STAKE_BUCKETS = [
+  { label: '<= $5', test: (c) => c <= 5.5 },
+  { label: '$5-10', test: (c) => c > 5.5 && c <= 10.5 },
+  { label: '$10-20', test: (c) => c > 10.5 && c <= 20.5 },
+  { label: '$20-30', test: (c) => c > 20.5 && c <= 31 },
+  { label: '> $30', test: (c) => c > 31 },
+];
+const LEFT_BUCKETS = [
+  { label: '<= 10 dtk', test: (s) => s <= 10 },
+  { label: '11-20 dtk', test: (s) => s > 10 && s <= 20 },
+  { label: '21-30 dtk', test: (s) => s > 20 && s <= 30 },
+  { label: '31-45 dtk', test: (s) => s > 30 && s <= 45 },
+  { label: '> 45 dtk', test: (s) => s > 45 },
+];
+
+function bucketRows(list, buckets, valueFn) {
+  return buckets
+    .map((b) => ({ label: b.label, ...stats(list.filter((t) => Number.isFinite(valueFn(t)) && b.test(valueFn(t)))) }))
+    .filter((r) => r.n > 0);
+}
+
+/** Susun semua angka laporan riwayat. */
+export function summarizeHistory(trades, { nowMs = Date.now(), days = 14 } = {}) {
+  const strategies = [...new Set(trades.map((t) => t.strategy))].sort((a, b) => (a === 'sniper' ? -1 : b === 'sniper' ? 1 : a.localeCompare(b)));
+  const total = strategies.map((s) => ({ strategy: s, ...stats(trades.filter((t) => t.strategy === s)) }));
+  const weeks = [...groupBy(trades, (t) => weekStartMs(t.endMs)).entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([start, list]) => ({
+      start,
+      all: stats(list),
+      by: Object.fromEntries(strategies.map((s) => [s, stats(list.filter((t) => t.strategy === s))])),
+    }));
+  const sn = trades.filter((t) => t.strategy === 'sniper');
+  const since = dayStartMs(nowMs) - (days - 1) * DAY;
+  const daily = [...groupBy(sn.filter((t) => t.endMs >= since), (t) => dayStartMs(t.endMs)).entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([start, list]) => ({ start, ...stats(list) }));
+  return {
+    strategies,
+    total,
+    weeks,
+    sniper: stats(sn),
+    byPrice: bucketRows(sn, PRICE_BUCKETS, (t) => t.price),
+    byStake: bucketRows(sn, STAKE_BUCKETS, (t) => t.cost),
+    byLeft: bucketRows(sn, LEFT_BUCKETS, (t) => t.secondsLeft),
+    byAsset: [...groupBy(sn, (t) => t.asset).entries()].map(([label, list]) => ({ label, ...stats(list) })).sort((a, b) => b.pnl - a.pnl),
+    daily,
+    days,
+    firstMs: trades[0]?.endMs ?? null,
+  };
+}
+
+const usd = (x) => (Number.isFinite(x) ? `${x < 0 ? '-' : '+'}$${Math.abs(x).toFixed(2)}` : '-');
+const pct = (x, d = 1) => (Number.isFinite(x) ? `${(x * 100).toFixed(d)}%` : '-');
+const ddmm = (ms) => new Date(ms + WIB).toISOString().slice(5, 10).replace(/^(\d\d)-(\d\d)$/, '$2/$1');
+
+function row(label, s) {
+  return (
+    `  ${label.padEnd(12)} ${String(s.n).padStart(5)} posisi · menang ${pct(s.winrate).padStart(6)} (perlu ${pct(s.breakeven).padStart(6)})` +
+    ` · harga ${Number.isFinite(s.avgPrice) ? s.avgPrice.toFixed(3) : '-'} · taruhan ${Number.isFinite(s.avgStake) ? '$' + s.avgStake.toFixed(2) : '-'}` +
+    ` · menang rata ${usd(s.avgWin)} · kalah rata ${usd(s.avgLoss)} · hasil ${usd(s.pnl)}`
+  );
+}
+
+export function formatHistory(h) {
+  const L = [];
+  L.push(`RIWAYAT HASIL UANG ASLI · semua akun · sejak ${h.firstMs ? ddmm(h.firstMs) : '-'} · hanya membaca`);
+  L.push('("perlu" = win rate minimum agar impas pada harga beli itu, sudah termasuk fee)');
+  if (!h.total.length) {
+    L.push('Belum ada posisi yang selesai.');
+    return L.join('\n');
+  }
+  L.push('');
+  L.push('TOTAL PER STRATEGI:');
+  for (const s of h.total) L.push(row(LABEL[s.strategy] ?? s.strategy, s));
+  L.push(`  ${'SEMUA'.padEnd(12)} hasil ${usd(h.total.reduce((a, s) => a + s.pnl, 0))}`);
+
+  L.push('');
+  L.push('PER MINGGU (Senin-Minggu, WIB) · hasil tiap strategi:');
+  for (const w of h.weeks) {
+    const parts = h.strategies.filter((s) => w.by[s].n).map((s) => `${LABEL[s] ?? s} ${w.by[s].n}x ${usd(w.by[s].pnl)}`);
+    L.push(`  ${ddmm(w.start)}-${ddmm(w.start + 6 * DAY)}  total ${usd(w.all.pnl).padStart(9)} · ${parts.join(' · ')}`);
+  }
+
+  const s = h.sniper;
+  L.push('');
+  if (!s.n) {
+    L.push('SNIPER: belum ada tembakan sniper yang selesai.');
+    return L.join('\n');
+  }
+  L.push('SNIPER PER MINGGU:');
+  for (const w of h.weeks) if (w.by.sniper?.n) L.push(row(`${ddmm(w.start)}-${ddmm(w.start + 6 * DAY)}`, w.by.sniper));
+  L.push('');
+  L.push('SNIPER PER HARGA BELI (semua waktu):');
+  for (const r of h.byPrice) L.push(row(r.label, r));
+  L.push('');
+  L.push('SNIPER PER BESAR TARUHAN (semua waktu):');
+  for (const r of h.byStake) L.push(row(r.label, r));
+  if (h.byLeft.length) {
+    L.push('');
+    L.push('SNIPER PER SISA DETIK SAAT TERISI (semua waktu):');
+    for (const r of h.byLeft) L.push(row(r.label, r));
+  }
+  L.push('');
+  L.push('SNIPER PER ASET (semua waktu):');
+  for (const r of h.byAsset) L.push(row(r.label, r));
+  L.push('');
+  L.push(`SNIPER PER HARI (${h.days} hari terakhir):`);
+  if (!h.daily.length) L.push('  (tidak ada tembakan)');
+  for (const d of h.daily) L.push(row(ddmm(d.start), d));
+  L.push('');
+  L.push(
+    `Inti sniper: ${s.n} posisi, menang ${pct(s.winrate)}, hasil ${usd(s.pnl)}. Rata-rata menang ${usd(s.avgWin)}, rata-rata kalah ${usd(s.avgLoss)}` +
+      (Number.isFinite(s.winsPerLoss) ? ` → 1 kekalahan menghapus ±${Math.round(s.winsPerLoss)} kemenangan.` : '.'),
+  );
+  return L.join('\n');
+}

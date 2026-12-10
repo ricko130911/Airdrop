@@ -15,6 +15,7 @@ import { recomputeTwaps, loggedTwaps, fillOfficial, summarizeTwapCheck, strikesF
 import { summarizePnl, formatPnl, periods } from './pnl.js';
 import { collectLosses, formatLosses, shotPath } from './losses.js';
 import { collectSniperShots, attachPaths, formatGuardCheck } from './guardcheck.js';
+import { collectHistory, summarizeHistory, formatHistory } from './sniperhistory.js';
 import { feesFromTrades, xpReport, formatXp, seasonBounds } from './xp.js';
 import { UsdIdrRate } from './fx.js';
 import { watchOrderBook } from './bookwatch.js';
@@ -54,6 +55,7 @@ Perintah:
   node src/index.js kalah [jam]    Detail posisi bot yang kalah per akun (sisa detik, yakin, harga vs acuan), default 168 jam
                                    Tambah --harga untuk jejak harga per detik di 60 dtk terakhir tiap tembakan yang kalah
   node src/index.js cek-pengaman [jam]   Uji pengaman sniper data segar pada tembakan sniper yang sudah terjadi (default 168 jam)
+  node src/index.js riwayat [hari] Hasil per minggu & strategi sejak awal + rincian sniper (harga, taruhan, sisa detik, per hari; default 14 hari)
   node src/index.js radar [jam]    Peta aktivitas SEMUA market Unhedged + CTM (default 24 jam terakhir, hanya membaca)
   node src/index.js arbitrase [menit] [batas]
                                    Cari peluang beli UP + DOWN sekaligus dengan total harga < batas (default 0.96), hanya membaca
@@ -72,7 +74,7 @@ async function main() {
   const cfg = loadConfig();
   // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
   // Proses pendukung memakai folder log sendiri agar tidak bercampur dengan log akun
-  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', luar: 'logs-radar', 'cek-twap': 'logs-radar', 'cek-pengaman': 'logs-radar', pembuka: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
+  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', luar: 'logs-radar', 'cek-twap': 'logs-radar', 'cek-pengaman': 'logs-radar', riwayat: 'logs-radar', pembuka: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
   const log = createLogger({ level: cfg.logLevel, dir: logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
@@ -234,6 +236,13 @@ async function main() {
       }
     }
     console.log(formatOutside(rows, { nowMs, hours, name: cmd === 'grok' ? 'Grok' : 'lain' }));
+    return;
+  }
+  if (cmd === 'riwayat') {
+    // node src/index.js riwayat [hari]  -> hasil per minggu & strategi sejak awal + rincian sniper (hanya membaca log)
+    const days = Number(process.argv.slice(3).find((a) => /^\d+$/.test(a)) ?? 14);
+    const trades = collectHistory(discoverAccounts(process.cwd()));
+    console.log(formatHistory(summarizeHistory(trades, { days })));
     return;
   }
   if (cmd === 'cek-pengaman') {

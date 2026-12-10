@@ -1,0 +1,77 @@
+// Laporan riwayat: hasil per minggu & strategi + rincian sniper.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { collectHistory, summarizeHistory, formatHistory, weekStartMs, stats } from '../src/sniperhistory.js';
+
+const iso = (ms) => new Date(ms).toISOString();
+const settle = (id, end, { side = 'up', outcomeUp = 1, price = 0.9, quantity = 10, strategy = 'sniper', left = 20, probe = false, asset = 'BTC' } = {}) => ({
+  kind: 'settle', v: 3, live: true, ts: iso(end + 30_000), marketId: id, asset, endMs: end, durationSec: 300, outcomeUp, strike: { value: 100 },
+  paper: { side, quantity, price, fee: 0, strategy, probe, fill: { secondsLeft: left } },
+});
+
+test('weekStartMs: Senin 00:00 WIB', () => {
+  // Kamis 10/12/2026 12:00 WIB -> Senin 07/12/2026 00:00 WIB = 06/12 17:00 UTC
+  assert.equal(weekStartMs(Date.UTC(2026, 11, 10, 5)), Date.UTC(2026, 11, 6, 17));
+  // Senin 07/12 00:30 WIB masih minggu yang sama; Minggu 06/12 23:30 WIB minggu sebelumnya
+  assert.equal(weekStartMs(Date.UTC(2026, 11, 6, 17, 30)), Date.UTC(2026, 11, 6, 17));
+  assert.equal(weekStartMs(Date.UTC(2026, 11, 6, 16, 30)), Date.UTC(2026, 10, 29, 17));
+});
+
+test('stats: impas, rata-rata menang/kalah, 1 kalah menghapus berapa menang', () => {
+  const t = (won, price, q) => ({ won, price, quantity: q, cost: price * q, pnl: won ? q - price * q : -price * q });
+  const s = stats([t(true, 0.96, 30), t(true, 0.96, 30), t(false, 0.96, 30)]);
+  assert.equal(s.n, 3);
+  assert.equal(s.wins, 2);
+  assert.ok(Math.abs(s.breakeven - 0.96) < 1e-9);
+  assert.ok(Math.abs(s.avgWin - 1.2) < 1e-9);
+  assert.ok(Math.abs(s.avgLoss + 28.8) < 1e-9);
+  assert.ok(Math.abs(s.winsPerLoss - 24) < 1e-9);
+  assert.ok(Math.abs(s.pnl + 26.4) < 1e-9);
+});
+
+test('riwayat: per minggu & strategi, posisi "di luar bot" dengan order sniper dihitung sniper, probe diabaikan', () => {
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-riwayat-'));
+  const W1 = Date.UTC(2026, 10, 17, 5); // Selasa 17/11 12:00 WIB
+  const W2 = Date.UTC(2026, 11, 9, 5); // Rabu 09/12 12:00 WIB
+  const rows = [
+    settle('a', W1, { price: 0.85, quantity: 10 }), // sniper menang +1.5
+    settle('b', W1 + 300_000, { price: 0.88, quantity: 10, left: 35 }), // sniper menang +1.2
+    settle('c', W1 + 600_000, { price: 0.5, quantity: 4, strategy: 'opener' }), // pembuka menang +2
+    settle('p', W1 + 900_000, { price: 0.97, quantity: 1, probe: true }), // probe
+    { kind: 'order', live: true, ts: iso(W2 - 12_000), marketId: 'd', strategy: 'sniper', side: 'down', price: 0.97 },
+    settle('d', W2, { side: 'down', outcomeUp: 1, price: 0.97, quantity: 30, strategy: 'manual', left: 12 }), // sniper kalah -29.1
+    settle('e', W2 + 300_000, { price: 0.96, quantity: 5, left: 15, asset: 'ETH' }), // sniper menang +0.2
+    settle('f', W2 + 600_000, { side: 'up', outcomeUp: 0, price: 0.6, quantity: 2, strategy: 'manual' }), // di luar bot, tanpa order sniper
+  ];
+  fs.writeFileSync(path.join(logDir, 'decisions.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const trades = collectHistory([{ name: 'Akun1', logDir }]);
+  assert.equal(trades.length, 6);
+  assert.equal(trades.find((t) => t.side === 'down').strategy, 'sniper');
+  assert.equal(trades.filter((t) => t.strategy === 'manual').length, 1);
+
+  const h = summarizeHistory(trades, { nowMs: W2 + 3600_000, days: 3 });
+  assert.equal(h.weeks.length, 2);
+  assert.equal(h.weeks[0].by.sniper.n, 2);
+  assert.ok(Math.abs(h.weeks[0].by.sniper.pnl - 2.7) < 1e-9);
+  assert.ok(Math.abs(h.weeks[1].by.sniper.pnl - (0.2 - 29.1)) < 1e-9);
+  assert.equal(h.sniper.n, 4);
+  assert.deepEqual(h.byPrice.map((r) => [r.label, r.n]), [['0.85-0.90', 2], ['0.95-0.97', 1], ['>= 0.97', 1]]);
+  assert.deepEqual(h.byStake.map((r) => [r.label, r.n]), [['<= $5', 1], ['$5-10', 2], ['$20-30', 1]]);
+  assert.deepEqual(h.byLeft.map((r) => [r.label, r.n]), [['11-20 dtk', 3], ['31-45 dtk', 1]]);
+  assert.equal(h.daily.length, 1); // hanya 09/12 di 3 hari terakhir
+
+  const out = formatHistory(h);
+  assert.match(out, /TOTAL PER STRATEGI/);
+  assert.match(out, /16\/11-22\/11 +total +\+\$4\.70 · sniper 2x \+\$2\.70 · pembuka 1x \+\$2\.00/);
+  assert.match(out, /SNIPER PER HARGA BELI/);
+  assert.match(out, /di luar bot/);
+  assert.match(out, /1 kekalahan menghapus/);
+});
+
+test('riwayat: tanpa posisi', () => {
+  const out = formatHistory(summarizeHistory([], { nowMs: Date.now() }));
+  assert.match(out, /Belum ada posisi/);
+});
