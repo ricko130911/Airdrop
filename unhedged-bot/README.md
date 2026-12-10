@@ -668,7 +668,7 @@ node src/index.js riwayat 30
 ```
 
 Semua akun, sejak posisi pertama yang tercatat: total per strategi, hasil **per minggu** tiap strategi, lalu sniper
-per minggu, per harga beli, per besar taruhan, per sisa detik saat terisi, per aset, dan per hari. Tiap baris memuat
+per minggu, kilat ⚡ vs biasa, per harga beli, per besar taruhan, per sisa detik saat terisi, per aset, dan per hari. Tiap baris memuat
 win rate vs win rate **minimum agar impas** di harga itu, rata-rata menang vs rata-rata kalah. Gunanya melihat apa yang
 berubah antara minggu yang untung dan minggu yang rugi (harga beli lebih mahal, taruhan lebih besar, dst).
 

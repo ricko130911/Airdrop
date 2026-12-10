@@ -37,11 +37,12 @@ test('riwayat: per minggu & strategi, posisi "di luar bot" dengan order sniper d
   const W1 = Date.UTC(2026, 10, 17, 5); // Selasa 17/11 12:00 WIB
   const W2 = Date.UTC(2026, 11, 9, 5); // Rabu 09/12 12:00 WIB
   const rows = [
+    { kind: 'order', live: true, ts: iso(W1 - 20_000), marketId: 'a', strategy: 'sniper', side: 'up', price: 0.85 },
     settle('a', W1, { price: 0.85, quantity: 10 }), // sniper menang +1.5
     settle('b', W1 + 300_000, { price: 0.88, quantity: 10, left: 35 }), // sniper menang +1.2
     settle('c', W1 + 600_000, { price: 0.5, quantity: 4, strategy: 'opener' }), // pembuka menang +2
     settle('p', W1 + 900_000, { price: 0.97, quantity: 1, probe: true }), // probe
-    { kind: 'order', live: true, ts: iso(W2 - 12_000), marketId: 'd', strategy: 'sniper', side: 'down', price: 0.97 },
+    { kind: 'order', live: true, ts: iso(W2 - 12_000), marketId: 'd', strategy: 'sniper', side: 'down', price: 0.97, fast: true },
     settle('d', W2, { side: 'down', outcomeUp: 1, price: 0.97, quantity: 30, strategy: 'manual', left: 12 }), // sniper kalah -29.1
     settle('e', W2 + 300_000, { price: 0.96, quantity: 5, left: 15, asset: 'ETH' }), // sniper menang +0.2
     settle('f', W2 + 600_000, { side: 'up', outcomeUp: 0, price: 0.6, quantity: 2, strategy: 'manual' }), // di luar bot, tanpa order sniper
@@ -51,6 +52,9 @@ test('riwayat: per minggu & strategi, posisi "di luar bot" dengan order sniper d
   assert.equal(trades.length, 6);
   assert.equal(trades.find((t) => t.side === 'down').strategy, 'sniper');
   assert.equal(trades.filter((t) => t.strategy === 'manual').length, 1);
+  assert.equal(trades.find((t) => t.side === 'down').fast, true);
+  assert.equal(trades.find((t) => t.price === 0.85).fast, false);
+  assert.equal(trades.find((t) => t.price === 0.88).fast, null); // tanpa order tercatat
 
   const h = summarizeHistory(trades, { nowMs: W2 + 3600_000, days: 3 });
   assert.equal(h.weeks.length, 2);
@@ -62,11 +66,13 @@ test('riwayat: per minggu & strategi, posisi "di luar bot" dengan order sniper d
   assert.deepEqual(h.byStake.map((r) => [r.label, r.n]), [['<= $5', 1], ['$5-10', 2], ['$20-30', 1]]);
   assert.deepEqual(h.byLeft.map((r) => [r.label, r.n]), [['11-20 dtk', 3], ['31-45 dtk', 1]]);
   assert.equal(h.daily.length, 1); // hanya 09/12 di 3 hari terakhir
+  assert.deepEqual(h.byMode.map((r) => [r.label, r.n, r.wins]), [['kilat ⚡', 1, 0], ['biasa', 1, 1], ['tak tercatat', 2, 2]]);
 
   const out = formatHistory(h);
   assert.match(out, /TOTAL PER STRATEGI/);
   assert.match(out, /16\/11-22\/11 +total +\+\$4\.70 · sniper 2x \+\$2\.70 · pembuka 1x \+\$2\.00/);
   assert.match(out, /SNIPER PER HARGA BELI/);
+  assert.match(out, /kilat ⚡ +1 posisi · menang +0\.0%/);
   assert.match(out, /di luar bot/);
   assert.match(out, /1 kekalahan menghapus/);
 });

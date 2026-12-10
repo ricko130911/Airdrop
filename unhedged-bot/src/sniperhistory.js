@@ -17,10 +17,12 @@ const LABEL = { sniper: 'sniper', opener: 'pembuka', late: 'akhir', model: 'mode
 export function collectHistory(accounts, sinceMs = 0) {
   const out = [];
   for (const a of accounts) {
-    const sniperOrders = new Map(); // marketId -> sisi
+    const sniperOrders = new Map(); // marketId -> { side, fast }
     forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
       if (r?.kind === 'order' && r.live && r.marketId && r.strategy === 'sniper' && !r.probe) {
-        if (!sniperOrders.has(r.marketId)) sniperOrders.set(r.marketId, r.side);
+        const prev = sniperOrders.get(r.marketId);
+        if (!prev) sniperOrders.set(r.marketId, { side: r.side, fast: !!r.fast });
+        else if (r.fast && prev.side === r.side) prev.fast = true; // salah satu order di market ini kilat
         return;
       }
       if (!isSettleRecord(r) || !r.live) return;
@@ -28,8 +30,12 @@ export function collectHistory(accounts, sinceMs = 0) {
       if (!(endMs >= sinceMs)) return;
       for (const t of tradesFromRecords([r])) {
         if (t.probe) continue;
-        const strategy = !BOT.has(t.strategy) && t.strategy !== 'model' && sniperOrders.get(r.marketId) === t.side ? 'sniper' : t.strategy;
-        out.push({ ...t, strategy, account: a.name, endMs });
+        const o = sniperOrders.get(r.marketId);
+        const sameSide = o?.side === t.side;
+        const strategy = !BOT.has(t.strategy) && t.strategy !== 'model' && sameSide ? 'sniper' : t.strategy;
+        // kilat: true/false bila order sniper tercatat, null bila tidak (mis. log lama)
+        const fast = strategy === 'sniper' && sameSide ? o.fast : null;
+        out.push({ ...t, strategy, fast, account: a.name, endMs });
       }
     });
   }
@@ -150,6 +156,11 @@ export function summarizeHistory(trades, { nowMs = Date.now(), days = 14 } = {})
     byPrice: bucketRows(sn, PRICE_BUCKETS, (t) => t.price),
     byStake: bucketRows(sn, STAKE_BUCKETS, (t) => t.cost),
     byLeft: bucketRows(sn, LEFT_BUCKETS, (t) => t.secondsLeft),
+    byMode: [
+      { label: 'kilat ⚡', ...stats(sn.filter((t) => t.fast === true)) },
+      { label: 'biasa', ...stats(sn.filter((t) => t.fast === false)) },
+      { label: 'tak tercatat', ...stats(sn.filter((t) => t.fast !== true && t.fast !== false)) },
+    ].filter((r) => r.n > 0),
     byAsset: [...groupBy(sn, (t) => t.asset).entries()].map(([label, list]) => ({ label, ...stats(list) })).sort((a, b) => b.pnl - a.pnl),
     daily,
     days,
@@ -197,6 +208,11 @@ export function formatHistory(h) {
   }
   L.push('SNIPER PER MINGGU:');
   for (const w of h.weeks) if (w.by.sniper?.n) L.push(row(`${ddmm(w.start)}-${ddmm(w.start + 6 * DAY)}`, w.by.sniper));
+  if (h.byMode.length) {
+    L.push('');
+    L.push('SNIPER KILAT ⚡ (tembak saat penjual muncul) vs BIASA (semua waktu):');
+    for (const r of h.byMode) L.push(row(r.label, r));
+  }
   L.push('');
   L.push('SNIPER PER HARGA BELI (semua waktu):');
   for (const r of h.byPrice) L.push(row(r.label, r));
