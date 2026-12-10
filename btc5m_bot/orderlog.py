@@ -13,7 +13,7 @@ import time
 
 FIELDS = ["waktu", "market", "sisi", "jumlah", "harga_quote", "harga_terburuk", "harga_batas",
           "slippage_bps", "sisa_detik", "percobaan", "order_id", "hasil", "status_binance", "detik_proses",
-          "detail", "likuiditas", "ask_terbaik"]
+          "detail", "likuiditas", "ask_terbaik", "catatan"]
 RESULTS = ("TERISI", "GAGAL", "TIDAK JELAS")
 
 
@@ -218,5 +218,6 @@ def format_analysis(data: dict, recent: list[dict] | None = None) -> str:
                          f"quote {r.get('harga_quote') or '–'} batas {r.get('harga_batas') or '–'} "
                          f"slip {r.get('slippage_bps') or '–'}bps sisa {r.get('sisa_detik') or '–'}dtk "
                          f"coba {r.get('percobaan') or 1}"
-                         + (f" likuiditas ${r['likuiditas']}" if r.get("likuiditas") else ""))
+                         + (f" likuiditas ${r['likuiditas']}" if r.get("likuiditas") else "")
+                         + (f" [{r['catatan']}]" if r.get("catatan") else ""))
     return "\n".join(lines)

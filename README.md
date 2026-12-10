@@ -176,6 +176,14 @@ layak. Yang bisa dilakukan adalah membuat lebih banyak order terisi:
   `BOT_SLIPPAGE_MAKS_BPS` (bawaan 1500 = 15%; dulu 5%). Order jadi tetap terisi walau harga bergeser
   selama ±10–15 detik eksekusi, tetapi tidak pernah lebih mahal dari batas layak, jadi selisih
   minimal 3 poin terhadap model tetap terjaga.
+- **Order bertahap (bawaan $8 per potongan).** Data order asli: order $10–20 gagal 55%, order ≤ $10
+  hanya ±20–30%, sedangkan toleransi harga dan sisa waktu hampir tidak berpengaruh. Jadi taruhan normal
+  yang lebih besar dari $10 dipecah. Contoh rencana $24,80 dikirim sebagai $8 → $8 → $8,80. Potongan
+  berikutnya dikirim setelah potongan sebelumnya **TERISI** (±3 detik) dan peluang masih lolos semua
+  syarat. Setiap potongan tetap memenuhi untung minimal per taruhan; bila $8 tidak cukup (harga tinggi),
+  potongan dinaikkan, dan sisa yang terlalu kecil digabung. Total tidak pernah melebihi rencana awal,
+  taruhan maks, saldo atau sisa batas rugi. Setiap potongan tercatat sebagai taruhan sendiri. Atur
+  dengan `BOT_ORDER_PECAH` (8, 0 = satu order penuh).
 - **Coba ulang 3x, lebih kecil** (`BOT_ORDER_ULANG=3`). Status order dicek tiap 1,5 detik. Jika
   FAILED saat ronde masih berjalan, bot memindai lagi dan menembak lagi hanya bila semua syarat masih
   lolos, dengan jumlah **60% dari percobaan sebelumnya** (minimal taruhan minimal) supaya muat di
@@ -183,7 +191,8 @@ layak. Yang bisa dilakukan adalah membuat lebih banyak order terisi:
 - **Catatan order** di `data/order_live.csv` (terisi/gagal, harga quote, harga terburuk, toleransi,
   lama proses, dan kolom **detail** dari riwayat order Binance: persen terisi, biaya, dan kolom alasan
   bila ada), plus likuiditas order book dan harga jual termurah saat order dikirim. Ringkasannya
-  tampil di `btc5m-live` dan di kartu Live per market ("gagal terakhir: ...").
+  tampil di `btc5m-live` dan di kartu Live per market ("gagal terakhir: ..."). Bila quote dengan
+  toleransi lebar ditolak API, alasannya dicatat di kolom **catatan**.
 - **`btc5m-order`**: analisis kapan order gagal. Hasilnya dipecah per sisa waktu, ruang harga (quote vs
   batas), toleransi, harga, jumlah, jumlah ÷ likuiditas, percobaan ke-, dan durasi market. Ada juga
   "Kesimpulan otomatis" yang menandai kelompok yang gagalnya jauh di atas rata-rata. Satu market saja:

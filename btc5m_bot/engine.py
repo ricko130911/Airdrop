@@ -52,6 +52,9 @@ class RoundState:
     edge_done: bool = False
     order_retries: int = 0          # order Edge scan yang FAILED lalu dicoba ulang di ronde ini
     fail_stake: float | None = None  # jumlah order terakhir yang FAILED di ronde ini (coba lagi lebih kecil)
+    plan_side: str | None = None     # order bertahap: sisi, total rencana, dan yang sudah terisi
+    plan_total: float = 0.0
+    plan_filled: float = 0.0
     basis_recorded: bool = False
     relative: bool = False          # aset saham/komoditas: harga token dibandingkan relatif
     small_done: bool = False        # tembakan kecil sudah dikirim di ronde ini
@@ -736,13 +739,17 @@ class BotEngine:
                                       for b in (normal if tier == "normal" else taken)}))
             reason = ""
             if tier == "normal":
-                if any(not is_small(b) for b in same):
+                # Lanjutan order bertahap: potongan berikutnya dari tembakan market ini (sisi sama).
+                mine = [b for b in same if not is_small(b)
+                        and int(b.get("durasi") or 300) == self.cfg.round_seconds and b.get("sisi") == view.side]
+                cont = bool(mine) and rs.plan_side == view.side and rs.plan_total - rs.plan_filled > 0
+                if any(not is_small(b) for b in same) and not cont:
                     # 5m/15m/1h satu aset yang selesai bersamaan memakai harga akhir yang sama: satu taruhan
                     reason = (f"{self.asset} sudah punya taruhan yang selesai di waktu yang sama "
                               f"({names}); harga akhirnya sama")
                 elif any(b.get("sisi") != view.side for b in same):
                     reason = f"{self.asset} sudah punya tembakan kecil di sisi lain untuk waktu selesai ini"
-                elif len(normal) >= self.edge.max_bets_per_round:
+                elif not cont and len({b.get("aset", "BTC") for b in normal}) >= self.edge.max_bets_per_round:
                     reason = (f"batas {self.edge.max_bets_per_round} taruhan per waktu selesai "
                               f"tercapai ({names}); market yang selesai bersamaan bergerak searah")
             else:
@@ -814,6 +821,13 @@ class BotEngine:
             return
         if note:
             why = f"{why}, {note}"
+        stake, cap, why = self._order_piece(rs, view.side, stake, cap, min_profit, mode, tier, why,
+                                            st.taruhan_min, ask, (rm.fee_rate_bps if rm is not None else None) or 0)
+        if stake <= 0:
+            status["reason"] = why
+            self.edge_status = status
+            rs.edge_done = True
+            return
         result = trader.execute(view.side, stake, verdict.limit_price, rs.start, rs.end, mode=mode,
                                 min_stake=st.taruhan_min, min_profit=min_profit, max_stake=cap)
         kind = miss_kind(result)
@@ -847,6 +861,7 @@ class BotEngine:
                         "worst_price": result.get("worst_price"), "limit": verdict.limit_price,
                         "slippage_bps": result.get("slippage_bps"), "try": rs.order_retries + 1,
                         "edge_scan": True, "tier": tier, "liquidity": result.get("liquidity"),
+                        "note": result.get("note"),
                         "best_ask": (result.get("book") or {}).get("best_ask")}
                 checks.append([bet["id"], result.get("order_id"), now + 90, now + ORDER_POLL, info])
             self.emit("bet", f"{'🧪 Simulasi' if result['status'] == 'SIMULASI' else 'Taruhan'}"
@@ -923,6 +938,7 @@ class BotEngine:
                 bet = self.ledger.update_bet(bet_id, status.get("usdt"), status.get("shares")) or bet
             self._log_order(info, bet, order_id, "TERISI", status)
             self.emit("bet", f"Order {self.label} #{bet_id} TERISI ({status['raw_status']}).")
+            self._continue_plan(info, bet)
             if tg is not None and bet:
                 acc = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
                 tg.send(tg.fmt_buy(bet["sisi"], int(info.get("start") or bet["ronde_mulai_epoch"]),
@@ -955,6 +971,57 @@ class BotEngine:
                                     asset=bet.get("aset", self.asset), duration=duration))
         else:
             item[3] = time.time() + ORDER_POLL
+
+    def _order_piece(self, rs: RoundState, side: str, stake: float, cap: float, min_profit: float,
+                     mode: str, tier: str, why: str, minimum: float, ask: float,
+                     fee_bps: float) -> tuple[float, float, str]:
+        """Order bertahap (uang asli, taruhan normal): kirim potongan +-order_chunk dulu.
+
+        Rencana total = taruhan yang dihitung saat tembakan pertama; potongan berikutnya dikirim setelah
+        potongan sebelumnya TERISI dan peluang masih lolos. Setiap potongan tetap memenuhi untung
+        minimal per taruhan (potongan dinaikkan bila perlu); sisa yang terlalu kecil digabung."""
+        chunk = self.edge.order_chunk
+        if mode != "nyata" or tier != "normal" or chunk <= 0:
+            return stake, cap, why
+
+        def enough(amount: float) -> bool:
+            return amount >= minimum and profit_stake(amount, ask, min_profit, amount, fee_bps)[0] > 0
+
+        if rs.plan_side == side and rs.plan_total > 0:
+            remaining = round(rs.plan_total - rs.plan_filled, 2)
+            stake = min(stake, remaining)
+            if not enough(stake):
+                return 0.0, cap, (f"order bertahap selesai: ${rs.plan_filled:,.2f} dari ${rs.plan_total:,.2f} "
+                                  f"terisi (sisa terlalu kecil untuk untung minimal)")
+        else:
+            rs.plan_side, rs.plan_total, rs.plan_filled = side, stake, 0.0
+        piece = stake
+        if stake > chunk * 1.25:
+            first = max(chunk, minimum)
+            piece = profit_stake(first, ask, min_profit, stake, fee_bps)[0] or stake
+            if not enough(round(stake - piece, 2)):              # sisa terlalu kecil: gabungkan
+                piece = stake
+        piece = round(piece, 2)
+        if piece < rs.plan_total - rs.plan_filled - 0.005:
+            why = (f"{why}; order bertahap ${piece:,.2f} dari ${rs.plan_total:,.2f}"
+                   + (f" (sudah terisi ${rs.plan_filled:,.2f})" if rs.plan_filled else ""))
+        elif rs.plan_filled:
+            why = f"{why}; potongan terakhir order bertahap ${piece:,.2f}"
+        return piece, min(cap, piece), why
+
+    def _continue_plan(self, info: dict, bet: dict | None) -> None:
+        """Potongan order bertahap TERISI: izinkan Edge scan mengirim potongan berikutnya."""
+        rs = self.current
+        if (not info.get("edge_scan") or info.get("tier") != "normal" or rs is None
+                or rs.start != info.get("start") or rs.plan_side != info.get("side")):
+            return
+        rs.plan_filled = round(rs.plan_filled + float((bet or {}).get("jumlah") or info.get("stake") or 0.0), 2)
+        rs.fail_stake = None
+        left = rs.plan_total - rs.plan_filled
+        if left >= 1.0 and rs.end - self.clock.now() >= self.edge.end_left + 2:
+            rs.edge_done = False
+            self.emit("auto", f"Order bertahap {self.label}: ${rs.plan_filled:,.2f} dari ${rs.plan_total:,.2f} "
+                              f"terisi; potongan berikutnya dikirim bila peluang masih ada.")
 
     def _retry_after_fail(self, info: dict) -> bool:
         """Izinkan Edge scan menembak lagi di ronde yang sama setelah order FAILED (maks BOT_ORDER_ULANG)."""
@@ -994,6 +1061,7 @@ class BotEngine:
                                slippage_bps=info.get("slippage_bps"), sisa_detik=info.get("left"),
                                percobaan=info.get("try") or 1, order_id=order_id, hasil=result,
                                likuiditas=info.get("liquidity"), ask_terbaik=info.get("best_ask"),
+                               catatan=info.get("note"),
                                status_binance=(status or {}).get("raw_status"),
                                detik_proses=(status or {}).get("seconds"),
                                detail=(status or {}).get("detail"))

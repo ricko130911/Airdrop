@@ -722,8 +722,12 @@ class AutoTrader:
                     m2 = from_wei(q2.get("minReceive")) or s2
                     if s2 and m2 and q2.get("quoteId") and stake / m2 <= max_price:
                         q, shares, min_shares, slip = q2, s2, m2, wide
-                except AutoTradeError:
-                    pass                  # tetap pakai quote pertama
+                    else:
+                        result["note"] = (f"quote toleransi {wide / 100:g}% tidak dipakai: harga terburuk "
+                                          f"{stake / m2:.2%} > batas" if s2 and m2 else
+                                          f"quote toleransi {wide / 100:g}% tidak lengkap")
+                except AutoTradeError as exc:
+                    result["note"] = clean_error(f"quote toleransi {wide / 100:g}% ditolak: {exc}", 160)
             result["slippage_bps"] = slip
             result["shares"] = shares
             result["price"] = stake / shares

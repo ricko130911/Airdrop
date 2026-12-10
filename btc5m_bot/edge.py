@@ -60,6 +60,10 @@ class EdgeSettings:
     # Order uang asli yang FAILED (tidak terisi) boleh dicoba ulang sekian kali di ronde yang sama,
     # hanya bila peluang masih lolos semua syarat saat dipindai ulang.
     order_retries: int = 3
+    # Order bertahap (uang asli): taruhan normal di atas ini dipecah menjadi beberapa order sebesar
+    # ini, dikirim berurutan (order berikutnya setelah yang sebelumnya TERISI dan peluang masih ada).
+    # Data order: <= $10 jauh lebih jarang FAILED daripada $10-20. 0 = mati (satu order penuh).
+    order_chunk: float = 8.0
     # Tembakan kecil (taruhan minimal) saat arah hampir pasti tapi selisih kecil.
     small_enabled: bool = True
     small_min_prob: float = 0.90
@@ -114,6 +118,7 @@ class EdgeSettings:
                               if a.strip()),
             max_bets_per_round=max(1, int(num("BOT_MAX_TARUHAN_PER_RONDE", d.max_bets_per_round))),
             order_retries=max(0, int(num("BOT_ORDER_ULANG", d.order_retries))),
+            order_chunk=max(0.0, num("BOT_ORDER_PECAH", d.order_chunk)),
             small_enabled=(os.environ.get("BOT_EDGE_KECIL", "ya") or "ya").strip().lower() in TRUE_WORDS,
             small_min_prob=num("BOT_EDGE_KECIL_MIN_PROB", d.small_min_prob),
             small_min_edge=num("BOT_EDGE_KECIL_MIN_EDGE", d.small_min_edge),

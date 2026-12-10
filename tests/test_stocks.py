@@ -164,7 +164,8 @@ def edge_live(fake_api, tmp_path):
 
     eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
     eng.ledger.update_settings(taruhan_min=2, untung_min=0)      # tes untung minimal di bawah
-    eng.edge = replace(eng.edge, proof_bets=0, market_window=0)  # rapor market diuji terpisah
+    # rapor market & order bertahap diuji terpisah
+    eng.edge = replace(eng.edge, proof_bets=0, market_window=0, order_chunk=0)
     return eng, clock
 
 
@@ -869,3 +870,64 @@ def test_edge_stake_shrinks_with_balance(fake_api, edge_live):
     assert len(fake_api.orders) == 1 and 2.0 < bet["jumlah"] <= 10.0
     text = format_status({"account": acc}, now=clock.t)
     assert "📈 Taruhan ikut saldo ×0.25 (dasar $400.00): taruhan maks sekarang $10.00, batas rugi harian $10.00" in text
+
+
+
+# ---------------------------------------------------------------------------------- order bertahap
+def _filled(eng):
+    """Status order tiruan: TERISI dengan jumlah sesuai yang dikirim."""
+    eng.trader.order_status = lambda oid: {"state": "TERISI", "usdt": None, "shares": None,
+                                           "raw_status": "FILLED", "seconds": 2.7, "detail": ""}
+
+
+def test_staged_order_sends_pieces_after_fills(fake_api, edge_live):
+    eng, clock = edge_live
+    eng.edge = replace(eng.edge, order_chunk=8.0)
+    _filled(eng)
+    checks = []
+    eng._edge_scan(checks=checks)                                # app 90¢ vs model ~99%: Kelly ~$20+
+    rs = eng.current
+    plan = rs.plan_total
+    assert plan > 10 and len(fake_api.orders) == 1 and checks[0][4]["stake"] == 8.0
+    assert "order bertahap $8.00 dari" in eng.edge_status.get("reason", "") or rs.edge_done
+    sent = [8.0]
+    for _ in range(5):                                           # terisi -> potongan berikutnya
+        while checks:
+            eng._check_order(checks[0], checks)
+        before = len(fake_api.orders)
+        eng._edge_scan(checks=checks)
+        if len(fake_api.orders) == before:
+            break
+        sent.append(float(checks[0][4]["stake"]))
+    assert sum(sent) == pytest.approx(plan, abs=0.02) and len(sent) >= 2
+    assert max(sent) < 10.0                                      # potongan kecil (sisa < $2 digabung)
+    assert rs.plan_filled == pytest.approx(plan, abs=0.02)
+    bets = eng.ledger.bets_ending_at(rs.end)
+    assert len(bets) == len(sent) and {b["sisi"] for b in bets} == {rs.plan_side}
+    eng._edge_scan(checks=checks)                                # rencana selesai: tidak menembak lagi
+    assert len(fake_api.orders) == len(sent)
+
+
+def test_staged_order_keeps_min_profit_per_piece(fake_api, edge_live):
+    eng, clock = edge_live
+    eng.edge = replace(eng.edge, order_chunk=8.0)
+    eng.ledger.update_settings(untung_min=2)
+    eng._edge_scan(checks=[])                                    # harga 90¢: $8 hanya untung ±$0,85
+    bet = eng.ledger.summary(420, now=clock.t)["recent"][0]
+    assert bet["untuk_dimenangkan"] - bet["jumlah"] >= 2.0       # potongan dinaikkan / digabung
+
+
+def test_staged_order_off_and_other_market_still_blocked(fake_api, edge_live):
+    eng, clock = edge_live
+    _filled(eng)
+    eng.edge = replace(eng.edge, order_chunk=8.0)
+    end = eng.current.end
+    # BTC 15m yang selesai bersamaan sudah punya taruhan: market ini tetap ditolak (harga akhir sama)
+    other = eng.ledger.add_bet(end - 900, "NAIK", 10, 12, now=clock.t, source="edge", duration=900)
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "sudah punya taruhan" in eng.edge_status["reason"]
+    eng.ledger.delete_bet(other["id"])
+    eng.edge = replace(eng.edge, order_chunk=0)                  # dimatikan: satu order penuh
+    checks = []
+    eng._edge_scan(checks=checks)
+    assert len(fake_api.orders) == 1 and checks[0][4]["stake"] > 10 and eng.current.plan_total == 0
