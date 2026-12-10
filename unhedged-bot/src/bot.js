@@ -135,7 +135,7 @@ export class Bot {
     this.log.info(
       `Bot mulai | mode=${this.live ? 'LIVE' : 'DRY-RUN (simulasi)'} | aset=${c.assets.join(',')} | ` +
         (c.strategy === 'sniper'
-          ? `sniper: taruhan $${c.snipeUsd}–$${c.snipeMaxUsd} (terkunci $${c.snipeLockedUsd}) | yakin >= ${(c.snipeMinProb * 100).toFixed(1)}%` +
+          ? `${c.snipeEnabled === false ? 'sniper: MATI (mode pantau, tidak membeli) | ' : ''}sniper: taruhan $${c.snipeUsd}–$${c.snipeMaxUsd} (terkunci $${c.snipeLockedUsd}) | yakin >= ${(c.snipeMinProb * 100).toFixed(1)}%` +
             `${c.snipeCheapPrice > 0 ? ` (ask < ${c.snipeCheapPrice}: >= ${(c.snipeCheapMinProb * 100).toFixed(1)}%)` : ''} | jendela sisa ${c.snipeMaxSec}→${c.snipeMinSec} dtk` +
             `${c.snipeMinPrice ? ` | harga ${c.snipeMinPrice}–${c.snipeMaxPrice}` : ''}${c.snipeMinProfitUsd > 0 ? ` | untung minimal $${c.snipeMinProfitUsd}/tembakan (modal maks $${c.snipeMinProfitMaxUsd})` : ''}`
           : `maxOrder=$${c.maxOrderUsd} | minEdge=${c.minEdge} | trade saat sisa<=${c.tradeWhenSecondsLeft}s`) +
@@ -158,6 +158,7 @@ export class Bot {
       this.notify(
         `🤖 <b>Unhedged bot aktif</b> · ${this.live ? 'LIVE' : 'SIMULASI'}\n` +
           (this.live ? `Akun ${h(this.account.username ?? '-')} · saldo ${usd(this.account.available)}\n` : '') +
+          (c.strategy === 'sniper' && c.snipeEnabled === false ? '🔕 Sniper MATI (mode pantau, tidak membeli)\n' : '') +
           (c.strategy === 'sniper' ? `Sniper ${usd(c.snipeUsd)}–${usd(c.snipeMaxUsd)} per tembakan · market ${c.marketDurations.map((d) => (d >= 3600 ? d / 3600 + 'j' : d / 60 + 'm')).join('/')}` : `Strategi ${h(c.strategy)}`) +
           (this.liveBook ? '\n⚡ Mode kilat: order book langsung (WebSocket)' : ''),
       );
@@ -1367,6 +1368,13 @@ export class Bot {
       else sizeNote = ` · taruhan $${d.stakeUsd.toFixed(2)}`;
       if (d.depthCapped) sizeNote += ` · dibatasi ${d.depthCapped.available} kontrak (yang dijual hanya segitu)`;
     }
+    // MODE PANTAU (SNIPE_ENABLED=false): semua syarat & pengaman sudah dihitung, tembakan dicatat tapi tidak dikirim
+    if (d.action === 'buy' && this.cfg.snipeEnabled === false) {
+      const would = `${side.toUpperCase()} @ ${d.price.toFixed(2)}`;
+      d = { action: 'skip', code: 'off', reason: `sniper dimatikan (mode pantau): akan menembak ${would}` };
+      if (!entry.offLogged) this.log.info(`${tag} ${info} -> sniper MODE PANTAU: akan menembak ${would}, tidak dikirim`);
+      entry.offLogged = true;
+    }
     entry.scan = updateSnipeScan(entry.scan, { prob, side, ask, feeRate: entry.feeRate ?? 0, secondsLeft, code: d.action === 'buy' ? null : d.code, minProb: this.cfg.snipeMinProb });
     entry.lastDecision =
       d.action === 'buy' ? `TEMBAK ${side.toUpperCase()} @ ${d.price.toFixed(2)} · untung ~${(d.ev * 100).toFixed(1)}¢/kontrak${sizeNote}` : `sniper: ${d.reason}`;
@@ -1628,7 +1636,7 @@ export class Bot {
    */
   async maybeProbe(entry, secondsLeft, { prob, side, ask }, tag, info, why) {
     const c = this.cfg;
-    if (!c.snipeProbeEveryRound || entry.scan?.fired || entry.scan?.probe) return;
+    if (!c.snipeProbeEveryRound || c.snipeEnabled === false || entry.scan?.fired || entry.scan?.probe) return;
     if (secondsLeft > c.snipeProbeAtSec) return;
     if (!(prob >= c.snipeProbeMinProb) || ask === null || ask > c.snipeProbeMaxPrice) return;
     const fee = feeFor(ask, entry.feeRate ?? 0, c.feeModel);

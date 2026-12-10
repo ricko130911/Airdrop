@@ -96,6 +96,10 @@ test('riwayat: golongan round sniper (tembak, ada posisi, tak dievaluasi, tak ya
     roundCategory({ scan: scan({ bestEligible: { ask: 0.96, prob: 0.995 }, reasons: { unsure: 9, thin_ev: 2, fresh_move: 3 } }) }),
     { cat: 'blocked', reason: 'fresh_move' },
   );
+  assert.deepEqual(
+    roundCategory({ scan: scan({ bestEligible: { ask: 0.96, prob: 0.995 }, reasons: { fresh_move: 5, off: 1 } }) }),
+    { cat: 'blocked', reason: 'off' },
+  );
 
   const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-sebab-'));
   const D = Date.UTC(2026, 11, 1, 5);

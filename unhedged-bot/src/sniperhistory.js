@@ -265,6 +265,8 @@ export function roundCategory(r, { maxPrice = 0.97, minProb = 0.97 } = {}) {
   const b = scan.bestEligible;
   if (b) {
     if (b.ask > maxPrice + 1e-9) return { cat: 'pricey' };
+    // Mode pantau: sniper AKAN menembak di round ini (semua syarat & pengaman lolos) tapi dimatikan
+    if (scan.reasons?.off > 0) return { cat: 'blocked', reason: 'off' };
     const top = Object.entries(scan.reasons ?? {})
       .filter(([k]) => !PASSIVE.has(k))
       .sort((x, y) => y[1] - x[1])[0];

@@ -67,7 +67,7 @@ test('freshCheck: BTC naik cepat ke acuan saat bot beli DOWN; ruang negatif; z s
 test('bot: SNIPE_FRESH_GUARD menahan tembakan saat harga terbaru menuju batas; aman -> menembak; mati -> seperti biasa', async () => {
   const fx = JSON.parse(fs.readFileSync(new URL('./fixtures/btc-5min.json', import.meta.url)));
   const strike = 68714.62;
-  const run = async (guard, priceAt) => {
+  const run = async (guard, priceAt, extra = {}) => {
     const m = structuredClone(fx);
     m.id = 'MKT1';
     const endMs = Date.now() + 30_000;
@@ -86,7 +86,7 @@ test('bot: SNIPE_FRESH_GUARD menahan tembakan saat harga terbaru menuju batas; a
       trades: async () => [],
     };
     const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-fresh-'));
-    const c = { ...loadConfig(), dryRun: false, strategy: 'sniper', assets: ['BTC'], logDir, maxOpenExposureUsd: 200, snipeUsd: 3, snipeMaxUsd: 3, snipeMinPrice: 0.9, feeModel: 'official', feeRate: 0.05, snipeProbeEveryRound: false, telegramNotifyShots: false, snipeFreshGuard: guard };
+    const c = { ...loadConfig(), dryRun: false, strategy: 'sniper', assets: ['BTC'], logDir, maxOpenExposureUsd: 200, snipeUsd: 3, snipeMaxUsd: 3, snipeMinPrice: 0.9, feeModel: 'official', feeRate: 0.05, snipeProbeEveryRound: false, telegramNotifyShots: false, snipeFreshGuard: guard, ...extra };
     const asked = [];
     const prices = {
       setAssetSource() {},
@@ -121,6 +121,14 @@ test('bot: SNIPE_FRESH_GUARD menahan tembakan saat harga terbaru menuju batas; a
   const off = await run(false, falling);
   assert.equal(off.orders.length, 1);
   assert.equal(off.asked.length, 0);
+  // SNIPE_ENABLED=false (mode pantau): syarat & pengaman tetap dihitung, tembakan dicatat tapi tidak dikirim, tanpa probe
+  const watch = await run(true, () => strike + 200, { snipeEnabled: false, snipeProbeEveryRound: true, snipeProbeAtSec: 60, snipeProbeMinProb: 0.5, snipeProbeMaxPrice: 0.99 });
+  assert.equal(watch.orders.length, 0);
+  assert.match(watch.entry.lastDecision, /mode pantau\): akan menembak UP @ 0\.96/);
+  assert.equal(watch.entry.scan.reasons.off, 1);
+  assert.equal(watch.entry.scan.fired, false);
+  assert.equal(watch.entry.scan.probe, false);
+  assert.equal(watch.asked.length, 1); // pengaman tetap diperiksa
 });
 
 test('cek-pengaman: tembakan sniper dari log (termasuk yang tercatat di luar bot) + ringkasan & perbandingan setelan', async () => {

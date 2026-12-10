@@ -125,6 +125,9 @@ export function loadConfig() {
     // Tidak menembak bila ruang aman < SNIPE_FRESH_MIN_Z x gerak 1 detik terakhir, atau harga sudah bergerak
     // >= SNIPE_MOMENTUM_FRAC x ruang aman ke arah batas dalam SNIPE_MOMENTUM_SEC detik. Uji dulu: cek-pengaman.
     snipeFreshGuard: bool('SNIPE_FRESH_GUARD', false),
+    // false = MODE PANTAU: sniper tetap menghitung & mencatat kapan ia AKAN menembak, tapi tidak pernah membeli
+    // (termasuk tambahan ke posisi pembuka & order percobaan). Pembuka tetap berjalan.
+    snipeEnabled: bool('SNIPE_ENABLED', true),
     snipeFreshMinZ: num('SNIPE_FRESH_MIN_Z', 5),
     snipeMomentumSec: num('SNIPE_MOMENTUM_SEC', 10),
     snipeMomentumFrac: num('SNIPE_MOMENTUM_FRAC', 0.3),

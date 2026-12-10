@@ -276,6 +276,7 @@ export const SNIPE_REASON_LABEL = {
   fresh_move: 'pengaman: harga bergerak ke arah batas',
   fresh_z: 'pengaman: ruang aman terlalu sempit',
   fresh_data: 'pengaman: data per detik tidak lengkap',
+  off: 'sniper dimatikan (mode pantau)',
 };
 
 /**
