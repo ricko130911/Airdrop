@@ -295,22 +295,38 @@ export class Learner {
    * Belajar dari hasil mode pembuka (atau pembeli akhir, strategy 'late'): rentang harga yang terbukti rugi (>= minN trade dalam 7 hari
    * terakhir, total PnL negatif) diblokir sampai datanya membaik / kedaluwarsa.
    */
-  openerVerdict(price, minN = 20, now = Date.now(), strategy = 'opener', side = null) {
-    // side ('up'/'down'): hanya posisi di arah itu yang dihitung (OPENER_LEARN_BY_SIDE)
-    const b = side ? `${side.toUpperCase()} ${openerBucket(price)}` : openerBucket(price);
-    const pb = openerBucket(price);
+  openerVerdict(price, minN = 20, now = Date.now(), strategy = 'opener') {
+    const b = openerBucket(price);
     let n = 0;
     let pnl = 0;
     let wins = 0;
     for (const t of this.trades) {
-      if (t.strategy !== strategy || openerBucket(t.price) !== pb || now - Date.parse(t.ts) > 7 * 86400_000) continue;
-      if (side && t.side !== side) continue;
+      if (t.strategy !== strategy || openerBucket(t.price) !== b || now - Date.parse(t.ts) > 7 * 86400_000) continue;
       n++;
       pnl += t.pnl;
       if (t.won) wins++;
     }
     const blocked = this.enabled && n >= minN && pnl < 0;
     return { bucket: b, n, pnl, wins, blocked, reason: blocked ? `harga ${b} terbukti rugi (${wins}/${n} menang, $${pnl.toFixed(2)} dalam 7 hari)` : null };
+  }
+
+  /**
+   * Belajar per ASET x ARAH (OPENER_LEARN_BY_SIDE): mis. "CC DOWN" yang terbukti rugi (>= minN posisi dalam 7 hari,
+   * total PnL negatif) diblokir, sementara CC UP / BTC DOWN tetap jalan. Dibuka lagi bila membaik / kedaluwarsa.
+   */
+  openerSideVerdict(asset, side, minN = 20, now = Date.now(), strategy = 'opener') {
+    const b = `${asset} ${String(side).toUpperCase()}`;
+    let n = 0;
+    let pnl = 0;
+    let wins = 0;
+    for (const t of this.trades) {
+      if (t.strategy !== strategy || t.asset !== asset || t.side !== side || now - Date.parse(t.ts) > 7 * 86400_000) continue;
+      n++;
+      pnl += t.pnl;
+      if (t.won) wins++;
+    }
+    const blocked = this.enabled && n >= minN && pnl < 0;
+    return { bucket: b, n, pnl, wins, blocked, reason: blocked ? `beli ${b} terbukti rugi (${wins}/${n} menang, $${pnl.toFixed(2)} dalam 7 hari)` : null };
   }
 
   nearestCheckpoint(secondsLeft) {

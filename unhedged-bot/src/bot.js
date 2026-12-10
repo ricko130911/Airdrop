@@ -1496,14 +1496,16 @@ export class Bot {
     let d = decideOpener({ prob, side, book: entry.book, feeRate: entry.feeRate ?? 0, cfg: rules, exposureLeftUsd });
     if (d.action !== 'buy') return say(d.reason);
     d = { ...d, strategy: mode };
-    const verdict = this.learner.openerVerdict(d.price, r.learn, Date.now(), mode, !late && c.openerLearnBySide ? d.side : null);
+    let verdict = this.learner.openerVerdict(d.price, r.learn, Date.now(), mode);
+    // Belajar per aset x arah (mis. hanya CC DOWN yang dilewati bila terbukti rugi)
+    if (!verdict.blocked && !late && c.openerLearnBySide) verdict = this.learner.openerSideVerdict(entry.asset, d.side, r.learn, Date.now(), mode);
     if (verdict.blocked) {
       const key = `${mode}:${today.day}:${verdict.bucket}`;
       this.openerBlockLogged ??= new Set();
       if (!this.openerBlockLogged.has(key)) {
         this.openerBlockLogged.add(key);
-        this.log.warn(`Bot belajar: ${r.title} di ${verdict.reason}; rentang ini dilewati sampai hasilnya membaik`);
-        this.notify(`🧠 <b>Bot belajar</b>: ${r.title} di ${h(verdict.reason)}. Rentang harga ini dilewati sampai hasilnya membaik.`);
+        this.log.warn(`Bot belajar: ${r.title}: ${verdict.reason}; dilewati sampai hasilnya membaik`);
+        this.notify(`🧠 <b>Bot belajar</b>: ${r.title}: ${h(verdict.reason)}. Dilewati sampai hasilnya membaik.`);
       }
       return say(`dilewati, ${verdict.reason}`);
     }

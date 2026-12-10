@@ -128,22 +128,41 @@ test('pembuka belajar: rentang harga yang terbukti rugi diblokir; rem rugi haria
   assert.equal(L.openerVerdict(0.6, 20).blocked, false); // rentang lain tidak terpengaruh
   assert.equal(L.openerVerdict(0.8, 20, now + 8 * 86400_000).blocked, false); // data lama kedaluwarsa
 
-  // Belajar per arah: hanya DOWN 0.70-0.85 yang rugi; UP di rentang sama untung -> tidak diblokir
+  // Belajar per aset x arah: hanya CC DOWN yang rugi; CC UP & BTC DOWN untung -> tidak diblokir
   const S = new Learner();
-  for (let i = 0; i < 20; i++) S.trades.push({ strategy: 'opener', side: 'down', price: 0.8, pnl: i % 2 ? 0.38 : -1.62, won: !!(i % 2), ts: new Date(now - i * 60_000).toISOString() });
-  for (let i = 0; i < 40; i++) S.trades.push({ strategy: 'opener', side: 'up', price: 0.8, pnl: 0.38, won: true, ts: new Date(now - i * 60_000).toISOString() });
-  assert.equal(S.openerVerdict(0.8, 20).blocked, false); // gabungan untung
-  const dn = S.openerVerdict(0.8, 20, now, 'opener', 'down');
+  const ago = (i) => new Date(now - i * 60_000).toISOString();
+  for (let i = 0; i < 20; i++) S.trades.push({ strategy: 'opener', asset: 'CC', side: 'down', price: 0.8, pnl: i % 2 ? 0.38 : -1.62, won: !!(i % 2), ts: ago(i) });
+  for (let i = 0; i < 40; i++) S.trades.push({ strategy: 'opener', asset: 'CC', side: 'up', price: 0.8, pnl: 0.38, won: true, ts: ago(i) });
+  for (let i = 0; i < 25; i++) S.trades.push({ strategy: 'opener', asset: 'BTC', side: 'down', price: 0.8, pnl: 0.38, won: true, ts: ago(i) });
+  assert.equal(S.openerVerdict(0.8, 20).blocked, false); // rentang harga gabungan untung
+  const dn = S.openerSideVerdict('CC', 'down', 20, now);
   assert.equal(dn.blocked, true);
-  assert.equal(dn.bucket, 'DOWN 0.70-0.85');
+  assert.equal(dn.bucket, 'CC DOWN');
   assert.equal(dn.n, 20);
-  assert.equal(S.openerVerdict(0.8, 20, now, 'opener', 'up').blocked, false);
+  assert.match(dn.reason, /beli CC DOWN terbukti rugi \(10\/20 menang, \$-12\.40 dalam 7 hari\)/);
+  assert.equal(S.openerSideVerdict('CC', 'up', 20, now).blocked, false);
+  assert.equal(S.openerSideVerdict('BTC', 'down', 20, now).blocked, false);
+  assert.equal(S.openerSideVerdict('ETH', 'down', 20, now).blocked, false); // tanpa data
+  assert.equal(S.openerSideVerdict('CC', 'down', 20, now + 8 * 86400_000).blocked, false); // kedaluwarsa
 
   const a = await setup();
   a.bot.learner.trades.push(...L.trades);
   await a.bot.tick();
   assert.equal(a.orders.length, 0);
   assert.match(a.entry.lastDecision, /terbukti rugi/);
+
+  // OPENER_LEARN_BY_SIDE: BTC UP terbukti rugi (rentang harga gabungan untung) -> dilewati hanya bila saklar menyala
+  const losing = [];
+  for (let i = 0; i < 20; i++) losing.push({ strategy: 'opener', asset: 'BTC', side: 'up', price: 0.6, pnl: i % 2 ? 0.38 : -1.62, won: !!(i % 2), ts: new Date(now - i * 60_000).toISOString() });
+  const offSide = await setup();
+  offSide.bot.learner.trades.push(...losing);
+  await offSide.bot.tick();
+  assert.equal(offSide.orders.length, 1);
+  const onSide = await setup({ cfgExtra: { openerLearnBySide: true } });
+  onSide.bot.learner.trades.push(...losing);
+  await onSide.bot.tick();
+  assert.equal(onSide.orders.length, 0);
+  assert.match(onSide.entry.lastDecision, /beli BTC UP terbukti rugi/);
 
   const b = await setup();
   b.bot.recentTrades.push({ ts: Date.now(), pnl: -6.5, won: false, strategy: 'opener' });
