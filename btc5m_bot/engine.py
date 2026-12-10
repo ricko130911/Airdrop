@@ -546,8 +546,8 @@ class BotEngine:
 
     def record_limit(self) -> str:
         """Uang asli, "rapor" aset & market. Hanya taruhan minimal (syarat untung diturunkan) bila:
-        1. aset sering kalah akhir-akhir ini (> record_max_losses kalah di record_window taruhan terakhir),
-        2. market ini (aset + durasi) rugi di market_window taruhan terakhirnya, atau
+        1. aset sering kalah akhir-akhir ini (> record_max_losses kalah di record_window ronde terakhir),
+        2. market ini (aset + durasi) rugi di market_window ronde terakhirnya, atau
         3. aset masih masa uji: belum punya proof_bets taruhan uang asli yang selesai.
         Hasilnya modal besar hanya dipakai di market yang terbukti untung."""
         e = self.edge
@@ -555,13 +555,13 @@ class BotEngine:
         if n > 0:
             count, losses = self.ledger.recent_record(self.asset, n)
             if losses > most:
-                return (f"rekor {self.asset}: {losses} kalah dari {count} taruhan terakhir -> hanya taruhan minimal "
+                return (f"rekor {self.asset}: {losses} kalah dari {count} ronde terakhir -> hanya taruhan minimal "
                         f"(normal lagi bila <= {most} kalah dari {n} terakhir)")
         if e.market_window > 0:
             count, pnl = self.ledger.market_record(self.asset, self.cfg.round_seconds, e.market_window)
             if pnl < 0:
-                return (f"rapor {self.label}: rugi ${-pnl:,.2f} di {count} taruhan terakhir -> hanya taruhan "
-                        f"minimal (normal lagi bila {e.market_window} taruhan terakhirnya untung)")
+                return (f"rapor {self.label}: rugi ${-pnl:,.2f} di {count} ronde terakhir -> hanya taruhan "
+                        f"minimal (normal lagi bila {e.market_window} ronde terakhirnya untung)")
         if e.proof_bets > 0:
             count, _ = self.ledger.recent_record(self.asset, e.proof_bets)
             if count < e.proof_bets:
@@ -758,7 +758,8 @@ class BotEngine:
             if tier == "normal":
                 # Lanjutan order bertahap: potongan berikutnya dari tembakan market ini (sisi sama).
                 mine = [b for b in own if not is_small(b) and b.get("sisi") == view.side]
-                cont = bool(mine) and rs.plan_side == view.side and rs.plan_total - rs.plan_filled > 0
+                cont = (bool(mine) and rs.plan_side == view.side and rs.plan_filled > 0
+                        and rs.plan_total - rs.plan_filled > 0)
                 if free and not cont and any(b.get("sisi") != view.side for b in own):
                     reason, hard = f"{self.label} sudah punya taruhan di sisi lain di ronde ini", True
                 elif free and not cont and any(not is_small(b) for b in own):
@@ -832,9 +833,22 @@ class BotEngine:
             self.edge_status = status
             self._miss(rs, miss)
             return
-        if not limit:
+        planned = False
+        if limit:
+            # Taruhan minimal: paling banyak SATU per market per ronde (pengaman: tidak pernah mengulang
+            # $2 di market & ronde yang sama), dan bukan bagian order bertahap.
+            self._end_plan(rs)
+            if free and self._own_bets(ledger, rs):
+                status["reason"] = (f"{self.label} sudah punya taruhan di ronde ini; taruhan minimal hanya "
+                                    "sekali per market per ronde")
+                self.edge_status = status
+                self._miss(rs, "batas")
+                rs.edge_done = True
+                return
+        else:
             stake, cap, why = self._order_piece(rs, view.side, stake, cap, min_profit, mode, tier, why,
                                                 st.taruhan_min, ask, fee)
+            planned = rs.plan_side == view.side and rs.plan_total > 0
         if stake <= 0:
             status["reason"] = why
             self.edge_status = status
@@ -842,6 +856,9 @@ class BotEngine:
             return
         result = trader.execute(view.side, stake, verdict.limit_price, rs.start, rs.end, mode=mode,
                                 min_stake=st.taruhan_min, min_profit=min_profit, max_stake=cap)
+        if result["status"] not in ("TERKIRIM", "SIMULASI") and rs.plan_filled <= 0:
+            self._end_plan(rs)               # potongan pertama tidak terkirim: jangan tinggalkan rencana
+            planned = False
         kind = miss_kind(result)
         self._miss(rs, "kecil" if tier == "kecil" and kind == "dikirim" else kind)
         stake = float(result.get("stake") or stake)
@@ -873,6 +890,7 @@ class BotEngine:
                         "worst_price": result.get("worst_price"), "limit": verdict.limit_price,
                         "slippage_bps": result.get("slippage_bps"), "try": rs.order_retries + 1,
                         "edge_scan": True, "tier": tier, "liquidity": result.get("liquidity"),
+                        "plan": planned,
                         "note": result.get("note"),
                         "best_ask": (result.get("book") or {}).get("best_ask")}
                 checks.append([bet["id"], result.get("order_id"), now + 90, now + ORDER_POLL, info])
@@ -1076,10 +1094,20 @@ class BotEngine:
             why = f"{why}; potongan terakhir order bertahap ${piece:,.2f}"
         return piece, min(cap, piece), why
 
+    @staticmethod
+    def _end_plan(rs: RoundState) -> None:
+        rs.plan_side, rs.plan_total, rs.plan_filled = None, 0.0, 0.0
+
+    def _own_bets(self, ledger: Ledger, rs: RoundState) -> list[dict]:
+        """Taruhan market ini (aset & durasi sama) di ronde ini."""
+        return [b for b in ledger.bets_ending_at(rs.end) if b.get("aset", "BTC") == self.asset
+                and int(b.get("durasi") or 300) == self.cfg.round_seconds
+                and b["ronde_mulai_epoch"] == rs.start]
+
     def _continue_plan(self, info: dict, bet: dict | None) -> None:
         """Potongan order bertahap TERISI: izinkan Edge scan mengirim potongan berikutnya."""
         rs = self.current
-        if (not info.get("edge_scan") or info.get("tier") != "normal" or rs is None
+        if (not info.get("edge_scan") or info.get("tier") != "normal" or not info.get("plan") or rs is None
                 or rs.start != info.get("start") or rs.plan_side != info.get("side")):
             return
         rs.plan_filled = round(rs.plan_filled + float((bet or {}).get("jumlah") or info.get("stake") or 0.0), 2)

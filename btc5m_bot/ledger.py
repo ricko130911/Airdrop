@@ -242,22 +242,32 @@ class Ledger:
     def is_min_size(self, bet: dict) -> bool:
         return is_min_size(bet, self.settings.taruhan_min)
 
-    def recent_record(self, asset: str, n: int = 10) -> tuple[int, int]:
-        """(jumlah, kalah) dari ``n`` taruhan selesai terakhir untuk satu aset (semua durasi)."""
-        with self.lock:
-            done = [b for b in self.bets if b["status"] in (WIN, LOSS)
-                    and str(b.get("aset") or "BTC").upper() == asset.upper()]
-        last = sorted(done, key=lambda b: b["id"])[-n:] if n > 0 else []
-        return len(last), sum(1 for b in last if b["status"] == LOSS)
-
-    def market_record(self, asset: str, duration: int, n: int = 10) -> tuple[int, float]:
-        """(jumlah, untung/rugi) dari ``n`` taruhan selesai terakhir satu market (aset + durasi)."""
+    def _rounds(self, asset: str, duration: int | None = None) -> list[dict]:
+        """Taruhan selesai satu aset digabung per ronde market (aset + durasi + mulai ronde), urut lama ->
+        baru. Potongan order bertahap / tembakan kecil + tambahan di ronde yang sama = SATU hasil."""
         with self.lock:
             done = [b for b in self.bets if b["status"] in (WIN, LOSS)
                     and str(b.get("aset") or "BTC").upper() == asset.upper()
-                    and int(b.get("durasi") or 300) == int(duration)]
-        last = sorted(done, key=lambda b: b["id"])[-n:] if n > 0 else []
-        return len(last), round(sum(b["pnl"] for b in last), 2)
+                    and (duration is None or int(b.get("durasi") or 300) == int(duration))]
+        rounds: dict[tuple, dict] = {}
+        for b in sorted(done, key=lambda b: b["id"]):
+            key = (int(b.get("durasi") or 300), b["ronde_mulai_epoch"])
+            r = rounds.setdefault(key, {"id": b["id"], "pnl": 0.0, "loss": False})
+            r["id"] = b["id"]
+            r["pnl"] = round(r["pnl"] + b["pnl"], 2)
+            r["loss"] = r["loss"] or b["status"] == LOSS
+        return sorted(rounds.values(), key=lambda r: r["id"])
+
+    def recent_record(self, asset: str, n: int = 10) -> tuple[int, int]:
+        """(jumlah, kalah) dari ``n`` ronde selesai terakhir untuk satu aset (semua durasi). Beberapa
+        taruhan di ronde market yang sama dihitung satu."""
+        last = self._rounds(asset)[-n:] if n > 0 else []
+        return len(last), sum(1 for r in last if r["loss"])
+
+    def market_record(self, asset: str, duration: int, n: int = 10) -> tuple[int, float]:
+        """(jumlah, untung/rugi) dari ``n`` ronde selesai terakhir satu market (aset + durasi)."""
+        last = self._rounds(asset, duration)[-n:] if n > 0 else []
+        return len(last), round(sum(r["pnl"] for r in last), 2)
 
     def bets_ending_at(self, round_end: int) -> list[dict]:
         """Taruhan (semua aset & durasi) yang rondenya berakhir di detik ini — untuk batas korelasi:

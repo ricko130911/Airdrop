@@ -233,15 +233,17 @@ Jadi tembak detik akhir hampir tidak pernah bisa terisi. Edge scan mencari pelua
   taruhan (taruhan besar hanya bila arah pasti). Versi tengah:
   `BOT_HANYA_PASTI=ya`, `BOT_PASTI_MULAI=0.80`, `BOT_PASTI_PENUH=0.95`. Ambang diatur dengan
   `BOT_PASTI_MULAI` (0.90) dan `BOT_PASTI_PENUH` (0.97).
-- **Aset yang sering kalah hanya taruhan minimal:** bila satu aset kalah lebih dari 1 kali di 10 taruhan
+- **Aset yang sering kalah hanya taruhan minimal:** bila satu aset kalah lebih dari 1 kali di 10 ronde
   uang asli terakhirnya (semua durasi), aset itu hanya boleh taruhan minimal sampai rekornya membaik.
+  Rekor dan rapor dihitung **per ronde market**: beberapa order di ronde yang sama (order bertahap,
+  tembakan kecil + tambahan) dihitung satu hasil.
   Untuk aset itu untung minimal diturunkan ke $0,40 (taruhan $2 hanya dibeli di harga ≤ ±83¢).
-  Dashboard dan `btc5m-live` menulis "rekor BNB: 3 kalah dari 10 taruhan terakhir". Atur dengan
+  Dashboard dan `btc5m-live` menulis "rekor BNB: 3 kalah dari 10 ronde terakhir". Atur dengan
   `BOT_REKOR_TARUHAN` (10) dan `BOT_REKOR_MAKS_KALAH` (1); `BOT_REKOR_TARUHAN=0` mematikannya.
 - **Rapor market: modal besar hanya untuk market yang terbukti.** Dua aturan lain juga membatasi ke
   taruhan minimal (untung minimal $0,40):
-  - **Market rugi:** market (aset + durasi, mis. BNB 15m) yang totalnya rugi di 10 taruhan terakhirnya.
-    Pesannya "rapor BNB 15m: rugi $18.64 di 5 taruhan terakhir". Normal lagi setelah 10 taruhan
+  - **Market rugi:** market (aset + durasi, mis. BNB 15m) yang totalnya rugi di 10 ronde terakhirnya.
+    Pesannya "rapor BNB 15m: rugi $18.64 di 5 ronde terakhir". Normal lagi setelah 10 ronde
     terakhirnya untung. Atur dengan `BOT_REKOR_MARKET` (10, 0 = mati).
   - **Masa uji:** aset yang belum punya 5 taruhan uang asli selesai (mis. saham baru). Pesannya
     "masa uji SPY: baru 1/5 taruhan uang asli". Atur dengan `BOT_BUKTI_TARUHAN` (5, 0 = mati).
@@ -310,6 +312,7 @@ Taruhan sebesar **taruhan minimal** (bawaan $2) boleh dibeli di **semua market y
   likuiditas tipis), bot tetap membeli **$2** di market itu.
 - Taruhan $2 memakai untung minimal **$0,40** (taruhan $2 tidak bisa untung $2 kecuali harga ≤ 50¢);
   sama seperti taruhan $2 dari rapor market.
+- Taruhan $2 paling banyak **satu per market per ronde**.
 - Kalah taruhan $2 hanya menjeda **market itu** (mis. BTC 15m) 30 menit; BTC 5m/1h dan aset lain tetap jalan.
 - Rugi terburuk satu hari = batas rugi harian + taruhan $2 yang masih terbuka saat batas tercapai.
   Bila ingin dibatasi, isi `BOT_MAKS_MIN_TERBUKA` (mis. 10 = paling banyak 10 taruhan $2 terbuka bersamaan).

@@ -827,7 +827,7 @@ def test_market_report_card_limits_unproven_and_losing_markets(fake_api, edge_li
     led.last_loss, led.last_loss_asset = 0.0, {}
     assert led.market_record("BTC", 300, 10) == (6, -15.0)
     assert led.market_record("BTC", 900, 10) == (0, 0.0)         # market lain aset sama tidak ikut
-    assert eng.record_limit().startswith("rapor BTC 5m: rugi $15.00 di 6 taruhan terakhir")
+    assert eng.record_limit().startswith("rapor BTC 5m: rugi $15.00 di 6 ronde terakhir")
     assert "rapor BTC 5m" in eng.mode_note()
     eng.edge = replace(eng.edge, market_window=0)                # dimatikan
     assert eng.record_limit() == ""
@@ -1063,3 +1063,41 @@ def test_status_shows_free_min_bets():
     out = format_status(data, now=ROUND)
     assert "sisa $4.00 untuk taruhan besar" in out and "maks 2 taruhan besar per waktu selesai" in out
     assert "Taruhan $2 bebas" in out and "terbuka sekarang 3 ($6.00)" in out
+
+
+def test_no_repeat_min_bets_after_skipped_staged_order(fake_api, edge_live):
+    """Kejadian VPS 10-12 19:15: order bertahap pertama DILEWATI (rencana tertinggal), lalu taruhan $2
+    cadangan yang terisi dianggap potongan rencana -> BTC 15m membeli $2 enam kali di ronde yang sama."""
+    eng, clock = edge_live
+    eng.edge = replace(eng.edge, order_chunk=8.0)
+    eng.ledger.update_settings(batas_rugi_harian=20)
+    _filled(eng)
+    real = eng.trader.execute
+    eng.trader.execute = lambda *a, **k: {"status": "DILEWATI", "reason": "harga app bergerak di atas batas"}
+    checks = []
+    eng._edge_scan(checks=checks)                                # rencana besar dibuat, order dilewati
+    eng.trader.execute = real
+    # market lain membuka taruhan besar: sisa batas rugi taruhan besar habis -> hanya $2
+    eng.ledger.add_bet(eng.current.end + 300 - 3600, "NAIK", 19, 23, now=clock.t, source="edge",
+                       asset="ETH", duration=3600)
+    for _ in range(8):
+        eng._edge_scan(checks=checks)
+        while checks:
+            eng._check_order(checks[0], checks)
+    own = [b for b in eng.ledger.bets_ending_at(eng.current.end) if b["aset"] == "BTC"]
+    assert len(fake_api.orders) == 1 and len(own) == 1 and own[0]["jumlah"] == 2.0
+
+
+def test_record_counts_market_rounds_not_orders(tmp_path):
+    from btc5m_bot.ledger import Ledger
+
+    led = Ledger(str(tmp_path))
+    for i in range(6):                                           # 6 order di satu ronde BTC 15m: kalah
+        led.add_bet(ROUND, "NAIK", 2, 2.7, now=ROUND + i, source="edge", duration=900)
+    led.settle_round(ROUND, 100.0, 99.0)
+    for k in range(1, 4):                                        # 3 ronde BTC 5m menang
+        led.add_bet(ROUND + 300 * k, "NAIK", 10, 12, now=ROUND + 300 * k, source="edge")
+        led.settle_round(ROUND + 300 * k, 100.0, 101.0)
+    assert led.recent_record("BTC", 10) == (4, 1)                # dulu: (9, 6)
+    assert led.market_record("BTC", 900, 10) == (1, -12.0)
+    assert led.market_record("BTC", 300, 2) == (2, 4.0)

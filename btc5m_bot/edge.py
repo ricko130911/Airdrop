@@ -83,11 +83,11 @@ class EdgeSettings:
     sure_only: bool = False
     sure_start: float = 0.90
     sure_full: float = 0.97
-    # Rekor per aset (uang asli): lebih dari record_max_losses kalah di record_window taruhan terakhir
+    # Rekor per aset (uang asli): lebih dari record_max_losses kalah di record_window ronde terakhir
     # aset itu -> hanya taruhan minimal sampai rekornya membaik.
     record_window: int = 10
     record_max_losses: int = 1
-    # Rapor market (uang asli): market (aset + durasi) yang RUGI di market_window taruhan terakhirnya,
+    # Rapor market (uang asli): market (aset + durasi) yang RUGI di market_window ronde terakhirnya,
     # atau aset yang belum punya proof_bets taruhan uang asli selesai (masa uji), hanya boleh taruhan
     # minimal. Modal besar hanya dipakai di market yang terbukti untung. 0 = mati.
     market_window: int = 10
