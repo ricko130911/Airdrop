@@ -292,6 +292,21 @@ Makin mahal harganya, makin besar yang dipertaruhkan untuk untung yang sama. Con
 lebih dari 19 menang untuk setiap 1 kalah. Dengan untung minimal $2, tembakan kecil (biasanya di harga
 ≥ 87¢) jadi jarang. Pantau hasilnya di tabel Live per market.
 
+### Uptime uang asli
+
+Menunjukkan sudah berapa lama bot berjalan dengan uang asli, dihitung dari **taruhan uang asli pertama**
+yang tercatat. Angkanya terus berjalan dan selalu tampil:
+
+- Dashboard: bilah status bawah (💰 `5h 03:12:08`, h = hari) dan kotak **⏱ UPTIME UANG ASLI** di buku uang asli,
+  lengkap dengan tanggal mulainya.
+- Telegram (hanya uang asli): setiap hasil menang/kalah menulis "⏱ Uang asli berjalan 5 hari 3 jam 12 menit".
+- `btc5m-live`: baris "⏱ Uang asli berjalan: … (sejak …)".
+
+Waktu mulai disimpan di `data/mulai.json` dan tidak bergeser bila taruhan lama dihapus. Order yang gagal
+(catatannya dihapus) tidak dihitung sebagai awal. Data lama otomatis memakai taruhan selesai paling awal di
+`taruhan.csv`. Untuk memulai hitungan dari nol, hentikan bot lalu hapus `data/mulai.json` *dan* catatan
+taruhan lama.
+
 ### Target untung harian (bawaan $50)
 
 Setelah untung uang asli **hari ini** (taruhan yang sudah selesai, sejak 00:00 zona waktu bot) mencapai

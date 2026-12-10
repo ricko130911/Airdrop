@@ -528,6 +528,10 @@
   .book-num.neg { color: #ff6b85; text-shadow: 0 0 22px rgba(255,69,102,.6); }
   .book-sub { font: 500 12px/1.4 var(--mono); color: var(--text-secondary); }
   .book-sub b { color: var(--text-primary); }
+  .book-up { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 2px 0 8px; padding: 6px 10px; border-radius: 10px;
+             background: rgba(255,200,61,.08); border: 1px solid rgba(255,200,61,.3); box-shadow: 0 0 18px rgba(255,200,61,.08); font: 500 11.5px/1.3 var(--mono); color: #c9a44a; }
+  .book-up b { font: 800 17px/1.1 var(--mono); color: #ffe08a; letter-spacing: .3px; text-shadow: 0 0 14px rgba(255,200,61,.6); }
+  .book-up small { font: inherit; color: var(--text-secondary); }
   .book-chart { position: relative; min-height: 110px; }
   .book-chart canvas { position: absolute; inset: 0; }
   .book-chart span { position: absolute; right: 4px; top: 0; font: 500 10px/1 var(--mono); color: var(--text-muted); }
@@ -608,7 +612,11 @@
   .statusbar .sb-sep { color: #33466b; }
   .statusbar .sb-prog { width: 70px; height: 7px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; flex: none; }
   .statusbar .sb-prog i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--ng), var(--nc)); box-shadow: 0 0 10px var(--ng); transition: width 1s; }
-  @media (max-width: 420px) { .statusbar { gap: 7px; font-size: 11px; } .statusbar .sb-wide { display: none; } .statusbar .sb-prog { width: 46px; } }
+  .statusbar .sb-up { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 5px; color: #ffe08a;
+                       background: rgba(255,200,61,.12); box-shadow: inset 0 0 0 1px rgba(255,200,61,.28); text-shadow: 0 0 10px rgba(255,200,61,.55); }
+  .statusbar .sb-up small { font: inherit; color: #c9a44a; text-shadow: none; }
+  @media (max-width: 420px) { .statusbar { gap: 7px; font-size: 11px; } .statusbar .sb-wide { display: none; } .statusbar .sb-prog { display: none; } }
+  @media (max-width: 380px) { .statusbar #sbMarket { display: none; } }
   .toast { bottom: 58px; }
 
   @media (prefers-reduced-motion: reduce) {
@@ -769,6 +777,8 @@
         <div class="book-main">
           <div class="book-lbl">BUKU UANG ASLI · TOTAL UNTUNG/RUGI</div>
           <b class="book-num num" id="acTotal">–</b>
+          <div class="book-up" id="acUp" title="Dihitung dari taruhan uang asli pertama yang tercatat; terus berjalan selama bot hidup">
+            <span>⏱ UPTIME UANG ASLI</span><b id="acUpTxt">–</b><small id="acUpSince"></small></div>
           <div class="book-sub">ROI <b id="acRoi">–</b> · dari modal <b id="acModalTxt">–</b></div>
           <div class="book-sub" id="acDays"></div>
         </div>
@@ -861,6 +871,7 @@
 <div class="winpop" id="winPop" role="status" aria-live="polite"><small id="winPopTag">UANG ASLI · MENANG</small><b class="num" id="winPopNum">+$0.00</b><span id="winPopSub"></span></div>
 <div class="statusbar" id="statusBar">
   <span class="sb-live" id="sbLive"><i></i><b id="sbConn">LIVE</b></span>
+  <span class="sb-up num" id="sbUp" title="Lama bot berjalan dengan uang asli (sejak taruhan uang asli pertama)">💰<small class="sb-wide">uang asli</small><b id="sbUpTxt">–</b></span>
   <span id="sbMarket">–</span><span id="sbLeft" class="num">--:--</span><span class="sb-sep">│</span>
   <span class="sb-wide">hari ini</span><span id="sbToday" class="num">–</span><span class="sb-prog"><i id="sbProg"></i></span><span id="sbGoal" class="num">–</span>
   <span class="sb-sep sb-wide">│</span><span id="sbWL" class="num sb-wide">–</span>
@@ -1010,6 +1021,24 @@ function updateStatusBar(a) {
   setText("sbGoal", target > 0 ? `🎯${Math.round(share * 100)}%` : "target mati");
   $("statusBar").title = target > 0 ? `Target harian ${money(target)}: ${Math.round(share * 100)}% tercapai` : "Target harian mati";
   setText("sbWL", `${a.wins ?? 0}/${a.losses ?? 0} · saldo ${money(a.balance)}`);
+}
+function fmtUp(sec, long) {
+  sec = Math.max(0, Math.floor(sec));
+  const f = (n) => String(n).padStart(2, "0");
+  const d = Math.floor(sec / 86400), clock = `${f(Math.floor(sec % 86400 / 3600))}:${f(Math.floor(sec % 3600 / 60))}:${f(sec % 60)}`;
+  return d ? `${d}${long ? " hari " : "h "}${clock}` : clock;
+}
+function updateUptime() {
+  const since = S.account && S.account.live_since;
+  if (!since) { setText("sbUpTxt", "belum mulai"); setText("acUpTxt", "belum ada taruhan"); return; }
+  const sec = serverNow() - since;
+  setText("sbUpTxt", fmtUp(sec, false));
+  setText("acUpTxt", fmtUp(sec, true));
+  const when = `sejak ${dmy(since)}/${zoned(since)[S.zone == null ? "getFullYear" : "getUTCFullYear"]()} ${hms(since, false)}`;
+  if (S.upSince !== when) {
+    S.upSince = when; setText("acUpSince", when);
+    $("sbUp").title = `Bot berjalan dengan uang asli ${when} (taruhan uang asli pertama)`;
+  }
 }
 function pulseNode(id, cls) {
   const n = $(id); if (!n) return;
@@ -2045,6 +2074,7 @@ function frame() {
     $("nowTxt").textContent = hms(now) + (S.zone != null ? ` UTC${S.zone >= 0 ? "+" : "−"}${Math.abs(S.zone / 60)}` : "");
     setText("sbLeft", countdown(left));
   }
+  updateUptime();
   draw();
   drawEquity();
   requestAnimationFrame(frame);

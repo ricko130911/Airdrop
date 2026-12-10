@@ -71,6 +71,11 @@ class Ledger:
         self.data_dir = data_dir
         self.path = os.path.join(data_dir, "taruhan.csv") if data_dir else None
         self.settings_path = os.path.join(data_dir, "akun.json") if data_dir else None
+        # Waktu taruhan uang asli pertama (untuk "uptime uang asli"); disimpan terpisah supaya tidak
+        # bergeser bila taruhan lama dihapus. Hanya taruhan yang sudah selesai yang dicatat permanen:
+        # order gagal dihapus dari catatan dan tidak boleh menjadi awal hitungan.
+        self.start_path = os.path.join(data_dir, "mulai.json") if data_dir else None
+        self.first_bet_at: float | None = None
         self.lock = threading.Lock()
         self.bets: list[dict] = []
         self.settings = AccountSettings()
@@ -100,6 +105,36 @@ class Ledger:
                         self.bets.append(_parse_row(row))
                     except (KeyError, ValueError):
                         continue
+        if self.start_path and os.path.exists(self.start_path):
+            try:
+                with open(self.start_path, encoding="utf-8") as fh:
+                    value = json.load(fh).get("taruhan_pertama")
+                self.first_bet_at = float(value) if value else None
+            except (ValueError, TypeError, AttributeError, json.JSONDecodeError):
+                self.first_bet_at = None
+        # Data lama (sebelum fitur ini): ambil dari taruhan selesai paling awal.
+        self._remember_start(b["waktu"] for b in self.bets if b["status"] != OPEN)
+
+    def _remember_start(self, times) -> None:
+        """Simpan waktu taruhan pertama bila ada yang lebih awal dari yang tercatat."""
+        earliest = min(times, default=None)
+        if earliest is None or (self.first_bet_at is not None and self.first_bet_at <= earliest):
+            return
+        self.first_bet_at = float(earliest)
+        if self.start_path:
+            tmp = self.start_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"taruhan_pertama": self.first_bet_at}, fh)
+            os.replace(tmp, self.start_path)
+
+    def live_since(self) -> float | None:
+        """Awal "uptime uang asli": taruhan pertama (yang selesai, atau yang masih terbuka bila lebih awal)."""
+        with self.lock:
+            times = [b["waktu"] for b in self.bets]
+            first = self.first_bet_at
+        if first is not None:
+            times.append(first)
+        return min(times, default=None)
 
     def _save(self) -> None:
         if not self.path:
@@ -241,6 +276,7 @@ class Ledger:
                 settled.append(dict(bet))
             if settled:
                 self._save()
+                self._remember_start(b["waktu"] for b in settled)
         return settled
 
     # ------------------------------------------------------------------ ringkasan
@@ -303,6 +339,7 @@ class Ledger:
             d["staked"] = round(d["staked"] + b["jumlah"], 2)
         by_day = sorted(days.values(), key=lambda d: -d["day_start"])[:7]
         target = s.target_harian
+        since = self.live_since()
         return {
             "settings": asdict(s),
             "balance": balance,
@@ -320,6 +357,8 @@ class Ledger:
             "target_today": target,
             "target_hit": target > 0 and pnl_today >= target,
             "by_day": by_day,
+            "live_since": since,
+            "live_for": max(now - since, 0.0) if since is not None else None,
             "recent": sorted(bets, key=lambda b: b["id"], reverse=True)[:30],
             "by_asset": by_asset,
             "by_market": by_market,
@@ -330,6 +369,23 @@ def _day_start(zone_offset_minutes: int | None, now: float | None) -> float:
     now = now if now is not None else time.time()
     offset = (zone_offset_minutes or 0) * 60
     return (now + offset) // 86400 * 86400 - offset
+
+
+def fmt_uptime(seconds: float | None, with_seconds: bool = False) -> str:
+    """Lama berjalan dalam bahasa Indonesia, mis. "5 hari 3 jam 12 menit"."""
+    if seconds is None:
+        return "–"
+    total = int(max(seconds, 0))
+    days, rest = divmod(total, 86400)
+    hours, rest = divmod(rest, 3600)
+    minutes, secs = divmod(rest, 60)
+    parts = [f"{days} hari"] if days else []
+    if days or hours:
+        parts.append(f"{hours} jam")
+    parts.append(f"{minutes} menit")
+    if with_seconds or total < 60:
+        parts.append(f"{secs} detik")
+    return " ".join(parts)
 
 
 def is_small(bet: dict) -> bool:

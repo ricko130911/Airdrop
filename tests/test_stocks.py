@@ -734,3 +734,65 @@ def test_status_shows_target_and_days():
     assert "🎯 Target harian $50.00: hari ini +$12.50, kurang $37.50" in text
     assert "Per hari (uang asli, 7 hari terakhir):" in text
     assert "+$55.00  ROI +45.8% 🎯" in text and "+$12.50  ROI +31.2%" in text
+
+
+def test_ledger_remembers_first_real_money_bet(tmp_path):
+    import json
+
+    from btc5m_bot.ledger import Ledger
+
+    led = Ledger(str(tmp_path))
+    assert led.live_since() is None and led.summary(0, now=ROUND)["live_for"] is None
+    # Order pertama gagal -> catatan dihapus: tidak boleh jadi awal uptime.
+    failed = led.add_bet(ROUND, "NAIK", 5, 9, now=ROUND - 100)
+    assert led.live_since() == ROUND - 100          # sementara terbuka: ikut dihitung
+    led.delete_bet(failed["id"])
+    assert led.live_since() is None and not (tmp_path / "mulai.json").exists()
+    bet = led.add_bet(ROUND, "NAIK", 5, 9, now=ROUND + 10)
+    led.settle_round(ROUND, 100.0, 101.0)
+    s = led.summary(0, now=ROUND + 3 * 86400 + 3600)
+    assert s["live_since"] == ROUND + 10 and s["live_for"] == 3 * 86400 + 3600 - 10
+    assert json.loads((tmp_path / "mulai.json").read_text())["taruhan_pertama"] == ROUND + 10
+    led.delete_bet(bet["id"])                        # dihapus belakangan: awal tetap
+    assert Ledger(str(tmp_path)).live_since() == ROUND + 10
+
+
+def test_ledger_first_bet_migrates_from_old_data(tmp_path):
+    from btc5m_bot.ledger import Ledger
+
+    led = Ledger(str(tmp_path))
+    for k, when in enumerate((ROUND + 600, ROUND + 60)):
+        led.add_bet(ROUND + k * 300, "TURUN", 5, 9, now=when)
+        led.settle_round(ROUND + k * 300, 100.0, 99.0)
+    (tmp_path / "mulai.json").unlink()               # data sebelum fitur ini
+    assert Ledger(str(tmp_path)).live_since() == ROUND + 60
+    assert (tmp_path / "mulai.json").exists()
+
+
+def test_fmt_uptime_and_messages():
+    from btc5m_bot.ledger import fmt_uptime
+    from btc5m_bot.status import format_status
+    from btc5m_bot.telegram import Telegram
+
+    assert fmt_uptime(None) == "–"
+    assert fmt_uptime(42) == "0 menit 42 detik"
+    assert fmt_uptime(3 * 60 + 5) == "3 menit"
+    assert fmt_uptime(2 * 3600 + 7 * 60) == "2 jam 7 menit"
+    assert fmt_uptime(5 * 86400 + 3 * 3600 + 12 * 60 + 8) == "5 hari 3 jam 12 menit"
+    assert fmt_uptime(86400 + 9, with_seconds=True) == "1 hari 0 jam 0 menit 9 detik"
+
+    tg = Telegram("t", "c")
+    bet = {"status": "MENANG", "sisi": "NAIK", "ronde_mulai_epoch": ROUND, "jumlah": 10.0,
+           "untuk_dimenangkan": 14.0, "pnl": 4.0, "aset": "BTC", "durasi": 300, "waktu": ROUND + 10}
+    acc = {"balance": 150.0, "wins": 5, "losses": 1, "pnl_today": 4.0, "live_since": ROUND - 90000,
+           "live_for": 90000.0}
+    assert "⏱ Uang asli berjalan <b>1 hari 1 jam 0 menit</b>" in tg.fmt_result(bet, acc)
+    assert "Uang asli berjalan" not in tg.fmt_result(bet, {**acc, "live_since": None, "live_for": None})
+    start = tg.fmt_start("nyata", "Edge scan", "0x1", 150.0, summary=acc, today_bets=[])
+    assert "Uang asli berjalan <b>1 hari 1 jam 0 menit</b>" in start
+
+    day = 86400 * 20000
+    text = format_status({"zone_offset_minutes": 420, "account": {"settings": {}, "live_since": day}},
+                         now=day + 2 * 86400 + 5 * 3600 + 61)
+    assert "⏱ Uang asli berjalan: 2 hari 5 jam 1 menit (sejak 04-10-2024 07:00)" in text
+    assert "belum ada taruhan uang asli" in format_status({"account": {"settings": {}}}, now=day)

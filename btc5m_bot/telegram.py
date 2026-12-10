@@ -15,6 +15,8 @@ from typing import Callable
 
 import requests
 
+from .ledger import fmt_uptime
+
 LINE = "━━━━━━━━━━━━━━━━━━"
 
 
@@ -22,6 +24,13 @@ def tf_label(seconds: int) -> str:
     from .rounds import tf_label as _label
 
     return _label(seconds)
+
+
+def uptime_line(summary: dict | None) -> str:
+    """'⏱ Uang asli berjalan 5 hari 3 jam 12 menit' (kosong bila belum pernah bertaruh)."""
+    if not summary or summary.get("live_for") is None:
+        return ""
+    return f"⏱ Uang asli berjalan <b>{fmt_uptime(summary['live_for'])}</b>"
 
 
 def _e(value: object) -> str:
@@ -172,7 +181,8 @@ class Telegram:
             lines += [LINE, f"💼 Saldo <b>{money(summary.get('balance'))}</b> · Hari ini "
                             f"<b>{money(summary.get('pnl_today'), True)}</b>",
                       f"📊 {summary.get('wins', 0)} menang / {summary.get('losses', 0)} kalah"
-                      + (f" · ROI {summary['roi'] * 100:+.1f}%" if summary.get("roi") is not None else "")]
+                      + (f" · ROI {summary['roi'] * 100:+.1f}%" if summary.get("roi") is not None else ""),
+                      uptime_line(summary)]
             if not won and summary.get("stop_today"):
                 lines.append("⛔ <b>Batas rugi harian tercapai</b> — bot berhenti menembak hari ini.")
             target = float(summary.get("target_today") or 0.0)
@@ -210,7 +220,8 @@ class Telegram:
                  f"🕐 {self._time(time.time(), True)}"]
         if summary is not None:
             lines += [LINE, f"📊 <b>Rekap hari ini</b>: {summary.get('wins', 0)} menang / "
-                            f"{summary.get('losses', 0)} kalah · <b>{money(summary.get('pnl_today'), True)}</b>"]
+                            f"{summary.get('losses', 0)} kalah · <b>{money(summary.get('pnl_today'), True)}</b>",
+                      uptime_line(summary)]
             for b in (today_bets or [])[:8]:
                 icon = {"MENANG": "✅", "KALAH": "❌"}.get(b.get("status"), "⏳")
                 pnl = b.get("pnl")
@@ -219,4 +230,4 @@ class Telegram:
                              f"<code>{money(float(b.get('jumlah') or 0))}</code>"
                              + (f" → <b>{money(pnl, True)}</b>" if pnl is not None else " (terbuka)"))
         lines += [LINE, "Notifikasi: beli · menang · kalah · order gagal"]
-        return "\n".join(lines)
+        return "\n".join(line for line in lines if line)

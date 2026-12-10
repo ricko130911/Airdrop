@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.request
 
+from .ledger import fmt_uptime
 from .rounds import tf_of
 
 MODE_TXT = {"nyata": "💰 ASLI", "simulasi": "🧪 SIM", "off": "⏹ OFF"}
@@ -82,6 +83,11 @@ def format_status(data: dict, now: float | None = None) -> str:
                  + (f"batas rugi harian {_money(limit)} (sisa {_money(acc.get('loss_room_today'))})"
                     if limit else "tanpa batas rugi harian")
                  + (f" · maks {edge['max_bets_per_round']} taruhan per waktu selesai" if edge.get("max_bets_per_round") else ""))
+    if acc.get("live_since"):
+        lines.append(f"⏱ Uang asli berjalan: {fmt_uptime(now - acc['live_since'])} "
+                     f"(sejak {_clock(acc['live_since'], zone, '%d-%m-%Y %H:%M')})")
+    else:
+        lines.append("⏱ Uang asli berjalan: belum ada taruhan uang asli")
     if acc.get("stop_today"):
         lines.append("⛔ Batas rugi harian tercapai: bot berhenti membeli sampai besok.")
     target = st.get("target_harian") or 0
