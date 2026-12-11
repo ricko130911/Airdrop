@@ -369,10 +369,18 @@ lembar), lalu menyamakan catatan:
 
 Aturan market (tombol "Aturan-aturan" di app): NAIK bila harga akhir > harga awal, TURUN bila lebih
 rendah, **50-50 hanya bila keduanya persis sama**. Sumber resminya Chainlink (mid-price order book
-Binance); bila data Chainlink tidak bisa dipakai, dipakai konsensus sumber tepercaya. Jadi Seri pada ronde
-yang harganya jelas bergerak **tidak sesuai aturan**. Penyebab yang paling mungkin adalah data harga
-pemasok yang macet (*stale*). Predict.fun (penyedia market di Binance Wallet) pernah mengganti rugi
-pengguna untuk masalah data seperti ini (2 Des 2026).
+Binance); bila data Chainlink tidak bisa dipakai, dipakai konsensus sumber tepercaya.
+
+Kasus nyata (BTC 5m, 11-12-2026 15:05–15:10 WIB): harga awal **dan** akhir resmi tercatat persis
+46,280.61, yaitu harga BTC ±1 menit sebelum ronde. Padahal pasar Binance bergerak 46,339.23 → 46,423.88
+(naik +$84). Data harga resmi **macet** (*stale*), jadi market diselesaikan 50-50 dan NAIK $20 hanya
+kembali $11.09. Predict.fun (penyedia market di Binance Wallet) pernah mengganti rugi pengguna untuk masalah
+data harga seperti ini (2 Des 2026).
+
+**Pengaman (bawaan aktif):** di ronde kripto yang **target resminya beda > 0,05% dari harga Binance saat
+ronde mulai** (BTC ±$23), bot tidak menembak, termasuk balik arah. Target yang janggal adalah
+satu-satunya tanda data resmi macet yang terlihat sebelum membeli; pada kasus di atas selisihnya
+−$58.62. `BOT_JAGA_TARGET=tidak` mematikannya.
 
 Cek semua ronde Anda dengan:
 
@@ -383,13 +391,16 @@ btc5m-hasil --semua      # semua ronde, termasuk menang/kalah biasa
 ```
 
 Untuk tiap ronde ditampilkan: harga awal & akhir resmi dari data market Binance, hasil menurut aturan,
-harga spot Binance (kripto) sebagai pembanding, berapa yang dibayar, dan berapa yang seharusnya dibayar
-menurut aturan. Ronde bertanda **⚠️ TIDAK SESUAI ATURAN** beserta ringkasan selisihnya bisa dikirim ke
-**Customer Service Binance** (chat di app) bersama screenshot market tersebut. Perintah ini hanya membaca
+harga spot Binance (kripto) sebagai pembanding, berapa yang dibayar, dan berapa yang seharusnya dibayar.
+Tanda **⚠️ TIDAK SESUAI ATURAN** berarti pembayaran berbeda dari harga resmi yang tercatat. Tanda
+**⚠️ DATA RESMI MACET** berarti harga resmi beda > 0,05% dari pasar Binance, atau awal = akhir persis
+padahal pasar bergerak. Daftar ini beserta selisihnya bisa dikirim ke **Customer Service Binance** (chat
+di app) bersama screenshot market tersebut. Perintah ini hanya membaca
 dan tidak menampilkan API key.
 
 ```bash
 BOT_HASIL_RESMI=ya                # tidak = matikan pencocokan hasil resmi
+BOT_JAGA_TARGET=ya                # tidak = tetap menembak walau target resmi janggal
 ```
 
 ### Untung minimal per taruhan (bawaan $2)

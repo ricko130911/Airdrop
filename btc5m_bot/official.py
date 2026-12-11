@@ -192,6 +192,20 @@ def rule_side(start_price: float | None, end_price: float | None) -> str | None:
     return "TURUN" if end_price < start_price else "SERI"
 
 
+STALE_GAP = 0.0005     # harga resmi beda > 0,05% dari pasar Binance (BTC ±$23)
+STALE_MOVE = 0.0002    # pasar bergerak > 0,02% tetapi harga awal & akhir resmi sama persis
+
+
+def stale_official(start_price: float | None, end_price: float | None,
+                   spot_start: float | None, spot_end: float | None) -> bool:
+    """Data harga resmi janggal/macet menurut harga pasar Binance di detik yang sama."""
+    if None in (start_price, end_price, spot_start, spot_end) or not spot_start:
+        return False
+    if start_price == end_price and abs(spot_end - spot_start) > spot_start * STALE_MOVE:
+        return True
+    return max(abs(start_price - spot_start), abs(end_price - spot_end)) > spot_start * STALE_GAP
+
+
 def official_side(ratios: dict[str, float] | None) -> str | None:
     if not ratios:
         return None
@@ -271,6 +285,10 @@ def audit(api, wallet: str, since: float, now: float | None = None, rest=None,
                     row["spot_rule"] = rule_side(row["spot_start"], row["spot_end"])
             except Exception:  # noqa: BLE001 - harga spot hanya pembanding
                 pass
+        row["stale"] = stale_official(start_price, end_price, row["spot_start"], row["spot_end"])
+        market = row["spot_rule"]
+        row["market_mismatch"] = bool(row["stale"] and market and paid_side and market != paid_side
+                                      and not row["anomaly"])
         for p in plist:
             side = outcome_side(str(p.get("outcomeName") or ""))
             shares, cost = _amount(p.get("shares")), _amount(p.get("totalCost"))
@@ -279,7 +297,11 @@ def audit(api, wallet: str, since: float, now: float | None = None, rest=None,
             fair = None
             if shares is not None and expected and side:
                 fair = shares * (1.0 if expected == side else 0.5 if expected == "SERI" else 0.0)
+            fair_market = None
+            if shares is not None and market and side:
+                fair_market = shares * (1.0 if market == side else 0.5 if market == "SERI" else 0.0)
             row["positions"].append({"side": side, "shares": shares, "cost": cost, "paid": paid, "fair": fair,
+                                     "fair_market": fair_market,
                                      "claim": _amount(p.get("claimAmount")),
                                      "final_outcome": p.get("finalOutcome"), "is_winner": p.get("isWinner"),
                                      "redeem_status": p.get("redeemStatus")})
@@ -314,18 +336,21 @@ def format_audit(rows: list[dict], zone=None, show_all: bool = False, hours: flo
         tz = " WIB" if hours_off == 7 else f" UTC{hours_off:+g}"
     draws = [r for r in rows if r["official"] == "SERI"]
     bad = [r for r in rows if r["anomaly"]]
+    stale = [r for r in rows if r.get("market_mismatch")]
     lines = [f"HASIL RESMI BINANCE · {len(rows)} ronde dengan posisi Anda"
              + (f" ({hours:g} jam terakhir)" if hours else ""),
              "Aturan market: NAIK bila harga akhir > harga awal, TURUN bila lebih rendah, 50-50 (Seri) HANYA bila",
              "persis sama. Sumber resmi: Chainlink (mid-price order book Binance), lihat \"Aturan-aturan\" di app.", ""]
-    shown = rows if show_all else [r for r in rows if r["anomaly"] or r["official"] == "SERI"]
+    shown = rows if show_all else [r for r in rows if r["anomaly"] or r.get("market_mismatch")
+                                   or r["official"] == "SERI"]
     if not shown:
         lines.append("Tidak ada ronde Seri atau yang tidak sesuai aturan. ✓")
     short_total = 0.0
     for r in shown:
         length = r.get("length")
         tf = {300: "5m", 900: "15m", 3600: "1h"}.get(length or 0, f"{(length or 0) // 60}m")
-        mark = "⚠️ TIDAK SESUAI ATURAN" if r["anomaly"] else ("½ SERI" if r["official"] == "SERI" else "✓")
+        mark = ("⚠️ TIDAK SESUAI ATURAN" if r["anomaly"] else "⚠️ DATA RESMI MACET" if r.get("market_mismatch")
+                else "½ SERI" if r["official"] == "SERI" else "✓")
         lines.append(f"{mark} · {clock(r['start'], '%d-%m %H:%M')}–{clock(r['end'], '%H:%M')}{tz} · "
                      f"{r.get('asset') or '?'} {tf} · topik {r['topic_id']}")
         if r["start_price"] is not None and r["end_price"] is not None:
@@ -337,6 +362,14 @@ def format_audit(rows: list[dict], zone=None, show_all: bool = False, hours: flo
         if r.get("spot_rule"):
             lines.append(f"   Harga spot Binance:     awal {_price(r['spot_start'])} → akhir {_price(r['spot_end'])} "
                          f"= {r['spot_rule']}")
+        if r.get("stale") and r["start_price"] is not None and r.get("spot_start") is not None:
+            gap_a = r["start_price"] - r["spot_start"]
+            gap_b = r["end_price"] - r["spot_end"]
+            lines.append(f"   ⚠️ Data resmi janggal: beda {gap_a:+,.2f} (awal) / {gap_b:+,.2f} (akhir) dari pasar Binance"
+                         + ("; awal = akhir PERSIS sama -> data harga resmi kemungkinan macet" if
+                            r["start_price"] == r["end_price"] else ""))
+            lines.append(f"      Aturan: bila data Chainlink tidak bisa dipakai -> konsensus sumber tepercaya "
+                         f"(pasar: {r['spot_rule']})")
         ratios = " / ".join(f"{s} {v:g}" for s, v in sorted(r["ratios"].items()))
         lines.append(f"   Dibayar Binance: {r['official'] or 'belum selesai'}" + (f" ({ratios} per lembar)" if ratios else "")
                      + (f" · error: {r['error']}" if r.get("error") else ""))
@@ -350,12 +383,17 @@ def format_audit(rows: list[dict], zone=None, show_all: bool = False, hours: flo
                 short = fair - paid
                 short_total += short
                 text += f"; sesuai aturan seharusnya {_usd(fair)} -> selisih {_usd(short, True)}"
+            elif r.get("market_mismatch") and p.get("fair_market") is not None and paid is not None:
+                short = p["fair_market"] - paid
+                short_total += short
+                text += f"; sesuai harga pasar seharusnya {_usd(p['fair_market'])} -> selisih {_usd(short, True)}"
             lines.append(text)
         lines.append("")
-    lines.append(f"Ringkasan: {len(rows)} ronde · {len(draws)} Seri · {len(bad)} tidak sesuai aturan"
-                 + (f" · selisih bayar menurut aturan {_usd(short_total, True)}" if bad else ""))
-    if bad:
-        lines += ["Ronde bertanda ⚠️: harga awal & akhir resmi TIDAK sama tetapi Binance membayar berbeda dari",
-                  "aturannya. Kirim daftar ini + screenshot market ke Customer Service Binance (chat di app) dan",
+    lines.append(f"Ringkasan: {len(rows)} ronde · {len(draws)} Seri · {len(bad)} tidak sesuai aturan · "
+                 f"{len(stale)} data resmi macet"
+                 + (f" · selisih bayar {_usd(short_total, True)}" if bad or stale else ""))
+    if bad or stale:
+        lines += ["Ronde bertanda ⚠️: dibayar berbeda dari aturan atau dari harga pasar Binance karena data harga",
+                  "resmi janggal. Kirim daftar ini + screenshot market ke Customer Service Binance (chat di app) dan",
                   "minta peninjauan / kompensasi."]
     return "\n".join(lines)

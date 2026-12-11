@@ -98,6 +98,9 @@ def format_status(data: dict, now: float | None = None) -> str:
         lines.append(f"🔄 Balik arah: aktif · harga berbalik & model yakin sisi lawan (uji stres ≥ "
                      f"{float(edge.get('hedge_min_stress') or 0.9):.0%}) & harganya di app masih murah -> beli "
                      f"sisi lawan, maks {float(edge.get('hedge_max_ratio') or 1.0):g}× posisi terbuka")
+    if edge.get("official_guard"):
+        lines.append("🛡 Jaga data resmi: ronde kripto yang target resminya beda > 0,05% dari harga Binance saat "
+                     "mulai tidak ditembak (data resmi macet -> risiko diselesaikan Seri)")
     official = data.get("official") or {}
     counts = acc.get("official") or {}
     if official.get("active") or counts.get("corrected"):

@@ -216,6 +216,15 @@ if ! grep -q 'BOT_HASIL_RESMI' "$ENV_FILE"; then
 BOT_HASIL_RESMI=ya
 ENVRESMI
 fi
+if ! grep -q 'BOT_JAGA_TARGET' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVJAGA'
+
+# --- Jaga data resmi macet ---
+# Ronde kripto yang target resminya (Chainlink, dari API) beda > 0,05% dari harga Binance saat ronde mulai
+# tidak ditembak: tanda data harga resmi macet, risiko market diselesaikan 50-50 (Seri). Matikan: tidak
+BOT_JAGA_TARGET=ya
+ENVJAGA
+fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering
 # disalin/dibagikan untuk minta bantuan).

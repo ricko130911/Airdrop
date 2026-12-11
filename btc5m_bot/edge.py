@@ -83,6 +83,10 @@ class EdgeSettings:
     hedge_enabled: bool = True
     hedge_min_stress: float = 0.90
     hedge_max_ratio: float = 1.0
+    # Jaga data resmi macet (kripto): target resmi (Chainlink, dari API) berbeda > 0,05% dari harga Binance
+    # saat ronde mulai (BTC ±$23) -> data harga resmi kemungkinan macet/janggal. Ronde itu tidak ditembak:
+    # bila harga akhir resmi juga macet, market diselesaikan 50-50 ("Seri") walau harga pasar bergerak.
+    official_guard: bool = True
     # Batas "hanya saat pasti": di atas taruhan minimal baru boleh bila peluang uji stres >= sure_start,
     # naik bertahap sampai taruhan maksimal di >= sure_full. Selalu dipakai untuk tembakan kecil;
     # untuk taruhan normal hanya bila sure_only (BOT_HANYA_PASTI=ya). Bawaan "Seimbang": taruhan
@@ -142,6 +146,7 @@ class EdgeSettings:
             hedge_enabled=(os.environ.get("BOT_BALIK_ARAH", "ya") or "ya").strip().lower() in TRUE_WORDS,
             hedge_min_stress=num("BOT_BALIK_MIN_PASTI", d.hedge_min_stress),
             hedge_max_ratio=max(0.0, num("BOT_BALIK_MAKS_RASIO", d.hedge_max_ratio)),
+            official_guard=(os.environ.get("BOT_JAGA_TARGET", "ya") or "ya").strip().lower() in TRUE_WORDS,
             sure_only=(os.environ.get("BOT_HANYA_PASTI", "") or "").strip().lower() in TRUE_WORDS,
             sure_start=num("BOT_PASTI_MULAI", d.sure_start),
             sure_full=num("BOT_PASTI_PENUH", d.sure_full),

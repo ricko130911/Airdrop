@@ -626,6 +626,22 @@ class BotEngine:
         a, b = self.anchors[-2], self.anchors[-1]
         return b[0] - a[0] == self.cfg.round_seconds and a[1] > 0 and abs(b[1] / a[1] - 1.0) < 1e-7
 
+    def official_suspect(self, rs: "RoundState") -> str:
+        """Kripto: target resmi (API/Chainlink) berbeda > 0,05% dari harga Binance saat ronde mulai.
+
+        Contoh nyata (11-12-2026 15:05 WIB): target resmi 46,280.61 = harga BTC ±1 menit sebelumnya,
+        Binance saat mulai 46,339.23; harga akhir resmi juga 46,280.61 (data macet) -> diselesaikan 50-50
+        walau BTC naik +$84. Bot sudah yakin NAIK (+$140 dari target) dan rugi −$8,91. Ronde seperti ini
+        tidak ditembak (taruhan baru maupun balik arah)."""
+        if not self.edge.official_guard or self.relative or rs.strike_manual is not None:
+            return ""
+        if rs.strike_api is None or rs.strike_check != "beda":
+            return ""
+        ours = rs.strike_ws if rs.strike_ws is not None else rs.strike_rest
+        diff = rs.strike_api - ours if ours is not None else 0.0
+        return (f"target resmi {rs.strike_api:,.2f} beda {diff:+,.2f} dari harga Binance saat ronde mulai "
+                "(data harga resmi macet/janggal? risiko diselesaikan Seri): tidak menembak")
+
     def tracking_ok(self) -> bool:
         t = self.tracking()
         return t["clear"] >= self.TRACK_MIN_ROUNDS and t["agree"] >= 0.9 * t["clear"]
@@ -730,6 +746,11 @@ class BotEngine:
         if self.official_frozen():
             status["reason"] = ("harga resmi tidak bergerak sejak ronde sebelumnya (bursa tutup?): "
                                 "tidak menembak")
+            self.edge_status = status
+            return
+        suspect = self.official_suspect(rs)
+        if suspect:
+            status["reason"] = suspect
             self.edge_status = status
             return
         early = precheck(view, self.edge)

@@ -269,7 +269,7 @@ def test_audit_flags_draw_against_the_rules():
     assert "⚠️ TIDAK SESUAI ATURAN" in out and "awal 46,831.98 → akhir 46,848.35 (+16.37) = menurut aturan NAIK" in out
     assert "Harga spot Binance:     awal 46,831.98 → akhir 46,848.35 = NAIK" in out
     assert "dibayar $11.08 (−$8.92); sesuai aturan seharusnya $22.16 -> selisih +$11.08" in out
-    assert "Ringkasan: 3 ronde · 2 Seri · 1 tidak sesuai aturan · selisih bayar menurut aturan +$11.08" in out
+    assert "Ringkasan: 3 ronde · 2 Seri · 1 tidak sesuai aturan · 0 data resmi macet · selisih bayar +$11.08" in out
     assert "Customer Service Binance" in out
     assert "topik 8" not in out and "topik 8" in format_audit(rows, wib, show_all=True)   # menang biasa: --semua
     assert "Tidak ada ronde Seri" in format_audit(rows[1:2], wib)
@@ -292,3 +292,74 @@ def test_hasil_command_reads_fake_api(fake_api, tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "HASIL RESMI BINANCE · 1 ronde" in out and "½ SERI" in out and "topik 1000" in out
     assert KEY not in out and SECRET not in out
+
+
+def test_audit_flags_stale_official_price_real_case():
+    """Kasus nyata 11-12-2026 15:05–15:10 WIB: harga resmi awal = akhir = 46,280.61 (harga BTC ±1 menit
+    sebelum ronde), pasar Binance 46,339.22 -> 46,423.87 (NAIK). Dibayar 50-50."""
+    from datetime import timedelta, timezone
+
+    from btc5m_bot.official import audit, format_audit
+
+    api = StubAPI()
+    api.positions = [_pos(10443090, "Naik", shares="22.17", totalCost="20", claimAmount="11.085", isWinner=True)]
+    api.details = {10443090: _audit_detail({"Naik": (True, "0.5"), "Turun": (True, "0.5")},
+                                           "46280.61", "46280.61")}
+    rest = StubRest({ROUND: 46339.22, ROUND + 300: 46423.87})
+    row = audit(api, "0xabc", since=ROUND - 60, now=ROUND + 3600, rest=rest)[0]
+    assert row["rule"] == "SERI" and not row["anomaly"]           # sesuai harga resmi yang tercatat...
+    assert row["stale"] and row["market_mismatch"] and row["spot_rule"] == "NAIK"   # ...tetapi datanya macet
+    assert row["positions"][0]["fair_market"] == pytest.approx(22.17)
+    out = format_audit([row], timezone(timedelta(hours=7)))
+    assert "⚠️ DATA RESMI MACET" in out and "awal = akhir PERSIS sama" in out
+    assert "beda −58.61 (awal) / −143.26 (akhir)" in out.replace("-", "−")
+    assert "sesuai harga pasar seharusnya $22.17 -> selisih +$11.09" in out
+    assert "0 tidak sesuai aturan · 1 data resmi macet · selisih bayar +$11.09" in out
+    # Seri yang sah (pasar juga diam) tidak ditandai macet
+    api.details[10443090] = _audit_detail({"Naik": (True, "0.5"), "Turun": (True, "0.5")}, "46339.22", "46339.22")
+    calm = audit(api, "0xabc", since=ROUND - 60, now=ROUND + 3600, rest=StubRest({ROUND: 46339.22,
+                                                                                  ROUND + 300: 46339.50}))[0]
+    assert not calm["stale"] and not calm["market_mismatch"]
+
+
+def test_edge_skips_round_with_suspect_official_target(tmp_path):
+    from dataclasses import replace
+
+    from test_engine_web import make_engine
+
+    from btc5m_bot.edge import EdgeSettings
+    from btc5m_bot.engine import RoundState
+
+    eng, _ = make_engine(lambda t: 46400.0, ROUND + 5, tmp_path)
+    eng.edge = EdgeSettings()
+    rs = RoundState(start=ROUND, end=ROUND + 300, strike_ws=46339.23, strike_api=46280.61)
+    reason = eng.official_suspect(rs)
+    assert "target resmi 46,280.61 beda −58.62" in reason.replace("-", "−") and "tidak menembak" in reason
+    assert eng.official_suspect(RoundState(start=ROUND, end=ROUND + 300, strike_ws=46339.23,
+                                           strike_api=46335.00)) == ""          # selisih wajar ($4)
+    assert eng.official_suspect(RoundState(start=ROUND, end=ROUND + 300, strike_ws=46339.23)) == ""
+    eng.edge = replace(eng.edge, official_guard=False)
+    assert eng.official_suspect(rs) == ""
+    from btc5m_bot.status import format_status
+    out = format_status({"assets": [], "edge": {"settings": {"official_guard": True}}, "account": {}}, now=ROUND)
+    assert "🛡 Jaga data resmi" in out
+
+
+def test_official_guard_env(monkeypatch):
+    from btc5m_bot.edge import EdgeSettings
+
+    assert EdgeSettings.from_env().official_guard is True
+    monkeypatch.setenv("BOT_JAGA_TARGET", "tidak")
+    assert EdgeSettings.from_env().official_guard is False
+
+
+def test_edge_scan_does_not_buy_when_official_target_suspect(fake_api, tmp_path):
+    from test_autotrade import _edge_engine
+
+    eng, clock = _edge_engine(fake_api, tmp_path, mode="nyata", live=True)
+    eng.current.strike_api = 59938.99 - 100.0          # target resmi jauh di bawah harga Binance saat mulai
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "target resmi" in eng.edge_status["reason"]
+    eng.current.strike_api = 59938.99                  # normal lagi -> membeli
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1

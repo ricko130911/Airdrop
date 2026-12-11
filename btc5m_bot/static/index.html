@@ -1684,6 +1684,8 @@ function renderEdge(e) {
       + `Kalah taruhan $2 hanya menjeda market itu.` : "")
     + (cfg.hedge_enabled ? ` Balik arah: bila harga berbalik dan model kini yakin sisi lawan (syarat normal + uji stres ≥ ${pct(cfg.hedge_min_stress ?? 0.9, 0)}) `
       + `sementara harganya di app masih murah, bot membeli sisi lawan maks sebesar posisi yang terbuka (sekali per market per ronde).` : "")
+    + (cfg.official_guard ? ` Jaga data resmi: ronde kripto yang target resminya beda > 0,05% dari harga Binance saat mulai tidak ditembak `
+      + `(data harga resmi macet → risiko diselesaikan Seri).` : "")
     + (cfg.small_enabled ? ` Tembakan kecil: peluang ≥ ${pct(cfg.small_min_prob, 0)} & selisih ≥ ${Math.round(cfg.small_min_edge * 100)} poin `
       + `→ beli sebesar taruhan minimal (${cfg.min_free ? "tembakan yang dinaikkan" : "tembakan"} maks ${cfg.small_max_per_end} per waktu selesai); bila selisih lalu ≥ ${Math.round(cfg.min_edge * 100)} poin, `
       + `bot menambah taruhan ¼ Kelly di sisi yang sama.` : "")
