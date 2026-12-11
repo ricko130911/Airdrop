@@ -180,6 +180,11 @@ def build_parser() -> argparse.ArgumentParser:
     hv.add_argument("--password", default=None, help="password dashboard (bawaan: dari file env)")
     hv.add_argument("--zona", default="+7", help="zona waktu, mis. +7 untuk WIB")
 
+    hs = sub.add_parser("hasil", help="cek hasil resmi Binance tiap ronde: Seri / tidak sesuai aturan (bukti untuk CS)")
+    hs.add_argument("--jam", type=float, default=72.0, help="periode ke belakang dalam jam (bawaan 72)")
+    hs.add_argument("--semua", action="store_true", help="tampilkan semua ronde, bukan hanya yang Seri/janggal")
+    hs.add_argument("--zona", default=None, help="zona waktu, mis. +7 untuk WIB")
+    hs.add_argument("--env-file", default=ENV_FILE, help=f"file variabel lingkungan (bawaan {ENV_FILE})")
     tg = sub.add_parser("telegram-tes", help="kirim pesan contoh ke Telegram untuk menguji token & chat id")
     tg.add_argument("--zona", default="+7", help="zona waktu, mis. +7 untuk WIB")
     tg.add_argument("--env-file", default=ENV_FILE, help=f"file variabel lingkungan (bawaan {ENV_FILE})")
@@ -413,7 +418,42 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "api-cek":
         load_env_file(args.env_file)
         return _api_cek(args, zone)
+    if args.cmd == "hasil":
+        load_env_file(args.env_file)
+        return _hasil(args, zone)
     return 1
+
+
+def _hasil(args: argparse.Namespace, zone) -> int:
+    """Audit hasil resmi Binance (hanya membaca). Tidak pernah menampilkan API key/secret."""
+    import os
+    import time
+
+    from .autotrade import AutoSettings, AutoTradeError, AutoTrader, PredictionAPI
+    from .official import audit, format_audit
+
+    key = os.environ.get("BINANCE_API_KEY", "").strip()
+    secret = os.environ.get("BINANCE_API_SECRET", "").strip()
+    if not key or not secret:
+        print(f"BINANCE_API_KEY / BINANCE_API_SECRET belum terbaca dari {args.env_file}.")
+        return 1
+    try:
+        api = PredictionAPI(key, secret, base_path=os.environ.get("BINANCE_API_BASE") or None)
+        trader = AutoTrader(api, AutoSettings.from_env())
+        trader.setup()
+    except AutoTradeError as exc:
+        print(f"API prediksi belum siap: {exc}")
+        return 1
+    now = time.time()
+    print(f"Membaca posisi selesai {args.jam:g} jam terakhir dari Binance (bisa 1-2 menit)...")
+    try:
+        rows = audit(api, trader.wallet_address or "", since=now - args.jam * 3600, now=now, rest=BinanceRest(),
+                     progress=print)
+    except AutoTradeError as exc:
+        print(f"Gagal membaca riwayat posisi: {exc}")
+        return 1
+    print(format_audit(rows, zone, show_all=args.semua, hours=args.jam))
+    return 0
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -282,6 +282,13 @@ cat > /usr/local/bin/btc5m-order <<ORD
 cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot order-cek "\$@"
 ORD
 chmod 755 /usr/local/bin/btc5m-order
+cat > /usr/local/bin/btc5m-hasil <<HSL
+#!/usr/bin/env bash
+# Cek hasil resmi Binance tiap ronde (Seri / tidak sesuai aturan) — bukti untuk Customer Service.
+# Opsi: --jam 72 (periode), --semua (tampilkan semua ronde)
+cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot hasil --zona "$ZONA" --env-file "$ENV_FILE" "\$@"
+HSL
+chmod 755 /usr/local/bin/btc5m-hasil
 cat > /usr/local/bin/btc5m-telegram-tes <<TGT
 #!/usr/bin/env bash
 # Kirim pesan contoh ke Telegram (cek TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID di $ENV_FILE).
@@ -345,6 +352,7 @@ cat <<DONE
   Telegram  : isi token di $ENV_FILE, tes dengan: btc5m-telegram-tes
   Auto-tembak: isi API key di $ENV_FILE, cek dengan: btc5m-api-cek
   Cek live  : btc5m-live   ·   Analisis order gagal: btc5m-order
+  Hasil resmi: btc5m-hasil (ronde Seri / tidak sesuai aturan, bukti untuk CS)
 
   PENTING: segera ganti password root VPS dengan perintah:  passwd
 ==================================================================

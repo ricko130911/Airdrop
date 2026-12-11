@@ -367,9 +367,26 @@ lembar), lalu menyamakan catatan:
   menit). Taruhan yang 1 hari setelah ronde selesai tetap tidak ada di riwayat posisi Binance ditandai
   `?` dan tidak dicek lagi.
 
-Bot **tidak bisa mencegah** Binance menyelesaikan market sebagai Seri. Bila di app harga akhir jelas di
-atas/bawah target tetapi market tetap diselesaikan Seri, ajukan ke **Customer Service Binance** dengan
-screenshot market tersebut.
+Aturan market (tombol "Aturan-aturan" di app): NAIK bila harga akhir > harga awal, TURUN bila lebih
+rendah, **50-50 hanya bila keduanya persis sama**. Sumber resminya Chainlink (mid-price order book
+Binance); bila data Chainlink tidak bisa dipakai, dipakai konsensus sumber tepercaya. Jadi Seri pada ronde
+yang harganya jelas bergerak **tidak sesuai aturan**. Penyebab yang paling mungkin adalah data harga
+pemasok yang macet (*stale*). Predict.fun (penyedia market di Binance Wallet) pernah mengganti rugi
+pengguna untuk masalah data seperti ini (2 Des 2026).
+
+Cek semua ronde Anda dengan:
+
+```bash
+btc5m-hasil              # 72 jam terakhir: ronde Seri & yang TIDAK SESUAI ATURAN
+btc5m-hasil --jam 240    # 10 hari terakhir
+btc5m-hasil --semua      # semua ronde, termasuk menang/kalah biasa
+```
+
+Untuk tiap ronde ditampilkan: harga awal & akhir resmi dari data market Binance, hasil menurut aturan,
+harga spot Binance (kripto) sebagai pembanding, berapa yang dibayar, dan berapa yang seharusnya dibayar
+menurut aturan. Ronde bertanda **⚠️ TIDAK SESUAI ATURAN** beserta ringkasan selisihnya bisa dikirim ke
+**Customer Service Binance** (chat di app) bersama screenshot market tersebut. Perintah ini hanya membaca
+dan tidak menampilkan API key.
 
 ```bash
 BOT_HASIL_RESMI=ya                # tidak = matikan pencocokan hasil resmi

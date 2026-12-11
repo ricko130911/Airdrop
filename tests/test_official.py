@@ -216,3 +216,79 @@ def test_engine_corrects_draw_via_api_and_telegram(fake_api, tmp_path):
     eng.ledger.settle_round(ROUND, 59938.99, 59955.36)
     assert eng.check_official(now=ROUND + 5 * 3600) and len(eng.telegram.msgs) == sent
     assert eng.ledger.get(old["id"])["status"] == "SERI"
+
+
+# ------------------------------------------------------------------ audit btc5m-hasil
+class StubRest:
+    def __init__(self, prices):
+        self.prices = prices
+
+    def strike_for_round(self, symbol, start):
+        return self.prices.get(start)
+
+    def final_for_round(self, symbol, end):
+        return self.prices.get(end)
+
+
+def _audit_detail(winners, start_price, end_price, start=ROUND, title="Bitcoin Naik atau Turun - 11 Des"):
+    d = _detail(winners, title=title, start=start)
+    d["variantData"] = {"startPrice": start_price, "endPrice": end_price,
+                        "priceFeedProvider": "CHAINLINK", "priceFeedSymbol": "BTC/USDT"}
+    return d
+
+
+def test_audit_flags_draw_against_the_rules():
+    from datetime import timedelta, timezone
+
+    from btc5m_bot.official import audit, format_audit
+
+    api = StubAPI()
+    api.positions = [
+        _pos(7, "Naik", shares="22.16", totalCost="20", claimAmount="11.08", isWinner=True),
+        _pos(8, "Turun", start=ROUND + 300, shares="4", totalCost="2", claimAmount="0", isWinner=False),
+        _pos(9, "Naik", start=ROUND + 600, shares="10", totalCost="9", claimAmount="5", isWinner=True),
+    ]
+    api.details = {
+        # 14:15–14:20: harga akhir +16,37 di atas awal, tetapi dibayar 50-50 -> TIDAK sesuai aturan
+        7: _audit_detail({"Naik": (True, "0.5"), "Turun": (True, "0.5")}, "46831.98", "46848.35"),
+        8: _audit_detail({"Naik": (True, "1"), "Turun": (False, "0")}, "100", "101", start=ROUND + 300),
+        # Seri yang sah: harga persis sama
+        9: _audit_detail({"Naik": (True, "0.5"), "Turun": (True, "0.5")}, "50", "50", start=ROUND + 600),
+    }
+    rest = StubRest({ROUND: 46831.98, ROUND + 300: 46848.35})
+    rows = audit(api, "0xabc", since=ROUND - 60, now=ROUND + 3600, rest=rest)
+    assert [r["topic_id"] for r in rows] == [7, 8, 9]
+    bad = rows[0]
+    assert bad["anomaly"] and bad["rule"] == "NAIK" and bad["official"] == "SERI" and bad["asset"] == "BTC"
+    assert bad["spot_rule"] == "NAIK" and bad["positions"][0]["paid"] == pytest.approx(11.08)
+    assert bad["positions"][0]["fair"] == pytest.approx(22.16)
+    assert not rows[1]["anomaly"] and rows[1]["official"] == "NAIK"
+    assert not rows[2]["anomaly"] and rows[2]["official"] == "SERI" and rows[2]["rule"] == "SERI"
+    wib = timezone(timedelta(hours=7))
+    out = format_audit(rows, wib, hours=72)
+    assert "⚠️ TIDAK SESUAI ATURAN" in out and "awal 46,831.98 → akhir 46,848.35 (+16.37) = menurut aturan NAIK" in out
+    assert "Harga spot Binance:     awal 46,831.98 → akhir 46,848.35 = NAIK" in out
+    assert "dibayar $11.08 (−$8.92); sesuai aturan seharusnya $22.16 -> selisih +$11.08" in out
+    assert "Ringkasan: 3 ronde · 2 Seri · 1 tidak sesuai aturan · selisih bayar menurut aturan +$11.08" in out
+    assert "Customer Service Binance" in out
+    assert "topik 8" not in out and "topik 8" in format_audit(rows, wib, show_all=True)   # menang biasa: --semua
+    assert "Tidak ada ronde Seri" in format_audit(rows[1:2], wib)
+
+
+def test_hasil_command_reads_fake_api(fake_api, tmp_path, monkeypatch, capsys):
+    from test_autotrade import KEY, SECRET
+
+    import btc5m_bot.cli as cli
+
+    env = tmp_path / "bot.env"
+    env.write_text(f"BINANCE_API_KEY={KEY}\nBINANCE_API_SECRET={SECRET}\nBINANCE_API_BASE={fake_api.base}\n")
+    monkeypatch.setattr(cli, "BinanceRest", lambda: StubRest({}))
+    monkeypatch.setattr("time.time", lambda: ROUND + 3600)
+    fake_api.resolved[1000] = {"Up": (True, "0.5"), "Down": (True, "0.5")}
+    fake_api.settled = [{"marketTopicId": 1000, "outcomeName": "Up", "endDate": (ROUND + 300) * 1000,
+                         "marketTopicTitle": "Bitcoin Up or Down", "shares": "22.16", "totalCost": "20",
+                         "claimAmount": "11.08"}]
+    assert cli.main(["hasil", "--env-file", str(env), "--zona", "+7", "--jam", "24"]) == 0
+    out = capsys.readouterr().out
+    assert "HASIL RESMI BINANCE · 1 ronde" in out and "½ SERI" in out and "topik 1000" in out
+    assert KEY not in out and SECRET not in out
