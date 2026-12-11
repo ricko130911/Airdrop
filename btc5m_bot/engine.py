@@ -21,6 +21,7 @@ from .clock import ServerClock
 from .config import Settings
 from .edge import EdgeSettings, EdgeView, assess, assess_small, kelly_stake, precheck, sure_cap
 from .ledger import OPEN, Ledger, is_small, suggest_stake
+from .official import bet_end
 from .orderlog import OrderLog
 
 try:  # hanya untuk anotasi tipe
@@ -182,6 +183,9 @@ class BotEngine:
         self.primary_engine: "BotEngine | None" = None
         self.trader = trader
         self.telegram = None             # btc5m_bot.telegram.Telegram (diisi oleh perintah web)
+        # Engine utama: cocokkan catatan taruhan uang asli dengan hasil resmi Binance (official.py).
+        self.official_check = None
+        self.official_every = 60.0
         self._jobs: "queue.Queue[tuple]" = queue.Queue()
         self.zone_offset_minutes: int | None = None
         self.rest = rest or BinanceRest()
@@ -295,6 +299,9 @@ class BotEngine:
             threading.Thread(target=self._ping_loop, name="ping", daemon=True).start()
         if self.trader is not None:
             threading.Thread(target=self._trader_loop, name="auto-trader", daemon=True).start()
+            off = os.environ.get("BOT_HASIL_RESMI", "ya").strip().lower() in ("tidak", "no", "0", "off", "false")
+            if self.primary and not off:
+                threading.Thread(target=self._official_loop, name="hasil-resmi", daemon=True).start()
 
     def _load_journal(self) -> None:
         signals: dict[int, dict] = {}
@@ -443,6 +450,45 @@ class BotEngine:
             except Exception:  # noqa: BLE001 - ping bukan fungsi penting
                 pass
             self._stop.wait(every)
+
+    # ------------------------------------------------------------------ hasil resmi Binance
+    def _official_loop(self) -> None:
+        """Tiap menit: cocokkan taruhan uang asli yang sudah selesai dengan yang dibayar Binance."""
+        from .official import OfficialChecker
+
+        trader = self.trader
+        assert trader is not None
+        if self.official_check is None:
+            self.official_check = OfficialChecker(
+                trader.api, lambda: trader.wallet_address if trader.ready else None, self.ledger)
+        self._stop.wait(min(self.official_every, 30.0))
+        while not self._stop.is_set():
+            self.check_official()
+            self._stop.wait(self.official_every)
+
+    def check_official(self, now: float | None = None) -> list[dict]:
+        checker = self.official_check
+        if checker is None:
+            return []
+        try:
+            changes = checker.check(now)
+        except Exception as exc:  # noqa: BLE001 - jangan matikan thread
+            checker.last_error = str(exc)
+            return []
+        now = now if now is not None else time.time()
+        for change in changes:
+            bet = change["bet"]
+            label = f"{bet.get('aset') or 'BTC'} {tf_of(int(bet.get('durasi') or 300))}"
+            old_pnl = float(change.get("old_pnl") or 0.0)
+            self.emit("bet", f"Hasil resmi Binance {label} {bet['sisi']} ${bet['jumlah']:,.2f}: "
+                             f"{change['old_status']} ({old_pnl:+,.2f}) dikoreksi -> {bet['status']} "
+                             f"({bet['pnl']:+,.2f}).", bet=bet, ledger="nyata")
+            tg = self.telegram
+            # Telegram: hanya koreksi taruhan uang asli yang baru selesai (bukan isi ulang data lama)
+            if tg is not None and bet_end(bet) >= now - 3 * 3600:
+                summary = self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())
+                tg.send(tg.fmt_official(change, summary))
+        return changes
 
     # ------------------------------------------------------------------ auto-tembak
     def _trader_loop(self) -> None:
@@ -1591,6 +1637,10 @@ class BotEngine:
         if self.feed.connected and self.feed.latency_ms:
             ping["stream"] = self.feed.latency_ms
         data["ping"] = ping
+        checker = source.official_check
+        data["official"] = ({"active": True, "last_run": checker.last_run or None,
+                             "last_error": checker.last_error or None} if checker is not None
+                            else {"active": False})
         return data
 
 

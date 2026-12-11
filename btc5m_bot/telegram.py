@@ -17,7 +17,7 @@ from typing import Callable
 
 import requests
 
-from .ledger import fmt_uptime
+from .ledger import fmt_uptime, official_ratio
 
 LINE = "━━━━━━━━━━━━━━━━━━"
 TITLE = "BINANCE PREDICT"
@@ -216,6 +216,7 @@ class Telegram:
                 self.total_line(summary, self._date),
                 f"📊 {wins} menang / {losses} kalah"
                 + (f" ({rate * 100:.0f}%)" if rate is not None else "")
+                + (f" · {summary['draws']} seri" if summary.get("draws") else "")
                 + (f" · ROI {summary['roi'] * 100:+.1f}%" if summary.get("roi") is not None else ""),
                 uptime_line(summary)]
 
@@ -297,6 +298,38 @@ class Telegram:
             lines += [LINE, "📋 <b>Ringkasan semua koin</b> (USD)", table]
         return self._head("\n".join(line for line in lines if line))
 
+    def fmt_official(self, change: dict, summary: dict | None) -> str:
+        """Catatan bot dikoreksi ke hasil RESMI Binance (mis. market diselesaikan "Seri": bayaran dibagi)."""
+        bet = change["bet"]
+        side = str(bet.get("sisi"))
+        start = int(bet.get("ronde_mulai_epoch") or 0)
+        duration = int(bet.get("durasi") or 300)
+        asset = _e(str(bet.get("aset") or "BTC").upper())
+        amount = float(bet.get("jumlah") or 0.0)
+        shares = float(bet.get("untuk_dimenangkan") or 0.0)
+        pnl = float(bet.get("pnl") or 0.0)
+        old_pnl = float(change.get("old_pnl") or 0.0)
+        ratio = official_ratio(bet)
+        status = str(bet.get("status"))
+        head = {"SERI": "⚖️ <b>HASIL RESMI: SERI</b>", "MENANG": "🏆 <b>HASIL RESMI: MENANG</b>"}.get(
+            status, "🔴 <b>HASIL RESMI: KALAH</b>")
+        lines = [f"{head} {self._arrow(side)} {_e(side)} · {asset} {tf_label(duration)}", LINE,
+                 f"🕐 Ronde <b>{self._round(start, start + duration)}</b>",
+                 f"📝 Tercatat bot: {_e(str(change.get('old_status')))} <code>{money(old_pnl, True)}</code>"]
+        if ratio is not None:
+            lines.append(f"🏦 Dibayar Binance <code>{money(shares * ratio)}</code> "
+                         f"({ratio * 100:.0f}% per lembar) dari taruhan <code>{money(amount)}</code>")
+        lines.append(f"{'💰' if pnl >= 0 else '💸'} Hasil resmi <b>{money(pnl, True)}</b> "
+                     f"(selisih {money(pnl - old_pnl, True)})")
+        if status == "SERI":
+            lines.append("ℹ️ Binance menyelesaikan market ini dengan bayaran dibagi ke kedua sisi "
+                         "(di app: \"Diselesaikan (Seri)\"). Catatan bot sudah disamakan.")
+        else:
+            lines.append("ℹ️ Hasil resmi Binance berbeda dari perhitungan bot. Catatan bot sudah disamakan.")
+        if summary:
+            lines += [LINE] + self._account(summary)
+        return self._head("\n".join(line for line in lines if line))
+
     def fmt_fail(self, side: str, round_start: int, amount: float, reason: str, asset: str = "BTC",
                  duration: int = 300) -> str:
         return self._head("\n".join([f"⚠️ <b>Order gagal</b> {self._arrow(side)} {_e(side)} · "
@@ -318,7 +351,7 @@ class Telegram:
                             f"{summary.get('losses', 0)} kalah · <b>{money(summary.get('pnl_today'), True)}</b>",
                       uptime_line(summary)]
             for b in (today_bets or [])[:8]:
-                icon = {"MENANG": "✅", "KALAH": "❌"}.get(b.get("status"), "⏳")
+                icon = {"MENANG": "✅", "KALAH": "❌", "SERI": "⚖️"}.get(b.get("status"), "⏳")
                 pnl = b.get("pnl")
                 lines.append(f"{icon} {self._time(float(b.get('ronde_mulai_epoch') or 0))} "
                              f"{self._arrow(str(b.get('sisi')))} {_e(b.get('sisi'))} "

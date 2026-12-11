@@ -17,8 +17,13 @@ import time
 from dataclasses import asdict, dataclass, replace
 
 FIELDS = ["id", "waktu", "ronde_mulai_epoch", "sisi", "jumlah", "untuk_dimenangkan",
-          "status", "pnl", "target", "harga_akhir", "sumber", "order_id", "aset", "durasi"]
+          "status", "pnl", "target", "harga_akhir", "sumber", "order_id", "aset", "durasi", "resmi"]
 OPEN, WIN, LOSS = "TERBUKA", "MENANG", "KALAH"
+# Binance membayar KEDUA sisi sebagian (mis. 0,5 per lembar) — di app: "Diselesaikan (Seri)".
+DRAW = "SERI"
+DONE = (WIN, LOSS, DRAW)
+# Kolom "resmi": "" = belum dicek dengan hasil resmi Binance; "1" / "0" / "0.5" = bayaran resmi per lembar
+# (sama dengan catatan bot); awalan "!" = catatan bot DIKOREKSI ke hasil resmi; "?" = tidak ditemukan.
 MAX_GROWTH = 10.0      # "taruhan ikut saldo": taruhan maks paling besar 10x pengaturan
 
 
@@ -212,6 +217,7 @@ class Ledger:
                 "order_id": order_id,
                 "aset": asset.upper(),
                 "durasi": int(duration),
+                "resmi": "",
             }
             self.bets.append(bet)
             self._save()
@@ -246,7 +252,7 @@ class Ledger:
         """Taruhan selesai satu aset digabung per ronde market (aset + durasi + mulai ronde), urut lama ->
         baru. Potongan order bertahap / tembakan kecil + tambahan di ronde yang sama = SATU hasil."""
         with self.lock:
-            done = [b for b in self.bets if b["status"] in (WIN, LOSS)
+            done = [b for b in self.bets if b["status"] in DONE
                     and str(b.get("aset") or "BTC").upper() == asset.upper()
                     and (duration is None or int(b.get("durasi") or 300) == int(duration))]
         rounds: dict[tuple, dict] = {}
@@ -329,6 +335,48 @@ class Ledger:
                 self._remember_start(b["waktu"] for b in settled)
         return settled
 
+    # ------------------------------------------------------------------ hasil resmi Binance
+    def unverified(self, since: float = 0.0) -> list[dict]:
+        """Taruhan selesai yang belum dicocokkan dengan hasil resmi Binance (kolom resmi kosong)."""
+        with self.lock:
+            return [dict(b) for b in self.bets
+                    if b["status"] in DONE and not b.get("resmi") and b["waktu"] >= since]
+
+    def apply_official(self, bet_id: int, ratio: float) -> dict | None:
+        """Catat hasil resmi (bayaran per lembar ``ratio``: 1 menang, 0 kalah, 0,5 seri, ...).
+
+        Bila berbeda dengan catatan bot, status & untung/rugi dikoreksi dan dikembalikan
+        {"bet": ..., "old_status": ..., "old_pnl": ...}; bila sama: None."""
+        ratio = min(max(float(ratio), 0.0), 1.0)
+        with self.lock:
+            bet = next((b for b in self.bets if b["id"] == bet_id and b["status"] in DONE), None)
+            if bet is None:
+                return None
+            status = status_for_ratio(ratio)
+            pnl = round(bet["untuk_dimenangkan"] * ratio - bet["jumlah"], 2)
+            if status == WIN:
+                pnl = round(bet["untuk_dimenangkan"] - bet["jumlah"], 2)
+            elif status == LOSS:
+                pnl = -bet["jumlah"]
+            changed = status != bet["status"] or abs(pnl - float(bet["pnl"] or 0.0)) >= 0.01
+            old = {"old_status": bet["status"], "old_pnl": bet["pnl"]}
+            bet["resmi"] = ("!" if changed else "") + f"{ratio:g}"
+            if changed:
+                bet["status"], bet["pnl"] = status, pnl
+            self._save()
+            return {"bet": dict(bet), **old} if changed else None
+
+    def mark_unverifiable(self, bet_ids) -> None:
+        """Taruhan yang tidak ada di riwayat posisi resmi: berhenti dicek ("?")."""
+        ids = set(bet_ids)
+        if not ids:
+            return
+        with self.lock:
+            for bet in self.bets:
+                if bet["id"] in ids and not bet.get("resmi"):
+                    bet["resmi"] = "?"
+            self._save()
+
     # ------------------------------------------------------------------ ringkasan
     def pnl_today(self, zone_offset_minutes: int | None = None, now: float | None = None) -> float:
         """Untung/rugi taruhan yang sudah selesai hari ini (ringan, untuk dicek tiap pindai)."""
@@ -356,7 +404,10 @@ class Ledger:
         open_min = [b for b in bets if b["status"] == OPEN and is_min_size(b, s.taruhan_min)]
         open_min_amount = round(sum(b["jumlah"] for b in open_min), 2)
         balance = round(s.modal_awal + pnl_total, 2)
-        wins = sum(1 for b in done if b["status"] == WIN)
+        wins = sum(1 for b in done if result_key(b) == "wins")
+        official = {"checked": sum(1 for b in done if official_ratio(b) is not None),
+                    "corrected": sum(1 for b in done if str(b.get("resmi") or "").startswith("!")),
+                    "pending": sum(1 for b in done if not b.get("resmi"))}
         staked = sum(b["jumlah"] for b in done)
         # Sisa batas rugi dihitung seolah semua taruhan terbuka kalah: beberapa taruhan di waktu selesai
         # yang sama tidak bisa bersama-sama melewati batas rugi harian.
@@ -378,7 +429,7 @@ class Ledger:
                     a["open_amount"] = round(a["open_amount"] + b["jumlah"], 2)
                     continue
                 a["bets"] += 1
-                a["wins" if b["status"] == WIN else "losses"] += 1
+                a[result_key(b)] += 1
                 a["pnl_total"] = round(a["pnl_total"] + b["pnl"], 2)
                 a["staked"] = round(a["staked"] + b["jumlah"], 2)
                 if b["waktu"] >= day_start:
@@ -391,7 +442,7 @@ class Ledger:
             d = days.setdefault(key, {"day_start": key, "bets": 0, "wins": 0, "losses": 0, "pnl": 0.0,
                                       "staked": 0.0})
             d["bets"] += 1
-            d["wins" if b["status"] == WIN else "losses"] += 1
+            d[result_key(b)] += 1
             d["pnl"] = round(d["pnl"] + b["pnl"], 2)
             d["staked"] = round(d["staked"] + b["jumlah"], 2)
         by_day = sorted(days.values(), key=lambda d: -d["day_start"])[:7]
@@ -407,6 +458,8 @@ class Ledger:
             "bets_total": len(done),
             "wins": wins,
             "losses": len(done) - wins,
+            "draws": sum(1 for b in done if b["status"] == DRAW),
+            "official": official,
             "roi": (pnl_total / staked) if staked else None,
             "loss_room_today": round(max(loss_room, 0.0), 2),
             "loss_room_big": round(max(realized_room - (open_amount - open_min_amount), 0.0), 2),
@@ -478,7 +531,32 @@ def _parse_row(row: dict) -> dict:
         "order_id": row.get("order_id") or None,
         "aset": (row.get("aset") or "BTC").upper(),
         "durasi": int(float(row.get("durasi") or 300)),
+        "resmi": row.get("resmi") or "",
     }
+
+
+def result_key(bet: dict) -> str:
+    """"wins" / "losses" untuk hitungan menang-kalah. SERI dihitung menang bila tetap untung."""
+    if bet["status"] == WIN:
+        return "wins"
+    if bet["status"] == DRAW and float(bet.get("pnl") or 0.0) > 0:
+        return "wins"
+    return "losses"
+
+
+def official_ratio(bet: dict) -> float | None:
+    """Bayaran resmi per lembar yang tercatat (None = belum dicek / tidak ditemukan)."""
+    text = str(bet.get("resmi") or "").lstrip("!")
+    try:
+        return float(text) if text else None
+    except ValueError:
+        return None
+
+
+def status_for_ratio(ratio: float) -> str:
+    if ratio >= 0.999:
+        return WIN
+    return DRAW if ratio > 0.001 else LOSS
 
 
 def tf_name(seconds: int) -> str:

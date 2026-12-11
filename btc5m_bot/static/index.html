@@ -992,6 +992,15 @@ function floatText(anchor, text, color) {
   n.style.left = (r.left + r.width / 2) + "px"; n.style.top = (r.top + 6) + "px";
   document.body.append(n); setTimeout(() => n.remove(), 2100);
 }
+function betMark(b) {
+  // SERI: Binance membayar kedua sisi sebagian (di app "Diselesaikan (Seri)"); * = dikoreksi ke hasil resmi
+  const fixed = String(b.resmi || "").startsWith("!");
+  const m = b.status === "MENANG" ? { cls: "res-win", icon: "✓", word: "MENANG" }
+    : b.status === "KALAH" ? { cls: "res-loss", icon: "✗", word: "KALAH" }
+    : b.status === "SERI" ? { cls: b.pnl > 0 ? "res-win" : "res-loss", icon: "½", word: "SERI" }
+    : { cls: null, icon: "⏳", word: "terbuka" };
+  return { ...m, word: m.word + (fixed ? "*" : ""), fixed };
+}
 function celebrate(a) {
   const prev = FX.lastAcc; FX.lastAcc = { wins: a.wins, losses: a.losses, pnl: a.pnl_total, hit: a.target_hit };
   if (!prev) return;
@@ -1532,8 +1541,9 @@ function renderHistory() {
       && (b.aset || "BTC") === asset && (b.durasi || 300) === dur);
     if (bets.length) {
       for (const b of bets) {
-        const cls = b.status === "MENANG" ? "res-win" : b.status === "KALAH" ? "res-loss" : null;
-        const res = b.status === "MENANG" ? `✓ ${smoney(b.pnl)}` : b.status === "KALAH" ? `✗ ${smoney(b.pnl)}` : "⏳ terbuka";
+        const m = betMark(b);
+        const cls = m.cls;
+        const res = b.status === "TERBUKA" ? "⏳ terbuka" : `${m.icon} ${b.status === "SERI" ? "seri " : ""}${smoney(b.pnl)}`;
         sg.append(el("div", cls, `💰 ${b.sisi === "NAIK" ? "▲" : "▼"} ${b.sisi} ${money(b.jumlah)} → ${res}`));
       }
     } else { sg.append(el("span", null, "–")); sg.style.color = "var(--text-muted)"; }
@@ -1821,9 +1831,10 @@ function renderBets(bets) {
     tr.append(el("td", "num hx", "#" + b.id), el("td", "num", hms(b.ronde_mulai_epoch, false)), mk, side, el("td", "r num", money(b.jumlah)),
       el("td", "r num hx", pct(b.jumlah / b.untuk_dimenangkan)));
     tr.title = `Menang jadi ${money(b.untuk_dimenangkan)}`;
-    const res = el("td", b.status === "MENANG" ? "res-win" : b.status === "KALAH" ? "res-loss" : null,
-      b.status === "MENANG" ? "✓" : b.status === "KALAH" ? "✗" : "⏳");
-    res.append(el("span", "full", b.status === "MENANG" ? " MENANG" : b.status === "KALAH" ? " KALAH" : " terbuka")); tr.append(res);
+    const m = betMark(b);
+    const res = el("td", m.cls, m.icon);
+    res.append(el("span", "full", " " + m.word)); tr.append(res);
+    if (m.fixed) res.title = "dikoreksi ke hasil resmi Binance";
     tr.append(el("td", "r num " + (b.pnl > 0 ? "pos" : b.pnl < 0 ? "neg" : ""), b.pnl == null ? "–" : smoney(b.pnl)));
     tr.append(el("td", "r num book-col", after == null ? "–" : money(after)));
     const del = el("td"); const x = el("button", "xbtn", "✕"); x.title = "hapus catatan"; x.type = "button";

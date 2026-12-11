@@ -344,6 +344,37 @@ BOT_BALIK_ARAH=ya                 # tidak = matikan
 BOT_BALIK_MIN_PASTI=0.90          # uji stres minimal sisi lawan
 ```
 
+### Hasil resmi Binance & "Seri" (bawaan aktif)
+
+Bot mencatat menang/kalah begitu ronde selesai, dari harga target & harga akhir. Yang **dibayar**
+Binance bisa berbeda. Market bisa diselesaikan dengan **bayaran dibagi ke kedua sisi**: di app tertulis
+"Diselesaikan (Seri)". Dokumentasi API resmi menyebut contoh 0,5 per lembar untuk masing-masing sisi,
+dan itu **bukan** pengembalian modal. Contoh: NAIK $20 di ±90¢ = ±22,16 lembar; bila Seri, dibayar
+22,16 × $0,50 = $11,08, jadi rugi −$8,92 walau harga akhir di atas target.
+
+Karena itu, tiap menit bot (engine utama) membaca **posisi yang sudah selesai** di wallet
+(`position/settled-history`) dan **detail market**-nya (`outcomes[].winner` dan `price` = bayaran per
+lembar), lalu menyamakan catatan:
+
+- Taruhan yang hasil resminya berbeda **dikoreksi**: status jadi **SERI** (atau MENANG/KALAH), untung/rugi
+  ikut dihitung ulang. Saldo, total PnL, rekor dan rapor ikut berubah.
+- Telegram: pesan **⚖️ HASIL RESMI: SERI** berisi catatan bot sebelumnya, jumlah yang dibayar Binance dan
+  selisihnya. Pesan ini hanya untuk ronde ≤ 3 jam terakhir, jadi pengecekan ulang data lama tidak
+  membanjiri Telegram.
+- `btc5m-live`: baris "⚖️ Hasil resmi Binance: N taruhan dicocokkan · M dikoreksi". Taruhan yang dikoreksi
+  bertanda `*`, mis. `½ SERI*`. Dashboard menandainya juga.
+- Saat pertama dipasang, bot memeriksa taruhan 30 hari terakhir sedikit demi sedikit (maks 15 market per
+  menit). Taruhan yang 1 hari setelah ronde selesai tetap tidak ada di riwayat posisi Binance ditandai
+  `?` dan tidak dicek lagi.
+
+Bot **tidak bisa mencegah** Binance menyelesaikan market sebagai Seri. Bila di app harga akhir jelas di
+atas/bawah target tetapi market tetap diselesaikan Seri, ajukan ke **Customer Service Binance** dengan
+screenshot market tersebut.
+
+```bash
+BOT_HASIL_RESMI=ya                # tidak = matikan pencocokan hasil resmi
+```
+
 ### Untung minimal per taruhan (bawaan $2)
 
 Taruhan $2 di harga 95¢ hanya untung ±$0,10 bila menang. Karena itu setiap taruhan otomatis (kecil,

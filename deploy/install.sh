@@ -206,6 +206,16 @@ BOT_BALIK_ARAH=ya
 BOT_BALIK_MIN_PASTI=0.90
 ENVBALIK
 fi
+if ! grep -q 'BOT_HASIL_RESMI' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVRESMI'
+
+# --- Hasil resmi Binance ---
+# Tiap menit bot mencocokkan taruhan uang asli yang sudah selesai dengan yang DIBAYAR Binance (riwayat
+# posisi + detail market). Market yang diselesaikan "Seri" (bayaran dibagi, mis. 0,5 per lembar) atau
+# hasil resmi yang berbeda dikoreksi di catatan & dikabarkan di Telegram. Matikan: BOT_HASIL_RESMI=tidak
+BOT_HASIL_RESMI=ya
+ENVRESMI
+fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering
 # disalin/dibagikan untuk minta bantuan).

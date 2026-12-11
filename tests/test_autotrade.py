@@ -35,6 +35,9 @@ class FakePrediction:
         self.quotes = []           # slippageBps tiap quote
         self.history_status = "FILLED"
         self.min_fill_slip = 0     # quote ditolak "lacks liquidity" bila slippageBps < nilai ini
+        self.resolved = {}         # topik -> {"Up": (winner, price), "Down": (...)} setelah market selesai
+        self.settled = []          # posisi selesai (position/settled-history)
+        self.settled_queries = []
 
     def handle(self, method, path, query):
         self.calls.append((method, path, query))
@@ -66,14 +69,21 @@ class FakePrediction:
                         "timeline": [{"marketTopicId": 1000 + k, "startDate": (ROUND + 300 * k) * 1000,
                                       "endDate": (ROUND + 300 * (k + 1)) * 1000} for k in range(-1, 3)]}
             k = tid - 1000
+            res = self.resolved.get(tid) or {}
+
+            def outcome(name, token, index):
+                o = {"name": name, "tokenId": token, "index": index}
+                if name in res:
+                    o["winner"], o["price"] = res[name][0], res[name][1]
+                return o
             return {"marketTopicId": tid, "title": "BTC Up or Down - 5 Minutes", "feeRateBps": 150,
                     "slippageBps": 300,
                     "startDate": (ROUND + 300 * k) * 1000, "endDate": (ROUND + 300 * (k + 1)) * 1000,
                     "variantData": {"type": "UP_DOWN", "startPrice": "59938.99",
                                     "priceFeedProvider": "BINANCE", "priceFeedSymbol": "BTCUSDT"},
                     "markets": [{"marketId": 5, "tradingStatus": "OPEN", "decimalPrecision": 2,
-                                 "outcomes": [{"name": self.outcomes[0], "tokenId": "111", "index": 0},
-                                              {"name": self.outcomes[1], "tokenId": "222", "index": 1}]}]}
+                                 "outcomes": [outcome(self.outcomes[0], "111", 0),
+                                              outcome(self.outcomes[1], "222", 1)]}]}
         if path == f"{P}/order-book":
             if not self.book_works or self.liquidity is None:
                 return None
@@ -114,6 +124,12 @@ class FakePrediction:
                                 "filledShareQty": "20.3" if filled else "0",
                                 "createTime": 1796190450000, "terminalTime": 1796190452500}
                                for i in range(max(len(self.orders), 1))][::-1]}
+        if path == f"{P}/position/settled-history":
+            assert query["walletAddress"].startswith("0x") and int(query["limit"]) <= 100
+            self.settled_queries.append(query)
+            offset = int(query.get("offset") or 0)
+            page = self.settled[offset:offset + int(query["limit"])]
+            return {"totalCount": len(self.settled), "positions": page}
         if path == f"{P}/position/list":
             return {"positions": [{"tokenId": "111", "canClaim": True}]}
         if path == f"{P}/batch-redeem":

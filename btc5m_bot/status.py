@@ -98,6 +98,14 @@ def format_status(data: dict, now: float | None = None) -> str:
         lines.append(f"🔄 Balik arah: aktif · harga berbalik & model yakin sisi lawan (uji stres ≥ "
                      f"{float(edge.get('hedge_min_stress') or 0.9):.0%}) & harganya di app masih murah -> beli "
                      f"sisi lawan, maks {float(edge.get('hedge_max_ratio') or 1.0):g}× posisi terbuka")
+    official = data.get("official") or {}
+    counts = acc.get("official") or {}
+    if official.get("active") or counts.get("corrected"):
+        lines.append(f"⚖️ Hasil resmi Binance: {counts.get('checked', 0)} taruhan dicocokkan · "
+                     f"{counts.get('corrected', 0)} dikoreksi (mis. Seri)"
+                     + (f" · {counts['pending']} menunggu" if counts.get("pending") else "")
+                     + ("" if official.get("active") else " · pengecekan tidak aktif")
+                     + (f" · error: {official['last_error']}" if official.get("last_error") else ""))
     eff = acc.get("effective") or {}
     if st.get("ikut_saldo") and eff.get("faktor") is not None:
         lines.append(f"📈 Taruhan ikut saldo ×{eff['faktor']:.2f} (dasar {_money(st['ikut_saldo'])}): "
@@ -164,6 +172,7 @@ def format_status(data: dict, now: float | None = None) -> str:
     lines += ["", f"UANG ASLI: saldo {_money(acc.get('balance'))} · hari ini {_money(acc.get('pnl_today'), True)} · "
                   f"total {_money(acc.get('pnl_total'), True)} · {acc.get('wins', 0)} menang / "
                   f"{acc.get('losses', 0)} kalah"
+                  + (f" (termasuk {acc['draws']} seri)" if acc.get("draws") else "")
                   + (f" · terbuka {_money(acc.get('open_amount'))}" if acc.get("open_amount") else "")]
     # Per market (aset + durasi) bila tersedia; data lama: per aset.
     groups = acc.get("by_market") or acc.get("by_asset") or {}
@@ -205,7 +214,9 @@ def format_status(data: dict, now: float | None = None) -> str:
     lines += ["", "Taruhan live terakhir:" if recent else "Belum ada taruhan live."]
     for b in recent:
         status = b.get("status")
-        mark = {"MENANG": "✓ MENANG", "KALAH": "✗ KALAH"}.get(status, "⏳ terbuka")
+        mark = {"MENANG": "✓ MENANG", "KALAH": "✗ KALAH", "SERI": "½ SERI"}.get(status, "⏳ terbuka")
+        if str(b.get("resmi") or "").startswith("!"):
+            mark += "*"                  # dikoreksi ke hasil resmi Binance
         side = b.get("sisi", "")
         market = f"{b.get('aset', 'BTC')} {tf_of(int(b.get('durasi') or 300))}"
         lines.append(f"  #{b.get('id'):<3} {market:<11} "

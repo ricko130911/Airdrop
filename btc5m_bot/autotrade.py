@@ -291,6 +291,17 @@ class PredictionAPI:
                          limit=100)
         return (data or {}).get("positions") or [] if isinstance(data, dict) else list(data or [])
 
+    def settled_positions(self, wallet_address: str, start_date: str | None = None,
+                          end_date: str | None = None, offset: int = 0, limit: int = 100) -> tuple[list[dict], int]:
+        """Posisi yang sudah selesai (market resolved): (daftar, totalCount). Tanggal format yyyy-MM-dd."""
+        data = self.call("GET", f"{self.P}/position/settled-history", wallet_address=wallet_address,
+                         start_date=start_date, end_date=end_date, offset=offset, limit=limit)
+        if isinstance(data, dict):
+            rows = data.get("positions") or []
+            total = data.get("totalCount")
+            return list(rows), int(total) if str(total or "").isdigit() else len(rows)
+        return list(data or []), len(data or [])
+
     def redeem(self, wallet_address: str, wallet_id: str, token_ids: list[str]) -> dict:
         data = self.call("POST", f"{self.P}/batch-redeem", wallet_address=wallet_address,
                          wallet_id=str(wallet_id), token_ids=[str(t) for t in token_ids])
@@ -351,6 +362,65 @@ def parse_round_market(detail: dict, topic_id: int) -> RoundMarket:
                 rm.tokens[side] = str(o["tokenId"])
                 rm.outcome_names[side] = str(o.get("name"))
     return rm
+
+
+def _unit_price(value: Any) -> float | None:
+    """Nilai per lembar 0..1 (terima juga wei atau persen)."""
+    price = to_float(value)
+    if price is None:
+        return None
+    if price > 1e12:
+        price = from_wei(value)
+    elif 1.0 < price <= 100.0:
+        price = price / 100.0
+    return None if price is None else min(max(price, 0.0), 1.0)
+
+
+def payout_ratios(detail: dict) -> dict[str, float] | None:
+    """Bayaran resmi per lembar tiap sisi setelah market selesai, mis. {'NAIK': 1.0, 'TURUN': 0.0}.
+
+    Menurut dokumentasi API: ``outcomes[].winner`` hanya ada setelah market resolved; market bisa
+    membayar LEBIH DARI SATU sisi (``winner`` true di beberapa sisi) dan ``price`` = nilai per lembar,
+    mis. 0,5 untuk kedua sisi (di app: "Diselesaikan (Seri)"). None = belum selesai / tidak terbaca."""
+    markets = detail.get("markets") or []
+    if not markets:
+        return None
+    outcomes = markets[0].get("outcomes") or []
+    winners = [o for o in outcomes if o.get("winner") is True]
+    if not winners:
+        return None
+    # Satu pemenang = bayaran penuh $1 per lembar (harga diabaikan). Beberapa pemenang (dibagi): pakai
+    # ``price`` bila masuk akal (0..1 dan jumlahnya ±1), selain itu dibagi rata.
+    prices = [_unit_price(o.get("price")) for o in winners]
+    split_ok = (len(winners) > 1 and all(p is not None and 0 < p < 1 for p in prices)
+                and abs(sum(prices) - 1.0) <= 0.05)
+    ratios: dict[str, float] = {}
+    for o in outcomes:
+        side = outcome_side(str(o.get("name") or ""))
+        if side is None or side in ratios:
+            continue
+        if o.get("winner") is not True:
+            ratios[side] = 0.0
+        elif len(winners) == 1:
+            ratios[side] = 1.0
+        else:
+            price = _unit_price(o.get("price"))
+            ratios[side] = price if split_ok and price is not None else round(1.0 / len(winners), 4)
+    return ratios or None
+
+
+def position_ratio(position: dict) -> float | None:
+    """Cadangan bila detail market tidak terbaca: bayaran per lembar = claimAmount / shares."""
+    shares, claim = to_float(position.get("shares")), to_float(position.get("claimAmount"))
+    if shares and shares > 1e12:
+        shares = from_wei(position.get("shares"))
+    if claim and claim > 1e12:
+        claim = from_wei(position.get("claimAmount"))
+    if shares and shares > 0 and claim and claim > 0:
+        return min(max(claim / shares, 0.0), 1.0)
+    if position.get("isWinner") is False:
+        return 0.0
+    return None                      # menang tapi jumlah klaim belum terbaca: tunggu
 
 
 # ---------------------------------------------------------------------------------- trader
