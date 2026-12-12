@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { corrected, sideCalibration, openerShadow, summarizeOpenerShadow, collectSniperShadow, summarizeSniperShadow, formatShadow } from '../src/shadow.js';
+import { corrected, sideCalibration, openerShadow, summarizeOpenerShadow, collectSniperShadow, summarizeSniperShadow, collectShadow, summarizeEndShadow, formatShadow } from '../src/shadow.js';
 
 const H = 3600_000;
 const t0 = Date.UTC(2026, 11, 1, 0, 0);
@@ -144,4 +144,43 @@ test('collectSniperShadow + summarize + formatShadow: tembakan bayangan dinilai 
   const empty = formatShadow({ opener: summarizeOpenerShadow([]), calNow: new Map(), sniper: summarizeSniperShadow([]), days: 7, minEdge: 0.06, sniperOn: false });
   assert.match(empty, /Belum ada posisi pembuka/);
   assert.match(empty, /Belum ada tembakan bayangan yang selesai/);
+});
+
+test('pembuka sampai detik akhir: beli detik akhir & balik arah dinilai dengan hasil round', () => {
+  const end = t0 + 60 * H;
+  const flip = (id, held, side, e, extra = {}) => shot(id, 'BTC', side, e, { strategy: 'opener-flip', price: 0.8, quantity: 2, secondsLeft: 25, held: { side: held, quantity: 2, price: 0.8 }, ...extra });
+  const a1 = account('Akun1', [
+    shot('E1', 'CC', 'up', end, { strategy: 'opener-end', price: 0.85, quantity: 2, suspicious: true }),
+    shot('E1', 'CC', 'up', end, { strategy: 'sniper' }), // strategi lain di market yang sama: dipisah
+    settle('E1', 'CC', end, 1),
+    flip('F1', 'up', 'down', end + H),
+    settle('F1', 'BTC', end + H, 0), // posisi awal UP kalah -> balik arah menyelamatkan
+    flip('F2', 'up', 'down', end + 2 * H),
+    settle('F2', 'BTC', end + 2 * H, 1), // posisi awal UP menang -> balik arah memakan untung
+  ]);
+  const shots = collectShadow([a1], end - H, { strategies: ['opener-end', 'opener-flip'] });
+  assert.equal(shots.length, 3);
+  assert.equal(collectSniperShadow([a1], end - H).length, 1);
+  const s = summarizeEndShadow(shots);
+  assert.equal(s.end.all.n, 1);
+  assert.equal(s.endSuspicious.all.n, 1);
+  assert.equal(s.flip.n, 2);
+  assert.equal(s.flip.saved.n, 1);
+  assert.equal(s.flip.costly.n, 1);
+  const fee = 0.05 * 0.8 * 0.2 * 2;
+  assert.ok(Math.abs(s.flip.saved.pnl - (2 - 1.6 - fee)) < 1e-9);
+  assert.ok(Math.abs(s.flip.costly.pnl + 1.6 + fee) < 1e-9);
+  assert.ok(Math.abs(s.flip.pnl - (s.flip.saved.pnl + s.flip.costly.pnl)) < 1e-9);
+  assert.equal(shots.find((t) => t.marketId === 'F1').held.won, false);
+
+  const txt = formatShadow({ opener: summarizeOpenerShadow([]), calNow: new Map(), sniper: summarizeSniperShadow([]), endShadow: s, days: 7, minEdge: 0.06, sniperOn: false });
+  assert.match(txt, /3\) PEMBUKA SAMPAI DETIK AKHIR/);
+  assert.match(txt, /Beli detik akhir\s+1 posisi · menang 100%/);
+  assert.match(txt, /di zona "mencurigakan"/);
+  assert.match(txt, /2 kali · posisi awal ternyata KALAH 1 kali \(balik arah menyelamatkan \+\$0\.38\)/);
+  assert.match(txt, /ternyata MENANG 1 kali \(balik arah memakan -\$1\.62\)/);
+  assert.match(txt, /balik arah dibanding hanya menahan: -\$1\.23/);
+  assert.match(txt, /BALIK UP→DOWN @ 0\.80 sisa 25 dtk → MENANG/);
+  const empty = formatShadow({ opener: summarizeOpenerShadow([]), calNow: new Map(), sniper: summarizeSniperShadow([]), endShadow: summarizeEndShadow([]), days: 7, minEdge: 0.06, sniperOn: false });
+  assert.match(empty, /a\) Beli di detik akhir[^\n]*\n\s+Belum ada yang selesai/);
 });

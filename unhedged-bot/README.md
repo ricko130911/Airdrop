@@ -694,6 +694,16 @@ node src/index.js bayangan 14
 2. **Sniper mode pantau.** Tembakan yang AKAN dikirim saat `SNIPE_ENABLED=false` dinilai dengan hasil round:
    untung/rugi seandainya sniper menyala (dengan fee), per hari, per aset, dan 10 tembakan terakhir. Baru terisi
    setelah bot di-restart dengan versi ini.
+3. **Pembuka sampai detik akhir (sisa 45 detik sampai `SNIPE_MIN_SEC`).** Pembuka asli berhenti di sisa 45 detik.
+   Bot mencatat (tanpa membeli) apa yang terjadi seandainya pembuka tetap aktif sampai detik akhir, dengan aturan
+   pembuka yang sama (yakin, untung minimal, harga, `OPENER_ASSETS`, pembelajaran), sekali per market:
+   - **Beli di detik akhir** (`opener-end`): belum ada posisi di round itu. Dipisah juga yang berada di zona
+     "harga mencurigakan" sniper (sangat yakin tapi penjual murah). Tidak dicatat bila `LATE_ENABLED=true`.
+   - **Balik arah** (`opener-flip`): sudah memegang posisi pembuka, lalu arah BERBALIK dan sisi baru lolos aturan
+     pembuka -> seandainya bot membeli sisi baru untuk melindungi posisi. Laporan memisah balik arah yang
+     menyelamatkan (posisi awal ternyata kalah) dan yang memakan untung (posisi awal ternyata menang), serta
+     selisihnya dibanding hanya menahan.
+   Di log: `bayangan pembuka BALIK ARAH: memegang UP, akan membeli DOWN @ 0.80 ..., tidak dikirim`.
 
 Tidak ada pengaturan baru dan tidak ada yang dibeli: ini hanya laporan. Bayangan menganggap order terisi penuh di
 harga yang dilihat bot, jadi hasil nyata bisa sedikit berbeda.
@@ -911,7 +921,7 @@ src/
   radar.js     Peta aktivitas semua market Unhedged + CTM (hanya membaca)
   model.js     Model probabilitas (TWAP 60 detik), volatilitas, drift, Kelly
   analytics.js Pembelajaran: kalibrasi peluang, zona rugi, ringkasan hasil
-  shadow.js    Mode bayangan: bot asli vs koreksi yakin pembuka + hasil sniper mode pantau (laporan `bayangan`)
+  shadow.js    Mode bayangan: koreksi yakin pembuka, sniper mode pantau, pembuka sampai detik akhir & balik arah (laporan `bayangan`)
   strategy.js  Keputusan beli/lewati (fungsi murni)
   markets.js   Pencarian & parsing market dari feed
   prices.js    Sumber harga (Binance, Coinbase, Unhedged)

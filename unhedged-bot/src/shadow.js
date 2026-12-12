@@ -7,6 +7,9 @@
 //    pembelian hanya memakai hasil yang SUDAH selesai sebelum pembelian itu (tidak mengintip masa depan).
 // 2) Sniper MODE PANTAU (SNIPE_ENABLED=false): tembakan yang AKAN dikirim (dicatat bot sebagai kind 'shadow')
 //    + hasil round sesungguhnya = untung/rugi seandainya sniper menyala.
+// 3) Pembuka sampai detik akhir (sisa 45..4 detik): beli di detik akhir bila belum ada posisi ('opener-end'), dan
+//    BALIK ARAH bila sudah memegang posisi pembuka lalu arah berbalik ('opener-flip'). Pembelian sisi baru dinilai
+//    terpisah: untung/rugi balik arah = selisih dibanding hanya menahan posisi awal.
 import path from 'node:path';
 import { forEachRecord, isSettleRecord, fitTemperature } from './analytics.js';
 import { feeFor } from './strategy.js';
@@ -110,31 +113,63 @@ export function summarizeOpenerShadow(rows) {
 // ---------------------------------------------------------------------------------------------------------
 // Sniper mode pantau
 
-/** Tembakan bayangan sniper (kind 'shadow') + hasil round dari catatan settle, semua akun. */
-export function collectSniperShadow(accounts, sinceMs, { feeModel = 'official' } = {}) {
+/**
+ * Catatan bayangan (kind 'shadow') dengan strategi tertentu + hasil round dari catatan settle, semua akun.
+ * Satu catatan per strategi per market (yang pertama).
+ */
+export function collectShadow(accounts, sinceMs, { feeModel = 'official', strategies = ['sniper'] } = {}) {
+  const want = new Set(strategies);
   const out = [];
   for (const a of accounts) {
-    const shots = new Map(); // marketId -> catatan bayangan pertama
+    const shots = new Map(); // marketId -> Map(strategi -> catatan bayangan pertama)
     forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
-      if (r?.kind === 'shadow' && r.live !== false && r.strategy === 'sniper' && r.marketId) {
-        if (!shots.has(r.marketId)) shots.set(r.marketId, r);
+      if (r?.kind === 'shadow' && r.live !== false && want.has(r.strategy) && r.marketId) {
+        if (!shots.has(r.marketId)) shots.set(r.marketId, new Map());
+        const m = shots.get(r.marketId);
+        if (!m.has(r.strategy)) m.set(r.strategy, r);
         return;
       }
       if (!isSettleRecord(r) || !r.live || !shots.has(r.marketId)) return;
-      const s = shots.get(r.marketId);
+      const list = shots.get(r.marketId);
       shots.delete(r.marketId);
       const endMs = Number.isFinite(r.endMs) ? r.endMs : Date.parse(r.ts);
       if (!(endMs >= sinceMs)) return;
-      const q = Number(s.quantity);
-      const price = Number(s.price);
-      if (!(q > 0) || !(price > 0)) return;
-      const won = (s.side === 'up' ? 1 : 0) === r.outcomeUp;
-      const fee = feeFor(price, Number.isFinite(s.feeRate) ? s.feeRate : 0.05, feeModel) * q;
-      const cost = q * price + fee;
-      out.push({ account: a.name, marketId: r.marketId, asset: r.asset ?? s.asset, side: s.side, price, qty: q, cost, won, pnl: (won ? q : 0) - cost, prob: s.prob ?? null, secondsLeft: s.secondsLeft ?? null, shotMs: Date.parse(s.ts), endMs });
+      for (const s of list.values()) {
+        const q = Number(s.quantity);
+        const price = Number(s.price);
+        if (!(q > 0) || !(price > 0)) continue;
+        const won = (s.side === 'up' ? 1 : 0) === r.outcomeUp;
+        const fee = feeFor(price, Number.isFinite(s.feeRate) ? s.feeRate : 0.05, feeModel) * q;
+        const cost = q * price + fee;
+        const shot = { account: a.name, strategy: s.strategy, marketId: r.marketId, asset: r.asset ?? s.asset, side: s.side, price, qty: q, cost, won, pnl: (won ? q : 0) - cost, prob: s.prob ?? null, secondsLeft: s.secondsLeft ?? null, suspicious: !!s.suspicious, shotMs: Date.parse(s.ts), endMs };
+        if (s.held?.side) shot.held = { ...s.held, won: (s.held.side === 'up' ? 1 : 0) === r.outcomeUp };
+        out.push(shot);
+      }
     });
   }
   return out.sort((x, y) => x.endMs - y.endMs);
+}
+
+/** Tembakan bayangan sniper (kind 'shadow') + hasil round dari catatan settle, semua akun. */
+export const collectSniperShadow = (accounts, sinceMs, { feeModel = 'official' } = {}) => collectShadow(accounts, sinceMs, { feeModel, strategies: ['sniper'] });
+
+/** Ringkasan pembuka sampai detik akhir: beli di detik akhir + balik arah. */
+export function summarizeEndShadow(shots) {
+  const endShots = shots.filter((t) => t.strategy === 'opener-end');
+  const flips = shots.filter((t) => t.strategy === 'opener-flip');
+  const flip = { n: flips.length, pnl: 0, cost: 0, saved: blank(), costly: blank() };
+  for (const t of flips) {
+    flip.pnl += t.pnl;
+    flip.cost += t.cost;
+    // posisi awal ternyata KALAH -> balik arah menang (menyelamatkan); posisi awal MENANG -> balik arah memakan untung
+    add(t.held?.won ? flip.costly : flip.saved, t);
+  }
+  return {
+    end: summarizeSniperShadow(endShots),
+    endSuspicious: summarizeSniperShadow(endShots.filter((t) => t.suspicious)),
+    flip,
+    recent: shots.slice(-10),
+  };
 }
 
 export function summarizeSniperShadow(shots) {
@@ -169,7 +204,7 @@ const ddmm = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 const wib = (ms) => new Date(ms + WIB).toISOString().slice(5, 16).replace('T', ' ').replace(/^(\d\d)-(\d\d)/, '$2/$1');
 const line = (label, s) => `  ${label.padEnd(26)} ${String(s.n).padStart(4)} posisi · menang ${pct(s.wins, s.n).padStart(4)} · ${usd(s.pnl).padStart(8)} · ROI ${roi(s)}`;
 
-export function formatShadow({ opener, calNow, sniper, days, minEdge, sniperOn }) {
+export function formatShadow({ opener, calNow, sniper, endShadow = null, days, minEdge, sniperOn }) {
   const L = [`MODE BAYANGAN · ${days} hari terakhir · semua akun · hanya membaca (tidak ada uang yang dipakai)`];
   L.push('');
   L.push('1) PEMBUKA: BOT ASLI vs BOT KOREKSI YAKIN (bayangan)');
@@ -219,6 +254,33 @@ export function formatShadow({ opener, calNow, sniper, days, minEdge, sniperOn }
     L.push('  Tembakan bayangan terbaru:');
     for (const t of sniper.recent) {
       L.push(`    ${wib(t.shotMs)} WIB ${t.account} ${t.asset} ${t.side.toUpperCase()} @ ${t.price.toFixed(2)} sisa ${t.secondsLeft ?? '?'} dtk → ${t.won ? 'MENANG' : 'KALAH'} ${usd(t.pnl)}`);
+    }
+  }
+  if (endShadow) {
+    L.push('');
+    L.push('3) PEMBUKA SAMPAI DETIK AKHIR (bayangan, sisa 45 detik sampai detik terakhir)');
+    L.push('   Aturan pembuka yang sama (yakin, untung minimal, harga, aset, pembelajaran), tidak ada yang dibeli.');
+    const { end, endSuspicious, flip } = endShadow;
+    L.push('  a) Beli di detik akhir (belum ada posisi di round itu):');
+    if (!end.all.n) L.push('     Belum ada yang selesai (dicatat sejak update ini).');
+    else {
+      L.push('  ' + line('Beli detik akhir', end.all));
+      L.push(`     rata-rata menang ${end.avgWin === null ? '-' : usd(end.avgWin)} · rata-rata kalah ${end.avgLoss === null ? '-' : usd(end.avgLoss)}`);
+      if (endSuspicious.all.n) L.push('  ' + line('  di zona "mencurigakan"', endSuspicious.all) + ' (sangat yakin tapi penjual murah)');
+    }
+    L.push('  b) Balik arah (memegang posisi pembuka, arah berbalik, sisi baru lolos aturan pembuka):');
+    if (!flip.n) L.push('     Belum ada yang selesai (dicatat sejak update ini).');
+    else {
+      L.push(`     ${flip.n} kali · posisi awal ternyata KALAH ${flip.saved.n} kali (balik arah menyelamatkan ${usd(flip.saved.pnl)})`);
+      L.push(`     · posisi awal ternyata MENANG ${flip.costly.n} kali (balik arah memakan ${usd(flip.costly.pnl)})`);
+      L.push(`     → balik arah dibanding hanya menahan: ${usd(flip.pnl)} (modal tambahan $${flip.cost.toFixed(2)})`);
+    }
+    if (endShadow.recent?.length) {
+      L.push('  Terbaru:');
+      for (const t of endShadow.recent) {
+        const what = t.strategy === 'opener-flip' ? `BALIK ${t.held?.side?.toUpperCase() ?? '?'}→${t.side.toUpperCase()}` : `AKHIR ${t.side.toUpperCase()}`;
+        L.push(`    ${wib(t.shotMs)} WIB ${t.account} ${t.asset} ${what} @ ${t.price.toFixed(2)} sisa ${t.secondsLeft ?? '?'} dtk → ${t.won ? 'MENANG' : 'KALAH'} ${usd(t.pnl)}`);
+      }
     }
   }
   L.push('');

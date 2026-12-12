@@ -217,3 +217,54 @@ test('Telegram: pembelian pembuka dikirim (🟦 PEMBUKA), PnL hari ini & total i
   await s.bot.handleOpener(s.entry, 110, { pUp: 0.93, dataOk: true }, 0.93, '[t]', '', 100);
   assert.equal(msgs.filter((m) => /Rem pembuka aktif/.test(m)).length, 1);
 });
+
+test('bayangan pembuka sampai detik akhir: balik arah & beli detik akhir dicatat sekali, tidak ada order', async () => {
+  // Memegang UP dari pembuka, di sisa 30 dtk arah berbalik ke DOWN dan penjual DOWN 0.80 -> catatan 'opener-flip'
+  const { bot, entry, orders, state, m, setLeft, journal } = await setup();
+  await bot.tick();
+  await bot.tick(); // terisi
+  assert.equal(entry.hasPosition, true);
+  entry.window.endMs = setLeft(30);
+  m.orderBookStats = { bestAskByOutcome: { Down: '0.80' }, effectiveBestAskByOutcome: {} };
+  state.pUp = 0.05;
+  state.zUp = -2;
+  await bot.tick();
+  await bot.tick();
+  assert.equal(orders.length, 1); // hanya pembelian pembuka awal
+  const flips = journal.filter((r) => r.kind === 'shadow' && r.strategy === 'opener-flip');
+  assert.equal(flips.length, 1);
+  assert.deepEqual([flips[0].side, flips[0].price, flips[0].held.side, flips[0].held.quantity, flips[0].suspicious], ['down', 0.8, 'up', 2, false]);
+  assert.ok(flips[0].quantity >= 1);
+
+  // Arah tetap sama -> tidak ada catatan balik arah
+  const same = await setup();
+  await same.bot.tick();
+  await same.bot.tick();
+  same.entry.window.endMs = same.setLeft(30);
+  same.m.orderBookStats = { bestAskByOutcome: { Up: '0.80', Down: '0.30' }, effectiveBestAskByOutcome: {} };
+  await same.bot.tick();
+  assert.equal(same.journal.filter((r) => r.kind === 'shadow' && r.strategy?.startsWith('opener-')).length, 0);
+
+  // Belum ada posisi, sisa 30 dtk, sniper mode pantau: pembuka detik akhir dicatat, tidak dibeli
+  const end = await setup({ leftSec: 30, ask: '0.85', pUp: 0.95, cfgExtra: { snipeEnabled: false } });
+  await end.bot.tick();
+  await end.bot.tick();
+  assert.equal(end.orders.length, 0);
+  const ends = end.journal.filter((r) => r.kind === 'shadow' && r.strategy === 'opener-end');
+  assert.equal(ends.length, 1);
+  assert.deepEqual([ends[0].side, ends[0].price, ends[0].held], ['up', 0.85, undefined]);
+
+  // Mode pembeli akhir asli menyala -> tidak dicatat sebagai bayangan (yang asli yang membeli)
+  const late = await setup({ leftSec: 30, ask: '0.85', pUp: 0.95, cfgExtra: { snipeEnabled: false, lateEnabled: true, lateAssets: ['BTC'] } });
+  await late.bot.tick();
+  assert.equal(late.journal.filter((r) => r.kind === 'shadow' && r.strategy === 'opener-end').length, 0);
+  assert.equal(late.orders.length, 1);
+
+  // Di luar jendela detik akhir / aset tidak termasuk OPENER_ASSETS -> tidak dicatat
+  const early = await setup({ leftSec: 120, ask: '0.85', pUp: 0.95, cfgExtra: { snipeEnabled: false } });
+  await early.bot.tick();
+  assert.equal(early.journal.filter((r) => r.kind === 'shadow').length, 0);
+  const other = await setup({ leftSec: 30, ask: '0.85', pUp: 0.95, cfgExtra: { snipeEnabled: false, openerAssets: ['ETH'] } });
+  await other.bot.tick();
+  assert.equal(other.journal.filter((r) => r.kind === 'shadow' && r.strategy === 'opener-end').length, 0);
+});

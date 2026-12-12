@@ -547,6 +547,8 @@ export class Bot {
       entry.lastDecision = 'dijeda';
       return;
     }
+    // Bayangan "pembuka sampai detik akhir" (tidak membeli, hanya dicatat untuk laporan `bayangan`)
+    if (this.cfg.strategy === 'sniper' && this.cfg.openerEnabled && secondsLeft <= this.cfg.snipeMaxSec) this.shadowOpenerEnd(entry, secondsLeft, est, pUpRaw);
     let addSide = null;
     if (entry.hasPosition || entry.bet) {
       // Posisi kecil dari mode pembuka / pembeli akhir boleh DITAMBAH satu kali oleh sniper bila arah yang sama sudah pasti
@@ -1551,6 +1553,55 @@ export class Bot {
     await this.placeOrder(entry, d, `${tag} [${late ? 'AKHIR' : 'PEMBUKA'}]`, info);
     if (entry.order?.id && !entry.order.dry) entry.opener.orderIds.push(entry.order.id);
     this.simulateFill(entry, tag);
+  }
+
+  /**
+   * BAYANGAN pembuka sampai detik akhir (sisa SNIPE_MAX_SEC..SNIPE_MIN_SEC detik), TANPA membeli:
+   * - 'opener-end': belum ada posisi, aturan pembuka (yakin, untung minimal, harga, aset, pembelajaran) terpenuhi
+   *   -> dicatat seandainya pembuka tetap membeli di detik akhir.
+   * - 'opener-flip': sudah memegang posisi pembuka, lalu arah BERBALIK dan sisi baru lolos aturan pembuka yang sama
+   *   -> dicatat seandainya bot membeli sisi baru (melindungi posisi). Dinilai dengan hasil round sesungguhnya.
+   * Masing-masing paling banyak sekali per market.
+   */
+  shadowOpenerEnd(entry, secondsLeft, est, pUpRaw) {
+    const c = this.cfg;
+    if (entry.type === 'PARIMUTUEL' || !est.dataOk || secondsLeft <= this.tradeWindow().stopAt) return;
+    if (c.openerAssets?.length && !c.openerAssets.includes(entry.asset)) return;
+    const held = entry.opener && entry.hasPosition && !entry.bet ? entry.opener.side : null;
+    const kind = held ? 'flip' : !entry.order && !entry.hasPosition && !entry.bet && !c.lateEnabled ? 'end' : null;
+    if (!kind) return;
+    entry.shadowEnd ??= {};
+    if (entry.shadowEnd[kind]) return;
+    const side = est.pUp >= 0.5 ? 'up' : 'down';
+    if (kind === 'flip' && side === held) return;
+    const sp = (p) => (side === 'up' ? p : 1 - p);
+    const prob = c.openerProbMode === 'cal' ? sp(est.pUp) : Math.min(sp(est.pUp), sp(pUpRaw));
+    const d = decideOpener({ prob, side, book: entry.book, feeRate: entry.feeRate ?? 0, cfg: c, exposureLeftUsd: c.openerUsd });
+    if (d.action !== 'buy') return;
+    // Pembelajaran pembuka tetap berlaku (rentang harga / aset x arah yang terbukti rugi dilewati)
+    let v = this.learner.openerVerdict(d.price, c.openerLearnTrades, Date.now(), 'opener');
+    if (!v.blocked && c.openerLearnBySide) v = this.learner.openerSideVerdict(entry.asset, side, c.openerLearnTrades, Date.now(), 'opener');
+    if (v.blocked) return;
+    entry.shadowEnd[kind] = true;
+    const rec = {
+      kind: 'shadow',
+      live: this.live,
+      strategy: `opener-${kind}`,
+      marketId: entry.market.id,
+      asset: entry.asset,
+      side,
+      price: d.price,
+      quantity: d.quantity,
+      prob,
+      secondsLeft: Math.round(secondsLeft),
+      feeRate: entry.feeRate ?? 0,
+      // Zona yang oleh sniper dianggap "harga mencurigakan" (sangat yakin tapi penjual murah)
+      suspicious: prob >= c.snipeMinProb && d.price < (c.snipeMinPrice ?? 0),
+    };
+    if (held) rec.held = { side: held, quantity: entry.paper?.quantity ?? null, price: entry.paper?.price ?? null };
+    this.log.journal(rec);
+    const what = held ? `BALIK ARAH: memegang ${held.toUpperCase()}, akan membeli ${side.toUpperCase()}` : `detik akhir: akan membeli ${side.toUpperCase()}`;
+    this.log.info(`[${this.label(entry)} ${Math.round(secondsLeft)}s] bayangan pembuka ${what} @ ${d.price.toFixed(2)} (yakin ${(prob * 100).toFixed(1)}%), tidak dikirim`);
   }
 
   /** Sisa batas exposure (live: juga dibatasi saldo tersedia, sisakan 2% untuk fee & pembulatan). */
