@@ -206,6 +206,20 @@ BOT_BALIK_ARAH=ya
 BOT_BALIK_MIN_PASTI=0.90
 ENVBALIK
 fi
+# Sekali saja: mode "uang asli hanya taruhan besar" (seperti 08-09 Des saat bot untung). Taruhan $2 bebas
+# dan balik arah dimatikan; bisa dinyalakan lagi kapan saja dengan mengubah baris di bawah.
+if ! grep -q 'BOT_HANYA_BESAR' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVBESAR'
+
+# --- Uang asli hanya taruhan besar ---
+# Data uang asli: taruhan besar (arah pasti) untung, taruhan $2 rugi. Market yang dibatasi rekor/rapor/
+# masa uji dan tembakan kecil TIDAK memakai uang asli: peluangnya dicatat sebagai "taruhan uji" di
+# simulasi, dan market itu kembali memakai uang asli setelah hasil ujinya terbukti. Matikan: tidak
+BOT_HANYA_BESAR=ya
+ENVBESAR
+  sed -i 's/^BOT_MIN_BEBAS=.*/BOT_MIN_BEBAS=tidak/; s/^BOT_BALIK_ARAH=.*/BOT_BALIK_ARAH=tidak/' "$ENV_FILE"
+  echo "Mode uang asli hanya taruhan besar aktif (BOT_HANYA_BESAR=ya, BOT_MIN_BEBAS=tidak, BOT_BALIK_ARAH=tidak)."
+fi
 if ! grep -q 'BOT_HASIL_RESMI' "$ENV_FILE"; then
   cat >> "$ENV_FILE" <<'ENVRESMI'
 

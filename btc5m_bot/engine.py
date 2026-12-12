@@ -20,7 +20,7 @@ from .binance import BinanceError, BinanceRest, PriceFeed
 from .clock import ServerClock
 from .config import Settings
 from .edge import EdgeSettings, EdgeView, assess, assess_small, kelly_stake, precheck, sure_cap
-from .ledger import OPEN, Ledger, is_small, suggest_stake
+from .ledger import OPEN, TRIAL_PREFIX, Ledger, is_small, suggest_stake
 from .official import bet_end
 from .orderlog import OrderLog
 
@@ -596,24 +596,32 @@ class BotEngine:
         1. aset sering kalah akhir-akhir ini (> record_max_losses kalah di record_window ronde terakhir),
         2. market ini (aset + durasi) rugi di market_window ronde terakhirnya, atau
         3. aset masih masa uji: belum punya proof_bets taruhan uang asli yang selesai.
-        Hasilnya modal besar hanya dipakai di market yang terbukti untung."""
+        Hasilnya modal besar hanya dipakai di market yang terbukti untung.
+
+        Uang asli hanya taruhan besar (BOT_HANYA_BESAR): market yang dibatasi tidak memakai uang asli
+        sama sekali; peluangnya dicatat sebagai taruhan uji di simulasi, dan hasil uji ikut dihitung di
+        rekor/rapor/masa uji sehingga market itu bisa kembali memakai uang asli setelah terbukti."""
         e = self.edge
+        extra = self.sim_ledger.trial_bets() if e.big_only else None
+        what = "uang asli istirahat, dicoba di simulasi" if e.big_only else "hanya taruhan minimal"
         n, most = e.record_window, e.record_max_losses
         if n > 0:
-            count, losses = self.ledger.recent_record(self.asset, n)
+            count, losses = self.ledger.recent_record(self.asset, n, extra=extra)
             if losses > most:
-                return (f"rekor {self.asset}: {losses} kalah dari {count} ronde terakhir -> hanya taruhan minimal "
+                return (f"rekor {self.asset}: {losses} kalah dari {count} ronde terakhir -> {what} "
                         f"(normal lagi bila <= {most} kalah dari {n} terakhir)")
         if e.market_window > 0:
-            count, pnl = self.ledger.market_record(self.asset, self.cfg.round_seconds, e.market_window)
+            count, pnl = self.ledger.market_record(self.asset, self.cfg.round_seconds, e.market_window,
+                                                   extra=extra)
             if pnl < 0:
-                return (f"rapor {self.label}: rugi ${-pnl:,.2f} di {count} ronde terakhir -> hanya taruhan "
-                        f"minimal (normal lagi bila {e.market_window} ronde terakhirnya untung)")
+                return (f"rapor {self.label}: rugi ${-pnl:,.2f} di {count} ronde terakhir -> {what} "
+                        f"(normal lagi bila {e.market_window} ronde terakhirnya untung)")
         if e.proof_bets > 0:
-            count, _ = self.ledger.recent_record(self.asset, e.proof_bets)
+            count, _ = self.ledger.recent_record(self.asset, e.proof_bets, extra=extra)
             if count < e.proof_bets:
-                return (f"masa uji {self.asset}: baru {count}/{e.proof_bets} taruhan uang asli -> hanya taruhan "
-                        f"minimal sampai terbukti")
+                done = "taruhan (asli + uji)" if e.big_only else "taruhan uang asli"
+                return (f"masa uji {self.asset}: baru {count}/{e.proof_bets} {done} -> {what} "
+                        f"sampai terbukti")
         return ""
 
     def official_frozen(self) -> bool:
@@ -856,10 +864,12 @@ class BotEngine:
 
     def _edge_shoot(self, rs: RoundState, view: EdgeView, verdict, ask: float, raw_book, left: float,
                     mode: str, ledger: Ledger, status: dict, checks: list, tier: str = "normal",
-                    only_min: str = "", held: float = 0.0) -> None:
+                    only_min: str = "", held: float = 0.0, trial: str = "") -> None:
         """Hitung ukuran taruhan lalu kirim order. ``only_min`` (teks alasan) = hanya taruhan minimal:
         taruhan besar terhalang batas per waktu selesai tapi taruhan $2 bebas (BOT_MIN_BEBAS).
-        ``tier`` "balik" = balik arah: beli sisi lawan dari posisi terbuka ``held`` (lindung nilai)."""
+        ``tier`` "balik" = balik arah: beli sisi lawan dari posisi terbuka ``held`` (lindung nilai).
+        ``trial`` (teks alasan) = taruhan uji: peluang market uang asli yang dibatasi, dijalankan di
+        simulasi karena uang asli hanya untuk taruhan besar (BOT_HANYA_BESAR)."""
         from .autotrade import summarize_book
 
         trader = self.trader
@@ -872,6 +882,19 @@ class BotEngine:
         free = mode == "nyata" and self.edge.min_free and tier != "balik"
         record = self.record_limit() if mode == "nyata" and tier != "balik" else ""
         limit = only_min or record
+        if mode == "nyata" and self.edge.big_only and tier != "balik" and (limit or tier == "kecil"):
+            # Uang asli hanya taruhan besar: taruhan minimal tidak memakai uang asli.
+            if record or tier == "kecil":
+                why = record or "tembakan kecil (taruhan minimal)"
+                status["reason"] = f"{why} -> uang asli hanya taruhan besar: taruhan uji di simulasi"
+                self.edge_status = status
+                self._edge_shoot(rs, view, verdict, ask, raw_book, left, "simulasi", self.sim_ledger, status,
+                                 checks, tier, trial=why)
+            else:
+                status["reason"] = f"{only_min}; uang asli hanya taruhan besar (BOT_HANYA_BESAR)"
+                self.edge_status = status
+                self._miss(rs, "batas")
+            return
         full = self.edge.min_open_max > 0 and acc.get("open_min_count", 0) >= self.edge.min_open_max
         if free and limit and full:
             status["reason"] = (f"{limit}; batas {self.edge.min_open_max} taruhan minimal terbuka bersamaan "
@@ -927,10 +950,15 @@ class BotEngine:
             self._end_plan(rs)               # potongan pertama tidak terkirim: jangan tinggalkan rencana
             planned = False
         kind = miss_kind(result)
+        if trial and kind == "dikirim":
+            kind = "uji"
         self._miss(rs, "kecil" if tier == "kecil" and kind == "dikirim" else kind)
         stake = float(result.get("stake") or stake)
         name = ("BALIK ARAH" if tier == "balik" else "EDGE KECIL" if tier == "kecil"
                 else ("EDGE TAMBAH" if rs.small_done else "EDGE"))
+        if trial:
+            name = f"UJI {name}"
+            why = f"{why}; {trial}"
         head = (f"{name} {self.label} {view.side}: app {ask:.0%} vs model {view.p_side:.1%} (stres {view.p_stress:.1%}), "
                 f"selisih {verdict.edge * 100:+.1f} poin, sisa {left:.0f} dtk, {why}.")
         label = {"TERKIRIM": "🤖 ORDER DIKIRIM", "SIMULASI": "🧪 SIMULASI", "DILEWATI": "⏭ DILEWATI",
@@ -946,8 +974,8 @@ class BotEngine:
                 rs.edge_done = True
             if result["status"] == "SIMULASI":
                 self.sim_ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
-                                        source="simulasi-" + source, asset=self.asset,
-                                        duration=self.cfg.round_seconds)
+                                        source=(TRIAL_PREFIX if trial else "simulasi-") + source,
+                                        asset=self.asset, duration=self.cfg.round_seconds)
             else:
                 bet = self.ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
                                           source=source, order_id=str(result.get("order_id") or ""),
@@ -964,7 +992,7 @@ class BotEngine:
                         "note": result.get("note"),
                         "best_ask": (result.get("book") or {}).get("best_ask")}
                 checks.append([bet["id"], result.get("order_id"), now + 90, now + ORDER_POLL, info])
-            self.emit("bet", f"{'🧪 Simulasi' if result['status'] == 'SIMULASI' else 'Taruhan'}"
+            self.emit("bet", f"{('🧪 Taruhan uji' if trial else '🧪 Simulasi') if result['status'] == 'SIMULASI' else 'Taruhan'}"
                              f"{' kecil' if tier == 'kecil' else ' balik arah' if tier == 'balik' else ''} dicatat: "
                              f"{self.label} {view.side} ${stake:,.2f} -> menang jadi ${result['shares']:,.2f}.")
         elif result["status"] == "GAGAL":

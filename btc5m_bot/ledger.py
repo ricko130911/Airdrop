@@ -24,6 +24,7 @@ DRAW = "SERI"
 DONE = (WIN, LOSS, DRAW)
 # Kolom "resmi": "" = belum dicek dengan hasil resmi Binance; "1" / "0" / "0.5" = bayaran resmi per lembar
 # (sama dengan catatan bot); awalan "!" = catatan bot DIKOREKSI ke hasil resmi; "?" = tidak ditemukan.
+TRIAL_PREFIX = "uji-"   # sumber taruhan uji (simulasi) dari market uang asli yang dibatasi
 MAX_GROWTH = 10.0      # "taruhan ikut saldo": taruhan maks paling besar 10x pengaturan
 
 
@@ -248,33 +249,51 @@ class Ledger:
     def is_min_size(self, bet: dict) -> bool:
         return is_min_size(bet, self.settings.taruhan_min)
 
-    def _rounds(self, asset: str, duration: int | None = None) -> list[dict]:
+    def _rounds(self, asset: str, duration: int | None = None,
+                extra: list[dict] | None = None) -> list[dict]:
         """Taruhan selesai satu aset digabung per ronde market (aset + durasi + mulai ronde), urut lama ->
-        baru. Potongan order bertahap / tembakan kecil + tambahan di ronde yang sama = SATU hasil."""
+        baru. Potongan order bertahap / tembakan kecil + tambahan di ronde yang sama = SATU hasil.
+
+        ``extra``: taruhan dari pembukuan lain (taruhan uji di simulasi) yang ikut dihitung; urutan
+        gabungan memakai waktu taruhan."""
+        def wanted(b: dict) -> bool:
+            return (b["status"] in DONE and str(b.get("aset") or "BTC").upper() == asset.upper()
+                    and (duration is None or int(b.get("durasi") or 300) == int(duration)))
+
         with self.lock:
-            done = [b for b in self.bets if b["status"] in DONE
-                    and str(b.get("aset") or "BTC").upper() == asset.upper()
-                    and (duration is None or int(b.get("durasi") or 300) == int(duration))]
+            done = [dict(b) for b in self.bets if wanted(b)]
+        if extra:
+            done += [dict(b) for b in extra if wanted(b)]
+            order = sorted(done, key=lambda b: (float(b.get("waktu") or 0.0), b["id"]))
+        else:
+            order = sorted(done, key=lambda b: b["id"])
         rounds: dict[tuple, dict] = {}
-        for b in sorted(done, key=lambda b: b["id"]):
+        for seq, b in enumerate(order):
             key = (int(b.get("durasi") or 300), b["ronde_mulai_epoch"])
-            r = rounds.setdefault(key, {"id": b["id"], "pnl": 0.0, "loss": False})
-            r["id"] = b["id"]
+            r = rounds.setdefault(key, {"id": b["id"], "seq": seq, "pnl": 0.0, "loss": False})
+            r["id"], r["seq"] = b["id"], seq
             r["pnl"] = round(r["pnl"] + b["pnl"], 2)
         for r in rounds.values():
             r["loss"] = r["pnl"] < 0         # balik arah: satu sisi kalah, hasil ronde = jumlah keduanya
-        return sorted(rounds.values(), key=lambda r: r["id"])
+        return sorted(rounds.values(), key=lambda r: r["seq"])
 
-    def recent_record(self, asset: str, n: int = 10) -> tuple[int, int]:
+    def recent_record(self, asset: str, n: int = 10, extra: list[dict] | None = None) -> tuple[int, int]:
         """(jumlah, kalah) dari ``n`` ronde selesai terakhir untuk satu aset (semua durasi). Beberapa
-        taruhan di ronde market yang sama dihitung satu."""
-        last = self._rounds(asset)[-n:] if n > 0 else []
+        taruhan di ronde market yang sama dihitung satu. ``extra``: taruhan uji yang ikut dihitung."""
+        last = self._rounds(asset, extra=extra)[-n:] if n > 0 else []
         return len(last), sum(1 for r in last if r["loss"])
 
-    def market_record(self, asset: str, duration: int, n: int = 10) -> tuple[int, float]:
+    def market_record(self, asset: str, duration: int, n: int = 10,
+                      extra: list[dict] | None = None) -> tuple[int, float]:
         """(jumlah, untung/rugi) dari ``n`` ronde selesai terakhir satu market (aset + durasi)."""
-        last = self._rounds(asset, duration)[-n:] if n > 0 else []
+        last = self._rounds(asset, duration, extra=extra)[-n:] if n > 0 else []
         return len(last), round(sum(r["pnl"] for r in last), 2)
+
+    def trial_bets(self) -> list[dict]:
+        """Salinan taruhan uji (sumber "uji-..."): peluang market uang asli yang dibatasi, dicatat di
+        simulasi saat uang asli hanya untuk taruhan besar (BOT_HANYA_BESAR)."""
+        with self.lock:
+            return [dict(b) for b in self.bets if is_trial(b)]
 
     def bets_ending_at(self, round_end: int) -> list[dict]:
         """Taruhan (semua aset & durasi) yang rondenya berakhir di detik ini — untuk batas korelasi:
@@ -507,6 +526,11 @@ def fmt_uptime(seconds: float | None, with_seconds: bool = False) -> str:
 def is_small(bet: dict) -> bool:
     """Taruhan dari "tembakan kecil" Edge scan (sumber edge-kecil / simulasi-edge-kecil)."""
     return str(bet.get("sumber") or "").endswith("kecil")
+
+
+def is_trial(bet: dict) -> bool:
+    """Taruhan uji: peluang market uang asli yang dibatasi, dicatat di simulasi (sumber uji-edge...)."""
+    return str(bet.get("sumber") or "").startswith(TRIAL_PREFIX)
 
 
 def is_min_size(bet: dict, stake_min: float) -> bool:

@@ -293,6 +293,28 @@ BOT_MAX_KECIL_PER_WAKTU=4         # batas tembakan kecil yang DINAIKKAN (> $2) p
 # lanjutan: BOT_EDGE_KECIL_MIN_PROB=0.90, BOT_EDGE_KECIL_MIN_EDGE=0.01
 ```
 
+### Uang asli hanya taruhan besar (bawaan aktif sejak 12 Des)
+
+Data uang asli sampai 12 Des: **taruhan besar** (arah pasti) menang 88%, ROI **+17%**; **taruhan $2**
+menang 66%, ROI **−10%**. Rata-rata harga beli taruhan $2 ±74¢ sehingga butuh menang ≥ 74% untuk impas.
+Setelah taruhan $2 bebas & balik arah aktif (10 Des), jumlah taruhan naik dan hasil berbalik minus.
+Mode ini mengembalikan cara bot saat untung (08–09 Des): **uang asli hanya untuk taruhan besar**.
+
+- Market yang dibatasi **rekor / rapor / masa uji** dan **tembakan kecil** tidak memakai uang asli.
+  Peluangnya dicatat sebagai **taruhan uji** di simulasi (sumber `uji-edge`), seukuran taruhan besar.
+- Hasil taruhan uji ikut dihitung di rekor, rapor & masa uji: market itu **kembali memakai uang asli**
+  setelah hasil ujinya membaik. Market yang terus kalah tetap di simulasi; modal tidak terpakai.
+- Taruhan uji tidak mengirim Telegram (Telegram hanya untuk order uang asli).
+- `btc5m-live`: baris "💎 Uang asli hanya taruhan besar … · uji M/K ±$" dan alasan per market
+  ("… -> uang asli istirahat, dicoba di simulasi").
+- Update installer menyalakan mode ini **sekali** dan sekaligus mematikan taruhan $2 bebas & balik arah
+  (`BOT_MIN_BEBAS=tidak`, `BOT_BALIK_ARAH=tidak`). Keduanya bisa dinyalakan lagi di env.
+- Tidak ada jaminan untung: taruhan besar juga bisa kalah (9 dari 72 kalah), batas rugi harian tetap berlaku.
+
+```bash
+BOT_HANYA_BESAR=ya                # tidak = market yang dibatasi membeli taruhan $2 uang asli seperti dulu
+```
+
 ### Taruhan $2 bebas (bawaan aktif)
 
 Taruhan sebesar **taruhan minimal** (bawaan $2) boleh dibeli di **semua market yang ada peluang**:

@@ -59,6 +59,23 @@ def sim_brief(ledger) -> dict:
     return {"wins": wins, "losses": losses, "pnl": round(pnl, 2)}
 
 
+def trial_brief(ledger) -> dict:
+    """Ringkasan taruhan uji satu market (BOT_HANYA_BESAR): peluang market uang asli yang dibatasi,
+    dicatat di simulasi."""
+    wins = losses = pending = 0
+    pnl = 0.0
+    for b in ledger.trial_bets():
+        if b.get("status") == "TERBUKA":
+            pending += 1
+            continue
+        if float(b.get("pnl") or 0.0) > 0:
+            wins += 1
+        else:
+            losses += 1
+        pnl += float(b.get("pnl") or 0.0)
+    return {"wins": wins, "losses": losses, "open": pending, "pnl": round(pnl, 2)}
+
+
 def _json_default(value: object) -> object:
     if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
         return None
@@ -178,6 +195,7 @@ class Dashboard:
                 "mode": eng.edge_mode(),
                 "note": eng.mode_note(),
                 "sim": sim_brief(eng.sim_ledger),
+                "trial": trial_brief(eng.sim_ledger),
                 "tracking": eng.tracking() if eng.relative else None,
                 "edge_reason": edge.get("reason"),
                 "edge_ok": edge.get("ok"),

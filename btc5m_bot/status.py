@@ -55,7 +55,8 @@ def _clock(ts: float, offset_min: int | None, fmt: str = "%H:%M:%S") -> str:
 
 MISS_TXT = {"dikirim": "order dikirim", "kecil": "tembakan kecil dikirim", "likuiditas": "likuiditas kurang",
             "harga": "harga di atas batas", "untung": "untung < minimal",
-            "ukuran": "taruhan < minimal", "batas": "batas waktu selesai", "error": "error API", "lain": "lainnya"}
+            "ukuran": "taruhan < minimal", "batas": "batas waktu selesai", "error": "error API",
+            "uji": "taruhan uji (simulasi)", "lain": "lainnya"}
 
 
 def format_status(data: dict, now: float | None = None) -> str:
@@ -94,6 +95,16 @@ def format_status(data: dict, now: float | None = None) -> str:
                      + (f"; berhenti bila rugi hari ini {_money(limit)}" if limit else "")
                      + (f" · terbuka sekarang {acc['open_min_count']} ({_money(acc.get('open_min_amount'))})"
                         if acc.get("open_min_count") else ""))
+    if edge.get("big_only"):
+        done = [a.get("trial") or {} for a in (data.get("assets") or [])]
+        wins = sum(t.get("wins", 0) for t in done)
+        losses = sum(t.get("losses", 0) for t in done)
+        pnl = sum(t.get("pnl", 0.0) for t in done)
+        pending = sum(t.get("open", 0) for t in done)
+        lines.append("💎 Uang asli hanya taruhan besar: market yang dibatasi rekor/rapor/masa uji & tembakan kecil "
+                     "-> taruhan uji di simulasi sampai terbukti"
+                     + (f" · uji {wins}/{losses} {_money(pnl, True)}" if wins or losses else "")
+                     + (f" ({pending} terbuka)" if pending else ""))
     if edge.get("hedge_enabled"):
         lines.append(f"🔄 Balik arah: aktif · harga berbalik & model yakin sisi lawan (uji stres ≥ "
                      f"{float(edge.get('hedge_min_stress') or 0.9):.0%}) & harganya di app masih murah -> beli "

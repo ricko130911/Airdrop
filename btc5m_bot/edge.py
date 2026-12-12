@@ -76,6 +76,11 @@ class EdgeSettings:
     # taruhan minimal yang terbuka bersamaan (0 = tanpa batas).
     min_free: bool = True
     min_open_max: int = 0
+    # Uang asli hanya taruhan besar (BOT_HANYA_BESAR, bawaan ya lewat env): data uang asli menunjukkan
+    # taruhan besar untung (menang 88%, ROI +17%) sedangkan taruhan $2 rugi (menang 66%, ROI -10%).
+    # Market yang dibatasi rekor/rapor/masa uji dan tembakan kecil TIDAK memakai uang asli: peluangnya
+    # dicatat sebagai "taruhan uji" di simulasi, dan rekor market itu bisa pulih dari hasil uji.
+    big_only: bool = False
     # Balik arah (lindung nilai): market ini punya taruhan terbuka di satu sisi, lalu harga berbalik dan
     # model kini yakin sisi LAWAN menang (syarat normal: peluang >= 80%, selisih >= 3 poin, PLUS uji stres
     # >= hedge_min_stress) -> beli sisi lawan, paling besar hedge_max_ratio x taruhan yang terbuka.
@@ -143,6 +148,7 @@ class EdgeSettings:
             small_max_per_end=max(0, int(num("BOT_MAX_KECIL_PER_WAKTU", d.small_max_per_end))),
             min_free=(os.environ.get("BOT_MIN_BEBAS", "ya") or "ya").strip().lower() in TRUE_WORDS,
             min_open_max=max(0, int(num("BOT_MAKS_MIN_TERBUKA", d.min_open_max))),
+            big_only=(os.environ.get("BOT_HANYA_BESAR", "ya") or "ya").strip().lower() in TRUE_WORDS,
             hedge_enabled=(os.environ.get("BOT_BALIK_ARAH", "ya") or "ya").strip().lower() in TRUE_WORDS,
             hedge_min_stress=num("BOT_BALIK_MIN_PASTI", d.hedge_min_stress),
             hedge_max_ratio=max(0.0, num("BOT_BALIK_MAKS_RASIO", d.hedge_max_ratio)),
