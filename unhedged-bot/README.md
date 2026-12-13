@@ -774,6 +774,10 @@ dari **Riwayat Pasar resmi Unhedged**:
   Mulai versi ini bot menyimpan fill-nya sendiri (`paper.own`) sehingga pemisahan ini persis. Catatan lama yang hanya
   berisi angka gabungan ditulis terpisah di bagian `Catatan`.
 
+- Posisi di market yang dikirimi order oleh bot ini tetapi strateginya tidak tercatat (mis. bot di-restart sebelum
+  market selesai, posisi tercatat 'manual') dihitung **bot ini** bila cocok dengan order bot (arah sama, saham tidak
+  lebih dari yang diorder). Sama dengan pembagian "bot / di luar bot" di perintah `pnl`.
+
 Bila bot lain membeli lebih dulu di satu market, bot ini menganggap market itu sudah punya posisi dan **tidak
 membeli di sana** (pengaman agar tidak bertabrakan). Dashboard gabungan menampilkan selisih "luar bot" hari ini di
 kartu tiap akun (Resmi Unhedged hari ini dikurangi bot ini). `node src/index.js luar` = laporan yang sama dengan

@@ -94,3 +94,29 @@ test('summarizeOutside & formatOutside: per periode, rincian, catatan market gab
   assert.match(txt, /1 posisi di market yang juga dibeli bot ini/);
   assert.match(txt, /Catatan: 1 market \(7 hari\) dibeli bersama/);
 });
+
+test('splitOutside: posisi bot yang strateginya tidak tercatat (restart) dihitung bot ini, bukan bot lain', () => {
+  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-luar-restart-'));
+  const ts = new Date(now - 3 * 3600_000).toISOString();
+  const rows = [
+    // Sniper mengirim order 30 DOWN, bot restart, posisi tercatat 'manual'
+    { kind: 'order', live: true, ts, marketId: 'RESTART', side: 'down', quantity: 30, strategy: 'sniper' },
+    { kind: 'settle', v: 3, live: true, marketId: 'RESTART', asset: 'BTC', endMs: now - 2 * 3600_000, outcomeUp: 1, paper: { side: 'down', quantity: 30, price: 0.97, strategy: 'manual', official: { cost: 29.1, payout: 0, pnl: -29.1, rows: 1 } } },
+    // Order bot UP tidak terisi; bot lain membeli DOWN di market yang sama -> tetap bot lain
+    { kind: 'order', live: true, ts, marketId: 'BEDA', side: 'up', quantity: 3, strategy: 'opener' },
+    // Order bot 2 saham, posisi resmi 4.5 saham (lebih banyak dari order bot) -> tetap bot lain
+    { kind: 'order', live: true, ts, marketId: 'LEBIH', side: 'up', quantity: 2, strategy: 'opener' },
+  ];
+  fs.writeFileSync(path.join(logDir, 'decisions.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const off = (marketId, cost, payout, shares, outcome) => [marketId, { marketId, at: now - 2 * 3600_000, cost, payout, pnl: payout - cost, shares, mainCost: cost, rows: 1, outcome, question: 'BTC Up or Down - 5 Min' }];
+  const official = new Map([off('RESTART', 29.1, 0, 30, 'Down'), off('BEDA', 2, 2.5, 2.5, 'Down'), off('LEBIH', 3.6, 4.5, 4.5, 'Up')]);
+  const s = splitOutside(official, botMarketInfo(logDir, now - 8 * 86_400_000));
+  assert.deepEqual(s.bot.map((x) => [x.marketId, x.strategy, x.unrecorded]), [['RESTART', 'sniper', true]]);
+  assert.deepEqual(s.outside.map((x) => x.marketId).sort(), ['BEDA', 'LEBIH']);
+  const sum = summarizeOutside(s, now);
+  assert.equal(sum.d7.unrecorded.n, 1);
+  const txt = formatOutside([{ name: 'Akun1', split: s, sum }], { nowMs: now, hours: 24 });
+  assert.match(txt, /Catatan: 1 market \(7 hari, -\$29\.10\) dibeli bot ini tetapi strateginya tidak tercatat/);
+  assert.match(txt, /Akun1 Grok\s+\+\$1\.40 \(2 · 100%\)/);
+  assert.match(txt, /  bot ini\s+-\$29\.10 \(1 · 0%\)/);
+});

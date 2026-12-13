@@ -32,10 +32,19 @@ export function parseQuestion(q = '') {
 export function botMarketInfo(logDir, sinceMs) {
   const own = new Map();
   const ordered = new Map();
+  const orderSides = new Map(); // marketId -> Set('up'|'down') yang pernah diorder bot
+  const orderStrategy = new Map(); // marketId -> strategi order bot pertama
   forEachRecord(path.join(logDir, 'decisions.jsonl'), (r) => {
     if (!r || r.live !== true) return;
     if (r.kind === 'order' && r.marketId) {
-      if (!(Date.parse(r.ts) < sinceMs)) ordered.set(r.marketId, (ordered.get(r.marketId) ?? 0) + (Number(r.quantity) || 0));
+      if (!(Date.parse(r.ts) < sinceMs)) {
+        ordered.set(r.marketId, (ordered.get(r.marketId) ?? 0) + (Number(r.quantity) || 0));
+        if (r.side === 'up' || r.side === 'down') {
+          if (!orderSides.has(r.marketId)) orderSides.set(r.marketId, new Set());
+          orderSides.get(r.marketId).add(r.side);
+        }
+        if (!orderStrategy.has(r.marketId) && r.strategy) orderStrategy.set(r.marketId, r.strategy);
+      }
       return;
     }
     if (!isSettleRecord(r)) return;
@@ -51,8 +60,11 @@ export function botMarketInfo(logDir, sinceMs) {
       own.set(r.marketId, { at, strategy: t.strategy, cost: t.cost, pnl: t.pnl, won: t.won, exact: false, official: !!r.paper?.official });
     }
   });
-  return { own, ordered };
+  return { own, ordered, orderSides, orderStrategy };
 }
+
+/** Nama outcome resmi ("Up"/"Down") -> 'up'/'down'; selain itu null (tidak diketahui). */
+const sideOfOutcome = (x) => (/^up/i.test(String(x ?? '')) ? 'up' : /^down/i.test(String(x ?? '')) ? 'down' : null);
 
 /**
  * Pisahkan posisi resmi (Map dari officialHistory) menjadi bagian bot ini & bagian bot lain.
@@ -60,7 +72,7 @@ export function botMarketInfo(logDir, sinceMs) {
  *   outside = posisi bot lain (seluruh market, atau sisa setelah dikurangi bagian bot ini)
  *   mixed   = market yang dibeli bersama bot ini tetapi catatan lama bot memakai angka gabungan (tidak bisa dipisah)
  */
-export function splitOutside(official, { own, ordered }) {
+export function splitOutside(official, { own, ordered, orderSides = new Map(), orderStrategy = new Map() }) {
   const outside = [];
   const bot = [];
   const mixed = [];
@@ -68,6 +80,16 @@ export function splitOutside(official, { own, ordered }) {
     const meta = { marketId: o.marketId, at: o.at, question: o.question, ...parseQuestion(o.question) };
     const b = own.get(o.marketId);
     if (!b) {
+      // Bot mengirim order di market ini tetapi catatan hasilnya tidak menyebut strategi bot (mis. bot di-restart
+      // sebelum market selesai, posisi lalu tercatat 'manual'). Posisi resmi yang cocok dengan order bot (satu baris,
+      // arah sama, saham tidak lebih dari yang diorder bot) = milik bot ini, bukan bot lain.
+      const q = ordered.get(o.marketId) ?? 0;
+      const side = sideOfOutcome(o.outcome);
+      const sides = orderSides.get(o.marketId);
+      if (q > 0 && o.rows === 1 && o.shares > 0 && o.shares <= q + 0.01 && (!side || !sides || sides.has(side))) {
+        bot.push({ ...meta, cost: o.cost, pnl: o.pnl, won: o.pnl > 0, strategy: orderStrategy.get(o.marketId) ?? null, unrecorded: true });
+        continue;
+      }
       outside.push({ ...meta, cost: o.cost, pnl: o.pnl, price: o.shares > 0 && o.mainCost > 0 ? o.mainCost / o.shares : null, shared: false });
       continue;
     }
@@ -102,6 +124,7 @@ export function summarizeOutside(split, nowMs) {
       outside: split.outside.filter(inP).reduce(add, empty()),
       bot: split.bot.filter(inP).reduce(add, empty()),
       mixed: split.mixed.filter(inP).reduce(add, empty()),
+      unrecorded: split.bot.filter((x) => x.unrecorded && inP(x)).reduce(add, empty()),
     };
   }
   return out;
@@ -163,7 +186,7 @@ export function formatOutside(rows, { nowMs = Date.now(), hours = 24, name = 'Gr
     '',
     `${''.padEnd(16)}${ps.map((p) => p.label.padEnd(W)).join('')}`,
   ];
-  const tot = Object.fromEntries(ps.map((p) => [p.key, { outside: empty(), bot: empty(), mixed: empty() }]));
+  const tot = Object.fromEntries(ps.map((p) => [p.key, { outside: empty(), bot: empty(), mixed: empty(), unrecorded: empty() }]));
   for (const r of rows) {
     if (r.error) {
       L.push(`${r.name}: tidak bisa dibaca (${r.error})`);
@@ -171,7 +194,7 @@ export function formatOutside(rows, { nowMs = Date.now(), hours = 24, name = 'Gr
     }
     L.push(`${`${r.name} ${name}`.padEnd(16)}${ps.map((p) => cell(r.sum[p.key].outside).padEnd(W)).join('')}`);
     L.push(`${'  bot ini'.padEnd(16)}${ps.map((p) => cell(r.sum[p.key].bot).padEnd(W)).join('')}`);
-    for (const p of ps) for (const k of ['outside', 'bot', 'mixed']) for (const f of ['n', 'wins', 'cost', 'pnl']) tot[p.key][k][f] += r.sum[p.key][k][f];
+    for (const p of ps) for (const k of ['outside', 'bot', 'mixed', 'unrecorded']) for (const f of ['n', 'wins', 'cost', 'pnl']) tot[p.key][k][f] += r.sum[p.key][k]?.[f] ?? 0;
   }
   L.push(`${`SEMUA ${name}`.padEnd(16)}${ps.map((p) => cell(tot[p.key].outside).padEnd(W)).join('')}`);
   L.push(`${'  bot ini'.padEnd(16)}${ps.map((p) => cell(tot[p.key].bot).padEnd(W)).join('')}`);
@@ -193,6 +216,14 @@ export function formatOutside(rows, { nowMs = Date.now(), hours = 24, name = 'Gr
       for (const l of d.losses) L.push(`    ${l.at ? hhmm(l.at) + ' WIB ' : ''}${l.asset} ${dur(l.durationSec)}: ${usd(l.pnl)}${l.accounts > 1 ? ` (${l.accounts} akun)` : ''}`);
     }
     if (d.shared) L.push(`  ${d.shared} posisi di market yang juga dibeli bot ini (dihitung: angka resmi dikurangi bagian bot ini).`);
+  }
+  const unrec = tot[ps.at(-1).key].unrecorded;
+  if (unrec.n) {
+    L.push(
+      '',
+      `Catatan: ${unrec.n} market (7 hari, ${usd(unrec.pnl)}) dibeli bot ini tetapi strateginya tidak tercatat (mis. bot di-restart sebelum`,
+      `market selesai). Posisinya cocok dengan order bot (arah & jumlah saham), jadi dihitung di baris "bot ini", bukan ${name}.`,
+    );
   }
   const mixed = tot[ps.at(-1).key].mixed;
   if (mixed.n) {
