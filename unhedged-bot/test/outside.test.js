@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { botMarketInfo, splitOutside, summarizeOutside, formatOutside, parseQuestion, outsideDetail } from '../src/outside.js';
+import { botMarketInfo, splitOutside, summarizeOutside, formatOutside, parseQuestion, outsideDetail, compareDetail } from '../src/outside.js';
 
 const now = Date.UTC(2026, 11, 8, 13, 0); // 20:00 WIB
 const near = (a, b) => Math.abs(a - b) < 1e-9;
@@ -88,10 +88,13 @@ test('summarizeOutside & formatOutside: per periode, rincian, catatan market gab
   assert.match(txt, /HASIL BOT GROK/);
   assert.match(txt, /Akun1 Grok\s+-\$3\.29 \(4 · 50%\)/);
   assert.match(txt, /Akun2: tidak bisa dibaca \(HTTP 401\)/);
-  assert.match(txt, /RINCIAN GROK 24 jam terakhir, semua akun: 4 posisi · menang 50%/);
-  assert.match(txt, /Per aset\s+: CC 2 · 50% · -\$1\.50/);
-  assert.match(txt, /Kalah terbesar:\n\s+19:00 WIB CC 5 mnt: -\$2\.00/);
-  assert.match(txt, /1 posisi di market yang juga dibeli bot ini/);
+  assert.match(txt, /PERBANDINGAN 24 jam terakhir, semua akun/);
+  assert.match(txt, /\n\s+Grok\s+Pembuka\s+Sniper\n/);
+  assert.match(txt, /Total\s+-\$3\.29 \(4 · 50%\)\s+\+\$0\.38 \(1 · 100%\)\s+\+\$0\.14 \(1 · 100%\)/);
+  assert.match(txt, /Per aset\n(?:.*\n)*?\s+CC\s+-\$1\.50 \(2 · 50%\)\s+\+\$0\.38 \(1 · 100%\)\s+-\n/);
+  assert.match(txt, /Kalah terbesar Grok:\n\s+19:00 WIB CC 5 mnt: -\$2\.00/);
+  assert.match(txt, /1 posisi Grok di market yang juga dibeli bot ini/);
+  assert.doesNotMatch(txt, /Sniper bot ini sekarang MATI/);
   assert.match(txt, /Catatan: 1 market \(7 hari\) dibeli bersama/);
 });
 
@@ -119,4 +122,38 @@ test('splitOutside: posisi bot yang strateginya tidak tercatat (restart) dihitun
   assert.match(txt, /Catatan: 1 market \(7 hari, -\$29\.10\) dibeli bot ini tetapi strateginya tidak tercatat/);
   assert.match(txt, /Akun1 Grok\s+\+\$1\.40 \(2 · 100%\)/);
   assert.match(txt, /  bot ini\s+-\$29\.10 \(1 · 0%\)/);
+});
+
+test('compareDetail & formatOutside: Grok vs tiap strategi bot ini (total, per hari, harga beli)', () => {
+  const { logDir, official } = fixture();
+  const split = splitOutside(official, botMarketInfo(logDir, now - 8 * 86_400_000));
+  // Harga beli bot: fill sendiri (own) = biaya / saham; selain itu harga di catatan bot
+  assert.ok(near(split.bot.find((x) => x.marketId === 'BERSAMA').price, 1.616 / 2));
+  assert.ok(near(split.bot.find((x) => x.marketId === 'BOT').price, 0.95));
+  const c = compareDetail([{ name: 'Akun1', split }, { name: 'Akun2', error: 'HTTP 401' }], { sinceMs: now - 48 * 3600_000, nowMs: now });
+  assert.deepEqual(c.keys, ['outside', 'opener', 'sniper']);
+  const t = Object.fromEntries(c.totals.map((x) => [x.key, x]));
+  assert.equal(t.outside.n, 4);
+  assert.ok(near(t.outside.avgWin, (0.16 + 0.496) / 2));
+  assert.ok(near(t.outside.avgLoss, (-1.95 - 2) / 2));
+  assert.equal(t.sniper.n, 2); // BOT + LAMA (30 jam lalu)
+  assert.equal(t.opener.avgLoss, null);
+  // Hari mulai 07:00 WIB (00:00 UTC): LAMA 07/12, sisanya 08/12
+  assert.deepEqual(c.days.map(([k, m]) => [new Date(k).toISOString().slice(0, 10), m.get('outside').n, m.get('sniper').n]), [['2026-12-07', 0, 1], ['2026-12-08', 4, 1]]);
+  // Bagian Grok di market bersama (harga beli tidak diketahui) tidak masuk kelompok harga
+  assert.deepEqual(
+    c.bands.map(([k, m]) => [k, m.get('outside').n, m.get('opener').n, m.get('sniper').n]),
+    [['< 0.50', 1, 0, 0], ['0.50-0.70', 0, 0, 1], ['0.70-0.85', 1, 1, 0], ['0.85-0.93', 1, 0, 0], ['>= 0.93', 0, 0, 1]],
+  );
+  assert.deepEqual(c.assets.map(([k]) => k), ['BTC', 'ETH', 'SOL', 'CC']);
+
+  const txt = formatOutside([{ name: 'Akun1', split, sum: summarizeOutside(split, now) }], { nowMs: now, hours: 48, sniperOff: true });
+  assert.match(txt, /Per hari \(mulai 07:00 WIB[^\n]*\)\n\s+07\/12\s+-\s+-\s+\+\$2\.07 \(1 · 100%\)\n\s+08\/12\s+-\$3\.29 \(4 · 50%\)/);
+  assert.match(txt, /ROI\s+-41\.5%\s+\+23\.8%\s+\+33\.4%/);
+  assert.match(txt, /Rata kalah\s+-\$1\.9\d\s+-\s+-/);
+  assert.match(txt, /Kalah terbesar Grok:\n\s+08\/12 19:00 WIB CC 5 mnt: -\$2\.00/);
+  assert.match(txt, /Sniper bot ini sekarang MATI \(mode pantau\)/);
+
+  // Belum ada posisi sama sekali
+  assert.match(formatOutside([], { nowMs: now, hours: 24 }), /PERBANDINGAN 24 jam terakhir: belum ada posisi yang selesai\./);
 });

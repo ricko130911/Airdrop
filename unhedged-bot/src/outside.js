@@ -55,9 +55,9 @@ export function botMarketInfo(logDir, sinceMs) {
     const o = r.paper?.own;
     if (o && o.quantity > 0 && Number.isFinite(o.cost)) {
       const won = (o.side === 'up' ? 1 : 0) === r.outcomeUp;
-      own.set(r.marketId, { at, strategy: t.strategy, cost: o.cost, pnl: (won ? o.quantity : 0) - o.cost, won, exact: true });
+      own.set(r.marketId, { at, strategy: t.strategy, cost: o.cost, pnl: (won ? o.quantity : 0) - o.cost, won, exact: true, price: o.cost / o.quantity });
     } else {
-      own.set(r.marketId, { at, strategy: t.strategy, cost: t.cost, pnl: t.pnl, won: t.won, exact: false, official: !!r.paper?.official });
+      own.set(r.marketId, { at, strategy: t.strategy, cost: t.cost, pnl: t.pnl, won: t.won, exact: false, official: !!r.paper?.official, price: t.price });
     }
   });
   return { own, ordered, orderSides, orderStrategy };
@@ -87,13 +87,13 @@ export function splitOutside(official, { own, ordered, orderSides = new Map(), o
       const side = sideOfOutcome(o.outcome);
       const sides = orderSides.get(o.marketId);
       if (q > 0 && o.rows === 1 && o.shares > 0 && o.shares <= q + 0.01 && (!side || !sides || sides.has(side))) {
-        bot.push({ ...meta, cost: o.cost, pnl: o.pnl, won: o.pnl > 0, strategy: orderStrategy.get(o.marketId) ?? null, unrecorded: true });
+        bot.push({ ...meta, cost: o.cost, pnl: o.pnl, won: o.pnl > 0, price: o.shares > 0 && o.mainCost > 0 ? o.mainCost / o.shares : null, strategy: orderStrategy.get(o.marketId) ?? null, unrecorded: true });
         continue;
       }
       outside.push({ ...meta, cost: o.cost, pnl: o.pnl, price: o.shares > 0 && o.mainCost > 0 ? o.mainCost / o.shares : null, shared: false });
       continue;
     }
-    bot.push({ ...meta, at: o.at ?? b.at, cost: b.cost, pnl: b.pnl, won: b.won, strategy: b.strategy });
+    bot.push({ ...meta, at: o.at ?? b.at, cost: b.cost, pnl: b.pnl, won: b.won, price: Number.isFinite(b.price) ? b.price : null, strategy: b.strategy });
     if (b.exact || !b.official) {
       // Catatan bot = fill order bot sendiri: sisanya milik bot lain
       const cost = o.cost - b.cost;
@@ -146,7 +146,6 @@ const wib = (ms) => {
 const hhmm = (ms) => new Date(ms + 7 * 3600_000).toISOString().slice(11, 16);
 const dur = (s) => (!s ? '?' : s >= 3600 ? `${s / 3600} jam` : `${s / 60} mnt`);
 const cell = (s) => (s.n ? `${usd(s.pnl)} (${s.n} · ${Math.round((s.wins / s.n) * 100)}%)` : '-');
-const groupLine = (s) => `${s.n} · ${s.n ? Math.round((s.wins / s.n) * 100) : 0}% · ${usd(s.pnl)}`;
 
 /** Rincian semua akun di jendela waktu: per aset, durasi, harga beli, dan kekalahan terbesar. */
 export function outsideDetail(rows, { sinceMs }) {
@@ -177,7 +176,66 @@ export function outsideDetail(rows, { sinceMs }) {
   return { total, assets, durations, bands, losses, shared: items.filter((x) => x.shared).length };
 }
 
-export function formatOutside(rows, { nowMs = Date.now(), hours = 24, name = 'Grok' } = {}) {
+/** Kolom perbandingan: bot lain (mis. Grok) lalu tiap strategi bot ini. */
+const COMPARE = [
+  { key: 'outside', label: null },
+  { key: 'opener', label: 'Pembuka' },
+  { key: 'sniper', label: 'Sniper' },
+  { key: 'late', label: 'Akhir' },
+  { key: 'other', label: 'Bot lainnya' },
+];
+const botGroup = (s) => (s === 'opener' ? 'opener' : s === 'sniper' || s === 'sniper-probe' ? 'sniper' : s === 'late' ? 'late' : 'other');
+const ASSET_ORDER = ['BTC', 'ETH', 'SOL', 'CC'];
+
+/**
+ * Perbandingan semua akun di jendela waktu: bot lain vs tiap strategi bot ini (pembuka / sniper / akhir).
+ * Total (modal, rata-rata menang & kalah) + per hari (mulai 07:00 WIB) + per aset + per durasi + per harga beli.
+ * Hanya kolom yang punya posisi di jendela ini.
+ */
+export function compareDetail(rows, { sinceMs, nowMs = Date.now() }) {
+  const items = [];
+  for (const r of rows) {
+    if (!r.split) continue;
+    for (const x of r.split.outside) if ((x.at ?? Infinity) >= sinceMs) items.push({ ...x, group: 'outside' });
+    for (const x of r.split.bot) if ((x.at ?? nowMs) >= sinceMs) items.push({ ...x, group: botGroup(x.strategy) });
+  }
+  const keys = COMPARE.map((g) => g.key).filter((k) => items.some((x) => x.group === k));
+  const tally = (list) => {
+    const m = new Map(keys.map((k) => [k, empty()]));
+    for (const x of list) add(m.get(x.group), x);
+    return m;
+  };
+  const avg = (list) => (list.length ? list.reduce((a, x) => a + x.pnl, 0) / list.length : null);
+  const totals = keys.map((k) => {
+    const mine = items.filter((x) => x.group === k);
+    return { key: k, ...mine.reduce(add, empty()), avgWin: avg(mine.filter((x) => x.pnl > 0.0001)), avgLoss: avg(mine.filter((x) => !(x.pnl > 0.0001))) };
+  });
+  const groupBy = (keyOf, order) => {
+    const m = new Map();
+    for (const x of items) {
+      const k = keyOf(x);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(x);
+    }
+    return [...m.keys()].sort(order).map((k) => [k, tally(m.get(k))]);
+  };
+  const rank = (a) => (ASSET_ORDER.includes(a) ? ASSET_ORDER.indexOf(a) : ASSET_ORDER.length);
+  return {
+    keys,
+    totals,
+    // Hari = 00:00 UTC (07:00 WIB) sampai 24 jam berikutnya, sama dengan "Hari ini" di tabel atas
+    days: groupBy((x) => {
+      const at = x.at ?? nowMs;
+      return at - (at % DAY);
+    }, (a, b) => a - b),
+    assets: groupBy((x) => x.asset ?? '?', (a, b) => rank(a) - rank(b) || a.localeCompare(b)),
+    durations: groupBy((x) => x.durationSec ?? 0, (a, b) => a - b),
+    // Posisi tanpa harga beli (bagian bot lain di market bersama) tidak masuk kelompok harga
+    bands: PRICE_BANDS.map((b) => [b.label, tally(items.filter((x) => Number.isFinite(x.price) && x.price >= b.lo && x.price < b.hi))]).filter(([, m]) => [...m.values()].some((s) => s.n)),
+  };
+}
+
+export function formatOutside(rows, { nowMs = Date.now(), hours = 24, name = 'Grok', sniperOff = false } = {}) {
   const ps = outsidePeriods(nowMs);
   const W = 26;
   const L = [
@@ -199,23 +257,46 @@ export function formatOutside(rows, { nowMs = Date.now(), hours = 24, name = 'Gr
   L.push(`${`SEMUA ${name}`.padEnd(16)}${ps.map((p) => cell(tot[p.key].outside).padEnd(W)).join('')}`);
   L.push(`${'  bot ini'.padEnd(16)}${ps.map((p) => cell(tot[p.key].bot).padEnd(W)).join('')}`);
 
-  const d = outsideDetail(rows, { sinceMs: nowMs - hours * 3600_000 });
+  const sinceMs = nowMs - hours * 3600_000;
+  const c = compareDetail(rows, { sinceMs, nowMs });
+  const d = outsideDetail(rows, { sinceMs });
   L.push('');
-  if (!d.total.n) {
-    L.push(`RINCIAN ${name.toUpperCase()} ${hours} jam terakhir: belum ada posisi ${name} yang selesai.`);
+  if (!c.keys.length) {
+    L.push(`PERBANDINGAN ${hours} jam terakhir: belum ada posisi yang selesai.`);
   } else {
-    const roi = d.total.cost > 0 ? ` (ROI ${((d.total.pnl / d.total.cost) * 100).toFixed(1)}%)` : '';
-    L.push(
-      `RINCIAN ${name.toUpperCase()} ${hours} jam terakhir, semua akun: ${d.total.n} posisi · menang ${Math.round((d.total.wins / d.total.n) * 100)}% · modal $${d.total.cost.toFixed(2)} · ${usd(d.total.pnl)}${roi}`,
-    );
-    L.push(`  Per aset    : ${d.assets.map(([k, s]) => `${k} ${groupLine(s)}`).join('  |  ')}`);
-    L.push(`  Per durasi  : ${d.durations.map(([k, s]) => `${dur(k)} ${groupLine(s)}`).join('  |  ')}`);
-    if (d.bands.length) L.push(`  Harga beli  : ${d.bands.map(([k, s]) => `${k} ${groupLine(s)}`).join('  |  ')}`);
-    if (d.losses.length) {
-      L.push('  Kalah terbesar:');
-      for (const l of d.losses) L.push(`    ${l.at ? hhmm(l.at) + ' WIB ' : ''}${l.asset} ${dur(l.durationSec)}: ${usd(l.pnl)}${l.accounts > 1 ? ` (${l.accounts} akun)` : ''}`);
-    }
-    if (d.shared) L.push(`  ${d.shared} posisi di market yang juga dibeli bot ini (dihitung: angka resmi dikurangi bagian bot ini).`);
+    const labelOf = (k) => (k === 'outside' ? name : COMPARE.find((g) => g.key === k).label);
+    const row = (label, vals) => L.push(`${label.padEnd(16)}${vals.map((v) => v.padEnd(W)).join('')}`);
+    const roi = (t) => (t.cost > 0 ? `${t.pnl / t.cost < -0.0005 ? '-' : '+'}${Math.abs((t.pnl / t.cost) * 100).toFixed(1)}%` : '-');
+    L.push(`PERBANDINGAN ${hours} jam terakhir, semua akun · isi: untung/rugi (jumlah posisi · % menang)`);
+    row('', c.keys.map(labelOf));
+    row('Total', c.totals.map(cell));
+    row('Modal', c.totals.map((t) => `$${t.cost.toFixed(2)}`));
+    row('ROI', c.totals.map(roi));
+    row('Rata menang', c.totals.map((t) => (t.avgWin === null ? '-' : usd(t.avgWin))));
+    row('Rata kalah', c.totals.map((t) => (t.avgLoss === null ? '-' : usd(t.avgLoss))));
+    const section = (title, list, labelFn) => {
+      if (!list.length) return;
+      L.push(title);
+      for (const [k, m] of list) row(`  ${labelFn(k)}`, c.keys.map((g) => cell(m.get(g))));
+    };
+    const ddmm = (ms) => {
+      const s = new Date(ms).toISOString();
+      return `${s.slice(8, 10)}/${s.slice(5, 7)}`;
+    };
+    section('Per hari (mulai 07:00 WIB · hari pertama & hari ini belum penuh)', c.days, ddmm);
+    section('Per aset', c.assets, (k) => k);
+    section('Per durasi', c.durations, dur);
+    section('Harga beli', c.bands, (k) => k);
+    if (!c.keys.includes('outside')) L.push(`${name}: belum ada posisi yang selesai di ${hours} jam terakhir.`);
+    L.push('ROI = untung per $1 modal: cara paling adil membandingkan bot yang besar taruhannya berbeda.');
+  }
+  if (d.losses.length) {
+    L.push('', `Kalah terbesar ${name}:`);
+    for (const l of d.losses) L.push(`  ${l.at ? (hours > 24 ? wib(l.at) : hhmm(l.at) + ' WIB') + ' ' : ''}${l.asset} ${dur(l.durationSec)}: ${usd(l.pnl)}${l.accounts > 1 ? ` (${l.accounts} akun)` : ''}`);
+  }
+  if (d.shared) L.push(`${d.shared} posisi ${name} di market yang juga dibeli bot ini (dihitung: angka resmi dikurangi bagian bot ini; harga belinya tidak diketahui).`);
+  if (sniperOff && c.keys.includes('sniper')) {
+    L.push(`Sniper bot ini sekarang MATI (mode pantau): angka sniper di atas dari sebelum dimatikan. Yang sekarang bersaing dengan ${name}: Pembuka.`);
   }
   const unrec = tot[ps.at(-1).key].unrecorded;
   if (unrec.n) {

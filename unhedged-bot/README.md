@@ -760,7 +760,8 @@ sama dibeli di luar bot di semua akun sekaligus, muncul `PERHATIAN`. Memakai `UN
 
 ```bash
 node src/index.js grok        # rincian 24 jam terakhir
-node src/index.js grok 72     # rincian 72 jam terakhir
+node src/index.js grok 168    # perbandingan 7 hari terakhir
+node src/index.js banding 168 # sama dengan grok 168
 ```
 
 "Bot Grok" di laporan ini = **semua posisi akun yang tidak dibeli bot ini** (bukan sniper/pembuka/akhir), dihitung
@@ -768,8 +769,12 @@ dari **Riwayat Pasar resmi Unhedged**:
 
 - Tabel per akun untuk hari ini (mulai 07:00 WIB), 24 jam, dan 7 hari: untung/rugi, jumlah market, % menang, dengan
   baris "bot ini" di bawahnya sebagai pembanding.
-- Rincian semua akun: per aset, per durasi (5 mnt/15 mnt/1 jam), per harga beli, dan kekalahan terbesar (digabung
-  bila market yang sama kalah di beberapa akun).
+- **Perbandingan** semua akun di jendela `[jam]`: kolom Grok lalu tiap strategi bot ini (Pembuka, Sniper, Akhir; hanya
+  yang punya posisi). Baris: total, modal, ROI (untung per $1 modal, cara paling adil bila besar taruhan berbeda),
+  rata-rata menang & kalah, lalu per hari (mulai 07:00 WIB), per aset, per durasi (5 mnt/15 mnt/1 jam), dan per harga
+  beli. Bila sniper sedang mati (`SNIPE_ENABLED=false`), angka sniper berasal dari sebelum dimatikan; yang bersaing
+  dengan Grok sekarang adalah kolom Pembuka.
+- Kekalahan terbesar Grok (digabung bila market yang sama kalah di beberapa akun).
 - Market yang dibeli **bersama** oleh bot ini dan bot lain: bagian bot lain = angka resmi dikurangi fill order bot ini.
   Mulai versi ini bot menyimpan fill-nya sendiri (`paper.own`) sehingga pemisahan ini persis. Catatan lama yang hanya
   berisi angka gabungan ditulis terpisah di bagian `Catatan`.
