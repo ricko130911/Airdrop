@@ -704,6 +704,13 @@ node src/index.js bayangan 14
      menyelamatkan (posisi awal ternyata kalah) dan yang memakan untung (posisi awal ternyata menang), serta
      selisihnya dibanding hanya menahan.
    Di log: `bayangan pembuka BALIK ARAH: memegang UP, akan membeli DOWN @ 0.80 ..., tidak dikirim`.
+4. **Berbalik murah (sisa 60 detik terakhir).** Model yakin >= 60% pada satu arah, tetapi pasar masih menjual sisi
+   itu murah (< 0.50) dan untung yang diharapkan >= 10¢ per kontrak -> seandainya bot membeli kecil ($2). Rugi paling
+   banyak $2, bila menang dibayar berlipat (mis. 11 kontrak @ 0.16 -> +$9). Sekali per market; pada evaluasi
+   berikutnya (1-8 detik kemudian) dicek apakah penjual murah itu **masih ada** (bukan harga sekejap yang tidak bisa
+   dibeli). Laporan: menang vs **impas** (persen menang minimal agar tidak rugi), per harga, per yakin model, per
+   aset, dan masih ada / hilang. Angka setelan ada di `CHEAP` (`src/bot.js`).
+   Di log: `bayangan BERBALIK MURAH: model UP 85.0%, pasar menjual @ 0.16 -> akan membeli 11 kontrak ..., tidak dikirim`.
 
 Tidak ada pengaturan baru dan tidak ada yang dibeli: ini hanya laporan. Bayangan menganggap order terisi penuh di
 harga yang dilihat bot, jadi hasil nyata bisa sedikit berbeda.
@@ -921,7 +928,7 @@ src/
   radar.js     Peta aktivitas semua market Unhedged + CTM (hanya membaca)
   model.js     Model probabilitas (TWAP 60 detik), volatilitas, drift, Kelly
   analytics.js Pembelajaran: kalibrasi peluang, zona rugi, ringkasan hasil
-  shadow.js    Mode bayangan: koreksi yakin pembuka, sniper mode pantau, pembuka sampai detik akhir & balik arah (laporan `bayangan`)
+  shadow.js    Mode bayangan: koreksi yakin pembuka, sniper mode pantau, pembuka sampai detik akhir, balik arah & berbalik murah (laporan `bayangan`)
   strategy.js  Keputusan beli/lewati (fungsi murni)
   markets.js   Pencarian & parsing market dari feed
   prices.js    Sumber harga (Binance, Coinbase, Unhedged)

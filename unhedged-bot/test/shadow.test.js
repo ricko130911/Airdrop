@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { corrected, sideCalibration, openerShadow, summarizeOpenerShadow, collectSniperShadow, summarizeSniperShadow, collectShadow, summarizeEndShadow, formatShadow } from '../src/shadow.js';
+import { corrected, sideCalibration, openerShadow, summarizeOpenerShadow, collectSniperShadow, summarizeSniperShadow, collectShadow, summarizeEndShadow, summarizeCheap, formatShadow } from '../src/shadow.js';
 
 const H = 3600_000;
 const t0 = Date.UTC(2026, 11, 1, 0, 0);
@@ -183,4 +183,39 @@ test('pembuka sampai detik akhir: beli detik akhir & balik arah dinilai dengan h
   assert.match(txt, /BALIK UP→DOWN @ 0\.80 sisa 25 dtk → MENANG/);
   const empty = formatShadow({ opener: summarizeOpenerShadow([]), calNow: new Map(), sniper: summarizeSniperShadow([]), endShadow: summarizeEndShadow([]), days: 7, minEdge: 0.06, sniperOn: false });
   assert.match(empty, /a\) Beli di detik akhir[^\n]*\n\s+Belum ada yang selesai/);
+});
+
+test('berbalik murah: dinilai per harga, per yakin, dan penjual masih ada / hilang', () => {
+  const end = t0 + 70 * H;
+  const cheap = (id, asset, side, e, extra = {}) => shot(id, asset, side, e, { strategy: 'cheap', price: 0.16, quantity: 11, prob: 0.85, secondsLeft: 35, stillThere: true, shotAt: iso(e - 35_000), ...extra });
+  const a1 = account('Akun1', [
+    cheap('C1', 'CC', 'up', end),
+    settle('C1', 'CC', end, 1), // menang: 11 - 1.76 - fee
+    cheap('C2', 'BTC', 'down', end + H, { price: 0.4, quantity: 4, prob: 0.65, stillThere: false }),
+    settle('C2', 'BTC', end + H, 1), // kalah
+    cheap('C3', 'ETH', 'up', end + 2 * H, { price: 0.3, quantity: 6, prob: 0.75, stillThere: null }),
+    settle('C3', 'ETH', end + 2 * H, 0), // kalah
+  ]);
+  const shots = collectShadow([a1], end - H, { strategies: ['cheap'] });
+  assert.equal(shots.length, 3);
+  assert.equal(shots[0].shotMs, end - 35_000);
+  const s = summarizeCheap([...shots, { strategy: 'opener-end' }]);
+  assert.equal(s.all.n, 3);
+  assert.equal(s.all.wins, 1);
+  const fee1 = 0.05 * 0.16 * 0.84 * 11;
+  assert.ok(Math.abs(s.avgWin - (11 - 1.76 - fee1)) < 1e-9);
+  assert.equal(s.price.get('harga < 0.20').n, 1);
+  assert.equal(s.price.get('harga 0.35-0.50').n, 1);
+  assert.equal(s.prob.get('yakin 80-90%').wins, 1);
+  assert.equal(s.still.get('penjual masih ada').n, 1);
+  assert.equal(s.still.get('penjual sudah hilang').n, 1);
+  assert.equal(s.still.get('tidak sempat dicek').n, 1);
+  const txt = formatShadow({ opener: summarizeOpenerShadow([]), calNow: new Map(), sniper: summarizeSniperShadow([]), cheap: s, days: 7, minEdge: 0.06, sniperOn: false });
+  assert.match(txt, /4\) BERBALIK MURAH/);
+  assert.match(txt, /Berbalik murah\s+3 posisi · menang\s+33%/);
+  assert.match(txt, /harga < 0\.20\s+1 posisi · menang 100% ·\s+\+\$9\.17 · ROI \+[\d.]+% · impas 17%/);
+  assert.match(txt, /penjual sudah hilang\s+1 posisi · menang\s+0%/);
+  assert.match(txt, /CC UP @ 0\.16 yakin 85% sisa 35 dtk \(masih ada\) → MENANG \+\$9\.17/);
+  const empty = formatShadow({ opener: summarizeOpenerShadow([]), calNow: new Map(), sniper: summarizeSniperShadow([]), cheap: summarizeCheap([]), days: 7, minEdge: 0.06, sniperOn: false });
+  assert.match(empty, /4\) BERBALIK MURAH[^\n]*\n[^\n]*\n\s+Belum ada yang selesai/);
 });

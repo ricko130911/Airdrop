@@ -10,6 +10,12 @@ import { OpenerSmart, smartUsd } from './openersmart.js';
 import { freshCheck } from './sniperguard.js';
 import { discoverAccounts } from './summary.js';
 
+/**
+ * Bayangan "berbalik murah" (tidak membeli): jendela sisa detik, yakin minimal model, harga maksimal (eksklusif),
+ * untung minimal yang diharapkan per kontrak, dan modal per pembelian seandainya dibeli.
+ */
+export const CHEAP = { sec: 60, minProb: 0.6, maxPrice: 0.5, minEdge: 0.1, usd: 2 };
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmt = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(x) ? '-' : x.toFixed(d));
 const usd = (x, sign = false) =>
@@ -549,6 +555,8 @@ export class Bot {
     }
     // Bayangan "pembuka sampai detik akhir" (tidak membeli, hanya dicatat untuk laporan `bayangan`)
     if (this.cfg.strategy === 'sniper' && this.cfg.openerEnabled && secondsLeft <= this.cfg.snipeMaxSec) this.shadowOpenerEnd(entry, secondsLeft, est, pUpRaw);
+    // Bayangan "berbalik murah": model yakin satu arah, pasar masih menjual sisi itu murah (< 0.50)
+    if (this.cfg.strategy === 'sniper' && secondsLeft <= CHEAP.sec) this.shadowCheap(entry, secondsLeft, est, pUpRaw);
     let addSide = null;
     if (entry.hasPosition || entry.bet) {
       // Posisi kecil dari mode pembuka / pembeli akhir boleh DITAMBAH satu kali oleh sniper bila arah yang sama sudah pasti
@@ -877,6 +885,8 @@ export class Bot {
         this.log.warn(`[${this.label(entry)}] riwayat resmi Unhedged tidak tersedia${off?.error ? ` (${off.error})` : ''}; memakai hitungan fill bot`);
       }
     }
+    // Bayangan berbalik murah yang belum sempat dicek ulang: tulis sebelum catatan settle
+    if (entry.cheapShadow && !entry.cheapShadow.written) this.writeCheapShadow(entry, null);
     // Live: posisi hanya dihitung bila order benar-benar terisi (posisi terdeteksi) atau bet masuk
     const paper = entry.paper && (!this.live || entry.hasPosition || entry.bet) ? entry.paper : null;
     const record = {
@@ -1602,6 +1612,60 @@ export class Bot {
     this.log.journal(rec);
     const what = held ? `BALIK ARAH: memegang ${held.toUpperCase()}, akan membeli ${side.toUpperCase()}` : `detik akhir: akan membeli ${side.toUpperCase()}`;
     this.log.info(`[${this.label(entry)} ${Math.round(secondsLeft)}s] bayangan pembuka ${what} @ ${d.price.toFixed(2)} (yakin ${(prob * 100).toFixed(1)}%), tidak dikirim`);
+  }
+
+  /**
+   * BAYANGAN "berbalik murah" (sisa CHEAP.sec detik sampai SNIPE_MIN_SEC), TANPA membeli: model yakin >= CHEAP.minProb
+   * pada satu arah, tetapi pasar masih menjual sisi itu murah (< CHEAP.maxPrice) dan untung yang diharapkan
+   * >= CHEAP.minEdge. Pembelian kecil (CHEAP.usd) di harga murah: rugi paling banyak CHEAP.usd, bila menang dibayar
+   * berlipat. Sekali per market; pada evaluasi berikutnya dicek apakah penjual murah itu MASIH ADA (realistis atau
+   * hanya harga sekejap). Dinilai dengan hasil round di laporan `bayangan`.
+   */
+  shadowCheap(entry, secondsLeft, est, pUpRaw) {
+    if (entry.type === 'PARIMUTUEL' || !est.dataOk || secondsLeft <= this.tradeWindow().stopAt) return;
+    const p = entry.cheapShadow;
+    if (p?.written) return;
+    if (p) {
+      const ask = entry.book?.[p.side]?.bestAsk ?? null;
+      this.writeCheapShadow(entry, ask !== null && ask <= p.price + 1e-9);
+      return;
+    }
+    const side = est.pUp >= 0.5 ? 'up' : 'down';
+    const sp = (x) => (side === 'up' ? x : 1 - x);
+    const prob = Math.min(sp(est.pUp), sp(pUpRaw)); // paling hati-hati: mentah vs terkalibrasi
+    if (!(prob >= CHEAP.minProb)) return;
+    const ask = entry.book?.[side]?.bestAsk ?? null;
+    if (ask === null || !(ask > 0) || ask >= CHEAP.maxPrice) return;
+    const fee = feeFor(ask, entry.feeRate ?? 0, this.cfg.feeModel);
+    if (prob - ask - fee < CHEAP.minEdge) return;
+    const quantity = Math.floor(CHEAP.usd / (ask + fee) + 1e-9);
+    if (quantity < 1) return;
+    const held = entry.hasPosition ? (entry.opener?.side ?? entry.paper?.side ?? null) : null;
+    entry.cheapShadow = { side, price: ask, quantity, prob, secondsLeft: Math.round(secondsLeft), feeRate: entry.feeRate ?? 0, at: new Date().toISOString(), atMs: Date.now(), held };
+    this.log.info(`[${this.label(entry)} ${Math.round(secondsLeft)}s] bayangan BERBALIK MURAH: model ${side.toUpperCase()} ${(prob * 100).toFixed(1)}%, pasar menjual @ ${ask.toFixed(2)} -> akan membeli ${quantity} kontrak (~$${(quantity * ask).toFixed(2)}), tidak dikirim`);
+  }
+
+  writeCheapShadow(entry, stillThere) {
+    const p = entry.cheapShadow;
+    if (!p || p.written) return;
+    p.written = true;
+    this.log.journal({
+      kind: 'shadow',
+      live: this.live,
+      strategy: 'cheap',
+      marketId: entry.market.id,
+      asset: entry.asset,
+      side: p.side,
+      price: p.price,
+      quantity: p.quantity,
+      prob: p.prob,
+      secondsLeft: p.secondsLeft,
+      feeRate: p.feeRate,
+      shotAt: p.at,
+      stillThere, // true/false = penjual murah masih ada / sudah hilang saat dicek lagi; null = tidak sempat dicek
+      recheckMs: stillThere === null ? null : Date.now() - p.atMs,
+      heldSide: p.held,
+    });
   }
 
   /** Sisa batas exposure (live: juga dibatasi saldo tersedia, sisakan 2% untuk fee & pembulatan). */

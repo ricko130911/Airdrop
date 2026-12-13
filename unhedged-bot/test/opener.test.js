@@ -268,3 +268,41 @@ test('bayangan pembuka sampai detik akhir: balik arah & beli detik akhir dicatat
   await other.bot.tick();
   assert.equal(other.journal.filter((r) => r.kind === 'shadow' && r.strategy === 'opener-end').length, 0);
 });
+
+test('bayangan berbalik murah: model yakin, pasar menjual murah -> dicatat sekali + cek penjual masih ada; tidak ada order', async () => {
+  // Model UP 85%, pasar menjual UP 0.16 di sisa 35 dtk (seperti contoh CC 5 menit)
+  const a = await setup({ leftSec: 35, ask: '0.16', pUp: 0.85, cfgExtra: { snipeEnabled: false } });
+  await a.bot.tick();
+  assert.equal(a.journal.filter((r) => r.kind === 'shadow' && r.strategy === 'cheap').length, 0); // menunggu cek ulang
+  await a.bot.tick();
+  await a.bot.tick();
+  const rec = a.journal.filter((r) => r.kind === 'shadow' && r.strategy === 'cheap');
+  assert.equal(rec.length, 1);
+  assert.deepEqual([rec[0].side, rec[0].price, rec[0].quantity, rec[0].stillThere, rec[0].heldSide], ['up', 0.16, 11, true, null]);
+  assert.ok(Number.isFinite(rec[0].recheckMs));
+  assert.equal(a.orders.length, 0);
+
+  // Penjual murah hilang sebelum dicek lagi -> stillThere false
+  const b = await setup({ leftSec: 35, ask: '0.16', pUp: 0.85, cfgExtra: { snipeEnabled: false } });
+  await b.bot.tick();
+  b.m.orderBookStats = { bestAskByOutcome: { Up: '0.45' }, effectiveBestAskByOutcome: {} };
+  await b.bot.tick();
+  assert.equal(b.journal.find((r) => r.kind === 'shadow' && r.strategy === 'cheap').stillThere, false);
+
+  // Tidak cukup yakin / harga tidak murah / untung tipis / di luar 60 dtk terakhir -> tidak dicatat
+  for (const o of [{ pUp: 0.55, ask: '0.16' }, { pUp: 0.95, ask: '0.60' }, { pUp: 0.6, ask: '0.495' }, { pUp: 0.85, ask: '0.16', leftSec: 120 }]) {
+    const x = await setup({ leftSec: 35, ...o, cfgExtra: { snipeEnabled: false } });
+    await x.bot.tick();
+    await x.bot.tick();
+    assert.equal(x.journal.filter((r) => r.kind === 'shadow' && r.strategy === 'cheap').length, 0, JSON.stringify(o));
+  }
+
+  // Belum sempat dicek ulang saat market selesai -> ditulis sebelum catatan settle (stillThere null)
+  const c = await setup({ leftSec: 35, ask: '0.16', pUp: 0.85, cfgExtra: { snipeEnabled: false } });
+  await c.bot.tick();
+  c.m.winningOutcome = c.entry.sides.up.index;
+  c.entry.lastEval ??= { pUp: 0.85 };
+  await c.bot.settle(c.entry);
+  const kinds = c.journal.filter((r) => r.kind === 'shadow' || r.kind === 'settle').map((r) => `${r.kind}:${r.strategy ?? ''}:${r.stillThere ?? ''}`);
+  assert.deepEqual(kinds, ['shadow:cheap:', 'settle::']);
+});
