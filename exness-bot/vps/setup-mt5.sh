@@ -33,10 +33,28 @@ INFO=/root/sgea-info.txt
 say()  { printf '\n\033[1;35m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m[!] %s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31m[x] %s\033[0m\n' "$*" >&2; exit 1; }
-# Jalankan perintah sebagai user trader dengan lingkungan Wine untuk MT5
+# Jalankan perintah sebagai user trader dengan lingkungan Wine untuk MT5.
+# 9>&-: proses anak (wine, Xvfb) tidak ikut memegang kunci setup.
 as_trader() {
   runuser -u "$TRADER" -- env HOME="$HOME_T" USER="$TRADER" WINEPREFIX="$PREFIX" \
-    WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" "$@"
+    WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" "$@" 9>&-
+}
+# Hentikan semua proses Wine/Xvfb milik trader (sisa instalasi)
+kill_wine() {
+  as_trader wineserver -k >/dev/null 2>&1 || true
+  pkill -u "$TRADER" -f 'xvfb-run|Xvfb' >/dev/null 2>&1 || true
+}
+# Tunggu Wine menutup diri dengan rapi (registry tersimpan), lalu bersihkan sisanya
+wine_settle() {
+  as_trader timeout 60 wineserver -w >/dev/null 2>&1 || true
+  kill_wine
+}
+busy_die() {
+  [ -n "${1:-}" ] && ps -o pid,etime,args -p "$1" || true
+  die "Skrip setup lain masih berjalan. Cek dengan: tmux ls
+    Kalau yakin tidak ada yang berjalan (sisa setup yang dibatalkan), bersihkan dengan:
+    pkill -f setup-mt5.sh; pkill -9 -u $TRADER
+    lalu jalankan ulang: bash setup-mt5.sh"
 }
 
 [ "$(id -u)" -eq 0 ] || die "Jalankan sebagai root (ketik: sudo -i, lalu ulangi)."
@@ -51,13 +69,10 @@ export DEBIAN_FRONTEND=noninteractive
 
 # Cegah skrip ini berjalan dua kali bersamaan (termasuk versi lama tanpa kunci)
 exec 9>/var/lock/sgea-setup.lock
-flock -n 9 || die "Skrip setup lain masih berjalan (cek: tmux ls). Tunggu sampai selesai."
+flock -n 9 || busy_die
 OTHERS=$(ps -eo pid=,ppid=,args= | awk -v me="$$" \
   '$1 != me && $2 != me && $3 ~ /(^|\/)bash$/ && $4 ~ /setup-mt5\.sh$/ {print $1}')
-if [ -n "$OTHERS" ]; then
-  ps -o pid,etime,args -p "$(echo "$OTHERS" | paste -sd,)" || true
-  die "Skrip setup lain masih berjalan (PID di atas). Tunggu sampai selesai (cek: tmux ls)."
-fi
+[ -z "$OTHERS" ] || busy_die "$(echo "$OTHERS" | paste -sd,)"
 
 # apt menunggu kunci paket (maks 30 menit) bila apt lain sedang jalan,
 # misalnya update otomatis Ubuntu, alih-alih langsung gagal
@@ -138,26 +153,59 @@ wine --version || die "Wine gagal terpasang."
 # ---------------------------------------------------------------------
 say "5/8 Download dan install MetaTrader 5 (bisa 5-15 menit, mohon tunggu)"
 cd "$HOME_T"
-if [ ! -f "$MT5_DIR/terminal64.exe" ]; then
-  as_trader wget -qO "$HOME_T/mt5setup.exe" "$MT5_URL"
-  as_trader xvfb-run -a wineboot --init >/dev/null 2>&1 || true
-  as_trader wine reg add 'HKCU\Software\Wine' /v Version /d win10 /f >/dev/null 2>&1 || true
-  as_trader xvfb-run -a wine "$HOME_T/mt5setup.exe" /auto >/dev/null 2>&1 &
+MT5_LOG=/var/log/sgea-mt5-install.log
+if [ ! -f "$MT5_DIR/terminal64.exe" ] || [ ! -f "$MT5_DIR/metaeditor64.exe" ]; then
+  kill_wine # sisa percobaan sebelumnya
+  : > "$MT5_LOG"
+  echo "Download installer MT5..."
+  as_trader wget -q --timeout=30 --tries=3 -O "$HOME_T/mt5setup.exe" "$MT5_URL" \
+    || die "Gagal download installer MT5 dari $MT5_URL. Cek koneksi VPS lalu ulangi."
+  echo "Menyiapkan Wine untuk pertama kali (1-3 menit)..."
+  if ! as_trader timeout 300 xvfb-run -a wineboot --init >>"$MT5_LOG" 2>&1; then
+    warn "Persiapan Wine lebih dari 5 menit atau gagal. Tetap lanjut (log: $MT5_LOG)."
+  fi
+  wine_settle
+  as_trader timeout 120 xvfb-run -a wine reg add 'HKCU\Software\Wine' /v Version /d win10 /f \
+    >>"$MT5_LOG" 2>&1 || true
+  wine_settle
+  echo "Menjalankan installer MT5 (mengunduh sekitar 100 MB dari server MetaQuotes)."
+  echo "Progres tampil setiap 30 detik, batas waktu 20 menit."
+  trap 'trap - INT TERM; warn "Dibatalkan, menghentikan installer MT5..."; kill_wine; exit 130' INT TERM
+  as_trader xvfb-run -a wine "$HOME_T/mt5setup.exe" /auto >>"$MT5_LOG" 2>&1 &
   INST_PID=$!
-  for _ in $(seq 1 180); do
-    if [ -f "$MT5_DIR/terminal64.exe" ] && [ -f "$MT5_DIR/metaeditor64.exe" ]; then break; fi
+  T0=$SECONDS
+  IDLE_SINCE=0
+  for i in $(seq 1 240); do
+    if [ -f "$MT5_DIR/terminal64.exe" ] && [ -f "$MT5_DIR/metaeditor64.exe" ]; then
+      echo "File MT5 sudah ada, menunggu installer selesai menyalin..."
+      sleep 30
+      break
+    fi
+    # Installer dan semua proses Wine sudah berhenti, tetapi MT5 belum ada
+    if ! kill -0 "$INST_PID" 2>/dev/null && ! pgrep -u "$TRADER" wineserver >/dev/null 2>&1; then
+      [ "$IDLE_SINCE" -gt 0 ] || IDLE_SINCE=$SECONDS
+      [ $((SECONDS - IDLE_SINCE)) -lt 30 ] || break
+    else
+      IDLE_SINCE=0
+    fi
+    if [ $((i % 6)) -eq 0 ]; then
+      MB=$(du -sm "$PREFIX/drive_c" 2>/dev/null | cut -f1 || true)
+      printf '   ... %d menit %02d detik berjalan, isi Wine: %s MB\n' \
+        $(((SECONDS - T0) / 60)) $(((SECONDS - T0) % 60)) "${MB:-0}"
+    fi
     sleep 5
   done
-  sleep 20 # beri waktu installer menyelesaikan file terakhir
-  as_trader wineserver -k >/dev/null 2>&1 || true
+  kill_wine
   wait "$INST_PID" 2>/dev/null || true
+  trap - INT TERM
 fi
 MT5_OK=0
 if [ -f "$MT5_DIR/terminal64.exe" ]; then
   MT5_OK=1
   echo "MetaTrader 5 terpasang di: $MT5_DIR"
 else
-  warn "Instalasi otomatis MT5 belum berhasil. Nanti di Remote Desktop klik ikon 'Install MetaTrader 5'."
+  warn "Instalasi otomatis MT5 belum berhasil (log: $MT5_LOG)."
+  warn "Coba jalankan ulang: bash setup-mt5.sh  atau pasang manual lewat Remote Desktop (ikon 'Install MetaTrader 5')."
 fi
 
 # ---------------------------------------------------------------------
