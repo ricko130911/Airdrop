@@ -4,92 +4,99 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SmartGoldEA dashboard</title>
-<meta name="claude:search" content="Dashboard live untuk bot trading emas SmartGoldEA di MetaTrader 5. Menampilkan grafik candle bergerak dengan EMA dan garis entry, stop loss dan take profit, equity, P/L harian, status bot, batas risiko, posisi terbuka, kurva kinerja dan riwayat trade. Tampilan gelap plum dengan aksen rose dan hijau mint, mirip terminal trading.">
+<meta name="claude:search" content="Dashboard live untuk bot trading emas SmartGoldEA di MetaTrader 5. Menampilkan inti bot 3D neon yang berputar sesuai status bot dengan hitung mundur ke candle berikutnya, grafik candle dengan EMA dan garis entry, stop loss dan take profit, equity, P/L harian, batas risiko, posisi terbuka, kurva kinerja dan riwayat trade. Tampilan terang putih dengan aksen neon biru, pink dan hijau, mirip terminal trading modern.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=Sora:wght@600;700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#1a0f1f;--panel:#23152b;--line:#3a2846;--ink:#fff;--mute:#cbbfd5;--dusk:#8f7aa8;--rose:#ff8fa3;--gain:#7ee0b0}
-:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:light;--bg:#fff;--panel:#fff;--soft:#f2f4fa;--line:#e2e5ef;--ink:#0b1026;--mute:#4a5274;--dusk:#8c94b6;--rose:#e0164c;--gain:#03936b;--cyan:#00a8ff;--mag:#ff2ea6;--amber:#e08e00;--neon:#00d68f}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:light}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip;font-variant-numeric:tabular-nums}
 .band{padding-block:clamp(18px,3vw,36px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
 .wrap{max-width:1240px;margin:0 auto}
-h2{font:500 clamp(20px,2.4vw,26px)/1.1 "Inter Tight",Inter,sans-serif;margin:0 0 14px}
+h2{font:600 clamp(20px,2.4vw,26px)/1.1 Sora,Inter,sans-serif;margin:0 0 14px;letter-spacing:-.01em}
 .up{color:var(--gain)}.dn{color:var(--rose)}.fl{color:var(--mute)}
 
 /* bar atas */
-.top{padding-block:14px;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;background:var(--bg);padding-top:max(14px,env(safe-area-inset-top,0px))}
+.top{padding-block:14px;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;background:#fff;padding-top:max(14px,env(safe-area-inset-top,0px))}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
-.brand{font:600 20px/1 "Inter Tight",Inter,sans-serif;flex:1 1 auto}
+.brand{font:700 20px/1 Sora,Inter,sans-serif;flex:1 1 auto}
 .brand span{font:500 14px Inter,sans-serif;color:var(--mute);margin-left:8px}
-.mode{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;padding:6px 12px;border-radius:99px;background:var(--panel)}
+.mode{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;padding:6px 12px;border-radius:99px;background:var(--soft);border:1px solid var(--line)}
 .mode i{width:9px;height:9px;border-radius:50%;background:var(--dusk);position:relative}
 .mode i::after{content:"";position:absolute;inset:0;border-radius:50%;background:inherit;animation:ping 1.6s ease-out infinite}
-.mode[data-k=live] i{background:var(--gain)}
-.mode[data-k=stale] i,.mode[data-k=wait] i{background:var(--rose)}
+.mode[data-k=live] i{background:var(--neon);box-shadow:0 0 10px var(--neon)}
+.mode[data-k=stale] i,.mode[data-k=wait] i{background:var(--amber)}
 .clock{font-size:14px;color:var(--mute)}
 
 /* ticker berjalan */
-.ticker{overflow:hidden;border-bottom:1px solid var(--line);background:var(--panel);white-space:nowrap}
+.ticker{overflow:hidden;border-bottom:1px solid var(--line);background:var(--soft);white-space:nowrap}
 .track{display:inline-flex;animation:slide 38s linear infinite;padding-block:9px}
-.track span{padding-inline:22px;font-size:14px;color:var(--mute)}
+.track span{padding-inline:20px;font-size:14px;color:var(--mute)}
+.track span::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);box-shadow:0 0 8px var(--cyan);margin-right:10px;vertical-align:2px}
 .track b{color:var(--ink);font-weight:600;margin-left:6px}
 
-/* hero: grafik penuh, angka mengambang di pojok */
+/* hero: angka + inti bot di atas, grafik di bawahnya */
 .hero{padding-bottom:8px}
-.stage{position:relative;border-radius:18px;background:var(--panel);overflow:hidden}
-.stage::before{content:"";position:absolute;width:70%;height:140%;left:-20%;top:-20%;background:radial-gradient(closest-side,rgba(143,122,168,.22),transparent);animation:drift 14s ease-in-out infinite alternate;pointer-events:none}
-#chart{display:block;width:100%;height:clamp(320px,56vh,600px);position:relative;touch-action:pan-y}
-.float{position:absolute;left:clamp(14px,2.2vw,28px);top:clamp(12px,2vw,24px);pointer-events:none}
+.stage{position:relative;border-radius:22px;background:#fff;border:1px solid var(--line);overflow:hidden;box-shadow:0 22px 50px -28px rgba(16,30,90,.35)}
+.stage::before{content:"";position:absolute;inset:0;background:radial-gradient(45% 60% at 90% 0%,rgba(0,168,255,.14),transparent 70%),radial-gradient(40% 55% at 0% 100%,rgba(255,46,166,.07),transparent 70%);pointer-events:none}
+.head{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding:clamp(12px,2vw,22px) clamp(14px,2.2vw,26px) 0;pointer-events:none}
+.core{width:clamp(160px,15vw,196px);flex:none;text-align:center}
+#core{display:block;width:100%;aspect-ratio:1}
+.coreTxt b{display:block;font:600 14px/1.25 Sora,Inter,sans-serif}
+.coreTxt span{display:block;font-size:13px;color:var(--mute)}
+#chart{display:block;width:100%;height:clamp(420px,64vh,680px);position:relative;touch-action:pan-y}
 .lbl{font-size:14px;color:var(--mute)}
-.big{font:300 clamp(44px,7vw,92px)/1 "Inter Tight",Inter,sans-serif;letter-spacing:-.02em}
-.big small{font-size:.32em;color:var(--mute);margin-left:6px;letter-spacing:0}
+.big{font:600 clamp(44px,6.2vw,80px)/1 "Inter Tight",Inter,sans-serif;letter-spacing:-.03em}
+.big small{font-size:.3em;font-weight:500;color:var(--mute);margin-left:6px;letter-spacing:0}
 .sub{font-size:17px;margin-top:6px}
 .sub b{font-weight:600}
 .mini{display:flex;flex-wrap:wrap;gap:6px 22px;margin:12px 0 0}
 .mini div{display:flex;flex-direction:column}
 .mini dt{font-size:13px;color:var(--mute)}
 .mini dd{margin:0;font-weight:600}
-.tip{position:absolute;z-index:2;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.45}
+.tip{position:absolute;z-index:2;pointer-events:none;background:#fff;border:1px solid var(--line);box-shadow:0 10px 24px rgba(16,30,90,.14);border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.45}
 .note{font-size:14px;color:var(--mute);margin:10px 4px 0}
 .flash{animation:pop .5s ease-out}
 
 /* grid bawah */
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px}
-.card{background:var(--panel);border-radius:18px;padding:clamp(16px,2.4vw,26px)}
-.status{font:300 clamp(22px,3vw,30px)/1.25 "Inter Tight",Inter,sans-serif;margin:0 0 18px;min-height:2.5em}
-.caret{display:inline-block;width:2px;height:1em;background:var(--rose);vertical-align:-.12em;margin-left:4px;animation:blink 1s steps(1) infinite}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:clamp(16px,2.4vw,26px);box-shadow:0 16px 40px -30px rgba(16,30,90,.4)}
+.status{font:500 clamp(21px,2.8vw,28px)/1.3 "Inter Tight",Inter,sans-serif;margin:0 0 18px;min-height:2.6em}
+.caret{display:inline-block;width:2px;height:1em;background:var(--cyan);vertical-align:-.12em;margin-left:4px;animation:blink 1s steps(1) infinite}
 .facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px;margin-bottom:18px}
 .facts span{display:block;font-size:13px;color:var(--mute)}
 .facts b{font-weight:600;overflow-wrap:anywhere}
 .checks{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
-.checks li{display:inline-flex;align-items:center;gap:8px;font-size:14px;padding:7px 12px;border-radius:99px;border:1px solid var(--line);transition:border-color .4s,background .4s}
+.checks li{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:500;padding:7px 12px;border-radius:99px;border:1px solid var(--line);background:#fff;transition:border-color .4s,background .4s}
 .checks li::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--dusk)}
-.checks li[data-s=ok]::before{background:var(--gain)}
-.checks li[data-s=bad]{border-color:var(--rose);background:rgba(255,143,163,.1)}
-.checks li[data-s=bad]::before,.checks li[data-s=wait]::before{background:var(--rose)}
+.checks li[data-s=ok]::before{background:var(--neon);box-shadow:0 0 8px var(--neon)}
+.checks li[data-s=bad]{border-color:var(--rose);background:#fff1f4}
+.checks li[data-s=bad]::before{background:var(--rose)}
+.checks li[data-s=wait]{border-color:#f5d28c;background:#fff8ea}
+.checks li[data-s=wait]::before{background:var(--amber)}
 .checks em{font-style:normal;color:var(--mute)}
 .meter{margin-bottom:16px}
 .meter .row{display:flex;justify-content:space-between;gap:10px;font-size:14px;margin-bottom:6px}
 .meter .row span{color:var(--mute)}
-.bar2{height:10px;border-radius:99px;background:var(--bg);overflow:hidden}
-.bar2 i{display:block;height:100%;width:0;border-radius:99px;background:var(--gain);transition:width .9s cubic-bezier(.2,.8,.2,1),background .4s}
-.bar2 i[data-s=mid]{background:var(--dusk)}
+.bar2{height:10px;border-radius:99px;background:var(--soft);overflow:hidden}
+.bar2 i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--cyan),#5b6cff);transition:width .9s cubic-bezier(.2,.8,.2,1),background .4s}
+.bar2 i[data-s=mid]{background:var(--amber)}
 .bar2 i[data-s=hi]{background:var(--rose)}
 
 /* posisi */
-.pos{background:var(--panel);border-radius:18px;padding:16px clamp(16px,2.4vw,24px);margin-bottom:12px}
+.pos{background:#fff;border:1px solid var(--line);border-radius:20px;padding:16px clamp(16px,2.4vw,24px);margin-bottom:12px;box-shadow:0 16px 40px -30px rgba(16,30,90,.4)}
 .ph{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
-.side{font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--gain);color:var(--bg)}
+.side{font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--gain);color:#fff}
 .side.sell{background:var(--rose)}
 .tag{font-size:13px;color:var(--mute);border:1px solid var(--line);padding:2px 9px;border-radius:99px}
-.pp{margin-left:auto;font:500 26px/1 "Inter Tight",Inter,sans-serif}
+.pp{margin-left:auto;font:600 26px/1 "Inter Tight",Inter,sans-serif}
 .lane{position:relative;height:34px;margin:16px 0 4px}
 .lane::before{content:"";position:absolute;left:0;right:0;top:15px;height:4px;border-radius:99px;background:linear-gradient(90deg,var(--rose),var(--dusk),var(--gain))}
 .lane i{position:absolute;top:7px;width:4px;height:20px;border-radius:2px;margin-left:-2px;background:var(--ink);transition:left .8s cubic-bezier(.2,.8,.2,1)}
-.lane i.cur{width:14px;height:14px;top:10px;margin-left:-7px;border-radius:50%;border:3px solid var(--bg);box-shadow:0 0 0 2px var(--ink)}
+.lane i.cur{width:14px;height:14px;top:10px;margin-left:-7px;border-radius:50%;background:var(--cyan);border:3px solid #fff;box-shadow:0 0 0 1px var(--cyan),0 0 12px var(--cyan)}
 .ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
 .empty{color:var(--mute);margin:0}
 
@@ -97,7 +104,7 @@ h2{font:500 clamp(20px,2.4vw,26px)/1.1 "Inter Tight",Inter,sans-serif;margin:0 0
 #curve{display:block;width:100%;height:210px}
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
 .stats span{display:block;font-size:13px;color:var(--mute)}
-.stats b{font:500 clamp(20px,2.4vw,26px)/1.1 "Inter Tight",Inter,sans-serif}
+.stats b{font:600 clamp(20px,2.4vw,26px)/1.1 "Inter Tight",Inter,sans-serif}
 .draw{stroke-dasharray:var(--len);stroke-dashoffset:var(--len);animation:draw 1.6s ease-out forwards}
 .scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:15px}
@@ -110,19 +117,21 @@ td:last-child,th:last-child{text-align:end}
 .foot p{margin:0 0 8px;max-width:70ch}
 details{margin-top:14px}
 summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
-textarea{width:100%;min-height:120px;font:14px/1.4 ui-monospace,monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px}
-button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:12px;border:0;background:var(--rose);color:var(--bg);cursor:pointer;margin-top:8px}
-button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px solid var(--gain);outline-offset:2px}
+textarea{width:100%;min-height:120px;font:14px/1.4 ui-monospace,monospace;background:var(--soft);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px}
+button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:12px;border:0;background:linear-gradient(90deg,var(--cyan),var(--mag));color:#fff;cursor:pointer;margin-top:8px}
+button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
 
 @media(max-width:700px){
- .float{position:static;padding:16px 16px 0}
+ .head{position:relative;padding:14px 14px 0;gap:10px}
+ .core{width:clamp(118px,34vw,150px)}
+ .big{font-size:clamp(32px,9.6vw,44px)}
+ .mini{gap:4px 16px}
  #chart{height:clamp(280px,46vh,420px)}
  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
  .pp{font-size:22px}
 }
 @keyframes ping{from{transform:scale(1);opacity:.7}to{transform:scale(3.2);opacity:0}}
 @keyframes slide{to{transform:translateX(-50%)}}
-@keyframes drift{to{transform:translate(60%,10%)}}
 @keyframes blink{50%{opacity:0}}
 @keyframes pop{from{transform:translateY(-3px);opacity:.4}to{transform:none;opacity:1}}
 @keyframes draw{to{stroke-dashoffset:0}}
@@ -140,15 +149,21 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px so
 <main>
 <section class="band hero"><div class="wrap">
   <div class="stage">
-    <div class="float">
-      <div class="lbl">Equity</div>
-      <div class="big"><span id="equity">0</span><small id="ccy">USD</small></div>
-      <div class="sub"><b id="pnlToday">0</b> hari ini</div>
-      <dl class="mini">
-        <div><dt>Balance</dt><dd id="balance">-</dd></div>
-        <div><dt>Floating</dt><dd id="floating">-</dd></div>
-        <div><dt>Harga bid</dt><dd id="price">-</dd></div>
-      </dl>
+    <div class="head">
+      <div class="float">
+        <div class="lbl">Equity</div>
+        <div class="big"><span id="equity">0</span><small id="ccy">USD</small></div>
+        <div class="sub"><b id="pnlToday">0</b> hari ini</div>
+        <dl class="mini">
+          <div><dt>Balance</dt><dd id="balance">-</dd></div>
+          <div><dt>Floating</dt><dd id="floating">-</dd></div>
+          <div><dt>Harga bid</dt><dd id="price">-</dd></div>
+        </dl>
+      </div>
+      <div class="core">
+        <canvas id="core" role="img" aria-label="Inti bot 3D: berputar saat bot bekerja, cincin luar menghitung mundur ke candle berikutnya"></canvas>
+        <div class="coreTxt" aria-live="polite"><b id="coreSt">Menghubungkan</b><span id="coreCd">-</span></div>
+      </div>
     </div>
     <canvas id="chart" role="img" aria-label="Grafik candle dengan EMA, harga terkini, dan garis entry, stop loss serta take profit"></canvas>
     <div class="tip" id="tip" hidden></div>
@@ -229,7 +244,7 @@ const hms = t => { const d = new Date(t * 1000); return p2(d.getUTCHours()) + ':
 const hm = t => hms(t).slice(0, 5);
 const dmy = t => { const d = new Date(t * 1000); return p2(d.getUTCDate()) + '/' + p2(d.getUTCMonth() + 1) + ' ' + hm(t); };
 const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const C = {gain: cssv('--gain'), rose: cssv('--rose'), dusk: cssv('--dusk'), ink: cssv('--ink'), mute: cssv('--mute'), bg: cssv('--bg'), grid: 'rgba(255,255,255,.07)'};
+const C = {gain: cssv('--gain'), rose: cssv('--rose'), dusk: cssv('--dusk'), ink: cssv('--ink'), mute: cssv('--mute'), bg: '#ffffff', cyan: cssv('--cyan'), mag: cssv('--mag'), grid: 'rgba(11,16,38,.07)'};
 
 /* ---------- angka yang berhitung ---------- */
 const anim = new Map();
@@ -295,8 +310,8 @@ function resize(){
   cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
   cx.setTransform(dpr, 0, 0, dpr, 0, 0);
   // di layar lebar angka equity mengambang di atas grafik: mulai plot di bawahnya
-  const fl = $('.float');
-  V.top = getComputedStyle(fl).position === 'absolute' ? fl.offsetTop + fl.offsetHeight + 14 : 16;
+  const hd = $('.head');
+  V.top = getComputedStyle(hd).position === 'absolute' ? hd.offsetTop + hd.offsetHeight + 14 : 16;
 }
 const chartRO = new ResizeObserver(resize);
 chartRO.observe(cv);
@@ -344,7 +359,7 @@ function draw(now){
     cs.forEach((c, i) => { const v = c[idx]; if(v == null){ on = false; return; } const yy = y(v); on ? cx.lineTo(xAt(i), yy) : cx.moveTo(xAt(i), yy); on = true; });
     cx.stroke(); cx.globalAlpha = 1; cx.lineWidth = 1;
   };
-  ema(5, C.ink, .5); ema(6, C.dusk, .95);
+  ema(5, C.cyan, .9); ema(6, C.mag, .7);
   // candle (tumbuh dari tengah saat pertama tampil)
   const bw = Math.max(2, slot * .62), gr = 1 - (1 - V.grow) ** 3;
   cs.forEach((c, i) => {
@@ -377,9 +392,9 @@ function draw(now){
   const yp = y(V.px);
   cx.strokeStyle = C.ink; cx.globalAlpha = .45; line(L, yp, L + pw, yp); cx.globalAlpha = 1; cx.setLineDash([]);
   const xl = xAt(n - 1), ph2 = reduce ? 0 : (now % 1600) / 1600;
-  cx.fillStyle = C.ink; cx.globalAlpha = .35 * (1 - ph2);
+  cx.fillStyle = C.cyan; cx.globalAlpha = .4 * (1 - ph2);
   cx.beginPath(); cx.arc(xl, yp, 4 + ph2 * 16, 0, 7); cx.fill(); cx.globalAlpha = 1;
-  cx.beginPath(); cx.arc(xl, yp, 4, 0, 7); cx.fill();
+  cx.beginPath(); cx.arc(xl, yp, 4.5, 0, 7); cx.fill();
   cx.fillStyle = C.ink; cx.fillRect(L + pw + 2, yp - 11, 70, 22);
   cx.fillStyle = C.bg; cx.font = '600 12px Inter, system-ui, sans-serif'; cx.fillText(V.px.toFixed(dg), L + pw + 8, yp);
   // crosshair
@@ -404,6 +419,110 @@ function unhover(){ V.hover = -1; $('#tip').hidden = true; }
 cv.addEventListener('pointermove', hover);
 cv.addEventListener('pointerdown', hover);
 cv.addEventListener('pointerleave', unhover);
+
+
+/* ---------- inti bot 3D neon ---------- */
+const kc = $('#core'), kx = kc.getContext('2d');
+const K = {w: 0, ang: 0, spd: .4, tgt: .4, col: ['#8c94b6', '#00a8ff'], base: 0, t0: 0, tf: 900, seen: true, last: 0, drawn: 0};
+const KCOL = {scan: ['#00a8ff', '#ff2ea6'], trade: ['#00c98a', '#00a8ff'], pause: ['#f0a000', '#ff2ea6'], stop: ['#e0164c', '#8c94b6'], sim: ['#8c94b6', '#00a8ff']};
+const KSPD = {scan: .7, trade: 1.4, pause: .25, stop: .05, sim: .45};
+const KTXT = {scan: '#0072c4', trade: '#03936b', pause: '#9a5c00', stop: '#e0164c', sim: '#0b1026'};
+const KPT = [], KED = [];
+{ // titik di permukaan bola (spiral fibonacci) + garis ke tetangga terdekat
+  const n = 84, ga = Math.PI * (3 - Math.sqrt(5));
+  for(let i = 0; i < n; i++){ const y = 1 - (i + .5) / n * 2, r = Math.sqrt(1 - y * y), a = i * ga; KPT.push([Math.cos(a) * r, y, Math.sin(a) * r]); }
+  for(let i = 0; i < n; i++) for(let j = i + 1; j < n; j++){
+    const [a, b, c] = KPT[i], [d, e, f] = KPT[j];
+    if((a - d) ** 2 + (b - e) ** 2 + (c - f) ** 2 < .2) KED.push([i, j]);
+  }
+}
+const rgba = (h, a) => `rgba(${parseInt(h.slice(1, 3), 16)},${parseInt(h.slice(3, 5), 16)},${parseInt(h.slice(5, 7), 16)},${a})`;
+function coreSize(){ const w = kc.clientWidth, dpr = Math.min(devicePixelRatio || 1, 2); K.w = w; kc.width = kc.height = Math.round(w * dpr); kx.setTransform(dpr, 0, 0, dpr, 0, 0); K.drawn = 0; }
+const coreRO = new ResizeObserver(coreSize);
+coreRO.observe(kc);
+const coreIO = new IntersectionObserver(e => { K.seen = e[0].isIntersecting; });
+coreIO.observe(kc);
+function drawCore(now){
+  requestAnimationFrame(drawCore);
+  if(!K.w || !K.seen) return;
+  if(reduce && now - K.drawn < 1000) return;
+  K.drawn = now;
+  const dt = Math.min(.05, (now - (K.last || now)) / 1000); K.last = now;
+  K.spd += (K.tgt - K.spd) * .04;
+  if(!reduce) K.ang += K.spd * dt;
+  const W = K.w, c = W / 2, R = W * .25, [A, B] = K.col;
+  const pulse = reduce ? .5 : (Math.sin(now / 520) + 1) / 2;
+  kx.clearRect(0, 0, W, W);
+  // cahaya lembut di belakang
+  let g = kx.createRadialGradient(c, c, 0, c, c, W * .5);
+  g.addColorStop(0, rgba(A, .2 + pulse * .1)); g.addColorStop(1, rgba(A, 0));
+  kx.fillStyle = g; kx.fillRect(0, 0, W, W);
+  // cincin hitung mundur ke candle berikutnya
+  const elapsed = K.base ? ((K.base + (now - K.t0) / 1000) % K.tf) / K.tf : 0, rr = W * .46;
+  kx.lineCap = 'round';
+  kx.lineWidth = 3; kx.strokeStyle = 'rgba(11,16,38,.08)';
+  kx.beginPath(); kx.arc(c, c, rr, 0, 7); kx.stroke();
+  if(K.base){
+    const a1 = -Math.PI / 2 + elapsed * Math.PI * 2, lg = kx.createLinearGradient(0, 0, W, W);
+    lg.addColorStop(0, A); lg.addColorStop(1, B);
+    kx.strokeStyle = lg; kx.lineWidth = 3.5;
+    kx.beginPath(); kx.arc(c, c, rr, -Math.PI / 2, a1); kx.stroke();
+    kx.fillStyle = B; kx.beginPath(); kx.arc(c + Math.cos(a1) * rr, c + Math.sin(a1) * rr, 4.5, 0, 7); kx.fill();
+  }
+  // bola jaringan berputar (3D)
+  const ca = Math.cos(K.ang), sa = Math.sin(K.ang), tl = .45 + Math.sin(K.ang * .37) * .12, ct = Math.cos(tl), st = Math.sin(tl);
+  const P = KPT.map(([x, y, z]) => {
+    const x1 = x * ca + z * sa, z1 = -x * sa + z * ca, y1 = y * ct - z1 * st, z2 = y * st + z1 * ct, s = 1 + z2 * .14;
+    return [c + x1 * R * s, c + y1 * R * s, z2];
+  });
+  kx.lineWidth = 1;
+  for(const [lo, hi, col, al] of [[-1.1, -.35, B, .14], [-.35, .3, B, .32], [.3, .7, A, .55], [.7, 1.1, A, .9]]){
+    kx.strokeStyle = col; kx.globalAlpha = al; kx.beginPath();
+    for(const [i, j] of KED){ const z = (P[i][2] + P[j][2]) / 2; if(z >= lo && z < hi){ kx.moveTo(P[i][0], P[i][1]); kx.lineTo(P[j][0], P[j][1]); } }
+    kx.stroke();
+  }
+  kx.globalAlpha = 1; kx.fillStyle = A; kx.beginPath();
+  for(const p of P) if(p[2] > -.1){ const r = 1 + (p[2] + 1) * .9; kx.moveTo(p[0] + r, p[1]); kx.arc(p[0], p[1], r, 0, 7); }
+  kx.fill();
+  // inti bercahaya
+  const cr = R * (.32 + pulse * .04);
+  g = kx.createRadialGradient(c - cr * .35, c - cr * .35, cr * .1, c, c, cr);
+  g.addColorStop(0, '#ffffff'); g.addColorStop(.5, A); g.addColorStop(1, B);
+  kx.fillStyle = g; kx.beginPath(); kx.arc(c, c, cr, 0, 7); kx.fill();
+  // dua orbit dengan paket data yang berjalan
+  for(const [k, inc, rad, col] of [[0, 1.15, 1.32, A], [1, -.55, 1.52, B]]){
+    const rot = K.ang * (k ? -1.4 : 1), cr2 = Math.cos(rot), sr2 = Math.sin(rot), ci = Math.cos(inc), si = Math.sin(inc);
+    const at = t => { const x = Math.cos(t) * rad, z = Math.sin(t) * rad, x1 = x * cr2 - z * sr2, z1 = x * sr2 + z * cr2, y1 = -z1 * si, z2 = z1 * ci, s = 1 + z2 * .08; return [c + x1 * R * s, c + y1 * R * s]; };
+    kx.strokeStyle = col; kx.globalAlpha = .4; kx.lineWidth = 1.2; kx.beginPath();
+    for(let q = 0; q <= 60; q++){ const [x, y] = at(q / 60 * Math.PI * 2); q ? kx.lineTo(x, y) : kx.moveTo(x, y); }
+    kx.stroke();
+    const t0 = K.ang * 2.6 + k * Math.PI;
+    for(let q = 0; q < 7; q++){ const [x, y] = at(t0 - q * .09); kx.globalAlpha = (1 - q / 7) * .9; kx.fillStyle = col; kx.beginPath(); kx.arc(x, y, 3.4 - q * .35, 0, 7); kx.fill(); }
+    const [hx, hy] = at(t0); kx.globalAlpha = 1; kx.fillStyle = '#fff'; kx.beginPath(); kx.arc(hx, hy, 1.4, 0, 7); kx.fill();
+  }
+  kx.globalAlpha = 1;
+}
+requestAnimationFrame(drawCore);
+const TFS = {M1: 60, M5: 300, M15: 900, M30: 1800, H1: 3600, H4: 14400};
+function setCore(d, mode){
+  const b = d.bot || {}, m = d.market || {};
+  let st = 'scan', head = 'Memindai pasar', sub = '';
+  if(mode === 'stale'){ st = 'sim'; head = 'Data tertunda'; sub = 'cek MT5 di VPS'; }
+  else if(mode !== 'live'){ st = 'sim'; head = 'Mode simulasi'; }
+  else if(b.halted){ st = 'stop'; head = 'Bot berhenti'; sub = 'kill-switch aktif'; }
+  else if(!b.algo){ st = 'stop'; head = 'Bot berhenti'; sub = 'Algo Trading mati'; }
+  else if((d.positions || []).some(p => p.bot)){ st = 'trade'; head = 'Mengelola posisi'; }
+  else if(b.newsBlock || b.weekend || !b.session || num(m.spread) > num(m.maxSpread)){
+    st = 'pause'; head = 'Jeda sementara';
+    sub = b.newsBlock ? 'ada berita besar' : b.weekend ? 'jelang weekend' : !b.session ? 'di luar sesi' : 'spread terlalu lebar';
+  }
+  K.col = KCOL[st]; K.tgt = KSPD[st];
+  K.tf = TFS[d.tf] || 900;
+  if(d.time){ K.base = d.time; K.t0 = performance.now(); }
+  if(!sub && d.time){ const left = K.tf - d.time % K.tf; sub = 'cek candle ' + p2(Math.floor(left / 60)) + ':' + p2(left % 60); }
+  $('#coreSt').textContent = head; $('#coreSt').style.color = KTXT[st];
+  $('#coreCd').textContent = sub;
+}
 
 /* ---------- posisi ---------- */
 function renderPositions(list, dg){
@@ -515,6 +634,7 @@ function show(d, mode, msg){
   count('#floating', td.floating, 2, true); setTone('#floating', td.floating);
   $('#price').textContent = fmt(m.bid, pd);
 
+  setCore(d, mode);
   typeStatus(b.status || '-');
   $('#trendLbl').textContent = 'Tren ' + (d.trendTf || 'H1');
   const tr = $('#trend');
