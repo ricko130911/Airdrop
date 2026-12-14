@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SmartGoldEA dashboard</title>
+<meta name="claude:search" content="Dashboard live untuk bot trading emas SmartGoldEA di MetaTrader 5. Menampilkan grafik candle bergerak dengan EMA dan garis entry, stop loss dan take profit, equity, P/L harian, status bot, batas risiko, posisi terbuka, kurva kinerja dan riwayat trade. Tampilan gelap plum dengan aksen rose dan hijau mint, mirip terminal trading.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1a0f1f;--panel:#23152b;--line:#3a2846;--ink:#fff;--mute:#cbbfd5;--dusk:#8f7aa8;--rose:#ff8fa3;--gain:#7ee0b0}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip;font-variant-numeric:tabular-nums}
+.band{padding-block:clamp(18px,3vw,36px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h2{font:500 clamp(20px,2.4vw,26px)/1.1 "Inter Tight",Inter,sans-serif;margin:0 0 14px}
+.up{color:var(--gain)}.dn{color:var(--rose)}.fl{color:var(--mute)}
+
+/* bar atas */
+.top{padding-block:14px;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;background:var(--bg);padding-top:max(14px,env(safe-area-inset-top,0px))}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
+.brand{font:600 20px/1 "Inter Tight",Inter,sans-serif;flex:1 1 auto}
+.brand span{font:500 14px Inter,sans-serif;color:var(--mute);margin-left:8px}
+.mode{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;padding:6px 12px;border-radius:99px;background:var(--panel)}
+.mode i{width:9px;height:9px;border-radius:50%;background:var(--dusk);position:relative}
+.mode i::after{content:"";position:absolute;inset:0;border-radius:50%;background:inherit;animation:ping 1.6s ease-out infinite}
+.mode[data-k=live] i{background:var(--gain)}
+.mode[data-k=stale] i,.mode[data-k=wait] i{background:var(--rose)}
+.clock{font-size:14px;color:var(--mute)}
+
+/* ticker berjalan */
+.ticker{overflow:hidden;border-bottom:1px solid var(--line);background:var(--panel);white-space:nowrap}
+.track{display:inline-flex;animation:slide 38s linear infinite;padding-block:9px}
+.track span{padding-inline:22px;font-size:14px;color:var(--mute)}
+.track b{color:var(--ink);font-weight:600;margin-left:6px}
+
+/* hero: grafik penuh, angka mengambang di pojok */
+.hero{padding-bottom:8px}
+.stage{position:relative;border-radius:18px;background:var(--panel);overflow:hidden}
+.stage::before{content:"";position:absolute;width:70%;height:140%;left:-20%;top:-20%;background:radial-gradient(closest-side,rgba(143,122,168,.22),transparent);animation:drift 14s ease-in-out infinite alternate;pointer-events:none}
+#chart{display:block;width:100%;height:clamp(320px,56vh,600px);position:relative;touch-action:pan-y}
+.float{position:absolute;left:clamp(14px,2.2vw,28px);top:clamp(12px,2vw,24px);pointer-events:none}
+.lbl{font-size:14px;color:var(--mute)}
+.big{font:300 clamp(44px,7vw,92px)/1 "Inter Tight",Inter,sans-serif;letter-spacing:-.02em}
+.big small{font-size:.32em;color:var(--mute);margin-left:6px;letter-spacing:0}
+.sub{font-size:17px;margin-top:6px}
+.sub b{font-weight:600}
+.mini{display:flex;flex-wrap:wrap;gap:6px 22px;margin:12px 0 0}
+.mini div{display:flex;flex-direction:column}
+.mini dt{font-size:13px;color:var(--mute)}
+.mini dd{margin:0;font-weight:600}
+.tip{position:absolute;z-index:2;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.45}
+.note{font-size:14px;color:var(--mute);margin:10px 4px 0}
+.flash{animation:pop .5s ease-out}
+
+/* grid bawah */
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px}
+.card{background:var(--panel);border-radius:18px;padding:clamp(16px,2.4vw,26px)}
+.status{font:300 clamp(22px,3vw,30px)/1.25 "Inter Tight",Inter,sans-serif;margin:0 0 18px;min-height:2.5em}
+.caret{display:inline-block;width:2px;height:1em;background:var(--rose);vertical-align:-.12em;margin-left:4px;animation:blink 1s steps(1) infinite}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px;margin-bottom:18px}
+.facts span{display:block;font-size:13px;color:var(--mute)}
+.facts b{font-weight:600;overflow-wrap:anywhere}
+.checks{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.checks li{display:inline-flex;align-items:center;gap:8px;font-size:14px;padding:7px 12px;border-radius:99px;border:1px solid var(--line);transition:border-color .4s,background .4s}
+.checks li::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--dusk)}
+.checks li[data-s=ok]::before{background:var(--gain)}
+.checks li[data-s=bad]{border-color:var(--rose);background:rgba(255,143,163,.1)}
+.checks li[data-s=bad]::before,.checks li[data-s=wait]::before{background:var(--rose)}
+.checks em{font-style:normal;color:var(--mute)}
+.meter{margin-bottom:16px}
+.meter .row{display:flex;justify-content:space-between;gap:10px;font-size:14px;margin-bottom:6px}
+.meter .row span{color:var(--mute)}
+.bar2{height:10px;border-radius:99px;background:var(--bg);overflow:hidden}
+.bar2 i{display:block;height:100%;width:0;border-radius:99px;background:var(--gain);transition:width .9s cubic-bezier(.2,.8,.2,1),background .4s}
+.bar2 i[data-s=mid]{background:var(--dusk)}
+.bar2 i[data-s=hi]{background:var(--rose)}
+
+/* posisi */
+.pos{background:var(--panel);border-radius:18px;padding:16px clamp(16px,2.4vw,24px);margin-bottom:12px}
+.ph{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.side{font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--gain);color:var(--bg)}
+.side.sell{background:var(--rose)}
+.tag{font-size:13px;color:var(--mute);border:1px solid var(--line);padding:2px 9px;border-radius:99px}
+.pp{margin-left:auto;font:500 26px/1 "Inter Tight",Inter,sans-serif}
+.lane{position:relative;height:34px;margin:16px 0 4px}
+.lane::before{content:"";position:absolute;left:0;right:0;top:15px;height:4px;border-radius:99px;background:linear-gradient(90deg,var(--rose),var(--dusk),var(--gain))}
+.lane i{position:absolute;top:7px;width:4px;height:20px;border-radius:2px;margin-left:-2px;background:var(--ink);transition:left .8s cubic-bezier(.2,.8,.2,1)}
+.lane i.cur{width:14px;height:14px;top:10px;margin-left:-7px;border-radius:50%;border:3px solid var(--bg);box-shadow:0 0 0 2px var(--ink)}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
+.empty{color:var(--mute);margin:0}
+
+/* kinerja */
+#curve{display:block;width:100%;height:210px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
+.stats span{display:block;font-size:13px;color:var(--mute)}
+.stats b{font:500 clamp(20px,2.4vw,26px)/1.1 "Inter Tight",Inter,sans-serif}
+.draw{stroke-dasharray:var(--len);stroke-dashoffset:var(--len);animation:draw 1.6s ease-out forwards}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{font-size:13px;font-weight:500;color:var(--mute);text-align:start;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:9px 8px;border-bottom:1px solid var(--line)}
+td:last-child,th:last-child{text-align:end}
+
+/* kaki */
+.foot{color:var(--mute);font-size:14px}
+.foot p{margin:0 0 8px;max-width:70ch}
+details{margin-top:14px}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
+textarea{width:100%;min-height:120px;font:14px/1.4 ui-monospace,monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px}
+button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:12px;border:0;background:var(--rose);color:var(--bg);cursor:pointer;margin-top:8px}
+button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px solid var(--gain);outline-offset:2px}
+
+@media(max-width:700px){
+ .float{position:static;padding:16px 16px 0}
+ #chart{height:clamp(280px,46vh,420px)}
+ .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .pp{font-size:22px}
+}
+@keyframes ping{from{transform:scale(1);opacity:.7}to{transform:scale(3.2);opacity:0}}
+@keyframes slide{to{transform:translateX(-50%)}}
+@keyframes drift{to{transform:translate(60%,10%)}}
+@keyframes blink{50%{opacity:0}}
+@keyframes pop{from{transform:translateY(-3px);opacity:.4}to{transform:none;opacity:1}}
+@keyframes draw{to{stroke-dashoffset:0}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.draw{stroke-dashoffset:0}}
+</style>
+</head>
+<body>
+<header class="band top"><div class="wrap bar">
+  <div class="brand">SmartGoldEA<span id="sym">XAUUSD · M15</span></div>
+  <div class="mode" id="mode" data-k="demo"><i></i><span id="modeTxt">Menghubungkan</span></div>
+  <div class="clock" id="clock">jam server --:--:--</div>
+</div></header>
+<div class="ticker" aria-hidden="true"><div class="track" id="track"></div></div>
+
+<main>
+<section class="band hero"><div class="wrap">
+  <div class="stage">
+    <div class="float">
+      <div class="lbl">Equity</div>
+      <div class="big"><span id="equity">0</span><small id="ccy">USD</small></div>
+      <div class="sub"><b id="pnlToday">0</b> hari ini</div>
+      <dl class="mini">
+        <div><dt>Balance</dt><dd id="balance">-</dd></div>
+        <div><dt>Floating</dt><dd id="floating">-</dd></div>
+        <div><dt>Harga bid</dt><dd id="price">-</dd></div>
+      </dl>
+    </div>
+    <canvas id="chart" role="img" aria-label="Grafik candle dengan EMA, harga terkini, dan garis entry, stop loss serta take profit"></canvas>
+    <div class="tip" id="tip" hidden></div>
+  </div>
+  <p class="note" id="note">Menghubungkan ke EA</p>
+</div></section>
+
+<section class="band"><div class="wrap grid2">
+  <div class="card">
+    <h2>Otak bot</h2>
+    <p class="status" aria-live="polite"><span id="status"></span><i class="caret"></i></p>
+    <div class="facts">
+      <div><span id="trendLbl">Tren H1</span><b id="trend">-</b></div>
+      <div><span>Sinyal</span><b id="signal">-</b></div>
+      <div><span>ATR</span><b id="atr">-</b></div>
+      <div><span>Berita</span><b id="news">-</b></div>
+    </div>
+    <ul class="checks" id="checks"></ul>
+  </div>
+  <div class="card">
+    <h2>Batas risiko</h2>
+    <div id="meters"></div>
+    <p class="lbl" id="riskLine">-</p>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>Posisi terbuka</h2>
+  <div id="positions"></div>
+</div></section>
+
+<section class="band"><div class="wrap grid2">
+  <div class="card">
+    <h2>Kinerja bot 30 hari</h2>
+    <svg id="curve" role="img" aria-label="Kurva P/L kumulatif bot"></svg>
+    <div class="stats">
+      <div><span>Trade</span><b id="stTrades">-</b></div>
+      <div><span>Win rate</span><b id="stWin">-</b></div>
+      <div><span>Profit factor</span><b id="stPf">-</b></div>
+      <div><span>Net</span><b id="stNet">-</b></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Riwayat trade</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Waktu (server)</th><th>Arah</th><th>Lot</th><th>P/L</th></tr></thead>
+      <tbody id="hist"></tbody>
+    </table></div>
+  </div>
+</div></section>
+</main>
+
+<footer class="band foot"><div class="wrap">
+  <p id="age">-</p>
+  <p>Dashboard ini hanya membaca data dari EA dan tidak punya tombol order. Keputusan trading tetap dijalankan EA sesuai batas risikonya.</p>
+  <details>
+    <summary>Tempel data JSON dari EA</summary>
+    <p>Isi file <code>sgea_status.json</code> dari folder Common/Files MT5 bisa ditempel di sini untuk dilihat tanpa server.</p>
+    <label for="paste" class="lbl">JSON status</label>
+    <textarea id="paste" spellcheck="false"></textarea>
+    <button id="pasteBtn" type="button">Tampilkan data ini</button>
+    <p id="pasteMsg"></p>
+  </details>
+</div></footer>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const num = v => (typeof v === 'number' && isFinite(v)) ? v : 0;
+const fmt = (v, d = 2) => num(v).toLocaleString('id-ID', {minimumFractionDigits: d, maximumFractionDigits: d});
+const sgn = (v, d = 2) => (num(v) > 0 ? '+' : num(v) < 0 ? '−' : '') + fmt(Math.abs(num(v)), d);
+const tone = v => num(v) > 0 ? 'up' : num(v) < 0 ? 'dn' : 'fl';
+const p2 = n => String(n).padStart(2, '0');
+// Waktu MT5 = jam dinding server yang disimpan sebagai detik "UTC"
+const hms = t => { const d = new Date(t * 1000); return p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) + ':' + p2(d.getUTCSeconds()); };
+const hm = t => hms(t).slice(0, 5);
+const dmy = t => { const d = new Date(t * 1000); return p2(d.getUTCDate()) + '/' + p2(d.getUTCMonth() + 1) + ' ' + hm(t); };
+const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = {gain: cssv('--gain'), rose: cssv('--rose'), dusk: cssv('--dusk'), ink: cssv('--ink'), mute: cssv('--mute'), bg: cssv('--bg'), grid: 'rgba(255,255,255,.07)'};
+
+/* ---------- angka yang berhitung ---------- */
+const anim = new Map();
+function count(id, val, d = 2, signed = false){
+  const el = $(id); if(!el) return;
+  val = num(val);
+  const show = v => signed ? sgn(v, d) : fmt(v, d);
+  const st = anim.get(id) || {v: val};
+  anim.set(id, st);
+  const from = st.v; st.to = val;
+  if(reduce || from === val){ st.v = val; el.textContent = show(val); return; }
+  const t0 = performance.now();
+  const step = t => {
+    if(st.to !== val) return;
+    const k = Math.min(1, (t - t0) / 700), e = 1 - (1 - k) ** 3;
+    st.v = from + (val - from) * e;
+    el.textContent = show(st.v);
+    if(k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+function setTone(id, v){ const el = $(id); el.classList.remove('up', 'dn', 'fl'); el.classList.add(tone(v)); }
+function flash(el){ el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+
+/* ---------- status mengetik ---------- */
+const typing = {txt: null, timer: 0};
+function typeStatus(txt){
+  if(txt === typing.txt) return;
+  typing.txt = txt;
+  const el = $('#status');
+  clearInterval(typing.timer);
+  if(reduce){ el.textContent = txt; return; }
+  let i = 0; el.textContent = '';
+  typing.timer = setInterval(() => { i += 2; el.textContent = txt.slice(0, i); if(i >= txt.length) clearInterval(typing.timer); }, 24);
+}
+
+/* ---------- ticker ---------- */
+const TK = [['bid', 'Bid'], ['ask', 'Ask'], ['spread', 'Spread'], ['atr', 'ATR'], ['trend', 'Tren'], ['eq', 'Equity'], ['pnl', 'Hari ini'], ['pos', 'Posisi'], ['news', 'Berita']];
+const half = TK.map(([k, l]) => `<span>${l}<b data-t="${k}">-</b></span>`).join('');
+$('#track').innerHTML = half + half;
+function setTicker(k, v){ for(const el of document.querySelectorAll(`[data-t="${k}"]`)) el.textContent = v; }
+
+/* ---------- checklist & meter ---------- */
+const CHECKS = [['algo', 'Algo Trading'], ['sess', 'Sesi'], ['spread', 'Spread'], ['news', 'Berita'], ['daily', 'Rugi harian'], ['streak', 'Rugi beruntun'], ['kill', 'Kill-switch']];
+$('#checks').innerHTML = CHECKS.map(([k, l]) => `<li id="c-${k}" data-s="wait">${l} <em>-</em></li>`).join('');
+function check(k, s, txt){ const li = $('#c-' + k); li.dataset.s = s; li.querySelector('em').textContent = txt; }
+const METERS = [['dl', 'Rugi harian terpakai'], ['dd', 'Drawdown dari puncak'], ['tr', 'Entry hari ini'], ['sp', 'Spread dibanding batas'], ['mg', 'Margin terpakai']];
+$('#meters').innerHTML = METERS.map(([k, l]) => `<div class="meter"><div class="row"><span>${l}</span><b id="m-${k}-t">-</b></div><div class="bar2"><i id="m-${k}"></i></div></div>`).join('');
+function meter(k, pct, txt){
+  const i = $('#m-' + k), p = Math.max(0, Math.min(100, num(pct)));
+  i.style.width = p + '%';
+  i.dataset.s = p >= 80 ? 'hi' : p >= 50 ? 'mid' : 'lo';
+  $('#m-' + k + '-t').textContent = txt;
+}
+
+/* ---------- grafik candle (canvas) ---------- */
+const cv = $('#chart'), cx = cv.getContext('2d');
+const V = {lo: null, hi: null, px: null, grow: reduce ? 1 : 0, w: 0, h: 0, hover: -1, top: 16};
+let D = null;
+function resize(){
+  const r = cv.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
+  V.w = r.width; V.h = r.height;
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // di layar lebar angka equity mengambang di atas grafik: mulai plot di bawahnya
+  const fl = $('.float');
+  V.top = getComputedStyle(fl).position === 'absolute' ? fl.offsetTop + fl.offsetHeight + 14 : 16;
+}
+const chartRO = new ResizeObserver(resize);
+chartRO.observe(cv);
+const symPositions = () => (D?.positions || []).filter(p => p.symbol === D.symbol);
+function geom(){
+  const n = D.candles.length, L = 10, R = 74, T = Math.min(V.top, V.h * .5), B = 26;
+  const pw = V.w - L - R, ph = V.h - T - B;
+  return {n, L, R, T, B, pw, ph, slot: pw / n};
+}
+function line(x1, y1, x2, y2){ cx.beginPath(); cx.moveTo(x1, y1); cx.lineTo(x2, y2); cx.stroke(); }
+function draw(now){
+  requestAnimationFrame(draw);
+  if(!D || !D.candles || D.candles.length < 2 || !V.w) return;
+  const cs = D.candles, dg = Math.min(2, D.digits ?? 2);
+  const bid = num(D.market?.bid) || cs[cs.length - 1][4];
+  let lo = Infinity, hi = -Infinity;
+  for(const c of cs){ lo = Math.min(lo, c[3]); hi = Math.max(hi, c[2]); }
+  for(const p of symPositions()) for(const v of [p.open, p.sl, p.tp]) if(v > 0 && Math.abs(v - bid) < (hi - lo) * 3){ lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const pad = (hi - lo) * .08 || 1; lo -= pad; hi += pad;
+  const k = reduce ? 1 : .12;
+  V.lo = V.lo == null ? lo : V.lo + (lo - V.lo) * k;
+  V.hi = V.hi == null ? hi : V.hi + (hi - V.hi) * k;
+  V.px = V.px == null ? bid : V.px + (bid - V.px) * (reduce ? 1 : .2);
+  V.grow = Math.min(1, V.grow + .03);
+  const g = geom(), {n, L, T, pw, ph, slot} = g;
+  const y = v => T + (V.hi - v) / (V.hi - V.lo) * ph;
+  const xAt = i => L + slot * i + slot / 2;
+  cx.clearRect(0, 0, V.w, V.h);
+  cx.lineWidth = 1;
+  cx.font = '12px Inter, system-ui, sans-serif';
+  cx.textBaseline = 'middle';
+  // grid harga
+  for(let i = 0; i <= 4; i++){
+    const v = V.lo + (V.hi - V.lo) * i / 4, yy = y(v);
+    cx.strokeStyle = C.grid; line(L, yy, L + pw, yy);
+    cx.fillStyle = C.mute; cx.textAlign = 'left'; cx.fillText(v.toFixed(dg), L + pw + 8, yy);
+  }
+  // label waktu
+  cx.textAlign = 'center'; cx.fillStyle = C.mute;
+  for(let i = 4; i < n; i += Math.max(8, Math.round(n / 5))) cx.fillText(hm(cs[i][0]), xAt(i), V.h - 12);
+  // EMA
+  const ema = (idx, col, a) => {
+    cx.strokeStyle = col; cx.globalAlpha = a; cx.lineWidth = 2; cx.beginPath();
+    let on = false;
+    cs.forEach((c, i) => { const v = c[idx]; if(v == null){ on = false; return; } const yy = y(v); on ? cx.lineTo(xAt(i), yy) : cx.moveTo(xAt(i), yy); on = true; });
+    cx.stroke(); cx.globalAlpha = 1; cx.lineWidth = 1;
+  };
+  ema(5, C.ink, .5); ema(6, C.dusk, .95);
+  // candle (tumbuh dari tengah saat pertama tampil)
+  const bw = Math.max(2, slot * .62), gr = 1 - (1 - V.grow) ** 3;
+  cs.forEach((c, i) => {
+    const last = i === n - 1, o = c[1], cl = last ? V.px : c[4];
+    const h = last ? Math.max(c[2], cl) : c[2], l = last ? Math.min(c[3], cl) : c[3];
+    const m = (o + cl) / 2, s = v => y(m + (v - m) * gr);
+    const col = cl >= o ? C.gain : C.rose, x = xAt(i);
+    cx.globalAlpha = V.hover < 0 || V.hover === i ? 1 : .45;
+    cx.strokeStyle = cx.fillStyle = col;
+    line(x, s(h), x, s(l));
+    cx.fillRect(x - bw / 2, Math.min(s(o), s(cl)), bw, Math.max(1.5, Math.abs(s(cl) - s(o))));
+  });
+  cx.globalAlpha = 1;
+  // garis posisi
+  cx.setLineDash([5, 5]); cx.textAlign = 'left';
+  const used = [];
+  for(const p of symPositions()){
+    for(const [v, col, t] of [[p.open, C.ink, 'Entry'], [p.sl, C.rose, 'SL'], [p.tp, C.gain, 'TP']]){
+      if(!(v > 0)) continue;
+      const yy = y(v); if(yy < T - 4 || yy > T + ph + 4) continue;
+      cx.strokeStyle = col; cx.globalAlpha = .8; line(L, yy, L + pw, yy); cx.globalAlpha = 1;
+      let ly = yy - 9;
+      if(used.some(u => Math.abs(u - ly) < 14)) ly = yy + 10;
+      if(used.some(u => Math.abs(u - ly) < 14)) continue;
+      used.push(ly);
+      cx.fillStyle = col; cx.fillText(t + ' ' + v.toFixed(dg), L + 6, ly);
+    }
+  }
+  // garis harga terkini + label + denyut
+  const yp = y(V.px);
+  cx.strokeStyle = C.ink; cx.globalAlpha = .45; line(L, yp, L + pw, yp); cx.globalAlpha = 1; cx.setLineDash([]);
+  const xl = xAt(n - 1), ph2 = reduce ? 0 : (now % 1600) / 1600;
+  cx.fillStyle = C.ink; cx.globalAlpha = .35 * (1 - ph2);
+  cx.beginPath(); cx.arc(xl, yp, 4 + ph2 * 16, 0, 7); cx.fill(); cx.globalAlpha = 1;
+  cx.beginPath(); cx.arc(xl, yp, 4, 0, 7); cx.fill();
+  cx.fillStyle = C.ink; cx.fillRect(L + pw + 2, yp - 11, 70, 22);
+  cx.fillStyle = C.bg; cx.font = '600 12px Inter, system-ui, sans-serif'; cx.fillText(V.px.toFixed(dg), L + pw + 8, yp);
+  // crosshair
+  if(V.hover >= 0 && V.hover < n){ cx.strokeStyle = C.mute; cx.globalAlpha = .4; line(xAt(V.hover), T, xAt(V.hover), T + ph); cx.globalAlpha = 1; }
+}
+requestAnimationFrame(draw);
+function hover(e){
+  if(!D?.candles?.length) return;
+  const r = cv.getBoundingClientRect(), g = geom();
+  const i = Math.floor((e.clientX - r.left - g.L) / g.slot);
+  if(i < 0 || i >= g.n){ unhover(); return; }
+  V.hover = i;
+  const c = D.candles[i], dg = Math.min(2, D.digits ?? 2), tip = $('#tip');
+  tip.innerHTML = `${esc(dmy(c[0]))}<br>O ${esc(c[1].toFixed(dg))} · H ${esc(c[2].toFixed(dg))}<br>L ${esc(c[3].toFixed(dg))} · C ${esc(c[4].toFixed(dg))}`;
+  tip.hidden = false;
+  const sr = cv.parentElement.getBoundingClientRect();
+  const x = e.clientX - sr.left;
+  tip.style.left = Math.min(Math.max(8, x + 14), sr.width - 170) + 'px';
+  tip.style.top = (r.top - sr.top + 12) + 'px';
+}
+function unhover(){ V.hover = -1; $('#tip').hidden = true; }
+cv.addEventListener('pointermove', hover);
+cv.addEventListener('pointerdown', hover);
+cv.addEventListener('pointerleave', unhover);
+
+/* ---------- posisi ---------- */
+function renderPositions(list, dg){
+  const box = $('#positions');
+  const ids = list.map(p => p.ticket).join(',');
+  if(box.dataset.ids !== ids){
+    box.dataset.ids = ids;
+    box.innerHTML = list.length ? list.map(p => `
+      <article class="pos" data-id="${esc(p.ticket)}">
+        <div class="ph">
+          <span class="side ${p.side === 'BUY' ? 'buy' : 'sell'}">${esc(p.side)}</span>
+          <b>${esc(p.symbol)}</b><span>${esc(fmt(p.lots, 2))} lot</span>
+          <span class="tag">${p.bot ? 'Bot' : 'Manual'}</span>
+          <strong class="pp">-</strong>
+        </div>
+        <div class="lane"><i class="en" title="Entry"></i><i class="cur" title="Harga sekarang"></i></div>
+        <div class="ends"><span class="e-sl">SL -</span><span class="e-mid">Entry -</span><span class="e-tp">TP -</span></div>
+      </article>`).join('') : '<p class="empty">Belum ada posisi terbuka. Bot hanya masuk saat semua syarat terpenuhi.</p>';
+  }
+  for(const p of list){
+    const el = box.querySelector(`[data-id="${CSS.escape(String(p.ticket))}"]`);
+    if(!el) continue;
+    const pp = el.querySelector('.pp'), txt = sgn(p.profit);
+    if(pp.textContent !== txt){ pp.textContent = txt; pp.className = 'pp ' + tone(p.profit); flash(pp); }
+    const d = p.symbol === D.symbol ? Math.min(2, dg) : 2;
+    el.querySelector('.e-sl').textContent = 'SL ' + (p.sl > 0 ? fmt(p.sl, d) : 'tidak ada');
+    el.querySelector('.e-tp').textContent = 'TP ' + (p.tp > 0 ? fmt(p.tp, d) : 'tidak ada');
+    el.querySelector('.e-mid').textContent = 'Entry ' + fmt(p.open, d) + ' → ' + fmt(p.price, d);
+    const lane = el.querySelector('.lane');
+    if(p.sl > 0 && p.tp > 0){
+      const at = v => Math.max(0, Math.min(100, (v - p.sl) / (p.tp - p.sl) * 100)) + '%';
+      lane.hidden = false;
+      lane.querySelector('.en').style.left = at(p.open);
+      lane.querySelector('.cur').style.left = at(p.price);
+    } else lane.hidden = true;
+  }
+}
+
+/* ---------- kurva kinerja (svg) ---------- */
+let curveKey = '', curveDrawn = false;
+function renderCurve(){
+  const svg = $('#curve'), W = svg.clientWidth, H = svg.clientHeight || 210;
+  const cur = D?.curve || [];
+  const key = W + ':' + cur.length + ':' + (cur.length ? cur[cur.length - 1][1] : '');
+  if(!W || key === curveKey) return;
+  curveKey = key;
+  if(cur.length < 2){
+    svg.innerHTML = `<text x="0" y="${H / 2}" fill="${C.mute}" font-size="14">Belum ada cukup trade tertutup untuk kurva.</text>`;
+    return;
+  }
+  const pts = [[cur[0][0] - 1, 0], ...cur];
+  const t0 = pts[0][0], t1 = pts[pts.length - 1][0] || t0 + 1;
+  let lo = 0, hi = 0; for(const [, v] of pts){ lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  if(hi === lo) hi = lo + 1;
+  const P = 10, R = 64;
+  const X = t => P + (t - t0) / (t1 - t0 || 1) * (W - P - R), Y = v => P + (hi - v) / (hi - lo) * (H - 2 * P);
+  const d = pts.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('');
+  const last = pts[pts.length - 1], col = last[1] >= 0 ? C.gain : C.rose;
+  svg.innerHTML = `
+    <defs><linearGradient id="cg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".35"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+    <line x1="${P}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="${C.dusk}" stroke-dasharray="4 5"/>
+    <text x="${W - R + 8}" y="${Y(0)}" fill="${C.mute}" font-size="12" dominant-baseline="middle">0</text>
+    <path d="${d}L${X(last[0])} ${Y(0)}L${X(pts[0][0])} ${Y(0)}Z" fill="url(#cg)"/>
+    <path id="cl" d="${d}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="${X(last[0])}" cy="${Y(last[1])}" r="5" fill="${col}"/>
+    <text x="${W - R + 8}" y="${Y(last[1])}" fill="${col}" font-size="13" font-weight="600" dominant-baseline="middle">${esc(sgn(last[1]))}</text>`;
+  if(!curveDrawn && !reduce){
+    const pl = svg.querySelector('#cl');
+    pl.style.setProperty('--len', pl.getTotalLength());
+    pl.classList.add('draw');
+    curveDrawn = true;
+  }
+}
+const curveRO = new ResizeObserver(() => { curveKey = ''; if(D) renderCurve(); });
+curveRO.observe($('#curve'));
+
+let histKey = '';
+function renderHistory(h){
+  const key = JSON.stringify(h);
+  if(key === histKey) return;
+  histKey = key;
+  $('#hist').innerHTML = h.length ? h.map(r => `<tr><td>${esc(dmy(r.time))}</td><td class="${r.side === 'BUY' ? 'up' : 'dn'}">${esc(r.side)}</td><td>${esc(fmt(r.lots, 2))}</td><td class="${tone(r.profit)}">${esc(sgn(r.profit))}</td></tr>`).join('')
+    : '<tr><td colspan="4">Belum ada trade tertutup.</td></tr>';
+}
+
+/* ---------- render semua ---------- */
+const MODES = {live: 'Live', stale: 'Data tertunda', wait: 'Menunggu EA', demo: 'Simulasi', manual: 'Data tempelan'};
+function show(d, mode, msg){
+  D = d;
+  const a = d.account || {}, b = d.bot || {}, m = d.market || {}, td = d.today || {}, st = d.stats || {};
+  const dg = d.digits ?? 2, pd = Math.min(2, dg), cur = a.currency || 'USD';
+  $('#mode').dataset.k = mode;
+  $('#modeTxt').textContent = MODES[mode];
+  const notes = {
+    live: `Akun ${a.login || '-'} · ${a.server || '-'} · ${a.demo ? 'Demo' : 'Real'} · leverage 1:${a.leverage || '-'}`,
+    stale: `Data terakhir ${Math.round(num(d.age))} detik lalu. Periksa apakah MT5 dan EA masih berjalan di VPS.`,
+    wait: 'Server dashboard sudah jalan, tapi belum ada data dari EA. Pastikan MT5 menyala dan EA terpasang di chart. Sementara ini tampil data simulasi.',
+    demo: 'Data simulasi, bukan hasil trading nyata. Pasang dashboard di VPS untuk melihat data asli dari EA.',
+    manual: 'Menampilkan data JSON yang ditempel.'
+  };
+  $('#note').textContent = msg || notes[mode];
+  $('#sym').textContent = `${d.symbol || '-'} · ${d.tf || '-'}`;
+  $('#clock').textContent = 'jam server ' + (d.time ? hms(d.time) : '--:--:--');
+
+  const pnl = num(td.closed) + num(td.floating);
+  count('#equity', a.equity); $('#ccy').textContent = cur;
+  count('#pnlToday', pnl, 2, true); setTone('#pnlToday', pnl);
+  count('#balance', a.balance);
+  count('#floating', td.floating, 2, true); setTone('#floating', td.floating);
+  $('#price').textContent = fmt(m.bid, pd);
+
+  typeStatus(b.status || '-');
+  $('#trendLbl').textContent = 'Tren ' + (d.trendTf || 'H1');
+  const tr = $('#trend');
+  tr.textContent = b.trend === 'NAIK' ? '▲ Naik' : b.trend === 'TURUN' ? '▼ Turun' : b.trend === 'SIDEWAYS' ? '◆ Sideways' : '-';
+  tr.className = b.trend === 'NAIK' ? 'up' : b.trend === 'TURUN' ? 'dn' : 'fl';
+  $('#signal').textContent = b.signal > 0 ? 'BUY, menunggu eksekusi' : b.signal < 0 ? 'SELL, menunggu eksekusi' : 'Tidak ada';
+  $('#atr').textContent = fmt(m.atr, pd);
+  $('#news').textContent = b.news || '-';
+
+  const spreadOk = num(m.spread) <= num(m.maxSpread);
+  const dayLimit = num(td.dayStartBalance) * num(b.maxDailyLossPct) / 100;
+  const dlPct = dayLimit > 0 ? Math.max(0, -pnl) / dayLimit * 100 : 0;
+  const peak = num(b.peak) || num(a.equity);
+  const dd = peak > 0 ? Math.max(0, (peak - num(a.equity)) / peak * 100) : 0;
+  check('algo', b.algo ? 'ok' : 'bad', b.algo ? 'aktif' : 'belum diizinkan');
+  check('sess', b.weekend ? 'bad' : b.session ? 'ok' : 'wait', b.weekend ? 'jelang weekend' : b.session ? 'buka' : 'di luar jam');
+  check('spread', spreadOk ? 'ok' : 'wait', fmt(m.spread, pd));
+  check('news', b.newsBlock ? 'wait' : 'ok', b.newsBlock ? 'jeda' : 'aman');
+  check('daily', dlPct >= 100 ? 'bad' : 'ok', dlPct >= 100 ? 'tercapai' : 'aman');
+  check('streak', num(b.consecLosses) >= num(b.maxConsecLosses) && b.maxConsecLosses > 0 ? 'wait' : 'ok', `${num(b.consecLosses)}/${num(b.maxConsecLosses)}`);
+  check('kill', b.halted ? 'bad' : 'ok', b.halted ? 'AKTIF' : 'siaga');
+
+  meter('dl', dlPct, `${fmt(Math.max(0, -pnl))} / ${fmt(dayLimit)} ${cur}`);
+  meter('dd', num(b.maxDDPct) > 0 ? dd / b.maxDDPct * 100 : 0, `${fmt(dd, 1)}% / ${fmt(b.maxDDPct, 0)}%`);
+  meter('tr', num(td.maxEntries) > 0 ? num(td.entries) / td.maxEntries * 100 : 0, `${num(td.entries)} / ${num(td.maxEntries) || '∞'}`);
+  meter('sp', num(m.maxSpread) > 0 ? num(m.spread) / m.maxSpread * 100 : 0, `${fmt(m.spread, pd)} / ${fmt(m.maxSpread, pd)}`);
+  meter('mg', num(a.equity) > 0 ? num(a.margin) / a.equity * 100 : 0, `${fmt(a.margin)} ${cur}, bebas ${fmt(a.freeMargin)}`);
+  $('#riskLine').textContent = `Risiko per trade ${fmt(b.riskPct, 1)}% ≈ ${fmt(num(a.balance) * num(b.riskPct) / 100)} ${cur}. Kill-switch berhenti di drawdown ${fmt(b.maxDDPct, 0)}%.`;
+
+  renderPositions(d.positions || [], dg);
+  renderCurve();
+  renderHistory(d.history || []);
+  $('#stTrades').textContent = num(st.trades);
+  $('#stWin').textContent = st.winRate == null ? '-' : fmt(st.winRate, 1) + '%';
+  $('#stPf').textContent = st.pf == null ? '-' : fmt(st.pf, 2);
+  const net = $('#stNet'); net.textContent = sgn(st.net); net.className = tone(st.net);
+
+  setTicker('bid', fmt(m.bid, pd)); setTicker('ask', fmt(m.ask, pd)); setTicker('spread', fmt(m.spread, pd));
+  setTicker('atr', fmt(m.atr, pd)); setTicker('trend', tr.textContent); setTicker('eq', fmt(a.equity) + ' ' + cur);
+  setTicker('pnl', sgn(pnl)); setTicker('pos', String((d.positions || []).length)); setTicker('news', b.news || '-');
+
+  $('#age').textContent = mode === 'live' || mode === 'stale'
+    ? `Diperbarui ${Math.round(num(d.age))} detik lalu dari EA versi ${d.version || '-'}.`
+    : mode === 'manual' ? 'Data tempelan, tidak diperbarui otomatis.' : 'Simulasi berjalan di browser, diperbarui tiap detik.';
+}
+
+/* ---------- data simulasi (dipakai bila EA belum terhubung) ---------- */
+function makeDemo(){
+  const step = 900, n = 60, rnd = (a, b) => a + Math.random() * (b - a);
+  let now = Math.floor(Date.now() / 1000), px = 3712.4, ticks = 0, wait = 0, entries = 1, todayClosed = 0, peak = 0;
+  const cs = [], t0 = Math.floor(now / step) * step - (n - 1) * step;
+  for(let i = 0; i < n; i++){
+    const o = px; let h = o, l = o;
+    for(let k = 0; k < 10; k++){ px += rnd(-1.5, 1.62); h = Math.max(h, px); l = Math.min(l, px); }
+    cs.push([t0 + i * step, o, h, l, px, null, null]);
+  }
+  const ema = () => { let f = null, s = null; for(const c of cs){ f = f == null ? c[4] : f + (c[4] - f) * 2 / 22; s = s == null ? c[4] : s + (c[4] - s) * 2 / 51; c[5] = f; c[6] = s; } };
+  ema();
+  const hist = [], curve = []; let cum = 0, tt = now - 29 * 86400;
+  for(let i = 0; i < 26; i++){
+    tt += rnd(30000, 95000); if(tt > now - 7200) break;
+    const p = +(Math.random() < .55 ? rnd(8, 19) : -rnd(5, 9.5)).toFixed(2);
+    cum += p; curve.push([Math.round(tt), +cum.toFixed(2)]);
+    hist.push({time: Math.round(tt), side: Math.random() < .6 ? 'BUY' : 'SELL', lots: .01, price: +rnd(3600, 3720).toFixed(3), profit: p});
+  }
+  let bal = 1000 + cum;
+  const open = side => { const o = px; return {ticket: 51873402 + ticks, symbol: 'XAUUSDm', side, lots: .01, open: o, sl: side === 'BUY' ? o - 9.6 : o + 9.6, tp: side === 'BUY' ? o + 19.2 : o - 19.2, time: now, bot: true}; };
+  let pos = open('BUY'); pos.open = cs[n - 4][4]; pos.sl = pos.open - 9.6; pos.tp = pos.open + 19.2;
+  const gainOf = () => pos ? (pos.side === 'BUY' ? px - pos.open : pos.open - px) : 0;
+  return {next(){
+    ticks++; now = Math.floor(Date.now() / 1000);
+    const atr = 6.4 + Math.sin(ticks / 40) * .5, spread = +(0.2 + Math.max(0, Math.sin(ticks / 9)) * .06).toFixed(3);
+    px += rnd(-.9, .95);
+    let last = cs[n - 1];
+    last[4] = px; last[2] = Math.max(last[2], px); last[3] = Math.min(last[3], px);
+    if(ticks % 12 === 0){ cs.shift(); cs.push([last[0] + step, px, px, px, px, null, null]); }
+    ema();
+    let status = 'Tren naik, menunggu pullback ke EMA + candle pantulan';
+    if(pos){
+      const g = gainOf(), buy = pos.side === 'BUY';
+      if(g >= atr && (buy ? pos.sl < pos.open : pos.sl > pos.open)) pos.sl = buy ? pos.open + .6 : pos.open - .6;
+      if(g >= 1.5 * atr){ const t = buy ? px - 1.5 * atr : px + 1.5 * atr; if(buy ? t > pos.sl : t < pos.sl) pos.sl = t; }
+      const hitSL = buy ? px <= pos.sl : px >= pos.sl, hitTP = buy ? px >= pos.tp : px <= pos.tp;
+      if(hitSL || hitTP){
+        const p = +(g * 100 * pos.lots).toFixed(2);
+        cum += p; todayClosed += p; bal += p;
+        curve.push([now, +cum.toFixed(2)]);
+        hist.push({time: now, side: pos.side, lots: pos.lots, price: +px.toFixed(3), profit: p});
+        pos = null; wait = 20;
+        status = hitTP ? 'Take profit tercapai, menunggu setup berikutnya' : 'Stop loss tersentuh, risiko tetap 1% sesuai rencana';
+      } else {
+        const be = buy ? pos.sl >= pos.open : pos.sl <= pos.open;
+        status = `Posisi ${pos.side} berjalan, ` + (be ? 'SL sudah di titik impas, trailing aktif' : 'break-even aktif saat profit 1 ATR');
+      }
+    } else if(--wait <= 0){
+      if(entries < 3){ pos = open(cs[n - 1][5] > cs[n - 1][6] ? 'BUY' : 'SELL'); entries++; status = `Entry ${pos.side} 0,01 lot, SL 1,5 ATR, TP 3 ATR`; }
+      else status = 'Batas jumlah entry harian tercapai, lanjut besok';
+    }
+    const prof = pos ? +(gainOf() * 100 * pos.lots).toFixed(2) : 0, eq = bal + prof;
+    peak = Math.max(peak, eq);
+    const wins = hist.filter(h => h.profit >= 0), gw = wins.reduce((s, h) => s + h.profit, 0), gl = -hist.filter(h => h.profit < 0).reduce((s, h) => s + h.profit, 0);
+    return {
+      v: 1, version: '1.10', time: now, symbol: 'XAUUSDm', tf: 'M15', trendTf: 'H1', digits: 3, age: 0,
+      account: {login: 0, server: 'Exness-MT5Trial', currency: 'USD', balance: bal, equity: eq, margin: pos ? 18.5 : 0, freeMargin: eq - (pos ? 18.5 : 0), leverage: 200, demo: true},
+      bot: {status, trend: cs[n - 1][5] > cs[n - 1][6] ? 'NAIK' : 'TURUN', news: 'berikutnya USD Core CPI m/m 13:30', newsBlock: false, halted: false, algo: true, signal: 0, session: true, weekend: false,
+            riskPct: 1, maxDailyLossPct: 3, maxDDPct: 20, peak, consecLosses: 0, maxConsecLosses: 3, maxPositions: 1},
+      market: {bid: px, ask: px + spread, spread, maxSpread: .15 * atr, atr},
+      today: {closed: todayClosed, floating: prof, entries, maxEntries: 3, dayStartBalance: bal - todayClosed},
+      positions: pos ? [{...pos, price: px, profit: prof}] : [],
+      stats: {trades: hist.length, wins: wins.length, winRate: hist.length ? wins.length / hist.length * 100 : null, pf: gl > 0 ? gw / gl : null, net: cum},
+      curve: curve.slice(-200), history: hist.slice(-20).reverse(), candles: cs.map(c => c.slice())
+    };
+  }};
+}
+
+/* ---------- ambil data ---------- */
+const qs = new URLSearchParams(location.search);
+const key = qs.get('key') || '';
+const demo = makeDemo();
+let fails = 0, tick = 0, manual = false;
+async function poll(){
+  tick++;
+  if(manual) return;
+  if(qs.has('demo') || (fails >= 3 && tick % 15)){ show(demo.next(), 'demo'); return; }
+  try{
+    const r = await fetch('api/status?key=' + encodeURIComponent(key), {cache: 'no-store'});
+    if(r.status === 403){ fails = 0; show(demo.next(), 'demo', 'Kunci akses salah. Buka alamat lengkap yang berisi ?key=… dari hasil setup VPS.'); return; }
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    fails = 0;
+    if(d.ok) show(d, num(d.age) > 15 ? 'stale' : 'live');
+    else show(demo.next(), 'wait');
+  }catch(e){ fails++; show(demo.next(), 'demo'); }
+}
+poll();
+setInterval(poll, 1000);
+
+$('#pasteBtn').addEventListener('click', () => {
+  try{
+    const d = JSON.parse($('#paste').value);
+    if(!d || !Array.isArray(d.candles)) throw new Error('Data tidak berisi candles');
+    manual = true; V.lo = V.hi = V.px = null; curveKey = ''; histKey = '';
+    show(d, 'manual');
+    $('#pasteMsg').textContent = 'Data ditampilkan. Muat ulang halaman untuk kembali ke mode otomatis.';
+  }catch(e){ $('#pasteMsg').textContent = 'JSON tidak valid: ' + e.message; }
+});
+}
+</script>
+</body>
+</html>

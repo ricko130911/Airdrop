@@ -149,3 +149,63 @@ penarikan dana. Withdraw besar bisa memicu kill-switch, jadi reset juga setelah 
 | "Algo Trading belum diizinkan" | Tombol Algo Trading belum aktif atau Allow Algo Trading belum dicentang |
 | Order gagal "Invalid stops" | Stops level broker berubah; coba naikkan `InpSL_ATR` |
 | Trade lebih jarang dari harapan | Wajar. Strategi ini selektif, kira-kira 0–3 sinyal per hari |
+
+## 9. Menjalankan di VPS Linux (Ubuntu/Debian) + dashboard
+
+Skrip `vps/setup-mt5.sh` memasang semuanya dalam satu kali jalan: swap, desktop ringan
+(XFCE) + Remote Desktop (xrdp), Wine + MetaTrader 5, SmartGoldEA, dan dashboard web.
+
+Dari HP (aplikasi SSH seperti Termux atau JuiceSSH):
+
+```bash
+ssh root@IP_VPS_ANDA
+tmux new -s setup        # supaya instalasi tetap jalan walau koneksi HP putus
+curl -fsSLO https://raw.githubusercontent.com/ricko130911/Airdrop/claude/serene-noether-lo9r7m/exness-bot/vps/setup-mt5.sh
+bash setup-mt5.sh
+```
+
+Kalau koneksi SSH putus, login lagi dan ketik `tmux attach -t setup`.
+Di akhir, skrip menampilkan (dan menyimpan di `/root/sgea-info.txt`):
+
+- alamat, user, dan password **Remote Desktop**
+- alamat **dashboard** `http://IP:8080/?key=...`
+
+Lalu:
+
+1. Install aplikasi **Remote Desktop** dari Play Store (buatan Microsoft), tambah PC
+   dengan IP VPS, lalu login dengan user `trader` dan password dari skrip.
+2. MT5 terbuka otomatis. Login ke akun Exness (**File → Login to Trade Account**).
+3. Buka chart **XAUUSDm M15**, seret **SmartGoldEA** ke chart, centang **Allow Algo
+   Trading**, lalu nyalakan tombol **Algo Trading**.
+4. Selesai? Cukup tutup aplikasi Remote Desktop (**disconnect**). **Jangan Log Out**,
+   karena MT5 ikut tertutup. Setelah VPS restart, login Remote Desktop sekali lagi supaya
+   MT5 jalan kembali.
+
+Spesifikasi yang disarankan: **minimal 2 GB RAM**, x86_64. Di VPS 1 GB, skrip menambah
+swap, tetapi MT5 akan lambat.
+
+### Dashboard
+
+`dashboard/index.html` + `dashboard/server.py` (Python bawaan, tanpa library tambahan).
+Setiap detik EA menulis `sgea_status.json` ke folder `Common/Files` MT5, lalu server
+menyajikannya ke browser HP. Dashboard menampilkan:
+
+- grafik candle live dengan EMA, harga berjalan, serta garis Entry/SL/TP
+- equity, P/L hari ini, status "otak bot", tren, berita, checklist filter
+- meter batas risiko (rugi harian, drawdown, entry, spread, margin)
+- posisi terbuka dengan jalur SL → harga → TP
+- kurva P/L 30 hari, win rate, profit factor, dan riwayat trade
+
+Dashboard **hanya membaca** dan tidak punya tombol order. Aksesnya dilindungi kunci
+`?key=...`. Koneksinya HTTP biasa (tidak terenkripsi), jadi jangan bagikan link-nya.
+Kalau EA belum terhubung, dashboard menampilkan **data simulasi** dengan label jelas.
+Tambahkan `&demo=1` di URL untuk melihat mode simulasi kapan saja.
+
+Perintah berguna di VPS:
+
+```bash
+systemctl status sgea-dashboard     # cek dashboard
+journalctl -u sgea-dashboard -f     # log dashboard
+cat /root/sgea-info.txt             # lihat lagi password & link
+passwd trader                       # ganti password Remote Desktop
+```

@@ -7,10 +7,11 @@
 //| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
 //+------------------------------------------------------------------+
 #property copyright   "SmartGoldEA"
-#property version     "1.00"
+#property version     "1.10"
 #property description "Trend-pullback EA (EMA + RSI + ADX + ATR)."
 #property description "Risiko % per trade, batas rugi harian, kill-switch drawdown,"
 #property description "filter spread/sesi/berita, break-even dan trailing stop."
+#property description "Mengirim status ke dashboard web (file sgea_status.json)."
 
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
@@ -71,6 +72,7 @@ input group "=== Lainnya ==="
 input ulong  InpMagic               = 20261214; // Magic number (pembeda posisi EA vs manual)
 input int    InpSlippagePoints      = 50;     // Slippage maks (point)
 input bool   InpShowPanel           = true;   // Tampilkan panel info di chart
+input bool   InpExportDashboard     = true;   // Kirim data ke dashboard web tiap detik (sgea_status.json)
 
 //==================================================================
 // STATE
@@ -813,7 +815,7 @@ void UpdatePanel(const double atr)
    }
 
    string s = "";
-   s += "SmartGoldEA v1.00  |  " + _Symbol + "  " + TfName(InpSignalTF) + "\n";
+   s += "SmartGoldEA v1.10  |  " + _Symbol + "  " + TfName(InpSignalTF) + "\n";
    s += "Status  : " + gStatus + "\n";
    s += "Tren " + TfName(InpTrendTF) + " : " + gTrendText + "\n";
    s += "ATR     : " + DoubleToString(atr, _Digits) + "   Spread: " + DoubleToString(spread, _Digits)
@@ -826,6 +828,216 @@ void UpdatePanel(const double atr)
    if(gHalted)
       s += "!!! KILL-SWITCH AKTIF - EA berhenti membuka posisi !!!\n";
    Comment(s);
+}
+
+//==================================================================
+// EKSPOR DATA UNTUK DASHBOARD WEB
+// File ditulis ke folder Common\Files MT5 setiap detik, lalu dibaca
+// oleh dashboard/server.py di VPS. Dashboard hanya membaca, tidak bisa
+// membuka atau menutup order.
+//==================================================================
+string JStr(const string s)
+{
+   string r = s;
+   StringReplace(r, "\\", "\\\\");
+   StringReplace(r, "\"", "\\\"");
+   StringReplace(r, "\r", " ");
+   StringReplace(r, "\n", " ");
+   StringReplace(r, "\t", " ");
+   return "\"" + r + "\"";
+}
+
+string JNum(const double v, const int digits)
+{
+   if(!MathIsValidNumber(v) || v == EMPTY_VALUE)
+      return "null";
+   return DoubleToString(v, digits);
+}
+
+string JBool(const bool b) { return b ? "true" : "false"; }
+
+string BuildStatusJson()
+{
+   int    d   = _Digits;
+   double atr = GetATR();
+   MqlTick tick;
+   ZeroMemory(tick);
+   SymbolInfoTick(_Symbol, tick);
+
+   double closed;
+   int    entries;
+   GetTodayStats(closed, entries);
+   double floating = MyFloatingPnL();
+   double balance  = AccountInfoDouble(ACCOUNT_BALANCE);
+   double equity   = AccountInfoDouble(ACCOUNT_EQUITY);
+   double peak     = GlobalVariableCheck(gPeakKey) ? GlobalVariableGet(gPeakKey) : equity;
+   datetime lastLoss = 0;
+   int    losses   = (InpMaxConsecLosses > 0) ? ConsecutiveLosses(lastLoss) : 0;
+   string newsInfo;
+   bool   newsBlock = IsNewsBlackout(newsInfo);
+
+   string j = "{\"v\":1,\"version\":\"1.10\"";
+   j += ",\"time\":" + IntegerToString((long)TimeCurrent());
+   j += ",\"symbol\":" + JStr(_Symbol) + ",\"tf\":" + JStr(TfName(InpSignalTF)) + ",\"trendTf\":" + JStr(TfName(InpTrendTF));
+   j += ",\"digits\":" + IntegerToString(d);
+
+   j += ",\"account\":{\"login\":" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN));
+   j += ",\"server\":" + JStr(AccountInfoString(ACCOUNT_SERVER));
+   j += ",\"currency\":" + JStr(AccountInfoString(ACCOUNT_CURRENCY));
+   j += ",\"balance\":" + JNum(balance, 2) + ",\"equity\":" + JNum(equity, 2);
+   j += ",\"margin\":" + JNum(AccountInfoDouble(ACCOUNT_MARGIN), 2);
+   j += ",\"freeMargin\":" + JNum(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2);
+   j += ",\"leverage\":" + IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE));
+   j += ",\"demo\":" + JBool(AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_DEMO) + "}";
+
+   j += ",\"bot\":{\"status\":" + JStr(gStatus);
+   j += ",\"trend\":" + JStr(gTrendText);
+   j += ",\"news\":" + JStr(gNewsText);
+   j += ",\"newsBlock\":" + JBool(newsBlock);
+   j += ",\"halted\":" + JBool(gHalted);
+   j += ",\"algo\":" + JBool(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0 && MQLInfoInteger(MQL_TRADE_ALLOWED) != 0);
+   j += ",\"signal\":" + IntegerToString(gSignalDir);
+   j += ",\"session\":" + JBool(InSession());
+   j += ",\"weekend\":" + JBool(IsWeekendWindow());
+   j += ",\"riskPct\":" + JNum(InpRiskPercent, 2);
+   j += ",\"maxDailyLossPct\":" + JNum(InpMaxDailyLossPct, 2);
+   j += ",\"maxDDPct\":" + JNum(InpMaxDrawdownPct, 2);
+   j += ",\"peak\":" + JNum(peak, 2);
+   j += ",\"consecLosses\":" + IntegerToString(losses);
+   j += ",\"maxConsecLosses\":" + IntegerToString(InpMaxConsecLosses);
+   j += ",\"maxPositions\":" + IntegerToString(InpMaxPositions) + "}";
+
+   j += ",\"market\":{\"bid\":" + JNum(tick.bid, d) + ",\"ask\":" + JNum(tick.ask, d);
+   j += ",\"spread\":" + JNum(tick.ask - tick.bid, d) + ",\"maxSpread\":" + JNum(InpMaxSpreadATR * atr, d);
+   j += ",\"atr\":" + JNum(atr, d) + "}";
+
+   j += ",\"today\":{\"closed\":" + JNum(closed, 2) + ",\"floating\":" + JNum(floating, 2);
+   j += ",\"entries\":" + IntegerToString(entries) + ",\"maxEntries\":" + IntegerToString(InpMaxTradesPerDay);
+   j += ",\"dayStartBalance\":" + JNum(balance - closed, 2) + "}";
+
+   // Semua posisi di akun (posisi manual ditandai bot=false)
+   j += ",\"positions\":[";
+   int np = 0;
+   for(int i = 0; i < PositionsTotal() && np < 20; i++)
+   {
+      if(!posInfo.SelectByIndex(i))
+         continue;
+      int pd = (int)SymbolInfoInteger(posInfo.Symbol(), SYMBOL_DIGITS);
+      if(np > 0)
+         j += ",";
+      j += "{\"ticket\":" + IntegerToString((long)posInfo.Ticket());
+      j += ",\"symbol\":" + JStr(posInfo.Symbol());
+      j += ",\"side\":" + JStr(posInfo.PositionType() == POSITION_TYPE_BUY ? "BUY" : "SELL");
+      j += ",\"lots\":" + JNum(posInfo.Volume(), 2);
+      j += ",\"open\":" + JNum(posInfo.PriceOpen(), pd);
+      j += ",\"sl\":" + JNum(posInfo.StopLoss(), pd);
+      j += ",\"tp\":" + JNum(posInfo.TakeProfit(), pd);
+      j += ",\"price\":" + JNum(posInfo.PriceCurrent(), pd);
+      j += ",\"profit\":" + JNum(posInfo.Profit() + posInfo.Swap(), 2);
+      j += ",\"time\":" + IntegerToString((long)posInfo.Time());
+      j += ",\"bot\":" + JBool(IsMine()) + "}";
+      np++;
+   }
+   j += "]";
+
+   // Trade EA yang sudah ditutup dalam 30 hari: kurva P/L, riwayat, statistik
+   long   hTime[];
+   double hNet[], hLots[], hPrice[];
+   string hSide[];
+   int    nh = 0, wins = 0;
+   double grossWin = 0.0, grossLoss = 0.0;
+   datetime now = TimeCurrent();
+   if(HistorySelect(now - 30 * 86400, now + 60))
+   {
+      int total = HistoryDealsTotal();
+      for(int i = 0; i < total; i++)
+      {
+         ulong t = HistoryDealGetTicket(i);
+         if(t == 0 || !IsMyDeal(t))
+            continue;
+         ENUM_DEAL_ENTRY e = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(t, DEAL_ENTRY);
+         if(e != DEAL_ENTRY_OUT && e != DEAL_ENTRY_OUT_BY && e != DEAL_ENTRY_INOUT)
+            continue;
+         double net = DealNet(t);
+         ArrayResize(hTime, nh + 1);
+         ArrayResize(hNet, nh + 1);
+         ArrayResize(hLots, nh + 1);
+         ArrayResize(hPrice, nh + 1);
+         ArrayResize(hSide, nh + 1);
+         hTime[nh]  = HistoryDealGetInteger(t, DEAL_TIME);
+         hNet[nh]   = net;
+         hLots[nh]  = HistoryDealGetDouble(t, DEAL_VOLUME);
+         hPrice[nh] = HistoryDealGetDouble(t, DEAL_PRICE);
+         // Deal penutup SELL berarti posisinya BUY, dan sebaliknya
+         hSide[nh]  = (HistoryDealGetInteger(t, DEAL_TYPE) == DEAL_TYPE_SELL) ? "BUY" : "SELL";
+         if(net >= 0.0) { wins++; grossWin += net; }
+         else           grossLoss -= net;
+         nh++;
+      }
+   }
+
+   j += ",\"curve\":[";
+   double cum = 0.0;
+   int curveFrom = (int)MathMax(0, nh - 200);
+   for(int i = 0; i < nh; i++)
+   {
+      cum += hNet[i];
+      if(i < curveFrom)
+         continue;
+      if(i > curveFrom)
+         j += ",";
+      j += "[" + IntegerToString(hTime[i]) + "," + JNum(cum, 2) + "]";
+   }
+   j += "]";
+
+   j += ",\"history\":[";
+   for(int i = nh - 1, k = 0; i >= 0 && k < 20; i--, k++)
+   {
+      if(k > 0)
+         j += ",";
+      j += "{\"time\":" + IntegerToString(hTime[i]) + ",\"side\":" + JStr(hSide[i]);
+      j += ",\"lots\":" + JNum(hLots[i], 2) + ",\"price\":" + JNum(hPrice[i], d);
+      j += ",\"profit\":" + JNum(hNet[i], 2) + "}";
+   }
+   j += "]";
+
+   j += ",\"stats\":{\"trades\":" + IntegerToString(nh) + ",\"wins\":" + IntegerToString(wins);
+   j += ",\"winRate\":" + (nh > 0 ? JNum(100.0 * wins / nh, 1) : "null");
+   j += ",\"pf\":" + (grossLoss > 0.0 ? JNum(grossWin / grossLoss, 2) : "null");
+   j += ",\"net\":" + JNum(cum, 2) + "}";
+
+   // 60 candle terakhir + EMA untuk grafik
+   j += ",\"candles\":[";
+   MqlRates rates[];
+   int nc = CopyRates(_Symbol, InpSignalTF, 0, 60, rates);
+   if(nc > 0)
+   {
+      double ef[], es[];
+      int nf = CopyBuffer(hFastEMA, 0, 0, nc, ef);
+      int ns = CopyBuffer(hSlowEMA, 0, 0, nc, es);
+      for(int i = 0; i < nc; i++)
+      {
+         if(i > 0)
+            j += ",";
+         j += "[" + IntegerToString((long)rates[i].time) + "," + JNum(rates[i].open, d) + "," + JNum(rates[i].high, d);
+         j += "," + JNum(rates[i].low, d) + "," + JNum(rates[i].close, d);
+         j += "," + (nf == nc ? JNum(ef[i], d) : "null") + "," + (ns == nc ? JNum(es[i], d) : "null") + "]";
+      }
+   }
+   j += "]}";
+   return j;
+}
+
+void WriteStatusJson()
+{
+   string json = BuildStatusJson();
+   // Tulis ke file sementara lalu ganti nama, supaya dashboard tidak membaca file setengah jadi
+   int h = FileOpen("sgea_status.tmp", FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON, 0, CP_UTF8);
+   if(h == INVALID_HANDLE)
+      return;
+   FileWriteString(h, json);
+   FileClose(h);
+   FileMove("sgea_status.tmp", FILE_COMMON, "sgea_status.json", FILE_REWRITE | FILE_COMMON);
 }
 
 //==================================================================
@@ -882,6 +1094,9 @@ int OnInit()
    if(IsTester())
       GlobalVariableDel(gPeakKey); // setiap backtest mulai dari nol
 
+   if(InpExportDashboard && !IsTester())
+      EventSetTimer(1);
+
    PrintFormat("SmartGoldEA aktif di %s (%s). Risiko %.2f%%/trade, batas rugi harian %.1f%%, kill-switch %.1f%%.",
                _Symbol, TfName(InpSignalTF), InpRiskPercent, InpMaxDailyLossPct, InpMaxDrawdownPct);
    return INIT_SUCCEEDED;
@@ -889,6 +1104,7 @@ int OnInit()
 
 void OnDeinit(const int reason)
 {
+   EventKillTimer();
    if(hTrendEMA != INVALID_HANDLE) IndicatorRelease(hTrendEMA);
    if(hFastEMA  != INVALID_HANDLE) IndicatorRelease(hFastEMA);
    if(hSlowEMA  != INVALID_HANDLE) IndicatorRelease(hSlowEMA);
@@ -948,6 +1164,13 @@ void OnTick()
       TryExecuteSignal(atr);
 
    UpdatePanel(atr);
+}
+
+// Kirim status ke dashboard tiap detik (juga saat tidak ada tick)
+void OnTimer()
+{
+   if(InpExportDashboard)
+      WriteStatusJson();
 }
 
 // Skor untuk optimasi di Strategy Tester (pilih "Custom max")
