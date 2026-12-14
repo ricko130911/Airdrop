@@ -165,6 +165,9 @@ bash setup-mt5.sh
 ```
 
 Kalau koneksi SSH putus, login lagi dan ketik `tmux attach -t setup`.
+Jangan menjalankan skrip ini dua kali bersamaan. Kalau ada proses apt lain
+(misalnya update otomatis Ubuntu), skrip menunggu sampai maksimal 30 menit.
+Skrip aman dijalankan ulang: bagian yang sudah terpasang dilewati.
 Di akhir, skrip menampilkan (dan menyimpan di `/root/sgea-info.txt`):
 
 - alamat **dashboard** `http://IP:8080/?key=...`

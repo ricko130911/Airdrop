@@ -49,6 +49,30 @@ esac
 [ "$(uname -m)" = "x86_64" ] || die "MT5 butuh VPS x86_64 (bukan ARM)."
 export DEBIAN_FRONTEND=noninteractive
 
+# Cegah skrip ini berjalan dua kali bersamaan (termasuk versi lama tanpa kunci)
+exec 9>/var/lock/sgea-setup.lock
+flock -n 9 || die "Skrip setup lain masih berjalan (cek: tmux ls). Tunggu sampai selesai."
+OTHERS=$(ps -eo pid=,ppid=,args= | awk -v me="$$" \
+  '$1 != me && $2 != me && $3 ~ /(^|\/)bash$/ && $4 ~ /setup-mt5\.sh$/ {print $1}')
+if [ -n "$OTHERS" ]; then
+  ps -o pid,etime,args -p "$(echo "$OTHERS" | paste -sd,)" || true
+  die "Skrip setup lain masih berjalan (PID di atas). Tunggu sampai selesai (cek: tmux ls)."
+fi
+
+# apt menunggu kunci paket (maks 30 menit) bila apt lain sedang jalan,
+# misalnya update otomatis Ubuntu, alih-alih langsung gagal
+APT=(apt-get -q -o DPkg::Lock::Timeout=1800)
+apt_busy() { pgrep -x 'apt-get|apt|dpkg|unattended-upgr' >/dev/null 2>&1; }
+apt_update() {
+  local i
+  for i in 1 2 3 4 5; do
+    "${APT[@]}" update && return 0
+    warn "apt update gagal (percobaan $i/5), coba lagi 20 detik..."
+    sleep 20
+  done
+  return 1
+}
+
 # ---------------------------------------------------------------------
 say "1/8 Cek RAM dan swap"
 RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
@@ -67,8 +91,12 @@ fi
 
 # ---------------------------------------------------------------------
 say "2/8 Install desktop ringan (XFCE) + Remote Desktop (xrdp)"
-apt-get update -q
-apt-get install -y -q --no-install-recommends \
+if apt_busy; then
+  warn "Ada proses apt/dpkg lain yang sedang berjalan. Skrip akan menunggu (maks 30 menit):"
+  ps -o pid,etime,args -C apt-get,apt,dpkg,unattended-upgr 2>/dev/null || true
+fi
+apt_update || die "apt update gagal. Cek koneksi internet VPS lalu ulangi."
+"${APT[@]}" install -y --no-install-recommends \
   ca-certificates curl wget gnupg openssl xvfb xauth \
   xfce4 xfce4-terminal dbus-x11 xrdp xorgxrdp python3 fonts-dejavu-core
 
@@ -95,14 +123,14 @@ if ! command -v wine >/dev/null 2>&1; then
   SRC="/etc/apt/sources.list.d/winehq-${VERSION_CODENAME}.sources"
   if wget -qO /etc/apt/keyrings/winehq-archive.key https://dl.winehq.org/wine-builds/winehq.key \
      && wget -qO "$SRC" "https://dl.winehq.org/wine-builds/${ID}/dists/${VERSION_CODENAME}/winehq-${VERSION_CODENAME}.sources" \
-     && apt-get update -q \
-     && apt-get install -y -q --install-recommends winehq-stable; then
+     && apt_update \
+     && "${APT[@]}" install -y --install-recommends winehq-stable; then
     echo "Wine dari WineHQ terpasang."
   else
     warn "Repo WineHQ tidak bisa dipakai, memakai Wine bawaan distro."
     rm -f "$SRC"
-    apt-get update -q
-    apt-get install -y -q wine wine64 wine32:i386 || apt-get install -y -q wine
+    apt_update
+    "${APT[@]}" install -y wine wine64 wine32:i386 || "${APT[@]}" install -y wine
   fi
 fi
 wine --version || die "Wine gagal terpasang."
