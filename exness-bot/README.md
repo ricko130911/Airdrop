@@ -235,9 +235,23 @@ menyajikannya ke browser HP. Dashboard menampilkan:
 - kurva P/L 30 hari, win rate, profit factor, dan riwayat trade
 
 Dashboard **hanya membaca** dan tidak punya tombol order. Aksesnya dilindungi kunci
-`?key=...`. Koneksinya HTTP biasa (tidak terenkripsi), jadi jangan bagikan link-nya.
+`?key=...`. Tanpa HTTPS (lihat di bawah) koneksinya tidak terenkripsi, jadi jangan bagikan link-nya.
 Kalau EA belum terhubung, dashboard menampilkan **data simulasi** dengan label jelas.
 Tambahkan `&demo=1` di URL untuk melihat mode simulasi kapan saja.
+
+**HTTPS (opsional, disarankan).** Supaya link terenkripsi, pasang Caddy sebagai
+perantara. Caddy mengurus sertifikat Let's Encrypt otomatis. Nama domain gratis
+`IP-dengan-strip.sslip.io` otomatis mengarah ke IP VPS (contoh untuk 203.0.113.7):
+
+```bash
+apt-get install -y caddy
+printf '203-0-113-7.sslip.io {\n\treverse_proxy 127.0.0.1:8080\n}\n' > /etc/caddy/Caddyfile
+ufw allow 80/tcp; ufw allow 443/tcp
+systemctl restart caddy
+```
+
+Link dashboard menjadi `https://203-0-113-7.sslip.io/?key=...`. Setelah HTTPS jalan,
+tutup port HTTP lama dengan `ufw delete allow 8080/tcp`.
 
 Perintah berguna di VPS:
 
