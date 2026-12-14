@@ -90,7 +90,7 @@ class EdgeSettings:
     certain_mode: bool = False
     certain_stake: float = 0.0
     certain_min_profit: float = 0.20
-    certain_prob: float = 0.97
+    certain_prob: float = 0.99         # backtest 14 hari BTC/ETH 5m: menang 99,88% (97%: 99,55%)
     certain_edge: float = 0.01
     # Balik arah (lindung nilai): market ini punya taruhan terbuka di satu sisi, lalu harga berbalik dan
     # model kini yakin sisi LAWAN menang (syarat normal: peluang >= 80%, selisih >= 3 poin, PLUS uji stres

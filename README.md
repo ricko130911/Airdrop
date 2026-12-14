@@ -298,7 +298,7 @@ BOT_MAX_KECIL_PER_WAKTU=4         # batas tembakan kecil yang DINAIKKAN (> $2) p
 Permintaan pemilik: tanpa taruhan $2, hanya membeli **$20** saat arah **hampir pasti**, untung kecil
 (mis. $0,20) tidak apa, bot selalu aktif di **market 5 menit**.
 
-- Satu jenis tembakan saja: peluang uji stres ≥ `BOT_PASTI_PELUANG` (97%), peluang model − harga ≥
+- Satu jenis tembakan saja: peluang uji stres ≥ `BOT_PASTI_PELUANG` (99%), peluang model − harga ≥
   `BOT_PASTI_SELISIH` (1 poin), uji stres ≥ harga + 0,5 poin, momentum aman, target resmi tidak janggal.
 - Taruhan **tetap** `BOT_PASTI_TARUHAN` ($20; 0 = taruhan maks di pengaturan akun), satu order, tidak dipecah,
   **tidak pernah dikecilkan**: saldo, sisa batas rugi harian atau likuiditas < $20 → dilewati.
@@ -311,11 +311,26 @@ Permintaan pemilik: tanpa taruhan $2, hanya membeli **$20** saat arah **hampir p
   beli (beli 97¢ → menang ≥ 97%). Dengan batas rugi harian $20, satu kekalahan (atau hari yang minus)
   menghentikan pembelian sampai besok, karena sisa batas rugi < $20.
 
+Backtest ambang `BOT_PASTI_PELUANG` (14 hari data 1 detik Binance, BTC + ETH 5m, 8.064 ronde, sinyal =
+detik pertama di jendela 180→10 dtk yang lolos ambang; harga di app tidak diketahui, jadi ini peluang
+menang sinyal, bukan untung):
+
+| Ambang | Ronde ada sinyal | Menang | Kalah sekali tiap |
+|---|---|---|---|
+| 97% | 57% | 99,55% (21 kalah) | ±220 sinyal |
+| 98% | 52% | 99,74% (11 kalah) | ±380 sinyal |
+| 98,5% | 47% | 99,82% (7 kalah) | ±540 sinyal |
+| **99% (bawaan)** | **41%** | **99,88% (4 kalah)** | **±830 sinyal** |
+| 99,5% | 31% | 99,88% (3 kalah) | ±830 sinyal |
+
+Semua kekalahan di 97% terjadi saat uji stres baru 97–98%. Belum dihitung: harga resmi Chainlink (bukan
+spot Binance), harga yang benar-benar dijual di app, dan data resmi macet (dijaga terpisah).
+
 ```bash
 BOT_PASTI=ya                      # tidak = kembali ke aturan Edge biasa
 BOT_PASTI_TARUHAN=20
 BOT_PASTI_UNTUNG_MIN=0.20
-BOT_PASTI_PELUANG=0.97
+BOT_PASTI_PELUANG=0.99
 BOT_PASTI_SELISIH=0.01
 ```
 

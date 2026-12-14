@@ -13,7 +13,8 @@ def _view(p=0.999, stress=0.985, left=60.0):
 
 
 def test_assess_certain_rules():
-    s = EdgeSettings(certain_mode=True)
+    assert EdgeSettings().certain_prob == 0.99
+    s = EdgeSettings(certain_mode=True, certain_prob=0.97)
     ok = assess_certain(_view(), 0.96, s)
     assert ok.ok and "arah pasti" in ok.reason and ok.limit_price is not None
     assert ok.limit_price <= 0.985 - s.stress_buffer + 1e-9
@@ -40,11 +41,12 @@ def test_env_certain_mode(monkeypatch):
 
 
 # ------------------------------------------------------------------ engine + API tiruan
-def _engine(fake_api, tmp_path, mode="nyata", **kw):
+def _engine(fake_api, tmp_path, mode="nyata", certain_prob=0.97, **kw):
     from test_autotrade import CaptureTelegram, _edge_engine
 
     eng, clock = _edge_engine(fake_api, tmp_path, mode=mode, live=True)
-    eng.edge = EdgeSettings(live=True, certain_mode=True, certain_stake=20.0, big_only=True, **kw)
+    eng.edge = EdgeSettings(live=True, certain_mode=True, certain_stake=20.0, big_only=True,
+                            certain_prob=certain_prob, **kw)
     # seperti akun di VPS: taruhan $2-$20, untung minimal $2, batas rugi harian $20
     eng.ledger.settings = replace(eng.ledger.settings, taruhan_min=2.0, taruhan_maks=20.0, untung_min=2.0,
                                   batas_rugi_harian=20.0)

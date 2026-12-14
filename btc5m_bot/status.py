@@ -98,7 +98,7 @@ def format_status(data: dict, now: float | None = None) -> str:
     if edge.get("certain_mode"):
         stake = edge.get("certain_stake") or st.get("taruhan_maks")
         lines.append(f"🎯 Mode pasti: hanya taruhan tetap {_money(stake)} saat arah hampir pasti (uji stres ≥ "
-                     f"{float(edge.get('certain_prob') or 0.97):.0%}, selisih ≥ "
+                     f"{float(edge.get('certain_prob') or 0.99):.0%}, selisih ≥ "
                      f"{float(edge.get('certain_edge') or 0.0) * 100:g} poin), untung bila menang ≥ "
                      f"{_money(edge.get('certain_min_profit'))} · tanpa taruhan $2")
     elif edge.get("big_only"):
