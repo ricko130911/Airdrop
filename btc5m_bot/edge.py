@@ -81,6 +81,17 @@ class EdgeSettings:
     # Market yang dibatasi rekor/rapor/masa uji dan tembakan kecil TIDAK memakai uang asli: peluangnya
     # dicatat sebagai "taruhan uji" di simulasi, dan rekor market itu bisa pulih dari hasil uji.
     big_only: bool = False
+    # Mode pasti (BOT_PASTI=ya): uang asli DAN simulasi hanya membeli saat arah hampir pasti, dengan
+    # taruhan tetap (certain_stake; 0 = taruhan maks di pengaturan akun, mis. $20) dan untung minimal
+    # kecil (certain_min_profit, mis. $0,20). Tidak ada taruhan $2, Kelly, tembakan kecil, order
+    # bertahap, balik arah, maupun batas rekor/rapor/masa uji. Syarat beli: peluang uji stres
+    # >= certain_prob, peluang model - harga >= certain_edge, uji stres >= harga + stress_buffer,
+    # momentum aman. Taruhan tidak pernah dikecilkan: kurang saldo/likuiditas/batas rugi -> dilewati.
+    certain_mode: bool = False
+    certain_stake: float = 0.0
+    certain_min_profit: float = 0.20
+    certain_prob: float = 0.97
+    certain_edge: float = 0.01
     # Balik arah (lindung nilai): market ini punya taruhan terbuka di satu sisi, lalu harga berbalik dan
     # model kini yakin sisi LAWAN menang (syarat normal: peluang >= 80%, selisih >= 3 poin, PLUS uji stres
     # >= hedge_min_stress) -> beli sisi lawan, paling besar hedge_max_ratio x taruhan yang terbuka.
@@ -149,6 +160,11 @@ class EdgeSettings:
             min_free=(os.environ.get("BOT_MIN_BEBAS", "ya") or "ya").strip().lower() in TRUE_WORDS,
             min_open_max=max(0, int(num("BOT_MAKS_MIN_TERBUKA", d.min_open_max))),
             big_only=(os.environ.get("BOT_HANYA_BESAR", "ya") or "ya").strip().lower() in TRUE_WORDS,
+            certain_mode=(os.environ.get("BOT_PASTI", "") or "").strip().lower() in TRUE_WORDS,
+            certain_stake=max(0.0, num("BOT_PASTI_TARUHAN", d.certain_stake)),
+            certain_min_profit=max(0.0, num("BOT_PASTI_UNTUNG_MIN", d.certain_min_profit)),
+            certain_prob=min(0.999, max(0.5, num("BOT_PASTI_PELUANG", d.certain_prob))),
+            certain_edge=max(0.0, num("BOT_PASTI_SELISIH", d.certain_edge)),
             hedge_enabled=(os.environ.get("BOT_BALIK_ARAH", "ya") or "ya").strip().lower() in TRUE_WORDS,
             hedge_min_stress=num("BOT_BALIK_MIN_PASTI", d.hedge_min_stress),
             hedge_max_ratio=max(0.0, num("BOT_BALIK_MAKS_RASIO", d.hedge_max_ratio)),
@@ -234,7 +250,10 @@ def precheck(view: EdgeView, s: EdgeSettings) -> str | None:
         return "menunggu target resmi dari API"
     if not view.live_price:
         return "harga live WebSocket tidak tersedia"
-    floor = min(s.min_prob, s.small_min_prob) if s.small_enabled else s.min_prob
+    if s.certain_mode:
+        floor = s.certain_prob
+    else:
+        floor = min(s.min_prob, s.small_min_prob) if s.small_enabled else s.min_prob
     if view.p_side < floor:
         return f"peluang model {view.p_side:.1%} < {floor:.0%}"
     return None
@@ -245,6 +264,19 @@ def assess_small(view: EdgeView, ask: float | None, s: EdgeSettings) -> Assessme
     if not s.small_enabled:
         return Assessment(False, "tembakan kecil dimatikan")
     return assess(view, ask, replace(s, min_prob=s.small_min_prob, min_edge=s.small_min_edge))
+
+
+def assess_certain(view: EdgeView, ask: float | None, s: EdgeSettings) -> Assessment:
+    """Mode pasti: beli hanya saat arah hampir pasti. Syarat ``assess`` dengan peluang model >=
+    ``certain_prob`` dan selisih >= ``certain_edge``, ditambah peluang uji stres >= ``certain_prob``."""
+    base = assess(view, ask, replace(s, min_prob=max(s.min_prob, s.certain_prob), min_edge=s.certain_edge))
+    if not base.ok:
+        return base
+    if view.p_stress < s.certain_prob:
+        return Assessment(False, f"belum pasti: peluang uji stres {view.p_stress:.1%} < {s.certain_prob:.0%}",
+                          base.edge)
+    return Assessment(True, f"arah pasti (uji stres {view.p_stress:.1%}), selisih {base.edge * 100:+.1f} poin",
+                      base.edge, base.limit_price)
 
 
 def kelly_fraction_binary(p: float, price: float) -> float:

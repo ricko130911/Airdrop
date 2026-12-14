@@ -95,7 +95,13 @@ def format_status(data: dict, now: float | None = None) -> str:
                      + (f"; berhenti bila rugi hari ini {_money(limit)}" if limit else "")
                      + (f" · terbuka sekarang {acc['open_min_count']} ({_money(acc.get('open_min_amount'))})"
                         if acc.get("open_min_count") else ""))
-    if edge.get("big_only"):
+    if edge.get("certain_mode"):
+        stake = edge.get("certain_stake") or st.get("taruhan_maks")
+        lines.append(f"🎯 Mode pasti: hanya taruhan tetap {_money(stake)} saat arah hampir pasti (uji stres ≥ "
+                     f"{float(edge.get('certain_prob') or 0.97):.0%}, selisih ≥ "
+                     f"{float(edge.get('certain_edge') or 0.0) * 100:g} poin), untung bila menang ≥ "
+                     f"{_money(edge.get('certain_min_profit'))} · tanpa taruhan $2")
+    elif edge.get("big_only"):
         done = [a.get("trial") or {} for a in (data.get("assets") or [])]
         wins = sum(t.get("wins", 0) for t in done)
         losses = sum(t.get("losses", 0) for t in done)

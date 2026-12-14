@@ -220,6 +220,26 @@ ENVBESAR
   sed -i 's/^BOT_MIN_BEBAS=.*/BOT_MIN_BEBAS=tidak/; s/^BOT_BALIK_ARAH=.*/BOT_BALIK_ARAH=tidak/' "$ENV_FILE"
   echo "Mode uang asli hanya taruhan besar aktif (BOT_HANYA_BESAR=ya, BOT_MIN_BEBAS=tidak, BOT_BALIK_ARAH=tidak)."
 fi
+# Sekali saja: Mode pasti (permintaan 14 Des): uang asli hanya taruhan tetap $20 saat arah hampir pasti,
+# untung bila menang minimal $0,20, hanya market 5 menit BTC & ETH. Tanpa taruhan $2.
+if ! grep -q '^BOT_PASTI=' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVPASTI'
+
+# --- Mode pasti ---
+# Bot hanya membeli taruhan TETAP (BOT_PASTI_TARUHAN) saat arah hampir pasti: peluang uji stres >=
+# BOT_PASTI_PELUANG dan selisih peluang - harga >= BOT_PASTI_SELISIH. Untung bila menang minimal
+# BOT_PASTI_UNTUNG_MIN. Tanpa taruhan $2, tembakan kecil, order bertahap, balik arah, batas rekor.
+# Taruhan tidak pernah dikecilkan: saldo/sisa batas rugi harian/likuiditas kurang -> dilewati.
+# Market uang asli tetap mengikuti BOT_EDGE_NYATA_ASET. Matikan: BOT_PASTI=tidak
+BOT_PASTI=ya
+BOT_PASTI_TARUHAN=20
+BOT_PASTI_UNTUNG_MIN=0.20
+BOT_PASTI_PELUANG=0.97
+BOT_PASTI_SELISIH=0.01
+ENVPASTI
+  sed -i 's/^BOT_EDGE_NYATA_ASET=.*/BOT_EDGE_NYATA_ASET=BTC-5M,ETH-5M/' "$ENV_FILE"
+  echo "Mode pasti aktif: taruhan tetap \$20, untung min \$0,20, uang asli hanya BTC 5m & ETH 5m."
+fi
 if ! grep -q 'BOT_HASIL_RESMI' "$ENV_FILE"; then
   cat >> "$ENV_FILE" <<'ENVRESMI'
 

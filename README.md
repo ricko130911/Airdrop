@@ -293,6 +293,32 @@ BOT_MAX_KECIL_PER_WAKTU=4         # batas tembakan kecil yang DINAIKKAN (> $2) p
 # lanjutan: BOT_EDGE_KECIL_MIN_PROB=0.90, BOT_EDGE_KECIL_MIN_EDGE=0.01
 ```
 
+### Mode pasti: taruhan tetap $20 saat arah hampir pasti (aktif sejak 14 Des)
+
+Permintaan pemilik: tanpa taruhan $2, hanya membeli **$20** saat arah **hampir pasti**, untung kecil
+(mis. $0,20) tidak apa, bot selalu aktif di **market 5 menit**.
+
+- Satu jenis tembakan saja: peluang uji stres ≥ `BOT_PASTI_PELUANG` (97%), peluang model − harga ≥
+  `BOT_PASTI_SELISIH` (1 poin), uji stres ≥ harga + 0,5 poin, momentum aman, target resmi tidak janggal.
+- Taruhan **tetap** `BOT_PASTI_TARUHAN` ($20; 0 = taruhan maks di pengaturan akun), satu order, tidak dipecah,
+  **tidak pernah dikecilkan**: saldo, sisa batas rugi harian atau likuiditas < $20 → dilewati.
+- Untung bila menang ≥ `BOT_PASTI_UNTUNG_MIN` ($0,20) setelah perkiraan biaya: harga beli paling tinggi ±99¢.
+- Tidak ada taruhan $2, tembakan kecil, Kelly, order bertahap, balik arah, maupun batas rekor/rapor/masa uji.
+  Batas rugi harian, jeda 30 menit setelah kalah dan jaga data resmi tetap berlaku.
+- Simulasi memakai aturan yang sama ($20 saat pasti), jadi hasil simulasi BNB/15m/saham bisa dibandingkan.
+- Installer menyalakan mode ini **sekali** dan mengisi `BOT_EDGE_NYATA_ASET=BTC-5M,ETH-5M`.
+- Risiko: di harga 97–99¢ satu kekalahan ($20) menghapus untung 30–100 kemenangan. Impas butuh menang ≥ harga
+  beli (beli 97¢ → menang ≥ 97%). Dengan batas rugi harian $20, satu kekalahan (atau hari yang minus)
+  menghentikan pembelian sampai besok, karena sisa batas rugi < $20.
+
+```bash
+BOT_PASTI=ya                      # tidak = kembali ke aturan Edge biasa
+BOT_PASTI_TARUHAN=20
+BOT_PASTI_UNTUNG_MIN=0.20
+BOT_PASTI_PELUANG=0.97
+BOT_PASTI_SELISIH=0.01
+```
+
 ### Uang asli hanya taruhan besar (bawaan aktif sejak 12 Des)
 
 Data uang asli sampai 12 Des: **taruhan besar** (arah pasti) menang 88%, ROI **+17%**; **taruhan $2**

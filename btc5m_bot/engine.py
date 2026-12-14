@@ -19,7 +19,8 @@ from typing import Callable
 from .binance import BinanceError, BinanceRest, PriceFeed
 from .clock import ServerClock
 from .config import Settings
-from .edge import EdgeSettings, EdgeView, assess, assess_small, kelly_stake, precheck, sure_cap
+from .edge import (EdgeSettings, EdgeView, assess, assess_certain, assess_small, kelly_stake, precheck,
+                   sure_cap)
 from .ledger import OPEN, TRIAL_PREFIX, Ledger, is_small, suggest_stake
 from .official import bet_end
 from .orderlog import OrderLog
@@ -602,6 +603,8 @@ class BotEngine:
         sama sekali; peluangnya dicatat sebagai taruhan uji di simulasi, dan hasil uji ikut dihitung di
         rekor/rapor/masa uji sehingga market itu bisa kembali memakai uang asli setelah terbukti."""
         e = self.edge
+        if e.certain_mode:               # mode pasti: taruhan tetap, tanpa batas rekor/rapor/masa uji
+            return ""
         extra = self.sim_ledger.trial_bets() if e.big_only else None
         what = "uang asli istirahat, dicoba di simulasi" if e.big_only else "hanya taruhan minimal"
         n, most = e.record_window, e.record_max_losses
@@ -734,7 +737,7 @@ class BotEngine:
             return
         ledger = self.ledger if mode == "nyata" else self.sim_ledger
         # Balik arah: market ini memegang sisi lawan dari arah model sekarang (harga berbalik).
-        held = self._held_against(ledger, rs, view.side, checks)
+        held = 0.0 if self.edge.certain_mode else self._held_against(ledger, rs, view.side, checks)
         if rs.edge_done and not held:
             status["reason"] = "sudah menembak di ronde ini"
             self.edge_status = status
@@ -775,9 +778,16 @@ class BotEngine:
         raw_book = trader.api.order_book(rm.vendor, rm.market_id, token)
         book = summarize_book(raw_book, 1.0)
         ask = book["best_ask"]
-        verdict = assess(view, ask, self.edge)
-        tier = "normal" if verdict.ok and verdict.limit_price is not None else None
-        if held:
+        if self.edge.certain_mode:
+            # Mode pasti: satu jenis tembakan saja (taruhan tetap saat arah hampir pasti).
+            verdict = assess_certain(view, ask, self.edge)
+            tier = "pasti" if verdict.ok and verdict.limit_price is not None else None
+        else:
+            verdict = assess(view, ask, self.edge)
+            tier = "normal" if verdict.ok and verdict.limit_price is not None else None
+        if tier == "pasti":
+            pass
+        elif held:
             stress = view.p_stress or 0.0
             if tier and stress >= self.edge.hedge_min_stress:
                 tier = "balik"
@@ -797,6 +807,8 @@ class BotEngine:
                        "tier": tier})
         if tier == "kecil":
             status["reason"] = f"tembakan kecil: {verdict.reason}"
+        elif tier == "pasti":
+            status["reason"] = f"pasti: {verdict.reason}"
         elif tier == "balik":
             status["reason"] = f"balik arah ke {view.side}: {verdict.reason}"
         self.edge_status = status
@@ -812,7 +824,7 @@ class BotEngine:
             return
         with ledger.shot_lock:
             taken = ledger.bets_ending_at(rs.end)
-            free = self.edge.min_free
+            free = self.edge.min_free and not self.edge.certain_mode
             # Taruhan $2 bebas: taruhan seukuran taruhan minimal tidak memakai jatah batas per waktu selesai.
             counted = [b for b in taken if not (free and ledger.is_min_size(b))]
             normal = [b for b in counted if not is_small(b)]
@@ -822,9 +834,9 @@ class BotEngine:
             own = [b for b in taken if b.get("aset", "BTC") == self.asset
                    and int(b.get("durasi") or 300) == self.cfg.round_seconds]
             names = ", ".join(sorted({f"{b.get('aset', 'BTC')} {tf_of(int(b.get('durasi') or 300))}"
-                                      for b in (normal if tier == "normal" else counted)}))
+                                      for b in (normal if tier in ("normal", "pasti") else counted)}))
             reason, hard = "", False
-            if tier == "normal":
+            if tier in ("normal", "pasti"):
                 # Lanjutan order bertahap: potongan berikutnya dari tembakan market ini (sisi sama).
                 mine = [b for b in own if not is_small(b) and b.get("sisi") == view.side]
                 cont = (bool(mine) and rs.plan_side == view.side and rs.plan_filled > 0
@@ -879,10 +891,10 @@ class BotEngine:
         liquidity = summarize_book(raw_book, verdict.limit_price)["depth_le"]
         rm = (getattr(trader, "markets", None) or {}).get(rs.start)
         fee = (rm.fee_rate_bps if rm is not None else None) or 0
-        free = mode == "nyata" and self.edge.min_free and tier != "balik"
-        record = self.record_limit() if mode == "nyata" and tier != "balik" else ""
+        free = mode == "nyata" and self.edge.min_free and tier not in ("balik", "pasti")
+        record = self.record_limit() if mode == "nyata" and tier not in ("balik", "pasti") else ""
         limit = only_min or record
-        if mode == "nyata" and self.edge.big_only and tier != "balik" and (limit or tier == "kecil"):
+        if mode == "nyata" and self.edge.big_only and tier not in ("balik", "pasti") and (limit or tier == "kecil"):
             # Uang asli hanya taruhan besar: taruhan minimal tidak memakai uang asli.
             if record or tier == "kecil":
                 why = record or "tembakan kecil (taruhan minimal)"
@@ -904,6 +916,8 @@ class BotEngine:
             return
         if tier == "balik":
             stake, cap, why, min_profit, miss = self._hedge_size(rs, view, ask, acc, st, liquidity, held)
+        elif tier == "pasti":
+            stake, cap, why, min_profit, miss = self._certain_size(ask, acc, st, liquidity, fee)
         else:
             stake, cap, why, min_profit, miss = self._stake_size(rs, view, tier, ask, acc, st, liquidity, fee,
                                                                  limit, free)
@@ -945,7 +959,8 @@ class BotEngine:
             rs.edge_done = True
             return
         result = trader.execute(view.side, stake, verdict.limit_price, rs.start, rs.end, mode=mode,
-                                min_stake=st.taruhan_min, min_profit=min_profit, max_stake=cap)
+                                min_stake=stake if tier == "pasti" else st.taruhan_min, min_profit=min_profit,
+                                max_stake=cap)
         if result["status"] not in ("TERKIRIM", "SIMULASI") and rs.plan_filled <= 0:
             self._end_plan(rs)               # potongan pertama tidak terkirim: jangan tinggalkan rencana
             planned = False
@@ -954,8 +969,8 @@ class BotEngine:
             kind = "uji"
         self._miss(rs, "kecil" if tier == "kecil" and kind == "dikirim" else kind)
         stake = float(result.get("stake") or stake)
-        name = ("BALIK ARAH" if tier == "balik" else "EDGE KECIL" if tier == "kecil"
-                else ("EDGE TAMBAH" if rs.small_done else "EDGE"))
+        name = ("BALIK ARAH" if tier == "balik" else "EDGE KECIL" if tier == "kecil" else "EDGE PASTI"
+                if tier == "pasti" else ("EDGE TAMBAH" if rs.small_done else "EDGE"))
         if trial:
             name = f"UJI {name}"
             why = f"{why}; {trial}"
@@ -964,7 +979,7 @@ class BotEngine:
         label = {"TERKIRIM": "🤖 ORDER DIKIRIM", "SIMULASI": "🧪 SIMULASI", "DILEWATI": "⏭ DILEWATI",
                  "GAGAL": "❌ GAGAL"}.get(result["status"], result["status"])
         self.emit("auto", f"{label} {head} {result['reason']}.", result=result, edge=status)
-        source = {"kecil": "edge-kecil", "balik": "edge-balik"}.get(tier, "edge")
+        source = {"kecil": "edge-kecil", "balik": "edge-balik", "pasti": "edge-pasti"}.get(tier, "edge")
         if result["status"] in ("TERKIRIM", "SIMULASI") and result.get("shares"):
             if tier == "kecil":
                 rs.small_done, rs.small_side = True, view.side
@@ -993,7 +1008,7 @@ class BotEngine:
                         "best_ask": (result.get("book") or {}).get("best_ask")}
                 checks.append([bet["id"], result.get("order_id"), now + 90, now + ORDER_POLL, info])
             self.emit("bet", f"{('🧪 Taruhan uji' if trial else '🧪 Simulasi') if result['status'] == 'SIMULASI' else 'Taruhan'}"
-                             f"{' kecil' if tier == 'kecil' else ' balik arah' if tier == 'balik' else ''} dicatat: "
+                             f"{' kecil' if tier == 'kecil' else ' balik arah' if tier == 'balik' else ' pasti' if tier == 'pasti' else ''} dicatat: "
                              f"{self.label} {view.side} ${stake:,.2f} -> menang jadi ${result['shares']:,.2f}.")
         elif result["status"] == "GAGAL":
             # jangan ulangi order gagal terus-menerus di ronde yang sama
@@ -1071,6 +1086,27 @@ class BotEngine:
         why = (f"balik arah: posisi {other_side(view.side)} ${held:,.2f} terbuka, harga berbalik; {why}, "
                f"maks sebesar posisi -> ${stake:,.2f}")
         return stake, cap, why, 0.0, ""
+
+    def _certain_size(self, ask: float, acc: dict, st, liquidity, fee: float) -> tuple[float, float, str, float, str]:
+        """Mode pasti: taruhan TETAP (BOT_PASTI_TARUHAN, bawaan taruhan maks akun). Tidak pernah
+        dikecilkan: saldo/sisa batas rugi harian/likuiditas kurang -> dilewati. Untung bila menang harus
+        >= BOT_PASTI_UNTUNG_MIN (setelah perkiraan biaya)."""
+        e = self.edge
+        stake = round(e.certain_stake or st.taruhan_maks, 2)
+        min_profit = e.certain_min_profit
+        if st.batas_rugi_harian > 0 and acc["loss_room_today"] < stake - 0.005:
+            return 0.0, 0.0, (f"sisa batas rugi harian ${max(acc['loss_room_today'], 0.0):,.2f} < taruhan tetap "
+                              f"${stake:,.2f} (rugi hari ini/posisi terbuka)"), min_profit, "ukuran"
+        if acc["available"] < stake - 0.005:
+            return 0.0, 0.0, f"saldo ${acc['available']:,.2f} < taruhan tetap ${stake:,.2f}", min_profit, "ukuran"
+        if liquidity is not None and liquidity < stake:
+            return 0.0, 0.0, (f"likuiditas di harga layak hanya ${liquidity:,.2f} < taruhan tetap ${stake:,.2f}"), \
+                min_profit, "likuiditas"
+        ok, note = profit_stake(stake, ask, min_profit, stake, fee_bps=fee)
+        if ok <= 0:
+            return 0.0, stake, note or "untung bila menang terlalu kecil", min_profit, "untung"
+        win = stake / ask - stake if ask > 0 else 0.0
+        return stake, stake, f"taruhan tetap ${stake:,.2f} (untung bila menang ±${win:,.2f})", min_profit, ""
 
     def _stake_size(self, rs: RoundState, view: EdgeView, tier: str, ask: float, acc: dict, st, liquidity,
                     fee: float, limit: str, free: bool) -> tuple[float, float, str, float, str]:
