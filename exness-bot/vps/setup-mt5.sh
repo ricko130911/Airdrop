@@ -22,6 +22,9 @@ REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/ricko130911/Airdrop/clau
 TRADER="${TRADER:-trader}"
 DASH_PORT="${DASH_PORT:-8080}"
 MT5_URL="${MT5_URL:-https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe}"
+# Installer MT5 menolak Wine 11.0 ("A debugger has been found running in your
+# system"); versi devel (teruji: 12.0-rc2) berjalan normal.
+WINE_PKG="${WINE_PKG:-winehq-devel}"
 HOME_T="/home/$TRADER"
 PREFIX="$HOME_T/.mt5"
 MT5_DIR="$PREFIX/drive_c/Program Files/MetaTrader 5"
@@ -132,14 +135,23 @@ systemctl restart xrdp
 
 # ---------------------------------------------------------------------
 say "4/8 Install Wine"
-if ! command -v wine >/dev/null 2>&1; then
+pkg_ok() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q '^install ok installed'; }
+NEED_WINE=0
+command -v wine >/dev/null 2>&1 || NEED_WINE=1
+# VPS lama yang sudah memakai winehq-stable 11.0: ganti ke paket yang dipilih
+if [ "$WINE_PKG" != winehq-stable ] && pkg_ok winehq-stable && ! pkg_ok "$WINE_PKG"; then
+  warn "Mengganti winehq-stable ke $WINE_PKG (installer MT5 menolak Wine 11.0)."
+  kill_wine
+  NEED_WINE=1
+fi
+if [ "$NEED_WINE" -eq 1 ]; then
   dpkg --add-architecture i386
   install -d -m 755 /etc/apt/keyrings
   SRC="/etc/apt/sources.list.d/winehq-${VERSION_CODENAME}.sources"
   if wget -qO /etc/apt/keyrings/winehq-archive.key https://dl.winehq.org/wine-builds/winehq.key \
      && wget -qO "$SRC" "https://dl.winehq.org/wine-builds/${ID}/dists/${VERSION_CODENAME}/winehq-${VERSION_CODENAME}.sources" \
      && apt_update \
-     && "${APT[@]}" install -y --install-recommends winehq-stable; then
+     && "${APT[@]}" install -y --install-recommends "$WINE_PKG"; then
     echo "Wine dari WineHQ terpasang."
   else
     warn "Repo WineHQ tidak bisa dipakai, memakai Wine bawaan distro."

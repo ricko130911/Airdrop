@@ -197,9 +197,15 @@ Password tidak tampil saat diketik. Perintah ini:
 | `sgea stop` | Hentikan MT5 (juga tidak jalan otomatis lagi) |
 | `sgea update` | Ambil versi terbaru EA, dashboard, dan perintah `sgea` |
 
-Kalau MT5 tidak mengenal server Exness (login tidak terkonfirmasi), tambahkan server
-sekali lewat Remote Desktop: **File → Open an Account → cari Exness → Connect with an
-existing trade account**. Setelah itu jalankan `sgea login` lagi.
+MT5 yang baru dipasang belum mengenal server Exness, jadi login pertama biasanya
+"belum terkonfirmasi". Tambahkan server sekali lewat Remote Desktop: jalankan `sgea stop`,
+login Remote Desktop, buka ikon **MetaTrader 5 (Bot)** (folder data yang sama dengan bot),
+lalu **File → Open an Account → cari Exness → Connect with an existing trade account**.
+Tutup MT5 (File → Exit), Log Out, lalu jalankan `sgea login` lagi.
+
+Kalau installer MT5 menampilkan *"A debugger has been found running in your system"*,
+versi Wine-nya tidak cocok (Wine 11.0). Skrip setup kini memasang `winehq-devel`
+(teruji dengan 12.0-rc2); jalankan ulang `bash setup-mt5.sh` untuk menggantinya.
 
 ### Remote Desktop (cadangan, bila ingin melihat tampilan MT5)
 
