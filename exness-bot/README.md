@@ -1,0 +1,151 @@
+# SmartGoldEA: bot trading MT5 untuk Exness (XAUUSD)
+
+Expert Advisor (EA) MetaTrader 5 untuk emas (XAUUSD) di timeframe M15.
+Bot ini berbasis aturan: ia **tidak** memakai AI ajaib dan **tidak menjamin profit**.
+Kelebihannya ada pada disiplin: bot hanya entry kalau semua syarat terpenuhi dan
+risikonya selalu dihitung lebih dulu.
+
+> ⚠️ **Baca dulu:** tidak ada bot yang selalu untung. Kebanyakan bot "pasti profit"
+> yang dijual di internet memakai martingale/grid dan akhirnya menghabiskan akun.
+> SmartGoldEA sengaja **tidak** memakai martingale, grid, atau averaging.
+> Wajib backtest dan coba di akun **DEMO** dulu.
+
+---
+
+## 1. Cara kerja strategi (trend pullback)
+
+```
+H1  : harga di atas EMA200 yang sedang naik  -> hanya cari BUY
+      harga di bawah EMA200 yang sedang turun -> hanya cari SELL
+      selain itu (sideways)                   -> tidak trading
+
+M15 : EMA21 > EMA50 (searah tren) dan ADX >= 20 (tren cukup kuat)
+      harga turun mendekati EMA21 (pullback)
+      candle ditutup memantul ke arah tren (bullish untuk BUY)
+      RSI 50-70 untuk BUY / 30-50 untuk SELL (hindari jenuh beli/jual)
+
+Entry: di awal candle berikutnya
+SL   : 1.5 x ATR        TP: 3 x ATR (rasio 1:2)
+Lalu : break-even saat profit 1 ATR, trailing stop mulai 1.5 ATR
+```
+
+Semua sinyal dihitung dari candle yang **sudah close**, jadi tidak ada repaint.
+
+## 2. Fitur keamanan
+
+| Fitur | Default | Fungsi |
+|---|---|---|
+| Risiko per trade | 1% balance | Lot dihitung otomatis dari jarak SL |
+| Saldo terlalu kecil | tidak entry | Kalau lot minimum (0.01) sudah melebihi batas risiko, EA **melewati** sinyal, tidak memaksakan |
+| Batas rugi harian | 3% | Berhenti entry sampai besok |
+| Kill-switch drawdown | 20% dari puncak equity | Tutup posisi EA dan berhenti total |
+| Rugi beruntun | 3x → jeda 6 jam | Mencegah "balas dendam" ke pasar |
+| Maks entry per hari | 3 | Mencegah overtrading |
+| Filter spread | maks 0.15 x ATR | Tidak entry saat spread melebar |
+| Filter sesi | 07:00–20:00 jam server | Hanya sesi London–New York |
+| Filter berita | 30 menit sebelum/sesudah berita USD high-impact | Pakai kalender ekonomi bawaan MT5 (hanya di live/demo) |
+| Weekend | Jumat 20:00 jam server | Tutup posisi EA sebelum pasar tutup |
+| Magic number | 20261214 | EA **tidak menyentuh** posisi manual Anda |
+
+Di chart ada panel yang menampilkan status, misalnya "Tren naik, menunggu pullback",
+"Spread terlalu lebar", atau "saldo terlalu kecil", jadi Anda selalu tahu kenapa bot
+belum entry.
+
+## 3. Penting: saldo 67 USD terlalu kecil untuk akun Standard
+
+Dari screenshot Anda: posisi 0.02 lot rugi 16.31 USD saat harga bergerak sekitar
+8.15 USD. Artinya **0.01 lot XAUUSD = 1 USD per 1 USD pergerakan harga**.
+
+Contoh kalau ATR M15 sekitar 6 USD:
+
+| | Nilai |
+|---|---|
+| Jarak SL (1.5 × ATR) | ~9 USD |
+| Rugi jika SL kena dengan lot minimum 0.01 | ~9 USD = **~13% dari 67 USD** |
+| Risiko 1% dari 67 USD | 0.67 USD |
+| Balance minimum agar 0.01 lot = risiko 1% | ~900 USD |
+
+Dengan setting default, EA **tidak akan entry** di akun Standard 67 USD, dan panel akan
+menulis alasannya. Ini disengaja. Pilihan Anda:
+
+1. **Akun demo** (paling disarankan untuk mulai): bebas risiko, saldo bisa diatur.
+2. **Akun Standard Cent**: ukuran kontraknya jauh lebih kecil, sehingga risiko 1% bisa
+   dihitung dengan benar. EA ini untuk **MT5**, jadi cek di Personal Area Exness apakah akun
+   Cent bisa dibuat untuk MT5. Kalau ternyata hanya tersedia untuk MT4, EA ini perlu ditulis
+   ulang ke MQL4.
+3. Mengubah `InpAllowMinLotOverRisk = true`. **Tidak disarankan**, karena 1 kali SL bisa
+   menghabiskan lebih dari 10% akun.
+
+## 4. Instalasi (MT5 + Exness)
+
+> Aplikasi **Exness Trade** di HP (yang ada di screenshot) dan MT5 versi HP **tidak bisa
+> menjalankan EA**. EA hanya berjalan di **MetaTrader 5 desktop** (Windows/Mac) atau di VPS.
+
+1. Di Personal Area Exness, buat akun **MT5** (mulai dari **Demo**).
+2. Unduh MetaTrader 5 dari Exness, lalu login dengan nomor akun, password, dan server
+   yang tertera di Personal Area.
+3. Di MT5: **File → Open Data Folder → MQL5 → Experts**, lalu salin `SmartGoldEA.mq5` ke sana.
+4. Buka **MetaEditor** (F4), buka file tersebut, lalu tekan **Compile (F7)**. Pastikan hasilnya
+   `0 errors`. Kalau muncul error, kirimkan pesan error-nya ke saya.
+5. Di MT5, buka chart **XAUUSD** (di Exness biasanya bernama `XAUUSDm` untuk akun Standard,
+   `XAUUSD` untuk Pro/Raw/Zero, `XAUUSDc` untuk Cent) dengan timeframe **M15**.
+6. Seret **SmartGoldEA** dari Navigator ke chart, lalu centang **Allow Algo Trading**.
+7. Aktifkan tombol **Algo Trading** di toolbar (ikon berwarna hijau).
+8. Cek tab **Experts** dan **Journal** untuk log, serta panel di pojok kiri atas chart.
+
+**Agar jalan 24 jam:** komputer harus tetap menyala dan online. Alternatifnya VPS:
+Exness punya layanan VPS dengan syarat tertentu (cek Personal Area), atau Virtual Hosting
+bawaan MT5 (berbayar).
+
+## 5. Backtest wajib sebelum live
+
+1. Di MT5: **View → Strategy Tester** (Ctrl+R).
+2. Expert: `SmartGoldEA`, Symbol: XAUUSD Anda, Timeframe: M15.
+3. Modeling: **Every tick based on real ticks**.
+4. Periode: minimal 1–2 tahun terakhir.
+5. Deposit: isi sesuai saldo yang benar-benar akan dipakai.
+6. Hal yang perlu dilihat di hasil:
+   - **Jumlah trade ≥ 100**. Kalau kurang, hasilnya belum bisa dipercaya.
+   - **Profit factor > 1.3**
+   - **Max drawdown** yang sanggup Anda tanggung secara mental dan finansial
+   - Kurva equity yang naik stabil, bukan hanya naik karena 1–2 trade besar
+7. **Hindari overfitting.** Kalau mengoptimasi parameter, optimasi di satu periode
+   (misalnya 2024), lalu uji di periode lain yang belum pernah dilihat (misalnya 2025).
+   Parameter yang hanya bagus di satu periode tidak berguna. Untuk optimasi, pilih kriteria
+   **Custom max**: EA sudah menyediakan skor (profit factor × recovery factor, minimal 30 trade).
+8. Filter berita **tidak aktif di Strategy Tester** karena kalender tidak tersedia di sana,
+   jadi hasil live bisa berbeda saat ada berita besar.
+
+Setelah backtest bagus, jalankan di **demo 2–4 minggu** dan bandingkan hasilnya dengan
+backtest. Setelah itu baru pertimbangkan akun real dengan risiko kecil.
+
+## 6. Parameter penting
+
+| Parameter | Default | Keterangan |
+|---|---|---|
+| `InpRiskPercent` | 1.0 | % balance yang dipertaruhkan per trade (maks 5) |
+| `InpMaxDailyLossPct` | 3.0 | Batas rugi harian |
+| `InpMaxDrawdownPct` | 20.0 | Kill-switch |
+| `InpSignalTF` / `InpTrendTF` | M15 / H1 | Timeframe sinyal / tren |
+| `InpSL_ATR` / `InpTP_ATR` | 1.5 / 3.0 | SL & TP dalam kelipatan ATR |
+| `InpSessionStartHour` / `EndHour` | 7 / 20 | Jam server (cek jam di Market Watch MT5) |
+| `InpFridayCloseHour` | 20 | Jumat: tutup posisi EA |
+| `InpMagic` | 20261214 | Ganti kalau memasang EA di beberapa chart/simbol sekaligus |
+
+## 7. Reset kill-switch
+
+Kill-switch menyimpan puncak equity di Global Variable MT5 bernama
+`SGEA_PEAK_<magic>_<simbol>`. Setelah Anda mengevaluasi penyebabnya, reset dengan cara:
+**Tools → Global Variables (F3)**, hapus variabel tersebut, lalu pasang ulang EA.
+
+Catatan: equity yang dipantau adalah equity seluruh akun, termasuk trade manual dan
+penarikan dana. Withdraw besar bisa memicu kill-switch, jadi reset juga setelah withdraw.
+
+## 8. Troubleshooting
+
+| Gejala | Penyebab umum |
+|---|---|
+| Tidak pernah entry | Lihat baris **Status** dan **Lot min** di panel. Paling sering penyebabnya saldo terlalu kecil, di luar sesi, tren sideways, atau spread lebar |
+| "Algo Trading belum diizinkan" | Tombol Algo Trading belum aktif atau Allow Algo Trading belum dicentang |
+| Order gagal "Invalid stops" | Stops level broker berubah; coba naikkan `InpSL_ATR` |
+| Trade lebih jarang dari harapan | Wajar. Strategi ini selektif, kira-kira 0–3 sinyal per hari |

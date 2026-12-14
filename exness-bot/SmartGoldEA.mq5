@@ -1,0 +1,963 @@
+//+------------------------------------------------------------------+
+//|                                                  SmartGoldEA.mq5 |
+//| Expert Advisor MetaTrader 5: trend-pullback + manajemen risiko   |
+//| Target awal: XAUUSD di M15 (Exness: XAUUSDm / XAUUSD / XAUUSDc)  |
+//|                                                                  |
+//| PERINGATAN: tidak ada EA yang menjamin profit. Uji dulu di       |
+//| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
+//+------------------------------------------------------------------+
+#property copyright   "SmartGoldEA"
+#property version     "1.00"
+#property description "Trend-pullback EA (EMA + RSI + ADX + ATR)."
+#property description "Risiko % per trade, batas rugi harian, kill-switch drawdown,"
+#property description "filter spread/sesi/berita, break-even dan trailing stop."
+
+#include <Trade/Trade.mqh>
+#include <Trade/PositionInfo.mqh>
+
+//==================================================================
+// INPUT
+//==================================================================
+input group "=== Risiko ==="
+input double InpRiskPercent         = 1.0;    // Risiko per trade (% balance)
+input bool   InpAllowMinLotOverRisk = false;  // Boleh pakai lot minimum walau risikonya melebihi batas?
+input double InpMaxDailyLossPct     = 3.0;    // Batas rugi harian (% balance awal hari, 0 = mati)
+input double InpMaxDrawdownPct      = 20.0;   // Kill-switch: berhenti bila equity turun X% dari puncak (0 = mati)
+input int    InpMaxPositions        = 1;      // Maks posisi EA terbuka bersamaan
+input int    InpMaxTradesPerDay     = 3;      // Maks entry per hari (0 = tanpa batas)
+input int    InpMaxConsecLosses     = 3;      // Jeda setelah N kali rugi beruntun (0 = mati)
+input int    InpCooldownHours       = 6;      // Lama jeda setelah rugi beruntun (jam)
+
+input group "=== Strategi (trend pullback) ==="
+input ENUM_TIMEFRAMES InpSignalTF   = PERIOD_M15; // Timeframe sinyal
+input ENUM_TIMEFRAMES InpTrendTF    = PERIOD_H1;  // Timeframe tren besar
+input int    InpTrendEMA            = 200;    // Periode EMA tren (di TF tren)
+input int    InpFastEMA             = 21;     // EMA cepat (TF sinyal)
+input int    InpSlowEMA             = 50;     // EMA lambat (TF sinyal)
+input int    InpRSIPeriod           = 14;     // Periode RSI
+input double InpRSIBuyMin           = 50.0;   // RSI minimum untuk BUY
+input double InpRSIBuyMax           = 70.0;   // RSI maksimum untuk BUY (hindari overbought)
+input double InpRSISellMin          = 30.0;   // RSI minimum untuk SELL (hindari oversold)
+input double InpRSISellMax          = 50.0;   // RSI maksimum untuk SELL
+input int    InpADXPeriod           = 14;     // Periode ADX
+input double InpADXMin              = 20.0;   // ADX minimum (tren cukup kuat)
+input int    InpATRPeriod           = 14;     // Periode ATR
+input double InpPullbackATR         = 0.30;   // Low/high candle harus mendekati EMA cepat (x ATR)
+input double InpMaxExtensionATR     = 1.00;   // Close maks sejauh ini dari EMA cepat (x ATR)
+input double InpSL_ATR              = 1.5;    // Stop loss (x ATR)
+input double InpTP_ATR              = 3.0;    // Take profit (x ATR, 0 = tanpa TP)
+input double InpMaxChaseATR         = 0.5;    // Batal entry bila harga sudah lari > x ATR dari sinyal
+
+input group "=== Manajemen posisi ==="
+input bool   InpUseBreakEven        = true;   // Pakai break-even
+input double InpBE_TriggerATR       = 1.0;    // Break-even aktif saat profit >= x ATR
+input double InpBE_LockATR          = 0.1;    // Kunci profit kecil (x ATR) dari harga entry
+input bool   InpUseTrailing         = true;   // Pakai trailing stop
+input double InpTrailStartATR       = 1.5;    // Mulai trailing saat profit >= x ATR
+input double InpTrailDistATR        = 1.5;    // Jarak trailing (x ATR)
+
+input group "=== Filter ==="
+input double InpMaxSpreadATR        = 0.15;   // Spread maks (x ATR)
+input bool   InpUseSession          = true;   // Hanya entry di jam tertentu
+input int    InpSessionStartHour    = 7;      // Jam mulai (jam server)
+input int    InpSessionEndHour      = 20;     // Jam selesai (jam server)
+input bool   InpUseNewsFilter       = true;   // Hindari berita high-impact (kalender MT5, hanya live)
+input int    InpNewsMinutesBefore   = 30;     // Menit sebelum berita
+input int    InpNewsMinutesAfter    = 30;     // Menit sesudah berita
+input bool   InpCloseBeforeWeekend  = true;   // Tutup posisi EA sebelum weekend
+input int    InpFridayCloseHour     = 20;     // Jumat: tutup posisi & stop entry mulai jam ini (server)
+
+input group "=== Lainnya ==="
+input ulong  InpMagic               = 20261214; // Magic number (pembeda posisi EA vs manual)
+input int    InpSlippagePoints      = 50;     // Slippage maks (point)
+input bool   InpShowPanel           = true;   // Tampilkan panel info di chart
+
+//==================================================================
+// STATE
+//==================================================================
+CTrade        trade;
+CPositionInfo posInfo;
+
+int hTrendEMA = INVALID_HANDLE;
+int hFastEMA  = INVALID_HANDLE;
+int hSlowEMA  = INVALID_HANDLE;
+int hRSI      = INVALID_HANDLE;
+int hADX      = INVALID_HANDLE;
+int hATR      = INVALID_HANDLE;
+
+datetime gLastBarTime   = 0;
+int      gSignalDir     = 0;     // +1 BUY, -1 SELL, 0 tidak ada sinyal
+double   gSignalPrice   = 0.0;   // harga close candle sinyal
+datetime gSignalBarTime = 0;
+int      gSignalTries   = 0;
+
+string   gStatus    = "Menunggu candle baru...";
+string   gTrendText = "-";
+string   gNewsText  = "-";
+bool     gHalted    = false;
+string   gPeakKey   = "";
+
+datetime gNewsTimes[];
+string   gNewsNames[];
+datetime gNewsRefreshed = 0;
+datetime gLastPanel     = 0;
+
+// Hasil cek sebelum entry
+#define GATE_OK     0
+#define GATE_RETRY  1   // kondisi sementara (spread), coba lagi di tick berikutnya
+#define GATE_BLOCK  2   // kondisi tetap, sinyal candle ini dibuang
+
+//==================================================================
+// HELPER
+//==================================================================
+bool IsTester() { return (MQLInfoInteger(MQL_TESTER) != 0); }
+
+string DirName(const int dir) { return (dir > 0) ? "BUY" : "SELL"; }
+
+string TfName(const ENUM_TIMEFRAMES tf)
+{
+   ENUM_TIMEFRAMES t = (tf == PERIOD_CURRENT) ? (ENUM_TIMEFRAMES)Period() : tf;
+   return StringSubstr(EnumToString(t), 7); // buang awalan "PERIOD_"
+}
+
+double NormalizePrice(const double price)
+{
+   double tickSize = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
+   if(tickSize <= 0.0)
+      tickSize = _Point;
+   return NormalizeDouble(MathRound(price / tickSize) * tickSize, _Digits);
+}
+
+int VolumeDigits(const double step)
+{
+   if(step >= 1.0)
+      return 0;
+   return (int)MathCeil(-MathLog10(step) - 1e-9);
+}
+
+// Jarak minimum SL/TP dari harga sesuai aturan broker (stops level & freeze level)
+double MinStopDistance()
+{
+   double stops  = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL);
+   double freeze = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_FREEZE_LEVEL);
+   return MathMax(stops, freeze) * _Point + 2.0 * _Point;
+}
+
+double GetBuffer(const int handle, const int buffer, const int shift)
+{
+   double v[];
+   if(CopyBuffer(handle, buffer, shift, 1, v) != 1)
+      return EMPTY_VALUE;
+   return v[0];
+}
+
+// ATR dari candle terakhir yang sudah close
+double GetATR()
+{
+   double a = GetBuffer(hATR, 0, 1);
+   return (a == EMPTY_VALUE) ? 0.0 : a;
+}
+
+bool IsMine()
+{
+   return (posInfo.Symbol() == _Symbol && (ulong)posInfo.Magic() == InpMagic);
+}
+
+int CountMyPositions()
+{
+   int n = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+      if(posInfo.SelectByIndex(i) && IsMine())
+         n++;
+   return n;
+}
+
+double MyFloatingPnL()
+{
+   double pnl = 0.0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+      if(posInfo.SelectByIndex(i) && IsMine())
+         pnl += posInfo.Profit() + posInfo.Swap();
+   return pnl;
+}
+
+datetime DayStart(const datetime t)
+{
+   MqlDateTime dt;
+   TimeToStruct(t, dt);
+   dt.hour = 0;
+   dt.min  = 0;
+   dt.sec  = 0;
+   return StructToTime(dt);
+}
+
+double DealNet(const ulong ticket)
+{
+   return HistoryDealGetDouble(ticket, DEAL_PROFIT)
+        + HistoryDealGetDouble(ticket, DEAL_SWAP)
+        + HistoryDealGetDouble(ticket, DEAL_COMMISSION)
+        + HistoryDealGetDouble(ticket, DEAL_FEE);
+}
+
+bool IsMyDeal(const ulong ticket)
+{
+   return ((ulong)HistoryDealGetInteger(ticket, DEAL_MAGIC) == InpMagic
+           && HistoryDealGetString(ticket, DEAL_SYMBOL) == _Symbol);
+}
+
+// P/L yang sudah terealisasi hari ini + jumlah entry hari ini (khusus EA ini)
+void GetTodayStats(double &closedPnL, int &entries)
+{
+   closedPnL = 0.0;
+   entries   = 0;
+   datetime now = TimeCurrent();
+   if(!HistorySelect(DayStart(now), now + 60))
+      return;
+   int total = HistoryDealsTotal();
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = HistoryDealGetTicket(i);
+      if(ticket == 0 || !IsMyDeal(ticket))
+         continue;
+      closedPnL += DealNet(ticket);
+      if((ENUM_DEAL_ENTRY)HistoryDealGetInteger(ticket, DEAL_ENTRY) == DEAL_ENTRY_IN)
+         entries++;
+   }
+}
+
+// Hitung berapa kali rugi beruntun (dari trade terakhir ke belakang)
+int ConsecutiveLosses(datetime &lastLossTime)
+{
+   lastLossTime = 0;
+   int count = 0;
+   datetime now = TimeCurrent();
+   if(!HistorySelect(now - 30 * 86400, now + 60))
+      return 0;
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = HistoryDealGetTicket(i);
+      if(ticket == 0 || !IsMyDeal(ticket))
+         continue;
+      ENUM_DEAL_ENTRY entry = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(ticket, DEAL_ENTRY);
+      if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY && entry != DEAL_ENTRY_INOUT)
+         continue;
+      if(DealNet(ticket) < 0.0)
+      {
+         if(count == 0)
+            lastLossTime = (datetime)HistoryDealGetInteger(ticket, DEAL_TIME);
+         count++;
+      }
+      else
+         break;
+   }
+   return count;
+}
+
+bool InSession()
+{
+   if(!InpUseSession || InpSessionStartHour == InpSessionEndHour)
+      return true;
+   MqlDateTime dt;
+   TimeToStruct(TimeCurrent(), dt);
+   if(InpSessionStartHour < InpSessionEndHour)
+      return (dt.hour >= InpSessionStartHour && dt.hour < InpSessionEndHour);
+   return (dt.hour >= InpSessionStartHour || dt.hour < InpSessionEndHour); // sesi melewati tengah malam
+}
+
+bool IsWeekendWindow()
+{
+   if(!InpCloseBeforeWeekend)
+      return false;
+   MqlDateTime dt;
+   TimeToStruct(TimeCurrent(), dt);
+   return ((dt.day_of_week == 5 && dt.hour >= InpFridayCloseHour) || dt.day_of_week == 6);
+}
+
+//==================================================================
+// FILTER BERITA (kalender ekonomi bawaan MT5)
+//==================================================================
+void RefreshNews()
+{
+   datetime now = TimeTradeServer();
+   gNewsRefreshed = now;
+   ArrayResize(gNewsTimes, 0);
+   ArrayResize(gNewsNames, 0);
+
+   string currencies[2];
+   currencies[0] = SymbolInfoString(_Symbol, SYMBOL_CURRENCY_PROFIT); // XAUUSD -> USD
+   currencies[1] = SymbolInfoString(_Symbol, SYMBOL_CURRENCY_BASE);   // XAUUSD -> XAU (biasanya tidak ada di kalender)
+
+   datetime from = now - (InpNewsMinutesAfter + 60) * 60;
+   datetime to   = now + 24 * 3600;
+
+   for(int c = 0; c < 2; c++)
+   {
+      if(currencies[c] == "" || (c == 1 && currencies[1] == currencies[0]))
+         continue;
+      MqlCalendarValue values[];
+      if(!CalendarValueHistory(values, from, to, NULL, currencies[c]))
+         continue;
+      int total = ArraySize(values);
+      for(int i = 0; i < total; i++)
+      {
+         MqlCalendarEvent ev;
+         if(!CalendarEventById(values[i].event_id, ev))
+            continue;
+         if(ev.importance != CALENDAR_IMPORTANCE_HIGH)
+            continue;
+         int n = ArraySize(gNewsTimes);
+         ArrayResize(gNewsTimes, n + 1);
+         ArrayResize(gNewsNames, n + 1);
+         gNewsTimes[n] = values[i].time;
+         gNewsNames[n] = currencies[c] + " " + ev.name;
+      }
+   }
+}
+
+bool IsNewsBlackout(string &info)
+{
+   info = "";
+   if(!InpUseNewsFilter)
+   {
+      gNewsText = "filter mati";
+      return false;
+   }
+   if(IsTester())
+   {
+      gNewsText = "kalender tidak tersedia di Strategy Tester";
+      return false;
+   }
+   datetime now = TimeTradeServer();
+   if(gNewsRefreshed == 0 || now - gNewsRefreshed >= 600) // perbarui tiap 10 menit
+      RefreshNews();
+
+   datetime nextTime = 0;
+   string   nextName = "";
+   int total = ArraySize(gNewsTimes);
+   for(int i = 0; i < total; i++)
+   {
+      datetime t = gNewsTimes[i];
+      if(now >= t - InpNewsMinutesBefore * 60 && now <= t + InpNewsMinutesAfter * 60)
+      {
+         info = "berita " + gNewsNames[i] + " jam " + TimeToString(t, TIME_MINUTES);
+         gNewsText = "JEDA - " + info;
+         return true;
+      }
+      if(t > now && (nextTime == 0 || t < nextTime))
+      {
+         nextTime = t;
+         nextName = gNewsNames[i];
+      }
+   }
+   gNewsText = (nextTime > 0)
+             ? ("berikutnya " + nextName + " " + TimeToString(nextTime, TIME_DATE | TIME_MINUTES))
+             : "tidak ada berita besar 24 jam ke depan";
+   return false;
+}
+
+//==================================================================
+// KILL-SWITCH DRAWDOWN
+//==================================================================
+void CloseAllMyPositions(const string why)
+{
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(!posInfo.SelectByIndex(i) || !IsMine())
+         continue;
+      ulong ticket = posInfo.Ticket();
+      if(trade.PositionClose(ticket))
+         PrintFormat("Posisi #%I64u ditutup (%s)", ticket, why);
+      else
+         PrintFormat("Gagal menutup #%I64u: %s", ticket, trade.ResultRetcodeDescription());
+   }
+}
+
+void UpdateKillSwitch()
+{
+   if(InpMaxDrawdownPct <= 0.0)
+      return;
+   double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+   double peak   = GlobalVariableCheck(gPeakKey) ? GlobalVariableGet(gPeakKey) : 0.0;
+   if(equity > peak)
+   {
+      peak = equity;
+      GlobalVariableSet(gPeakKey, peak);
+   }
+   if(!gHalted && peak > 0.0 && equity <= peak * (1.0 - InpMaxDrawdownPct / 100.0))
+   {
+      gHalted = true;
+      PrintFormat("KILL-SWITCH: equity %.2f turun %.1f%% dari puncak %.2f. EA berhenti membuka posisi.",
+                  equity, (1.0 - equity / peak) * 100.0, peak);
+      CloseAllMyPositions("kill-switch drawdown");
+   }
+}
+
+//==================================================================
+// SINYAL
+//==================================================================
+// Mengembalikan +1 (BUY), -1 (SELL) atau 0. Hanya memakai candle yang sudah close.
+int ComputeSignal(const double atr, double &refPrice, string &note)
+{
+   refPrice = 0.0;
+
+   double trendNow   = GetBuffer(hTrendEMA, 0, 1);
+   double trendPrev  = GetBuffer(hTrendEMA, 0, 3);
+   double trendClose = iClose(_Symbol, InpTrendTF, 1);
+   double fastNow    = GetBuffer(hFastEMA, 0, 1);
+   double fastPrev   = GetBuffer(hFastEMA, 0, 3);
+   double slowNow    = GetBuffer(hSlowEMA, 0, 1);
+   double rsi        = GetBuffer(hRSI, 0, 1);
+   double adx        = GetBuffer(hADX, 0, 1); // MAIN_LINE
+   double plusDI     = GetBuffer(hADX, 1, 1); // PLUSDI_LINE
+   double minusDI    = GetBuffer(hADX, 2, 1); // MINUSDI_LINE
+
+   if(trendNow == EMPTY_VALUE || trendPrev == EMPTY_VALUE || trendClose <= 0.0 ||
+      fastNow == EMPTY_VALUE || fastPrev == EMPTY_VALUE || slowNow == EMPTY_VALUE ||
+      rsi == EMPTY_VALUE || adx == EMPTY_VALUE || plusDI == EMPTY_VALUE || minusDI == EMPTY_VALUE)
+   {
+      note = "Data indikator belum siap";
+      return 0;
+   }
+
+   MqlRates bar[];
+   if(CopyRates(_Symbol, InpSignalTF, 1, 1, bar) != 1)
+   {
+      note = "Data candle belum siap";
+      return 0;
+   }
+   double o = bar[0].open, h = bar[0].high, l = bar[0].low, c = bar[0].close;
+
+   bool trendUp   = (trendClose > trendNow && trendNow > trendPrev);
+   bool trendDown = (trendClose < trendNow && trendNow < trendPrev);
+   gTrendText = trendUp ? "NAIK" : (trendDown ? "TURUN" : "SIDEWAYS");
+
+   if(!trendUp && !trendDown)
+   {
+      note = "Tren " + TfName(InpTrendTF) + " tidak jelas (sideways), tidak trading";
+      return 0;
+   }
+   if(adx < InpADXMin)
+   {
+      note = StringFormat("ADX %.1f < %.1f: tren lemah, menunggu", adx, InpADXMin);
+      return 0;
+   }
+
+   if(trendUp)
+   {
+      bool aligned  = (fastNow > slowNow && fastNow > fastPrev && plusDI > minusDI);
+      bool pullback = (l <= fastNow + InpPullbackATR * atr);
+      bool rejected = (c > fastNow && c > o);
+      bool notFar   = ((c - fastNow) <= InpMaxExtensionATR * atr);
+      bool rsiOk    = (rsi >= InpRSIBuyMin && rsi <= InpRSIBuyMax);
+      if(aligned && pullback && rejected && notFar && rsiOk)
+      {
+         refPrice = c;
+         note = "Sinyal BUY: pullback ke EMA di tren naik";
+         return 1;
+      }
+      note = "Tren naik, menunggu pullback + candle pantulan";
+      return 0;
+   }
+
+   // trendDown
+   bool aligned  = (fastNow < slowNow && fastNow < fastPrev && minusDI > plusDI);
+   bool pullback = (h >= fastNow - InpPullbackATR * atr);
+   bool rejected = (c < fastNow && c < o);
+   bool notFar   = ((fastNow - c) <= InpMaxExtensionATR * atr);
+   bool rsiOk    = (rsi >= InpRSISellMin && rsi <= InpRSISellMax);
+   if(aligned && pullback && rejected && notFar && rsiOk)
+   {
+      refPrice = c;
+      note = "Sinyal SELL: pullback ke EMA di tren turun";
+      return -1;
+   }
+   note = "Tren turun, menunggu pullback + candle pantulan";
+   return 0;
+}
+
+//==================================================================
+// CEK SEBELUM ENTRY
+//==================================================================
+int CheckGates(const double atr, string &reason)
+{
+   // Cek murah dulu, cek berbasis histori belakangan
+   if(gHalted)
+   {
+      reason = "KILL-SWITCH aktif (drawdown). Reset: hapus Global Variable " + gPeakKey;
+      return GATE_BLOCK;
+   }
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+   {
+      reason = "Algo Trading belum diizinkan (tombol Algo Trading / centang Allow Algo Trading)";
+      return GATE_BLOCK;
+   }
+   if(SymbolInfoInteger(_Symbol, SYMBOL_TRADE_MODE) != SYMBOL_TRADE_MODE_FULL)
+   {
+      reason = "Simbol sedang tidak bisa ditradingkan penuh";
+      return GATE_BLOCK;
+   }
+   if(IsWeekendWindow())
+   {
+      reason = "Menjelang weekend";
+      return GATE_BLOCK;
+   }
+   if(!InSession())
+   {
+      reason = StringFormat("Di luar sesi %02d:00-%02d:00 (jam server)", InpSessionStartHour, InpSessionEndHour);
+      return GATE_BLOCK;
+   }
+   if(CountMyPositions() >= InpMaxPositions)
+   {
+      reason = "Jumlah posisi maksimum sudah terbuka";
+      return GATE_BLOCK;
+   }
+   string news;
+   if(IsNewsBlackout(news))
+   {
+      reason = "Jeda " + news;
+      return GATE_BLOCK;
+   }
+
+   double closed;
+   int    entries;
+   GetTodayStats(closed, entries);
+   double floating        = MyFloatingPnL();
+   double dayStartBalance = AccountInfoDouble(ACCOUNT_BALANCE) - closed;
+   if(InpMaxDailyLossPct > 0.0 && (closed + floating) <= -dayStartBalance * InpMaxDailyLossPct / 100.0)
+   {
+      reason = "Batas rugi harian tercapai, lanjut besok";
+      return GATE_BLOCK;
+   }
+   if(InpMaxTradesPerDay > 0 && entries >= InpMaxTradesPerDay)
+   {
+      reason = "Batas jumlah entry harian tercapai";
+      return GATE_BLOCK;
+   }
+   if(InpMaxConsecLosses > 0)
+   {
+      datetime lastLoss;
+      int losses = ConsecutiveLosses(lastLoss);
+      datetime resume = lastLoss + InpCooldownHours * 3600;
+      if(losses >= InpMaxConsecLosses && TimeCurrent() < resume)
+      {
+         reason = StringFormat("Jeda setelah %d rugi beruntun, lanjut %s", losses, TimeToString(resume, TIME_DATE | TIME_MINUTES));
+         return GATE_BLOCK;
+      }
+   }
+
+   MqlTick tick;
+   if(!SymbolInfoTick(_Symbol, tick))
+   {
+      reason = "Belum ada harga";
+      return GATE_RETRY;
+   }
+   double spread    = tick.ask - tick.bid;
+   double maxSpread = InpMaxSpreadATR * atr;
+   if(spread > maxSpread)
+   {
+      reason = "Spread terlalu lebar (" + DoubleToString(spread, _Digits) + " > " + DoubleToString(maxSpread, _Digits) + ")";
+      return GATE_RETRY;
+   }
+   reason = "OK";
+   return GATE_OK;
+}
+
+//==================================================================
+// UKURAN LOT BERDASARKAN RISIKO
+//==================================================================
+double CalcLots(const int dir, const double price, const double sl, string &why)
+{
+   why = "";
+   double balance   = AccountInfoDouble(ACCOUNT_BALANCE);
+   double riskMoney = balance * InpRiskPercent / 100.0;
+   string ccy       = AccountInfoString(ACCOUNT_CURRENCY);
+   ENUM_ORDER_TYPE type = (dir > 0) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+
+   if(balance <= 0.0)
+   {
+      why = "balance kosong";
+      return 0.0;
+   }
+
+   // Nilai rugi untuk 1 lot jika SL kena (dihitung oleh terminal, akurat untuk simbol apa pun)
+   double pnl = 0.0;
+   if(!OrderCalcProfit(type, _Symbol, 1.0, price, sl, pnl) || pnl >= 0.0)
+   {
+      why = "gagal menghitung nilai stop loss";
+      return 0.0;
+   }
+   double lossPerLot = -pnl;
+
+   double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+   double maxLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
+   double step   = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   if(step <= 0.0)
+      step = minLot;
+
+   double lots = MathFloor(riskMoney / lossPerLot / step + 1e-9) * step;
+   if(lots < minLot)
+   {
+      double riskAtMin = lossPerLot * minLot;
+      if(!InpAllowMinLotOverRisk)
+      {
+         why = StringFormat("saldo terlalu kecil: lot minimum %.2f berisiko %.2f %s (%.1f%% balance), batas Anda %.2f %s (%.1f%%)",
+                            minLot, riskAtMin, ccy, 100.0 * riskAtMin / balance, riskMoney, ccy, InpRiskPercent);
+         return 0.0;
+      }
+      lots = minLot;
+   }
+   lots = MathMin(lots, maxLot);
+
+   // Jangan pakai lebih dari 80% margin bebas
+   double marginPerLot = 0.0;
+   if(OrderCalcMargin(type, _Symbol, 1.0, price, marginPerLot) && marginPerLot > 0.0)
+   {
+      double freeMargin  = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+      double maxByMargin = MathFloor(freeMargin * 0.8 / marginPerLot / step + 1e-9) * step;
+      if(maxByMargin < minLot)
+      {
+         why = "margin bebas tidak cukup";
+         return 0.0;
+      }
+      lots = MathMin(lots, maxByMargin);
+   }
+   return NormalizeDouble(lots, VolumeDigits(step));
+}
+
+//==================================================================
+// EKSEKUSI
+//==================================================================
+// 1 = berhasil, 0 = gagal sementara (boleh coba lagi), -1 = jangan coba lagi
+int OpenTrade(const int dir, const double atr)
+{
+   MqlTick tick;
+   if(!SymbolInfoTick(_Symbol, tick))
+      return 0;
+
+   double price   = (dir > 0) ? tick.ask : tick.bid;
+   double minDist = MinStopDistance();
+   double slDist  = MathMax(InpSL_ATR * atr, minDist);
+   double sl      = NormalizePrice((dir > 0) ? price - slDist : price + slDist);
+   double tp      = 0.0;
+   if(InpTP_ATR > 0.0)
+   {
+      double tpDist = MathMax(InpTP_ATR * atr, minDist);
+      tp = NormalizePrice((dir > 0) ? price + tpDist : price - tpDist);
+   }
+
+   string why;
+   double lots = CalcLots(dir, price, sl, why);
+   if(lots <= 0.0)
+   {
+      gStatus = "Sinyal " + DirName(dir) + " dilewati: " + why;
+      Print(gStatus);
+      return -1;
+   }
+
+   string comment = "SGEA " + DirName(dir);
+   bool sent = (dir > 0) ? trade.Buy(lots, _Symbol, price, sl, tp, comment)
+                         : trade.Sell(lots, _Symbol, price, sl, tp, comment);
+   uint rc = trade.ResultRetcode();
+   if(!sent || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_DONE_PARTIAL && rc != TRADE_RETCODE_PLACED))
+   {
+      gStatus = "Order " + DirName(dir) + " gagal: " + trade.ResultRetcodeDescription();
+      PrintFormat("%s (kode %u)", gStatus, rc);
+      return 0;
+   }
+
+   PrintFormat("ENTRY %s %.2f lot @ %s | SL %s | TP %s | ATR %s",
+               DirName(dir), lots, DoubleToString(price, _Digits), DoubleToString(sl, _Digits),
+               (tp > 0.0 ? DoubleToString(tp, _Digits) : "-"), DoubleToString(atr, _Digits));
+   gStatus = StringFormat("Entry %s %.2f lot", DirName(dir), lots);
+   return 1;
+}
+
+void TryExecuteSignal(const double atr)
+{
+   // Sinyal hanya berlaku selama candle tempat ia muncul
+   if(iTime(_Symbol, InpSignalTF, 0) != gSignalBarTime)
+   {
+      gSignalDir = 0;
+      return;
+   }
+
+   string reason;
+   int gate = CheckGates(atr, reason);
+   if(gate != GATE_OK)
+   {
+      gStatus = "Sinyal " + DirName(gSignalDir) + " ditahan: " + reason;
+      if(gate == GATE_BLOCK)
+         gSignalDir = 0;
+      return;
+   }
+
+   MqlTick tick;
+   if(!SymbolInfoTick(_Symbol, tick))
+      return;
+   double price = (gSignalDir > 0) ? tick.ask : tick.bid;
+   if(MathAbs(price - gSignalPrice) > InpMaxChaseATR * atr)
+   {
+      gStatus = "Sinyal " + DirName(gSignalDir) + " batal: harga sudah lari terlalu jauh";
+      gSignalDir = 0;
+      return;
+   }
+
+   int res = OpenTrade(gSignalDir, atr);
+   if(res != 0 || ++gSignalTries >= 3)
+      gSignalDir = 0;
+}
+
+//==================================================================
+// MANAJEMEN POSISI: BREAK-EVEN & TRAILING STOP
+//==================================================================
+void ModifySL(const ulong ticket, const double sl, const double tp)
+{
+   if(!trade.PositionModify(ticket, sl, tp))
+      PrintFormat("Gagal geser SL #%I64u: %s", ticket, trade.ResultRetcodeDescription());
+}
+
+void ManagePositions(const double atr)
+{
+   if(!InpUseBreakEven && !InpUseTrailing)
+      return;
+   MqlTick tick;
+   if(!SymbolInfoTick(_Symbol, tick))
+      return;
+   double minDist = MinStopDistance();
+   double minStep = MathMax(0.05 * atr, 10.0 * _Point); // hindari modify terlalu sering
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(!posInfo.SelectByIndex(i) || !IsMine())
+         continue;
+
+      double open  = posInfo.PriceOpen();
+      double sl    = posInfo.StopLoss();
+      double tp    = posInfo.TakeProfit();
+      double newSL = sl;
+
+      if(posInfo.PositionType() == POSITION_TYPE_BUY)
+      {
+         double gain = tick.bid - open;
+         if(InpUseBreakEven && gain >= InpBE_TriggerATR * atr)
+            newSL = MathMax(newSL, open + InpBE_LockATR * atr);
+         if(InpUseTrailing && gain >= InpTrailStartATR * atr)
+            newSL = MathMax(newSL, tick.bid - InpTrailDistATR * atr);
+         newSL = NormalizePrice(newSL);
+         if(newSL > 0.0 && newSL >= sl + minStep && (tick.bid - newSL) >= minDist)
+            ModifySL(posInfo.Ticket(), newSL, tp);
+      }
+      else
+      {
+         double gain = open - tick.ask;
+         if(InpUseBreakEven && gain >= InpBE_TriggerATR * atr)
+         {
+            double be = open - InpBE_LockATR * atr;
+            if(newSL == 0.0 || be < newSL)
+               newSL = be;
+         }
+         if(InpUseTrailing && gain >= InpTrailStartATR * atr)
+         {
+            double trail = tick.ask + InpTrailDistATR * atr;
+            if(newSL == 0.0 || trail < newSL)
+               newSL = trail;
+         }
+         if(newSL > 0.0)
+            newSL = NormalizePrice(newSL);
+         if(newSL > 0.0 && (sl == 0.0 || newSL <= sl - minStep) && (newSL - tick.ask) >= minDist)
+            ModifySL(posInfo.Ticket(), newSL, tp);
+      }
+   }
+}
+
+//==================================================================
+// PANEL INFO DI CHART
+//==================================================================
+void UpdatePanel(const double atr)
+{
+   if(!InpShowPanel)
+      return;
+   if(IsTester() && !MQLInfoInteger(MQL_VISUAL_MODE))
+      return;
+   datetime now = TimeCurrent();
+   if(now == gLastPanel) // maksimal sekali per detik
+      return;
+   gLastPanel = now;
+
+   double closed;
+   int    entries;
+   GetTodayStats(closed, entries);
+   double floating = MyFloatingPnL();
+   double balance  = AccountInfoDouble(ACCOUNT_BALANCE);
+   string ccy      = AccountInfoString(ACCOUNT_CURRENCY);
+   string news;
+   IsNewsBlackout(news);
+
+   MqlTick tick;
+   ZeroMemory(tick);
+   double spread = 0.0;
+   if(SymbolInfoTick(_Symbol, tick))
+      spread = tick.ask - tick.bid;
+
+   // Perkiraan risiko lot minimum untuk SL saat ini, supaya kelihatan apakah saldo cukup
+   string minLotInfo = "-";
+   if(atr > 0.0 && tick.ask > 0.0 && balance > 0.0)
+   {
+      double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+      double slDist = InpSL_ATR * atr;
+      double pnl    = 0.0;
+      if(OrderCalcProfit(ORDER_TYPE_BUY, _Symbol, minLot, tick.ask, tick.ask - slDist, pnl) && pnl < 0.0)
+         minLotInfo = StringFormat("SL ~%s -> lot %.2f berisiko %.2f %s (%.1f%% balance)%s",
+                                   DoubleToString(slDist, _Digits), minLot, -pnl, ccy, -100.0 * pnl / balance,
+                                   (-pnl > balance * InpRiskPercent / 100.0 && !InpAllowMinLotOverRisk) ? "  >> TERLALU BESAR, EA tidak akan entry" : "");
+   }
+
+   string s = "";
+   s += "SmartGoldEA v1.00  |  " + _Symbol + "  " + TfName(InpSignalTF) + "\n";
+   s += "Status  : " + gStatus + "\n";
+   s += "Tren " + TfName(InpTrendTF) + " : " + gTrendText + "\n";
+   s += "ATR     : " + DoubleToString(atr, _Digits) + "   Spread: " + DoubleToString(spread, _Digits)
+      + " (maks " + DoubleToString(InpMaxSpreadATR * atr, _Digits) + ")\n";
+   s += StringFormat("Hari ini: P/L %.2f %s | entry %d/%d | posisi %d/%d\n",
+                     closed + floating, ccy, entries, InpMaxTradesPerDay, CountMyPositions(), InpMaxPositions);
+   s += StringFormat("Risiko  : %.2f%% per trade (~%.2f %s)\n", InpRiskPercent, balance * InpRiskPercent / 100.0, ccy);
+   s += "Lot min : " + minLotInfo + "\n";
+   s += "Berita  : " + gNewsText + "\n";
+   if(gHalted)
+      s += "!!! KILL-SWITCH AKTIF - EA berhenti membuka posisi !!!\n";
+   Comment(s);
+}
+
+//==================================================================
+// EVENT HANDLER
+//==================================================================
+int OnInit()
+{
+   if(InpRiskPercent <= 0.0 || InpRiskPercent > 5.0)
+   {
+      Print("InpRiskPercent harus di antara 0 dan 5");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpFastEMA >= InpSlowEMA)
+   {
+      Print("InpFastEMA harus lebih kecil dari InpSlowEMA");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpSL_ATR <= 0.0 || InpMaxPositions < 1)
+   {
+      Print("InpSL_ATR harus > 0 dan InpMaxPositions >= 1");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(PeriodSeconds(InpTrendTF) < PeriodSeconds(InpSignalTF))
+   {
+      Print("Timeframe tren harus sama atau lebih besar dari timeframe sinyal");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpSessionStartHour < 0 || InpSessionStartHour > 23 || InpSessionEndHour < 0 || InpSessionEndHour > 23 ||
+      InpFridayCloseHour < 0 || InpFridayCloseHour > 23)
+   {
+      Print("Jam harus di antara 0 dan 23");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+
+   trade.SetExpertMagicNumber(InpMagic);
+   trade.SetDeviationInPoints((ulong)InpSlippagePoints);
+   trade.SetTypeFillingBySymbol(_Symbol);
+   trade.LogLevel(LOG_LEVEL_ERRORS);
+
+   hTrendEMA = iMA(_Symbol, InpTrendTF, InpTrendEMA, 0, MODE_EMA, PRICE_CLOSE);
+   hFastEMA  = iMA(_Symbol, InpSignalTF, InpFastEMA, 0, MODE_EMA, PRICE_CLOSE);
+   hSlowEMA  = iMA(_Symbol, InpSignalTF, InpSlowEMA, 0, MODE_EMA, PRICE_CLOSE);
+   hRSI      = iRSI(_Symbol, InpSignalTF, InpRSIPeriod, PRICE_CLOSE);
+   hADX      = iADX(_Symbol, InpSignalTF, InpADXPeriod);
+   hATR      = iATR(_Symbol, InpSignalTF, InpATRPeriod);
+   if(hTrendEMA == INVALID_HANDLE || hFastEMA == INVALID_HANDLE || hSlowEMA == INVALID_HANDLE ||
+      hRSI == INVALID_HANDLE || hADX == INVALID_HANDLE || hATR == INVALID_HANDLE)
+   {
+      Print("Gagal membuat indikator, error ", GetLastError());
+      return INIT_FAILED;
+   }
+
+   gPeakKey = "SGEA_PEAK_" + (string)InpMagic + "_" + _Symbol;
+   if(IsTester())
+      GlobalVariableDel(gPeakKey); // setiap backtest mulai dari nol
+
+   PrintFormat("SmartGoldEA aktif di %s (%s). Risiko %.2f%%/trade, batas rugi harian %.1f%%, kill-switch %.1f%%.",
+               _Symbol, TfName(InpSignalTF), InpRiskPercent, InpMaxDailyLossPct, InpMaxDrawdownPct);
+   return INIT_SUCCEEDED;
+}
+
+void OnDeinit(const int reason)
+{
+   if(hTrendEMA != INVALID_HANDLE) IndicatorRelease(hTrendEMA);
+   if(hFastEMA  != INVALID_HANDLE) IndicatorRelease(hFastEMA);
+   if(hSlowEMA  != INVALID_HANDLE) IndicatorRelease(hSlowEMA);
+   if(hRSI      != INVALID_HANDLE) IndicatorRelease(hRSI);
+   if(hADX      != INVALID_HANDLE) IndicatorRelease(hADX);
+   if(hATR      != INVALID_HANDLE) IndicatorRelease(hATR);
+   Comment("");
+}
+
+void OnTick()
+{
+   double atr = GetATR();
+   if(atr <= 0.0)
+   {
+      gStatus = "Menunggu data ATR...";
+      UpdatePanel(0.0);
+      return;
+   }
+
+   UpdateKillSwitch();
+   ManagePositions(atr);
+
+   if(IsWeekendWindow())
+   {
+      if(CountMyPositions() > 0)
+         CloseAllMyPositions("tutup sebelum weekend");
+      gSignalDir = 0;
+      gStatus = "Menjelang weekend: posisi EA ditutup, tidak entry";
+      UpdatePanel(atr);
+      return;
+   }
+
+   // Sinyal dihitung sekali per candle baru, dari candle yang baru saja close
+   datetime barTime = iTime(_Symbol, InpSignalTF, 0);
+   if(barTime > 0 && barTime != gLastBarTime)
+   {
+      bool firstBar = (gLastBarTime == 0);
+      gLastBarTime  = barTime;
+      gSignalDir    = 0;
+      if(!firstBar) // jangan entry dari sinyal lama saat EA baru dipasang
+      {
+         double ref;
+         string note;
+         int dir = ComputeSignal(atr, ref, note);
+         gStatus = note;
+         if(dir != 0)
+         {
+            gSignalDir     = dir;
+            gSignalPrice   = ref;
+            gSignalBarTime = barTime;
+            gSignalTries   = 0;
+         }
+      }
+   }
+
+   if(gSignalDir != 0)
+      TryExecuteSignal(atr);
+
+   UpdatePanel(atr);
+}
+
+// Skor untuk optimasi di Strategy Tester (pilih "Custom max")
+double OnTester()
+{
+   double trades = TesterStatistics(STAT_TRADES);
+   if(trades < 30)
+      return 0.0; // terlalu sedikit trade = hasil tidak bisa dipercaya
+   double pf = TesterStatistics(STAT_PROFIT_FACTOR);
+   double rf = TesterStatistics(STAT_RECOVERY_FACTOR);
+   return pf * rf;
+}
+//+------------------------------------------------------------------+
