@@ -1,0 +1,311 @@
+#!/usr/bin/env bash
+# =====================================================================
+# sgea: perintah pengelola SmartGoldEA di VPS, untuk dipakai dari
+# Termux/SSH tanpa Remote Desktop. Dipasang oleh setup-mt5.sh ke
+# /usr/local/bin/sgea. Jalankan sebagai root.
+#
+#   sgea login    login akun MT5 dan jalankan EA otomatis (MT5 tanpa layar)
+#   sgea status   ringkasan MT5, akun, bot, dan link dashboard
+#   sgea log      log terbaru MT5 dan EA
+#   sgea restart  jalankan ulang MT5
+#   sgea stop     hentikan MT5 (misalnya untuk membukanya lewat Remote Desktop)
+#   sgea update   ambil versi terbaru EA, dashboard, dan perintah ini
+# =====================================================================
+set -euo pipefail
+
+REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/ricko130911/Airdrop/claude/serene-noether-lo9r7m/exness-bot}"
+TRADER="${TRADER:-trader}"
+HOME_T="${HOME_T:-/home/$TRADER}"
+PREFIX="$HOME_T/.mt5"
+MT5_DIR="$PREFIX/drive_c/Program Files/MetaTrader 5"
+EXP_DIR="$MT5_DIR/MQL5/Experts"
+INI_DIR="$PREFIX/drive_c/sgea"
+INI="$INI_DIR/login.ini"
+RUNNER="$HOME_T/run-mt5-headless.sh"
+UNIT=/etc/systemd/system/sgea-mt5.service
+ENV_FILE=/etc/sgea-dashboard.env
+DASH_DIR=/opt/sgea-dashboard
+STATUS_FILE="$PREFIX/drive_c/users/$TRADER/AppData/Roaming/MetaQuotes/Terminal/Common/Files/sgea_status.json"
+
+ok()   { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
+info() { printf '\033[1;35m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
+die()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
+as_trader() {
+  runuser -u "$TRADER" -- env HOME="$HOME_T" USER="$TRADER" WINEPREFIX="$PREFIX" \
+    WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" "$@"
+}
+need_root() { [ "$(id -u)" -eq 0 ] || die "Jalankan sebagai root."; }
+need_mt5()  { [ -f "$MT5_DIR/terminal64.exe" ] || die "MT5 belum terpasang. Jalankan dulu: bash setup-mt5.sh"; }
+
+# File log terbaru di sebuah folder (log MT5 berformat UTF-16)
+latest_log() {
+  local f newest=""
+  for f in "$1"/*.log; do
+    [ -e "$f" ] || continue
+    if [ -z "$newest" ] || [ "$f" -nt "$newest" ]; then newest="$f"; fi
+  done
+  printf '%s' "$newest"
+}
+log_text() {
+  if [ -n "${1:-}" ] && [ -f "$1" ]; then
+    iconv -f UTF-16LE -t UTF-8 "$1" 2>/dev/null | sed -e '1s/^\xEF\xBB\xBF//' -e 's/\r$//' || true
+  fi
+}
+status_file() {
+  if [ -f "$STATUS_FILE" ]; then printf '%s' "$STATUS_FILE"
+  else find "$PREFIX" -name sgea_status.json -print -quit 2>/dev/null || true
+  fi
+}
+
+# MT5 tanpa layar sebagai service systemd: jalan otomatis 24 jam, juga setelah VPS restart
+ensure_service() {
+  cat > "$RUNNER" <<'EOF'
+#!/bin/bash
+# Dijalankan oleh sgea-mt5.service: MT5 tanpa layar, login dan EA dari C:\sgea\login.ini
+export WINEPREFIX="$HOME/.mt5" WINEDEBUG=-all
+cd "$WINEPREFIX/drive_c/Program Files/MetaTrader 5" || exit 1
+exec xvfb-run -a -s "-screen 0 1280x800x24" wine terminal64.exe /portable '/config:C:\sgea\login.ini'
+EOF
+  chmod 755 "$RUNNER"
+  chown "$TRADER:$TRADER" "$RUNNER"
+  cat > "$UNIT" <<EOF
+[Unit]
+Description=MetaTrader 5 tanpa layar (SmartGoldEA)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$TRADER
+Environment=HOME=$HOME_T
+ExecStart=$RUNNER
+Restart=always
+RestartSec=20
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+}
+
+stop_mt5() {
+  systemctl stop sgea-mt5 2>/dev/null || true
+  as_trader wineserver -k >/dev/null 2>&1 || true # juga MT5 yang dibuka lewat Remote Desktop
+  sleep 2
+}
+
+compile_ea() {
+  [ -f "$MT5_DIR/metaeditor64.exe" ] || { warn "MetaEditor tidak ditemukan."; return 1; }
+  rm -f "$EXP_DIR/SmartGoldEA.ex5"
+  as_trader timeout 300 xvfb-run -a wine "$MT5_DIR/metaeditor64.exe" \
+    '/compile:C:\Program Files\MetaTrader 5\MQL5\Experts\SmartGoldEA.mq5' \
+    '/inc:C:\Program Files\MetaTrader 5\MQL5' /log >/dev/null 2>&1 || true
+  if [ -f "$EXP_DIR/SmartGoldEA.ex5" ]; then ok "EA berhasil di-compile."; return 0; fi
+  warn "Compile gagal. Ringkasan log compile:"
+  log_text "$EXP_DIR/SmartGoldEA.log" | grep -iE "error|result" | tail -n 15 || true
+  return 1
+}
+
+# Tunggu sampai login berhasil/gagal dan EA mengirim data
+wait_login() {
+  local login=$1 start=$2 bfile=$3 blines=$4 jdir="$MT5_DIR/logs" f new sf authed=0 noconn=0
+  for _ in $(seq 1 40); do
+    sleep 3
+    f=$(latest_log "$jdir")
+    if [ -n "$f" ] && [ "$f" = "$bfile" ]; then new=$(log_text "$f" | tail -n +"$((blines + 1))")
+    else new=$(log_text "$f"); fi
+    if grep -q "'$login': authorization on .* failed" <<<"$new"; then
+      warn "Login DITOLAK oleh server:"
+      grep "'$login': authorization on" <<<"$new" | tail -n 2 || true
+      cat <<'EOF'
+Penyebab umum:
+ - Password salah, atau yang dipakai password read-only (investor).
+   Buat ulang di Personal Area Exness: akun -> Settings -> Trading password.
+ - Nomor login atau nama server salah ketik.
+Coba lagi dengan: sgea login
+EOF
+      return 1
+    fi
+    if [ "$authed" -eq 0 ] && grep -q "'$login': authorized on" <<<"$new"; then
+      authed=1
+      ok "Login berhasil: $(grep -o "authorized on [^ ]*" <<<"$new" | tail -n 1 || true)"
+    fi
+    if grep -q "no connection" <<<"$new"; then noconn=1; fi
+    sf=$(status_file)
+    if [ -n "$sf" ] && [ "$(stat -c %Y "$sf")" -ge "$start" ] && grep -q "\"login\"[[:space:]]*:[[:space:]]*${login}[^0-9]" "$sf"; then
+      ok "SmartGoldEA berjalan dan mengirim data ke dashboard."
+      echo
+      cmd_status
+      return 0
+    fi
+  done
+  if [ "$authed" -eq 1 ]; then
+    warn "Login berhasil, tetapi EA belum mengirim data. Lihat detailnya dengan: sgea log"
+    echo "Kemungkinan: EA belum ter-compile, atau simbol $SYM tidak ada di akun ini."
+  else
+    warn "Belum ada konfirmasi login setelah 2 menit. Lihat detailnya dengan: sgea log"
+    if [ "$noconn" -eq 1 ]; then
+      echo "MT5 tidak bisa terhubung ke server. Cek ejaan nama server."
+    fi
+    echo "Kalau server Exness tidak dikenal MT5, tambahkan sekali lewat Remote Desktop:"
+    echo "File -> Open an Account -> cari Exness -> Connect with an existing trade account."
+  fi
+  return 1
+}
+
+cmd_login() {
+  need_root
+  need_mt5
+  local login server pass
+  read -rp "Nomor login MT5                 : " login
+  [[ "$login" =~ ^[0-9]+$ ]] || die "Nomor login harus berupa angka."
+  read -rp "Server [Exness-MT5Trial14]      : " server
+  server="${server:-Exness-MT5Trial14}"
+  read -rsp "Password trading (tidak tampil) : " pass
+  echo
+  [ -n "$pass" ] || die "Password tidak boleh kosong."
+  read -rp "Simbol [XAUUSDm]                : " SYM
+  SYM="${SYM:-XAUUSDm}"
+  read -rp "Timeframe [M15]                 : " TF
+  TF="${TF:-M15}"
+
+  if [ ! -f "$EXP_DIR/SmartGoldEA.ex5" ]; then
+    info "Meng-compile SmartGoldEA..."
+    compile_ea || warn "MT5 tetap dijalankan, tetapi EA tidak akan aktif sebelum ter-compile."
+  fi
+
+  install -d -o "$TRADER" -g "$TRADER" -m 700 "$INI_DIR"
+  # File startup MT5: login otomatis + pasang EA ke chart + izinkan Algo Trading
+  printf '%s\r\n' \
+    "[Common]" "Login=$login" "Password=$pass" "Server=$server" "KeepPrivate=1" "" \
+    "[Experts]" "AllowLiveTrading=1" "AllowDllImport=0" "Enabled=1" "Account=0" "Profile=0" "" \
+    "[StartUp]" "Expert=SmartGoldEA" "Symbol=$SYM" "Period=$TF" "ShutdownTerminal=0" > "$INI"
+  chown "$TRADER:$TRADER" "$INI"
+  chmod 600 "$INI"
+
+  ensure_service
+  stop_mt5
+  local start bfile blines
+  start=$(date +%s)
+  bfile=$(latest_log "$MT5_DIR/logs")
+  blines=$(log_text "$bfile" | wc -l)
+  systemctl enable sgea-mt5 >/dev/null 2>&1
+  systemctl restart sgea-mt5
+  info "MT5 dibuka tanpa layar dan login ke $server (maksimal 2 menit)..."
+  wait_login "$login" "$start" "$bfile" "$blines"
+}
+
+cmd_status() {
+  local sf ip tok port
+  echo "MT5 tanpa layar : $(systemctl is-active sgea-mt5 2>/dev/null || true)"
+  echo "Dashboard       : $(systemctl is-active sgea-dashboard 2>/dev/null || true)"
+  sf=$(status_file)
+  if [ -n "$sf" ]; then
+    python3 - "$sf" <<'PY' || warn "Data status belum bisa dibaca."
+import json, os, sys, time
+p = sys.argv[1]
+with open(p, encoding="utf-8", errors="replace") as fh:
+    d = json.load(fh)
+age = time.time() - os.path.getmtime(p)
+a, b, t = d.get("account", {}), d.get("bot", {}), d.get("today", {})
+print(f"Akun            : {a.get('login')} @ {a.get('server')} ({'demo' if a.get('demo') else 'REAL'})")
+print(f"Balance/Equity  : {a.get('balance')} / {a.get('equity')} {a.get('currency')}")
+print(f"P/L hari ini    : {round((t.get('closed') or 0) + (t.get('floating') or 0), 2)}")
+print(f"Posisi terbuka  : {len(d.get('positions', []))}")
+print(f"Algo Trading    : {'aktif' if b.get('algo') else 'MATI'}")
+print(f"Status bot      : {b.get('status')}")
+print(f"Data terakhir   : {int(age)} detik lalu" + ("  << MT5/EA mungkin berhenti, cek: sgea log" if age > 30 else ""))
+PY
+  else
+    warn "Belum ada data dari EA (belum login atau EA belum jalan)."
+  fi
+  if [ -f "$ENV_FILE" ]; then
+    ip=$(hostname -I | awk '{print $1}')
+    tok=$(grep '^SGEA_TOKEN=' "$ENV_FILE" | cut -d= -f2)
+    port=$(grep '^SGEA_PORT=' "$ENV_FILE" | cut -d= -f2)
+    echo "Dashboard URL   : http://$ip:$port/?key=$tok"
+  fi
+}
+
+cmd_log() {
+  echo "--- Journal MT5 (25 baris terakhir) ---"
+  log_text "$(latest_log "$MT5_DIR/logs")" | tail -n 25
+  echo
+  echo "--- Log EA (25 baris terakhir) ---"
+  log_text "$(latest_log "$MT5_DIR/MQL5/Logs")" | tail -n 25
+}
+
+cmd_restart() {
+  need_root
+  need_mt5
+  [ -f "$INI" ] || die "Belum login. Jalankan dulu: sgea login"
+  ensure_service
+  stop_mt5
+  systemctl enable sgea-mt5 >/dev/null 2>&1
+  systemctl restart sgea-mt5
+  ok "MT5 dijalankan ulang. Cek dalam 1 menit dengan: sgea status"
+}
+
+cmd_stop() {
+  need_root
+  stop_mt5
+  systemctl disable sgea-mt5 >/dev/null 2>&1 || true
+  ok "MT5 dihentikan dan tidak jalan otomatis lagi. Hidupkan kembali dengan: sgea restart"
+}
+
+cmd_update() {
+  need_root
+  need_mt5
+  local was
+  was=$(systemctl is-active sgea-mt5 2>/dev/null || true)
+  info "Mengambil versi terbaru dari GitHub..."
+  as_trader mkdir -p "$EXP_DIR"
+  as_trader wget -qO "$EXP_DIR/SmartGoldEA.mq5" "$REPO_RAW/SmartGoldEA.mq5"
+  if [ -d "$DASH_DIR" ]; then
+    wget -qO "$DASH_DIR/server.py" "$REPO_RAW/dashboard/server.py"
+    wget -qO "$DASH_DIR/index.html" "$REPO_RAW/dashboard/index.html"
+    systemctl restart sgea-dashboard || true
+  fi
+  stop_mt5
+  compile_ea || true
+  if [ "$was" = "active" ]; then
+    ensure_service
+    systemctl restart sgea-mt5
+  fi
+  # Ganti perintah ini sendiri lewat rename supaya proses yang sedang jalan tidak rusak
+  if wget -qO /usr/local/bin/sgea.new "$REPO_RAW/vps/sgea.sh"; then
+    chmod 755 /usr/local/bin/sgea.new
+    mv -f /usr/local/bin/sgea.new /usr/local/bin/sgea
+  fi
+  ok "Update selesai."
+}
+
+usage() {
+  cat <<'EOF'
+Pemakaian: sgea <perintah>
+
+  login    login akun MT5 dan jalankan SmartGoldEA otomatis (tanpa Remote Desktop)
+  status   ringkasan MT5, akun, bot, dan link dashboard
+  log      log terbaru MT5 dan EA
+  restart  jalankan ulang MT5
+  stop     hentikan MT5 (misalnya untuk dibuka lewat Remote Desktop)
+  update   ambil versi terbaru EA, dashboard, dan perintah ini
+EOF
+}
+
+main() {
+  case "${1:-}" in
+    login)    cmd_login ;;
+    status)   cmd_status ;;
+    log|logs) cmd_log ;;
+    restart)  cmd_restart ;;
+    stop)     cmd_stop ;;
+    update)   cmd_update ;;
+    *)        usage ;;
+  esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

@@ -12,6 +12,7 @@
 #     lewat aplikasi Remote Desktop
 #   - Wine + MetaTrader 5, dan SmartGoldEA di folder Experts
 #   - Dashboard web (service systemd) di port 8080 dengan kunci akses
+#   - Perintah "sgea" untuk login MT5 dan mengelola bot dari Termux/SSH
 #
 # Aman dijalankan ulang. Ringkasan login disimpan di /root/sgea-info.txt
 # =====================================================================
@@ -20,7 +21,7 @@ set -euo pipefail
 REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/ricko130911/Airdrop/claude/serene-noether-lo9r7m/exness-bot}"
 TRADER="${TRADER:-trader}"
 DASH_PORT="${DASH_PORT:-8080}"
-MT5_URL="https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe"
+MT5_URL="${MT5_URL:-https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe}"
 HOME_T="/home/$TRADER"
 PREFIX="$HOME_T/.mt5"
 MT5_DIR="$PREFIX/drive_c/Program Files/MetaTrader 5"
@@ -146,6 +147,9 @@ if [ -f "$MT5_DIR/metaeditor64.exe" ]; then
     warn "Compile otomatis gagal. Compile manual di MT5: tekan F4 (MetaEditor), buka SmartGoldEA, tekan F7."
   fi
 fi
+wget -qO /usr/local/bin/sgea "$REPO_RAW/vps/sgea.sh"
+chmod 755 /usr/local/bin/sgea
+echo "Perintah 'sgea' terpasang (login MT5 dan kelola bot dari Termux)."
 
 # ---------------------------------------------------------------------
 say "7/8 Membuat shortcut dan autostart MT5"
@@ -240,17 +244,15 @@ say "SELESAI"
 cat "$INFO"
 cat <<'EOF'
 
-Langkah berikutnya:
- 1. Di HP, buka aplikasi Remote Desktop, tambah PC dengan IP di atas,
-    login dengan user dan password di atas.
- 2. MT5 terbuka otomatis. Kalau tidak, klik ikon "MetaTrader 5 (Bot)".
- 3. Di MT5: File -> Login to Trade Account -> isi login, password trading,
-    dan server akun Exness Anda.
- 4. Buka chart XAUUSDm M15, seret SmartGoldEA ke chart, centang
-    "Allow Algo Trading", lalu nyalakan tombol Algo Trading.
- 5. Buka alamat Dashboard di browser HP.
- 6. Selesai memakai Remote Desktop: cukup tutup aplikasinya (disconnect).
-    JANGAN pilih Log Out, karena MT5 ikut tertutup.
+Langkah berikutnya (cukup dari Termux):
+ 1. Ketik:  sgea login
+    Isi nomor login, server, dan password trading akun Exness.
+    MT5 berjalan tanpa layar, login, dan memasang SmartGoldEA otomatis.
+ 2. Buka alamat Dashboard di browser HP.
+ 3. Cek kapan saja dengan:  sgea status   (log: sgea log)
+
+Remote Desktop (user dan password di atas) hanya cadangan, bila ingin
+melihat tampilan MT5. Jalankan "sgea stop" dulu sebelum membuka MT5 di sana.
 
 Ringkasan ini bisa dilihat lagi dengan: cat /root/sgea-info.txt
 EOF

@@ -167,19 +167,48 @@ bash setup-mt5.sh
 Kalau koneksi SSH putus, login lagi dan ketik `tmux attach -t setup`.
 Di akhir, skrip menampilkan (dan menyimpan di `/root/sgea-info.txt`):
 
-- alamat, user, dan password **Remote Desktop**
 - alamat **dashboard** `http://IP:8080/?key=...`
+- alamat, user, dan password **Remote Desktop** (cadangan)
 
-Lalu:
+### Login MT5 dari Termux (tanpa Remote Desktop)
 
-1. Install aplikasi **Remote Desktop** dari Play Store (buatan Microsoft), tambah PC
+```bash
+sgea login
+```
+
+Isi nomor login, server (misalnya `Exness-MT5Trial14`), dan **password trading**.
+Password tidak tampil saat diketik. Perintah ini:
+
+- menulis file startup MT5 (`C:\sgea\login.ini`, hanya bisa dibaca user `trader`)
+  berisi login, server, dan perintah untuk memasang SmartGoldEA di chart XAUUSDm M15
+  dengan Algo Trading menyala
+- menjalankan MT5 **tanpa layar** sebagai service systemd (`sgea-mt5`), yang otomatis
+  jalan lagi setelah VPS restart
+- menunggu sampai login berhasil atau ditolak, lalu menampilkan hasilnya
+
+| Perintah | Fungsi |
+|---|---|
+| `sgea status` | Ringkasan: MT5, akun, equity, status bot, link dashboard |
+| `sgea log` | 25 baris terakhir log MT5 dan log EA |
+| `sgea restart` | Jalankan ulang MT5 |
+| `sgea stop` | Hentikan MT5 (juga tidak jalan otomatis lagi) |
+| `sgea update` | Ambil versi terbaru EA, dashboard, dan perintah `sgea` |
+
+Kalau MT5 tidak mengenal server Exness (login tidak terkonfirmasi), tambahkan server
+sekali lewat Remote Desktop: **File → Open an Account → cari Exness → Connect with an
+existing trade account**. Setelah itu jalankan `sgea login` lagi.
+
+### Remote Desktop (cadangan, bila ingin melihat tampilan MT5)
+
+1. Jalankan `sgea stop` dulu. Satu folder MT5 hanya bisa dibuka satu kali.
+2. Install aplikasi **Remote Desktop** dari Play Store (buatan Microsoft), tambah PC
    dengan IP VPS, lalu login dengan user `trader` dan password dari skrip.
-2. MT5 terbuka otomatis. Login ke akun Exness (**File → Login to Trade Account**).
-3. Buka chart **XAUUSDm M15**, seret **SmartGoldEA** ke chart, centang **Allow Algo
-   Trading**, lalu nyalakan tombol **Algo Trading**.
-4. Selesai? Cukup tutup aplikasi Remote Desktop (**disconnect**). **Jangan Log Out**,
-   karena MT5 ikut tertutup. Setelah VPS restart, login Remote Desktop sekali lagi supaya
-   MT5 jalan kembali.
+3. Klik ikon **MetaTrader 5 (Bot)**.
+4. Selesai? Tutup aplikasi Remote Desktop (**disconnect**), jangan **Log Out**. Untuk
+   kembali ke mode tanpa layar, jalankan `sgea restart`.
+
+EA versi 1.11 punya **kunci instance**: kalau SmartGoldEA tidak sengaja terpasang di dua
+chart dengan simbol dan magic number yang sama, hanya satu yang berjalan.
 
 Spesifikasi yang disarankan: **minimal 2 GB RAM**, x86_64. Di VPS 1 GB, skrip menambah
 swap, tetapi MT5 akan lambat.
@@ -204,6 +233,7 @@ Tambahkan `&demo=1` di URL untuk melihat mode simulasi kapan saja.
 Perintah berguna di VPS:
 
 ```bash
+sgea status                         # ringkasan bot + link dashboard
 systemctl status sgea-dashboard     # cek dashboard
 journalctl -u sgea-dashboard -f     # log dashboard
 cat /root/sgea-info.txt             # lihat lagi password & link

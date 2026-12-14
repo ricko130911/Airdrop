@@ -7,7 +7,7 @@
 //| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
 //+------------------------------------------------------------------+
 #property copyright   "SmartGoldEA"
-#property version     "1.10"
+#property version     "1.11"
 #property description "Trend-pullback EA (EMA + RSI + ADX + ATR)."
 #property description "Risiko % per trade, batas rugi harian, kill-switch drawdown,"
 #property description "filter spread/sesi/berita, break-even dan trailing stop."
@@ -15,6 +15,8 @@
 
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
+
+#define EA_VERSION "1.11"
 
 //==================================================================
 // INPUT
@@ -98,6 +100,9 @@ string   gTrendText = "-";
 string   gNewsText  = "-";
 bool     gHalted    = false;
 string   gPeakKey   = "";
+string   gLockKey   = "";   // kunci agar EA tidak berjalan ganda di simbol yang sama
+string   gBeatKey   = "";
+double   gInstanceId = 0.0;
 
 datetime gNewsTimes[];
 string   gNewsNames[];
@@ -815,7 +820,7 @@ void UpdatePanel(const double atr)
    }
 
    string s = "";
-   s += "SmartGoldEA v1.10  |  " + _Symbol + "  " + TfName(InpSignalTF) + "\n";
+   s += "SmartGoldEA v" + EA_VERSION + "  |  " + _Symbol + "  " + TfName(InpSignalTF) + "\n";
    s += "Status  : " + gStatus + "\n";
    s += "Tren " + TfName(InpTrendTF) + " : " + gTrendText + "\n";
    s += "ATR     : " + DoubleToString(atr, _Digits) + "   Spread: " + DoubleToString(spread, _Digits)
@@ -876,7 +881,7 @@ string BuildStatusJson()
    string newsInfo;
    bool   newsBlock = IsNewsBlackout(newsInfo);
 
-   string j = "{\"v\":1,\"version\":\"1.10\"";
+   string j = "{\"v\":1,\"version\":\"" + EA_VERSION + "\"";
    j += ",\"time\":" + IntegerToString((long)TimeCurrent());
    j += ",\"symbol\":" + JStr(_Symbol) + ",\"tf\":" + JStr(TfName(InpSignalTF)) + ",\"trendTf\":" + JStr(TfName(InpTrendTF));
    j += ",\"digits\":" + IntegerToString(d);
@@ -1041,6 +1046,48 @@ void WriteStatusJson()
 }
 
 //==================================================================
+// KUNCI INSTANCE
+// Mencegah EA yang sama berjalan dua kali di satu simbol, misalnya saat
+// MT5 dibuka ulang dan chart lama + chart startup sama-sama memuat EA.
+// Memakai global variable sementara (hilang saat MT5 ditutup) + detak
+// jantung tiap detik.
+//==================================================================
+bool HoldsLock()
+{
+   if(IsTester())
+      return true;
+   return (GlobalVariableCheck(gLockKey) && GlobalVariableGet(gLockKey) == gInstanceId);
+}
+
+bool AcquireLock()
+{
+   if(IsTester())
+      return true;
+   MathSrand((int)GetTickCount() ^ (int)ChartID());
+   gInstanceId = 1.0 + MathRand() * 32768.0 + MathRand();
+   GlobalVariableTemp(gLockKey);
+   GlobalVariableTemp(gBeatKey);
+   if(!GlobalVariableSetOnCondition(gLockKey, gInstanceId, 0.0))
+   {
+      // Kunci dipegang instance lain: ambil alih hanya bila detaknya berhenti > 15 detik
+      double owner = GlobalVariableGet(gLockKey);
+      double beat  = GlobalVariableGet(gBeatKey);
+      if((double)TimeLocal() - beat < 15.0)
+         return false;
+      if(!GlobalVariableSetOnCondition(gLockKey, gInstanceId, owner))
+         return false;
+   }
+   GlobalVariableSet(gBeatKey, (double)TimeLocal());
+   return true;
+}
+
+void ReleaseLock()
+{
+   if(!IsTester() && gLockKey != "")
+      GlobalVariableSetOnCondition(gLockKey, 0.0, gInstanceId);
+}
+
+//==================================================================
 // EVENT HANDLER
 //==================================================================
 int OnInit()
@@ -1094,8 +1141,16 @@ int OnInit()
    if(IsTester())
       GlobalVariableDel(gPeakKey); // setiap backtest mulai dari nol
 
-   if(InpExportDashboard && !IsTester())
-      EventSetTimer(1);
+   gLockKey = "SGEA_LOCK_" + (string)InpMagic + "_" + _Symbol;
+   gBeatKey = gLockKey + "_T";
+   if(!AcquireLock())
+   {
+      PrintFormat("SmartGoldEA (magic %I64u) sudah berjalan di chart %s lain. Instance ini dimatikan agar tidak trading ganda.",
+                  InpMagic, _Symbol);
+      return INIT_FAILED;
+   }
+   if(!IsTester())
+      EventSetTimer(1); // detak kunci + kirim data ke dashboard
 
    PrintFormat("SmartGoldEA aktif di %s (%s). Risiko %.2f%%/trade, batas rugi harian %.1f%%, kill-switch %.1f%%.",
                _Symbol, TfName(InpSignalTF), InpRiskPercent, InpMaxDailyLossPct, InpMaxDrawdownPct);
@@ -1105,6 +1160,7 @@ int OnInit()
 void OnDeinit(const int reason)
 {
    EventKillTimer();
+   ReleaseLock();
    if(hTrendEMA != INVALID_HANDLE) IndicatorRelease(hTrendEMA);
    if(hFastEMA  != INVALID_HANDLE) IndicatorRelease(hFastEMA);
    if(hSlowEMA  != INVALID_HANDLE) IndicatorRelease(hSlowEMA);
@@ -1116,6 +1172,8 @@ void OnDeinit(const int reason)
 
 void OnTick()
 {
+   if(!HoldsLock())
+      return;
    double atr = GetATR();
    if(atr <= 0.0)
    {
@@ -1169,6 +1227,13 @@ void OnTick()
 // Kirim status ke dashboard tiap detik (juga saat tidak ada tick)
 void OnTimer()
 {
+   if(!HoldsLock())
+   {
+      Print("SmartGoldEA: instance lain sudah mengambil alih simbol ini. Instance ini berhenti.");
+      ExpertRemove();
+      return;
+   }
+   GlobalVariableSet(gBeatKey, (double)TimeLocal());
    if(InpExportDashboard)
       WriteStatusJson();
 }
