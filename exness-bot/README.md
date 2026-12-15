@@ -67,7 +67,7 @@ Semua sinyal dihitung dari candle yang **sudah close**, jadi tidak ada repaint.
 | Rugi beruntun | 3x → jeda 6 jam | Mencegah "balas dendam" ke pasar |
 | Maks entry per hari | 10 | Mencegah overtrading |
 | Filter spread | maks 0.15 x ATR dan maks 20% jarak TP | Tidak entry saat spread melebar |
-| Filter sesi | 01:00–20:00 jam server (08:00–03:00 WIB) | Sesi Asia akhir, London, dan New York |
+| Jam trading | 24 jam (`InpTrade24h`) | Entry kapan saja selama pasar buka. Spread melebar saat pergantian hari dan pasar sepi tetap disaring oleh filter spread |
 | Filter berita | 30 menit sebelum/sesudah berita USD high-impact | Pakai kalender ekonomi bawaan MT5 (hanya di live/demo) |
 | Weekend | Jumat 20:00 jam server | Tutup posisi EA sebelum pasar tutup |
 | Magic number | 20261214 | EA **tidak menyentuh** posisi manual Anda |
@@ -156,7 +156,8 @@ backtest. Setelah itu baru pertimbangkan akun real dengan risiko kecil.
 | `InpTakeProfitATR` | 0.5 | Jarak TP dalam kelipatan ATR (0 = tanpa TP) |
 | `InpTPMinPrice` / `InpTPMaxPrice` | 3.0 / 5.0 | TP dijepit ke rentang ini, dalam jarak harga ($ per ons). 0 = tanpa batas |
 | `InpBE_TriggerTP` | 0.6 | Break-even saat profit sudah 60% dari jarak TP (0 = hanya pakai `InpBE_TriggerATR`) |
-| `InpTradeStartHour` / `InpTradeEndHour` | 1 / 20 | Jam entry, jam server (cek jam di Market Watch MT5) |
+| `InpTrade24h` | true | Trading 24 jam. Set false untuk memakai jam di bawah |
+| `InpTradeStartHour` / `InpTradeEndHour` | 1 / 20 | Jam entry, jam server (cek jam di Market Watch MT5), hanya bila `InpTrade24h` = false |
 | `InpMaxEntriesPerDay` | 10 | Maks entry per hari (0 = tanpa batas) |
 | `InpDirection` | BUY dan SELL | Bisa dibatasi hanya BUY atau hanya SELL |
 | `InpUseMomentum` | true | Mode agresif momentum M5 (false = hanya pullback M15) |

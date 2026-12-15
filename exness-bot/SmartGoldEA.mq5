@@ -7,7 +7,7 @@
 //| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
 //+------------------------------------------------------------------+
 #property copyright   "SmartGoldEA"
-#property version     "1.13"
+#property version     "1.14"
 #property description "Trend-pullback M15 + momentum breakout M5, TP cepat $3-5 (EMA, RSI, ADX, ATR, volume)."
 #property description "Risiko % per trade, batas rugi harian, kill-switch drawdown,"
 #property description "filter spread/sesi/berita, break-even dan trailing stop."
@@ -16,7 +16,7 @@
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
 
-#define EA_VERSION "1.13"
+#define EA_VERSION "1.14"
 
 // TP kecil gampang termakan spread dan harga yang sudah lari, jadi keduanya dibatasi relatif ke jarak TP
 #define SPREAD_MAX_TP 0.20 // spread maks 20% dari jarak TP
@@ -92,7 +92,8 @@ input double InpTrailDistATR        = 1.5;    // Jarak trailing (x ATR)
 
 input group "=== Filter ==="
 input double InpMaxSpreadATR        = 0.15;   // Spread maks (x ATR)
-input bool   InpUseSession          = true;   // Hanya entry di jam tertentu
+input bool   InpTrade24h            = true;   // Trading 24 jam (jam mulai/selesai di bawah diabaikan)
+input bool   InpUseSession          = true;   // Hanya entry di jam tertentu (bila InpTrade24h = false)
 input int    InpTradeStartHour      = 1;      // Jam mulai entry (jam server, 1 = 08:00 WIB)
 input int    InpTradeEndHour        = 20;     // Jam selesai entry (jam server, 20 = 03:00 WIB)
 input bool   InpUseNewsFilter       = true;   // Hindari berita high-impact (kalender MT5, hanya live)
@@ -356,7 +357,7 @@ int ConsecutiveLosses(datetime &lastLossTime)
 
 bool InSession()
 {
-   if(!InpUseSession || InpTradeStartHour == InpTradeEndHour)
+   if(InpTrade24h || !InpUseSession || InpTradeStartHour == InpTradeEndHour)
       return true;
    MqlDateTime dt;
    TimeToStruct(TimeCurrent(), dt);
@@ -1150,7 +1151,7 @@ string BuildStatusJson()
    j += ",\"halted\":" + JBool(gHalted);
    j += ",\"algo\":" + JBool(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0 && MQLInfoInteger(MQL_TRADE_ALLOWED) != 0);
    j += ",\"signal\":" + IntegerToString(gSignalDir);
-   j += ",\"session\":" + JBool(InSession());
+   j += ",\"session\":" + JBool(InSession()) + ",\"trade24h\":" + JBool(InpTrade24h);
    j += ",\"weekend\":" + JBool(IsWeekendWindow());
    j += ",\"riskPct\":" + JNum(InpRiskPercent, 2);
    j += ",\"maxDailyLossPct\":" + JNum(InpMaxDailyLossPct, 2);
