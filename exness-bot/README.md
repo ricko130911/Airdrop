@@ -1,9 +1,10 @@
 # SmartGoldEA: bot trading MT5 untuk Exness (XAUUSD)
 
 Expert Advisor (EA) MetaTrader 5 untuk emas (XAUUSD) di timeframe M15.
-Bot ini berbasis aturan: ia **tidak** memakai AI ajaib dan **tidak menjamin profit**.
-Kelebihannya ada pada disiplin: bot hanya entry kalau semua syarat terpenuhi dan
-risikonya selalu dihitung lebih dulu.
+Bot ini berbasis aturan, ditambah "otak AI" berupa model statistik kecil yang terus belajar
+dan baru dipakai setelah terbukti. Ia **tidak** memakai AI ajaib dan **tidak menjamin profit**.
+Kelebihannya ada pada disiplin: bot hanya entry kalau semua syarat terpenuhi, harga entry-nya
+tidak buruk, dan risikonya selalu dihitung lebih dulu.
 
 > ⚠️ **Baca dulu:** tidak ada bot yang selalu untung. Kebanyakan bot "pasti profit"
 > yang dijual di internet memakai martingale/grid dan akhirnya menghabiskan akun.
@@ -26,15 +27,16 @@ M15 : EMA21 > EMA50 (searah tren) dan ADX >= 20 (tren cukup kuat)
 
 Entry: di awal candle berikutnya
 TP   : 0.5 x ATR, dijepit ke rentang $3–$5 jarak harga (ambil untung cepat)
-SL   : 1 x ATR
+SL   : sama jauh dengan TP (1:1, EA 1.19)
 Lalu : break-even saat profit sudah 60% dari jarak TP
 ```
 
-Contoh dengan ATR 7.5: TP sekitar $3.75 dari harga entry, SL sekitar $7.50. Untungnya
-kecil tapi cepat. Konsekuensinya, satu kali kena SL menghapus kira-kira dua kali TP, jadi
-strategi ini baru untung kalau tingkat menang di atas ±65%. Uji dulu di akun demo.
-Untuk kembali ke gaya lama (target jauh), set `InpTakeProfitATR` = 3, `InpTPMinPrice` dan
-`InpTPMaxPrice` = 0, `InpStopLossATR` = 1.5.
+Contoh dengan ATR 7.5: TP sekitar $3.75 dari harga entry, SL juga $3.75. Untung dan rugi
+per trade sama besar, jadi bot untung bila tingkat menang di atas 50% (sedikit di atas itu
+karena spread). SL yang dekat membuat rugi per trade kecil, tetapi lebih sering tersentuh
+oleh goyangan harga biasa. Itu sebabnya ada penjaga entry (lihat di bawah). Uji dulu di
+akun demo. Untuk kembali ke SL 1 × ATR, set `InpSLEqualTP` = false. Untuk gaya lama (target
+jauh), set juga `InpTakeProfitATR` = 3, `InpTPMinPrice` dan `InpTPMaxPrice` = 0, `InpStopLossATR` = 1.5.
 
 **Mode agresif: momentum scalping M5** (aktif secara default, `InpUseMomentum`)
 
@@ -74,29 +76,70 @@ mengikuti pasar.
 
 Semua sinyal dihitung dari candle yang **sudah close**, jadi tidak ada repaint.
 
-**Tebakan candle berikutnya** (EA 1.18, `InpPredict`)
+**Otak AI: 4 model beradu** (EA 1.19, `InpPredict`, `InpUseAI`)
 
-Saat EA mulai, sebuah model kecil (regresi logistik) dilatih dari sekitar 10.000 candle M5
-terakhir. Model ini membaca 14 ciri candle yang sudah close: gerak 1/3/12 candle, badan dan
-ekor candle, jarak dan kemiringan EMA21, RSI, posisi dalam range 1 jam, lonjakan volume,
-EMA21 vs EMA100, dan jam. Dari situ model menebak apakah candle M5 berikutnya ditutup lebih
-tinggi atau lebih rendah, lengkap dengan peluangnya (misalnya "TURUN 57%").
+Saat EA mulai, empat model kecil (regresi logistik yang terus belajar) dilatih dari sekitar
+10.000 candle M5 terakhir. Semuanya membaca 17 ciri candle yang sudah close: gerak 1/3/12/48
+candle, badan dan ekor candle, jarak dan kemiringan EMA21, RSI, posisi dalam range 1 jam dan
+4 jam, lonjakan volume, EMA21 vs EMA100, volatilitas yang naik atau turun, dan jam. Tetapi
+tiap model menebak hal yang berbeda:
 
-Setiap candle baru, tebakan sebelumnya dinilai benar/salah, lalu model belajar dari
-jawabannya. Akurasi dihitung hanya dari tebakan yang dibuat **sebelum** hasilnya diketahui,
-jadi angkanya jujur. Pasar emas M5 sangat acak: akurasi 51–55% sudah tergolong bagus, dan
-tidak ada bot yang bisa menebak candle berikutnya dengan pasti.
+| Model | Pertanyaan yang ditebak |
+|---|---|
+| Candle 5 menit | Candle M5 berikutnya ditutup naik atau turun? |
+| Arah 15 menit | Harga 15 menit lagi lebih tinggi atau lebih rendah? |
+| Arah 1 jam | Harga 1 jam lagi lebih tinggi atau lebih rendah? |
+| Balapan TP | Harga lebih dulu menyentuh +jarak TP atau −jarak TP (maksimal 1 jam)? |
 
-Tebakan baru dipakai untuk menahan entry bila model **sudah terbukti**, yaitu akurasinya
-minimal 52% dari minimal 1000 tebakan uji (`InpPredMinAcc`). Setelah itu, entry BUY ditahan
-bila model menebak candle berikutnya turun, dan sebaliknya. Selama belum terbukti, tebakan
-hanya ditampilkan di dashboard dan di `sgea status`.
+Setiap candle baru, tebakan lama dinilai benar/salah, lalu model belajar dari jawabannya.
+Akurasi dihitung hanya dari tebakan yang dibuat **sebelum** hasilnya diketahui (6000 tebakan
+terakhir per model), jadi angkanya jujur. Gerak yang terlalu kecil dan balapan yang tidak
+selesai dalam 1 jam tidak ikut dinilai.
+
+Sebuah model disebut **terbukti** bila akurasinya minimal 52% (`InpPredMinAcc`) dari minimal
+1000 tebakan uji **dan** skor bukti (skor z) minimal 3 (`InpPredMinZ`). Skor bukti mengukur
+seberapa jauh akurasi di atas 50% dibanding naik-turun kebetulan, dan sudah memperhitungkan
+bahwa tebakan 1 jam saling tumpang tindih, jadi model jangka panjang perlu bukti lebih banyak.
+Dalam uji dengan data acak, syarat ini hampir tidak pernah meloloskan model yang sebenarnya
+cuma beruntung. Model terbukti dengan bukti terkuat menjadi **juara**:
+
+- **Filter** (`InpPredFilter`): entry dari mesin lain yang berlawanan dengan tebakan juara ditahan.
+- **Mesin entry AI** (`InpUseAI`): bila tidak ada sinyal lain, AI boleh entry sendiri saat juara
+  yakin minimal 60% (`InpAIMinProb`) dan tebakan seyakin itu sudah terbukti benar minimal 52%
+  dari minimal 50 kali. Entry AI tetap melewati semua filter risiko dan penjaga entry, dan
+  diberi label `AI` di riwayat.
+
+Selama belum ada juara, otak AI hanya tampil di dashboard dan `sgea status`, dan bot tetap
+entry lewat mesin Skor, Momentum, dan Pullback. Pasar emas jangka pendek sangat acak: akurasi
+52–56% yang terbukti sudah tergolong bagus, dan tidak ada bot yang bisa menebak candle
+berikutnya dengan pasti.
+
+**Penjaga entry: anti beli di pucuk dan anti ekor candle** (EA 1.19, `InpGuard`)
+
+Arah yang benar pun bisa rugi bila harga entry-nya buruk, misalnya BUY tepat di bawah ekor
+atas yang panjang setelah harga melonjak. Sebelum order dikirim, dari mesin mana pun, bot
+membaca candle M15 sebelumnya:
+
+1. **Ekor penolakan di jalur TP.** Bila di candle berjalan atau 3 candle terakhir ada ekor
+   atas (untuk BUY) atau ekor bawah (untuk SELL) yang panjangnya minimal 60% candle
+   (`InpGuardWickPct`) dan 0,4 ATR (`InpGuardWickATR`), dan ekor itu berada di antara harga
+   entry dan TP, entry ditahan. Pasar baru saja menolak harga di situ.
+2. **Rawan pucuk atau dasar.** Harga sudah naik minimal 2,5 ATR (`InpGuardRunATR`) dalam
+   2 jam terakhir dan berada di 30% teratas range (`InpGuardEdgePct` = 70) untuk BUY, atau
+   kebalikannya untuk SELL.
+3. **Lonjakan liar.** Ada candle M5 sepanjang minimal 3 ATR M5 (`InpGuardSpikeATR`) di candle
+   berjalan atau 3 candle terakhir, misalnya saat berita.
+
+Selama candle sinyal masih berjalan, bot mengecek ulang setiap tick: bila harga membaik, entry
+tetap bisa jalan. Jumlah sinyal yang ditahan dan alasannya tampil di dashboard, `sgea status`,
+dan log EA.
 
 **Belajar dari hasil sendiri** (EA 1.18, `InpLearn`)
 
-Setiap trade bot yang sudah tutup diukur dalam R, yaitu hasilnya dibagi risiko awal
-(misalnya +0,33R untuk TP $4,6 dengan SL $14, atau −1R bila kena SL penuh). Rata-ratanya
-dihitung per kondisi: mesin entry (Skor/Momentum/Pullback), mesin + arah, sesi (Asia,
+Setiap trade bot yang sudah tutup diukur dalam R, yaitu hasilnya dibagi risiko awal di SL.
+Dengan SL = TP, kena TP kira-kira +1R dan kena SL −1R (trade lama dengan SL 1 × ATR, misalnya
+TP $4,6 dengan SL $14, tercatat +0,33R). Rata-ratanya dihitung per kondisi: mesin entry
+(Skor/Momentum/Pullback/AI), mesin + arah, sesi (Asia,
 London, New York, malam), dan posisi terhadap tren H1. Supaya bot tidak terlalu percaya pada
 sedikit trade, rata-rata itu ditarik ke nol seolah ada 5 trade netral tambahan.
 
@@ -141,10 +184,10 @@ Contoh kalau ATR M15 sekitar 6 USD:
 
 | | Nilai |
 |---|---|
-| Jarak SL (1 × ATR) | ~6 USD |
-| Rugi jika SL kena dengan lot minimum 0.01 | ~6 USD = **~9% dari 67 USD** |
+| Jarak SL (= jarak TP, 0.5 × ATR, minimal $3) | ~3 USD |
+| Rugi jika SL kena dengan lot minimum 0.01 | ~3 USD = **~4.5% dari 67 USD** |
 | Risiko 0.5% dari 67 USD | 0.34 USD |
-| Balance minimum agar 0.01 lot = risiko 0.5% | ~1200 USD |
+| Balance minimum agar 0.01 lot = risiko 0.5% | ~600 USD |
 
 Dengan setting default, EA **tidak akan entry** di akun Standard 67 USD, dan panel akan
 menulis alasannya. Ini disengaja. Pilihan Anda:
@@ -206,14 +249,20 @@ backtest. Setelah itu baru pertimbangkan akun real dengan risiko kecil.
 |---|---|---|
 | `InpRiskPerTradePct` | 0.5 | % balance yang dipertaruhkan per trade (maks 5) |
 | `InpMinLots` / `InpMaxLots` | 0.01 / 0.02 | Lot terkecil dan terbesar per entry (`InpMaxLots` 0 = hanya ikut % risiko) |
-| `InpPredict` / `InpPredFilter` | true / true | Tebak candle M5 berikutnya, dan tahan entry yang berlawanan bila model terbukti |
-| `InpPredMinAcc` | 52 | Akurasi minimal (%) dari ≥ 1000 tebakan uji agar tebakan boleh menahan entry |
+| `InpPredict` / `InpPredFilter` | true / true | Otak AI 4 model, dan tahan entry yang berlawanan dengan tebakan juara |
+| `InpPredMinAcc` / `InpPredMinZ` | 52 / 3.0 | Syarat model terbukti: akurasi minimal (%) dari ≥ 1000 tebakan uji, dan skor bukti minimal |
+| `InpUseAI` / `InpAIMinProb` | true / 0.60 | Mesin entry AI, dan keyakinan minimal juara agar AI boleh entry sendiri |
+| `InpGuard` | true | Penjaga entry: tahan entry di harga buruk (ekor di jalur TP, pucuk/dasar, lonjakan liar) |
+| `InpGuardWickPct` / `InpGuardWickATR` | 60 / 0.4 | Ekor dianggap penolakan bila ≥ 60% panjang candle dan ≥ 0,4 ATR |
+| `InpGuardRunATR` / `InpGuardEdgePct` | 2.5 / 70 | Rawan pucuk/dasar bila harga sudah lari ≥ 2,5 ATR dalam 2 jam dan ada di ≥ 70% ujung range |
+| `InpGuardSpikeATR` | 3.0 | Lonjakan liar: candle M5 ≥ 3 ATR M5 |
 | `InpLearn` | true | Belajar dari hasil trade sendiri (lot & ambang skor menyesuaikan) |
 | `InpLearnMinTrades` / `InpLearnDays` | 6 / 60 | Minimal trade per kondisi sebelum menyesuaikan, dan berapa hari histori yang dipelajari |
 | `InpMaxDailyLossPct` | 3.0 | Batas rugi harian |
 | `InpMaxDrawdownPct` | 20.0 | Kill-switch |
 | `InpSignalTF` / `InpTrendTF` | M15 / H1 | Timeframe sinyal / tren |
-| `InpStopLossATR` | 1.0 | Jarak SL dalam kelipatan ATR |
+| `InpSLEqualTP` | true | SL sama jauh dengan TP (1:1) |
+| `InpStopLossATR` | 1.0 | Jarak SL dalam kelipatan ATR, hanya bila `InpSLEqualTP` = false |
 | `InpTakeProfitATR` | 0.5 | Jarak TP dalam kelipatan ATR (0 = tanpa TP) |
 | `InpTPMinPrice` / `InpTPMaxPrice` | 3.0 / 5.0 | TP dijepit ke rentang ini, dalam jarak harga ($ per ons). 0 = tanpa batas |
 | `InpBE_TriggerTP` | 0.6 | Break-even saat profit sudah 60% dari jarak TP (0 = hanya pakai `InpBE_TriggerATR`) |
@@ -247,6 +296,7 @@ penarikan dana. Withdraw besar bisa memicu kill-switch, jadi reset juga setelah 
 | "Algo Trading belum diizinkan" | Tombol Algo Trading belum aktif atau Allow Algo Trading belum dicentang |
 | Order gagal "Invalid stops" | Stops level broker berubah; coba naikkan `InpStopLossATR` |
 | Trade lebih jarang dari harapan | Pastikan EA versi 1.13 ke atas (mode momentum). Baris **Status** di dashboard menulis alasan tiap candle, misalnya "breakout tanpa lonjakan volume" |
+| "Sinyal ... ditahan penjaga entry" | Disengaja: harga entry sedang buruk (ekor panjang di jalur TP, pucuk/dasar, atau lonjakan). Bisa dilonggarkan lewat `InpGuardWickPct` / `InpGuardRunATR`, atau dimatikan dengan `InpGuard` = false |
 
 ## 9. Menjalankan di VPS Linux (Ubuntu/Debian) + dashboard
 
@@ -289,7 +339,7 @@ Password tidak tampil saat diketik. Perintah ini:
 
 | Perintah | Fungsi |
 |---|---|
-| `sgea status` | Ringkasan: MT5, akun, equity, entry hari ini, 3 trade terakhir, tebakan candle berikutnya, hasil belajar, status bot, link dashboard |
+| `sgea status` | Ringkasan: MT5, akun, equity, entry hari ini, 3 trade terakhir, jarak TP/SL, otak AI (4 model + juara), penjaga entry, hasil belajar, status bot, link dashboard |
 | `sgea riwayat` | Jam & harga masuk/tutup, lama posisi, mesin entry, dan alasan tutup (TP/SL/BE/waktu habis) untuk 20 trade terakhir |
 | `sgea log` | 25 baris terakhir log MT5 dan log EA |
 | `sgea restart` | Jalankan ulang MT5 |
@@ -327,11 +377,15 @@ swap, tetapi MT5 akan lambat.
 Setiap detik EA menulis `sgea_status.json` ke folder `Common/Files` MT5, lalu server
 menyajikannya ke browser HP. Dashboard menampilkan:
 
+- tampilan gelap neon dengan latar 3D bergerak (diam bila HP diatur "kurangi gerakan")
 - grafik candle live dengan EMA, harga berjalan, serta garis Entry/SL/TP
 - equity, P/L hari ini, status "otak bot", tren, berita, checklist filter
+- otak AI: 4 model, tebakannya, akurasi, skor bukti, dan model juara
+- penjaga entry: berapa sinyal yang ditahan hari ini dan alasan terakhirnya
+- belajar dari hasil sendiri: hasil per kondisi (mesin, arah, sesi, tren)
 - meter batas risiko (rugi harian, drawdown, entry, spread, margin)
 - posisi terbuka dengan jalur SL → harga → TP
-- kurva P/L 30 hari, win rate, profit factor, dan riwayat trade: jam & harga masuk, jam & harga tutup, lama posisi, mesin entry (Skor/Momentum/Pullback), dan alasan tutup (TP/SL/BE/waktu habis). Jam ditampilkan dalam zona waktu HP/PC Anda (WIB di Indonesia barat).
+- kurva P/L 30 hari, win rate, profit factor, dan riwayat trade: jam & harga masuk, jam & harga tutup, lama posisi, mesin entry (Skor/Momentum/Pullback/AI), dan alasan tutup (TP/SL/BE/waktu habis). Jam ditampilkan dalam zona waktu HP/PC Anda (WIB di Indonesia barat).
 
 Dashboard **hanya membaca** dan tidak punya tombol order. Aksesnya dilindungi kunci
 `?key=...`. Tanpa HTTPS (lihat di bawah) koneksinya tidak terenkripsi, jadi jangan bagikan link-nya.

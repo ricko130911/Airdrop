@@ -347,20 +347,63 @@ if hist:
         print("   ... lihat semua dengan: sgea riwayat")
 if b.get("maxLots"):
     print(f"Lot per entry   : {b.get('minLots')} - {b.get('maxLots')}")
-pr = b.get("pred")
-if pr:
-    label = f"Tebakan {pr.get('tf') or 'M5'}".ljust(16)
-    if pr.get("on") and pr.get("ready"):
-        p_up = pr.get("p") or 0.5
-        hhmm = time.strftime("%H:%M", time.gmtime(local(pr.get("bar") or 0)))
-        print(f"{label}: {'NAIK' if p_up >= 0.5 else 'TURUN'} {round(max(p_up, 1 - p_up) * 100)}% untuk candle {hhmm} {TZ}")
+if b.get("tpDist"):
+    sl = b.get("slDist") or 0
+    print(f"Jarak TP / SL   : {b['tpDist']:.2f} / {sl:.2f} dari harga entry"
+          + (" (SL = TP, 1:1)" if b.get("slEqTp") else ""))
+ar = b.get("arena")
+if ar:
+    ms = ar.get("models") or []
+    ci = ar.get("champ", -1) if ar.get("on") and ar.get("ready") else -1
+    minz = ar.get("minZ") or 3.0
+    if not ar.get("on"):
+        print("Otak AI         : mati")
+    elif not ar.get("ready"):
+        print(f"Otak AI         : {ar.get('note') or 'sedang belajar'}")
+    elif 0 <= ci < len(ms):
+        c = ms[ci]
+        cp = c.get("p") or 0.5
+        print(f"Otak AI         : juara {c.get('name')} -> {'NAIK' if cp >= 0.5 else 'TURUN'} {round(max(cp, 1 - cp) * 100)}%"
+              + ("" if ar.get("fresh") else " (tebakan belum diperbarui)")
+              + (", entry berlawanan ditahan" if ar.get("filter") else ""))
     else:
-        print(f"{label}: {'mati' if not pr.get('on') else (pr.get('note') or 'sedang belajar')}")
-    if pr.get("n"):
-        print(f"   akurasi {pr.get('acc')}% dari {pr.get('n')} tebakan uji"
-              + (f", saat yakin {pr.get('confAcc')}%" if pr.get("confAcc") is not None else "")
-              + (" -> terbukti, entry berlawanan ditahan" if pr.get("proven") and pr.get("filter")
-                 else " -> terbukti" if pr.get("proven") else " -> belum terbukti, belum menahan entry"))
+        print("Otak AI         : belum ada model terbukti -> belum ikut menentukan entry")
+    if ar.get("ready"):
+        for i, m in enumerate(ms):
+            n, mp = m.get("n") or 0, m.get("p") or 0.5
+            st = ("JUARA" if i == ci else "terbukti" if m.get("proven")
+                  else "belum terbukti" if n >= 1000 else f"uji {n}/1000")
+            acc = f"{m['acc']:.1f}%" if m.get("acc") is not None else "-"
+            print(f"   {m.get('name', ''):<14} {'NAIK' if mp >= 0.5 else 'TURUN':<5} {round(max(mp, 1 - mp) * 100):>2}%"
+                  f" | akurasi {acc} dari {n} | bukti {(m.get('z') or 0):.1f}/{minz:.1f} | {st}")
+    ai = ar.get("ai") or {}
+    if ar.get("on") and ai:
+        print(f"Mesin AI        : {ai.get('note') if ai.get('on') else 'mati'}")
+else:
+    pr = b.get("pred")
+    if pr:
+        label = f"Tebakan {pr.get('tf') or 'M5'}".ljust(16)
+        if pr.get("on") and pr.get("ready"):
+            p_up = pr.get("p") or 0.5
+            hhmm = time.strftime("%H:%M", time.gmtime(local(pr.get("bar") or 0)))
+            print(f"{label}: {'NAIK' if p_up >= 0.5 else 'TURUN'} {round(max(p_up, 1 - p_up) * 100)}% untuk candle {hhmm} {TZ}")
+        else:
+            print(f"{label}: {'mati' if not pr.get('on') else (pr.get('note') or 'sedang belajar')}")
+        if pr.get("n"):
+            print(f"   akurasi {pr.get('acc')}% dari {pr.get('n')} tebakan uji"
+                  + (f", saat yakin {pr.get('confAcc')}%" if pr.get("confAcc") is not None else "")
+                  + (" -> terbukti, entry berlawanan ditahan" if pr.get("proven") and pr.get("filter")
+                     else " -> terbukti" if pr.get("proven") else " -> belum terbukti, belum menahan entry"))
+g = b.get("guard")
+if g:
+    if g.get("on"):
+        gt = (g.get("today") or []) + [0, 0, 0]
+        print(f"Penjaga entry   : ditahan hari ini: ekor candle {gt[0]}, pucuk/dasar {gt[1]}, lonjakan {gt[2]}")
+        if g.get("last"):
+            when = f" {tstr(g['lastAt'], d.get('time'))} {TZ}" if g.get("lastAt") else ""
+            print(f"   terakhir{when}: {g['last']}")
+    else:
+        print("Penjaga entry   : mati")
 ln = b.get("learn")
 if ln and ln.get("on"):
     adj = ln.get("scoreAdj") or 0

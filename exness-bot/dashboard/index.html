@@ -4,25 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SmartGoldEA dashboard</title>
-<meta name="claude:search" content="Dashboard live untuk bot trading emas SmartGoldEA di MetaTrader 5. Menampilkan inti bot 3D neon yang berputar sesuai status bot dengan hitung mundur ke candle berikutnya, grafik candle dengan EMA dan garis entry, stop loss dan take profit, equity, P/L harian, batas risiko, posisi terbuka, kurva kinerja dan riwayat trade. Tampilan terang putih dengan aksen neon biru, pink dan hijau, mirip terminal trading modern.">
+<meta name="claude:search" content="Dashboard live untuk bot trading emas SmartGoldEA di MetaTrader 5. Menampilkan inti bot 3D neon yang berputar sesuai status bot dengan hitung mundur ke candle berikutnya, grafik candle dengan EMA dan garis entry, stop loss dan take profit, equity, P/L harian, batas risiko, posisi terbuka, kurva kinerja dan riwayat trade. Tampilan gelap neon (biru, magenta, hijau) dengan latar 3D bergerak: lantai grid neon, partikel, batang emas dan candle 3D yang melayang, plus kartu kaca bertepi neon.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=Sora:wght@600;700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light;--bg:#fff;--panel:#fff;--soft:#f2f4fa;--line:#e2e5ef;--ink:#0b1026;--mute:#4a5274;--dusk:#8c94b6;--rose:#e0164c;--gain:#03936b;--cyan:#00a8ff;--mag:#ff2ea6;--amber:#e08e00;--neon:#00d68f}
-:root[data-theme=light],:root[data-theme=dark]{color-scheme:light}
+:root{color-scheme:dark;--bg:#04050d;--panel:rgba(12,16,38,.66);--soft:rgba(140,160,255,.07);--line:rgba(125,145,255,.18);--ink:#eef1ff;--mute:#a3acd2;--dusk:#5d6797;--rose:#ff3b7b;--gain:#20f0a8;--cyan:#27d8ff;--mag:#ff2ed1;--violet:#8b5cff;--amber:#ffb627;--neon:#20f0a8}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip;font-variant-numeric:tabular-nums}
 .band{padding-block:clamp(18px,3vw,36px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
 .wrap{max-width:1240px;margin:0 auto}
-h2{font:600 clamp(20px,2.4vw,26px)/1.1 Sora,Inter,sans-serif;margin:0 0 14px;letter-spacing:-.01em}
+h2{font:600 clamp(20px,2.4vw,26px)/1.1 Sora,Inter,sans-serif;margin:0 0 14px;letter-spacing:-.01em;text-shadow:0 0 22px rgba(39,216,255,.25)}
 .up{color:var(--gain)}.dn{color:var(--rose)}.fl{color:var(--mute)}
 
 /* bar atas */
-.top{padding-block:14px;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;background:#fff;padding-top:max(14px,env(safe-area-inset-top,0px))}
+.top{padding-block:14px;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;background:rgba(4,5,16,.86);-webkit-backdrop-filter:blur(14px) saturate(150%);backdrop-filter:blur(14px) saturate(150%);box-shadow:0 1px 0 rgba(39,216,255,.12),0 10px 30px -18px rgba(39,216,255,.35);padding-top:max(14px,env(safe-area-inset-top,0px))}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
-.brand{font:700 20px/1 Sora,Inter,sans-serif;flex:1 1 auto}
+.brand{font:700 20px/1 Sora,Inter,sans-serif;flex:1 1 auto;background:linear-gradient(90deg,#8ff3ff,var(--cyan) 35%,var(--mag) 75%,#ffb3f0);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 10px rgba(39,216,255,.35))}
 .brand span{font:500 14px Inter,sans-serif;color:var(--mute);margin-left:8px}
 .mode{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;padding:6px 12px;border-radius:99px;background:var(--soft);border:1px solid var(--line)}
 .mode i{width:9px;height:9px;border-radius:50%;background:var(--dusk);position:relative}
@@ -32,7 +32,7 @@ h2{font:600 clamp(20px,2.4vw,26px)/1.1 Sora,Inter,sans-serif;margin:0 0 14px;let
 .clock{font-size:14px;color:var(--mute)}
 
 /* ticker berjalan */
-.ticker{overflow:hidden;border-bottom:1px solid var(--line);background:var(--soft);white-space:nowrap}
+.ticker{overflow:hidden;border-bottom:1px solid var(--line);background:rgba(7,9,26,.8);white-space:nowrap}
 .track{display:inline-flex;animation:slide 38s linear infinite;padding-block:9px}
 .track span{padding-inline:20px;font-size:14px;color:var(--mute)}
 .track span::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);box-shadow:0 0 8px var(--cyan);margin-right:10px;vertical-align:2px}
@@ -40,8 +40,8 @@ h2{font:600 clamp(20px,2.4vw,26px)/1.1 Sora,Inter,sans-serif;margin:0 0 14px;let
 
 /* hero: angka + inti bot di atas, grafik di bawahnya */
 .hero{padding-bottom:8px}
-.stage{position:relative;border-radius:22px;background:#fff;border:1px solid var(--line);overflow:hidden;box-shadow:0 22px 50px -28px rgba(16,30,90,.35)}
-.stage::before{content:"";position:absolute;inset:0;background:radial-gradient(45% 60% at 90% 0%,rgba(0,168,255,.14),transparent 70%),radial-gradient(40% 55% at 0% 100%,rgba(255,46,166,.07),transparent 70%);pointer-events:none}
+.stage{position:relative;border-radius:22px;background:linear-gradient(160deg,rgba(14,19,48,.86),rgba(5,7,20,.88));border:1px solid var(--line);overflow:hidden;box-shadow:0 30px 80px -40px rgba(0,0,0,.9),0 0 60px -28px rgba(39,216,255,.45)}
+.stage::before{content:"";position:absolute;inset:0;background:radial-gradient(45% 60% at 90% 0%,rgba(39,216,255,.16),transparent 70%),radial-gradient(40% 55% at 0% 100%,rgba(255,46,209,.12),transparent 70%);pointer-events:none}
 .head{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding:clamp(12px,2vw,22px) clamp(14px,2.2vw,26px) 0;pointer-events:none}
 .core{width:clamp(160px,15vw,196px);flex:none;text-align:center}
 #core{display:block;width:100%;aspect-ratio:1}
@@ -57,46 +57,46 @@ h2{font:600 clamp(20px,2.4vw,26px)/1.1 Sora,Inter,sans-serif;margin:0 0 14px;let
 .mini div{display:flex;flex-direction:column}
 .mini dt{font-size:13px;color:var(--mute)}
 .mini dd{margin:0;font-weight:600}
-.tip{position:absolute;z-index:2;pointer-events:none;background:#fff;border:1px solid var(--line);box-shadow:0 10px 24px rgba(16,30,90,.14);border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.45}
-.note{font-size:14px;color:var(--mute);margin:10px 4px 0}
+.tip{position:absolute;z-index:4;pointer-events:none;background:rgba(8,11,30,.94);border:1px solid rgba(39,216,255,.35);box-shadow:0 10px 30px rgba(0,0,0,.6),0 0 18px -6px rgba(39,216,255,.6);border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.45}
+.note{font-size:14px;color:var(--mute);margin:10px 4px 0;text-shadow:0 1px 3px #000}
 .flash{animation:pop .5s ease-out}
 
 /* grid bawah */
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:clamp(16px,2.4vw,26px);box-shadow:0 16px 40px -30px rgba(16,30,90,.4)}
+.card{position:relative;background:linear-gradient(160deg,rgba(22,28,66,.84),rgba(9,12,32,.86));border:1px solid var(--line);border-radius:20px;padding:clamp(16px,2.4vw,26px);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 24px 60px -34px rgba(0,0,0,.9),0 0 40px -26px rgba(39,216,255,.35);transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .35s}
 .status{font:500 clamp(21px,2.8vw,28px)/1.3 "Inter Tight",Inter,sans-serif;margin:0 0 18px;min-height:2.6em}
-.caret{display:inline-block;width:2px;height:1em;background:var(--cyan);vertical-align:-.12em;margin-left:4px;animation:blink 1s steps(1) infinite}
+.caret{display:inline-block;width:2px;height:1em;background:var(--cyan);box-shadow:0 0 8px var(--cyan);vertical-align:-.12em;margin-left:4px;animation:blink 1s steps(1) infinite}
 .facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px;margin-bottom:18px}
 .facts span{display:block;font-size:13px;color:var(--mute)}
 .facts b{font-weight:600;overflow-wrap:anywhere}
 .checks{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
-.checks li{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:500;padding:7px 12px;border-radius:99px;border:1px solid var(--line);background:#fff;transition:border-color .4s,background .4s}
+.checks li{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:500;padding:7px 12px;border-radius:99px;border:1px solid var(--line);background:rgba(255,255,255,.03);transition:border-color .4s,background .4s}
 .checks li::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--dusk)}
 .checks li[data-s=ok]::before{background:var(--neon);box-shadow:0 0 8px var(--neon)}
-.checks li[data-s=bad]{border-color:var(--rose);background:#fff1f4}
+.checks li[data-s=bad]{border-color:var(--rose);background:rgba(255,59,123,.12);box-shadow:0 0 14px -6px var(--rose)}
 .checks li[data-s=bad]::before{background:var(--rose)}
-.checks li[data-s=wait]{border-color:#f5d28c;background:#fff8ea}
+.checks li[data-s=wait]{border-color:rgba(255,182,39,.55);background:rgba(255,182,39,.10)}
 .checks li[data-s=wait]::before{background:var(--amber)}
 .checks em{font-style:normal;color:var(--mute)}
 .meter{margin-bottom:16px}
 .meter .row{display:flex;justify-content:space-between;gap:10px;font-size:14px;margin-bottom:6px}
 .meter .row span{color:var(--mute)}
 .bar2{height:10px;border-radius:99px;background:var(--soft);overflow:hidden}
-.bar2 i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--cyan),#5b6cff);transition:width .9s cubic-bezier(.2,.8,.2,1),background .4s}
+.bar2 i{display:block;height:100%;width:0;border-radius:99px;box-shadow:0 0 12px rgba(39,216,255,.5);background:linear-gradient(90deg,var(--cyan),var(--violet));transition:width .9s cubic-bezier(.2,.8,.2,1),background .4s}
 .bar2 i[data-s=mid]{background:var(--amber)}
 .bar2 i[data-s=hi]{background:var(--rose)}
 
 /* posisi */
-.pos{background:#fff;border:1px solid var(--line);border-radius:20px;padding:16px clamp(16px,2.4vw,24px);margin-bottom:12px;box-shadow:0 16px 40px -30px rgba(16,30,90,.4)}
+.pos{position:relative;background:linear-gradient(160deg,rgba(22,28,66,.84),rgba(9,12,32,.86));border:1px solid var(--line);border-radius:20px;padding:16px clamp(16px,2.4vw,24px);margin-bottom:12px;box-shadow:0 24px 60px -34px rgba(0,0,0,.9),0 0 40px -26px rgba(32,240,168,.35);transition:transform .35s cubic-bezier(.2,.8,.2,1)}
 .ph{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
-.side{font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--gain);color:#fff}
-.side.sell{background:var(--rose)}
+.side{font-size:13px;font-weight:700;padding:3px 10px;border-radius:99px;background:var(--gain);color:#02140d;box-shadow:0 0 14px -4px var(--gain)}
+.side.sell{background:var(--rose);color:#1d0010;box-shadow:0 0 14px -4px var(--rose)}
 .tag{font-size:13px;color:var(--mute);border:1px solid var(--line);padding:2px 9px;border-radius:99px}
 .pp{margin-left:auto;font:600 26px/1 "Inter Tight",Inter,sans-serif}
 .lane{position:relative;height:34px;margin:16px 0 4px}
 .lane::before{content:"";position:absolute;left:0;right:0;top:15px;height:4px;border-radius:99px;background:linear-gradient(90deg,var(--rose),var(--dusk),var(--gain))}
 .lane i{position:absolute;top:7px;width:4px;height:20px;border-radius:2px;margin-left:-2px;background:var(--ink);transition:left .8s cubic-bezier(.2,.8,.2,1)}
-.lane i.cur{width:14px;height:14px;top:10px;margin-left:-7px;border-radius:50%;background:var(--cyan);border:3px solid #fff;box-shadow:0 0 0 1px var(--cyan),0 0 12px var(--cyan)}
+.lane i.cur{width:14px;height:14px;top:10px;margin-left:-7px;border-radius:50%;background:var(--cyan);border:3px solid var(--bg);box-shadow:0 0 0 1px var(--cyan),0 0 14px var(--cyan)}
 .ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
 .empty{color:var(--mute);margin:0}
 
@@ -115,40 +115,86 @@ h2{font:600 clamp(20px,2.4vw,26px)/1.1 Sora,Inter,sans-serif;margin:0 0 14px;let
 .h1 strong{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
 .h2{margin-top:4px;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
 .h2 span{min-width:42px;color:var(--ink);font-weight:500}
-.h2 em{margin-left:auto;font-style:normal;font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;background:rgba(11,16,38,.06)}
-.h2 em.up{background:rgba(0,180,120,.12)}.h2 em.dn{background:rgba(230,40,90,.12)}
+.h2 em{margin-left:auto;font-style:normal;font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;background:rgba(140,160,255,.1)}
+.h2 em.up{background:rgba(32,240,168,.14)}.h2 em.dn{background:rgba(255,59,123,.15)}
 .pt{margin:8px 0 0;font-size:13px;color:var(--mute)}
 
-/* tebakan candle & belajar */
+/* otak AI, penjaga entry & belajar */
 .pr-main{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;margin:2px 0 2px}
 .pr-main b{font:700 clamp(30px,4vw,40px)/1.1 "Inter Tight",Inter,sans-serif}
 .pr-main strong{font:600 clamp(22px,3vw,28px)/1 "Inter Tight",Inter,sans-serif}
 .pr-bar{position:relative;height:10px;border-radius:99px;margin:16px 0 6px;background:linear-gradient(90deg,var(--rose),var(--dusk) 50%,var(--gain))}
-.pr-bar i{position:absolute;top:-5px;left:50%;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:#fff;border:3px solid var(--ink);transition:left .8s cubic-bezier(.2,.8,.2,1)}
+.pr-bar i{position:absolute;top:-5px;left:50%;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:var(--bg);border:3px solid var(--ink);box-shadow:0 0 16px rgba(39,216,255,.7);transition:left .8s cubic-bezier(.2,.8,.2,1)}
 .pr-ends{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
 .dots{display:flex;flex-wrap:wrap;gap:5px;margin:16px 0 4px}
 .dots i{width:12px;height:12px;border-radius:50%;background:var(--line)}
-.dots i.h{background:var(--gain)}.dots i.m{background:var(--rose);opacity:.7}
+.dots i.h{background:var(--gain);box-shadow:0 0 8px -1px var(--gain)}.dots i.m{background:var(--rose);opacity:.75}
 .lnl{list-style:none;margin:8px 0 0;padding:0}
 .lnl li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
 .lnl li:last-child{border-bottom:0}
 .lnl b{font-weight:600}
 .lnl span{flex-basis:100%;color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
-.lnl em{margin-left:auto;font-style:normal;font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;background:rgba(11,16,38,.06);color:var(--mute)}
-.lnl em[data-l="1"]{background:rgba(3,147,107,.12);color:var(--gain)}
-.lnl em[data-l="2"]{background:#fff8ea;color:#9a6200}
-.lnl em[data-l="3"]{background:#fff1f4;color:var(--rose)}
+.lnl em{margin-left:auto;font-style:normal;font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;background:rgba(140,160,255,.1);color:var(--mute)}
+.lnl em[data-l="1"]{background:rgba(32,240,168,.13);color:var(--gain)}
+.lnl em[data-l="2"]{background:rgba(255,182,39,.14);color:#ffcf6b}
+.lnl em[data-l="3"]{background:rgba(255,59,123,.15);color:#ff7ba6}
+.ai{display:grid;gap:18px 32px;align-items:start;margin-top:4px;grid-template-areas:"main" "mods" "foot"}
+@media (min-width:900px){.ai{grid-template-columns:minmax(0,5fr) minmax(0,7fr);grid-template-rows:auto 1fr;grid-template-areas:"main mods" "foot mods"}}
+.ai-main{grid-area:main}.mods{grid-area:mods}#prAcc{grid-area:foot;margin:0}
+.mods{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px}
+.mdl{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:rgba(255,255,255,.025);transition:border-color .4s,box-shadow .4s}
+.mdl[data-s=champ]{border-color:var(--gain);background:rgba(32,240,168,.05);box-shadow:0 0 0 1px var(--gain),0 0 26px -8px var(--gain)}
+.mh{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px}
+.mh b{font-weight:600}
+.mh em{margin-left:auto;font-style:normal;font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;background:rgba(140,160,255,.1);color:var(--mute)}
+.mh em[data-s=champ]{background:var(--gain);color:#02140d;box-shadow:0 0 12px -2px var(--gain)}
+.mh em[data-s=proven]{background:rgba(32,240,168,.13);color:var(--gain)}
+.mq{margin:3px 0 8px;font-size:13px;line-height:1.4;color:var(--mute)}
+.mv{font:600 21px/1.1 "Inter Tight",Inter,sans-serif}
+.ev{height:6px;border-radius:99px;background:var(--soft);overflow:hidden;margin:10px 0 7px}
+.ev i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--cyan),var(--violet));transition:width .9s cubic-bezier(.2,.8,.2,1)}
+.ev i[data-s=ok]{background:var(--gain);box-shadow:0 0 10px var(--gain)}
+.ms{display:block;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+#aiCard:not([hidden])+.grid2{margin-top:18px}
+.gd{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+.gd div{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:rgba(255,255,255,.025)}
+.gd b{display:block;font:600 28px/1.1 "Inter Tight",Inter,sans-serif}
+.gd b.hot{color:var(--amber);text-shadow:0 0 16px rgba(255,182,39,.55)}
+.gd span{display:block;font-size:13px;line-height:1.35;color:var(--mute)}
 
 /* kaki */
-.foot{color:var(--mute);font-size:14px}
+.foot{color:var(--mute);font-size:14px;background:linear-gradient(180deg,transparent,rgba(4,5,13,.9) 40%);text-shadow:0 1px 3px #000}
 .foot p{margin:0 0 8px;max-width:70ch}
 details{margin-top:14px}
 summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
 textarea{width:100%;min-height:120px;font:14px/1.4 ui-monospace,monospace;background:var(--soft);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px}
-button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:12px;border:0;background:linear-gradient(90deg,var(--cyan),var(--mag));color:#fff;cursor:pointer;margin-top:8px}
+button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:12px;border:0;background:linear-gradient(90deg,var(--cyan),var(--mag));color:#050611;cursor:pointer;margin-top:8px;box-shadow:0 0 22px -6px var(--cyan)}
 button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
 
+/* tema neon gelap: latar 3D, tepi neon berputar, sorotan kursor */
+#bg3d{position:fixed;inset:0;width:100vw;height:100vh;z-index:-1;pointer-events:none;display:block;
+  background:radial-gradient(1100px 650px at 88% -8%,rgba(139,92,255,.30),transparent 62%),radial-gradient(900px 620px at -12% 105%,rgba(255,46,209,.18),transparent 60%),
+             radial-gradient(800px 520px at 50% 112%,rgba(39,216,255,.16),transparent 65%),linear-gradient(180deg,#05061a,#04050d 55%,#070418)}
+::selection{background:rgba(39,216,255,.35);color:#fff}
+code{color:#8ff3ff}
+.big{text-shadow:0 0 30px rgba(39,216,255,.4)}
+.pr-main b.up,.mv.up{text-shadow:0 0 18px rgba(32,240,168,.45)}.pr-main b.dn,.mv.dn{text-shadow:0 0 18px rgba(255,59,123,.45)}
+@property --ang{syntax:'<angle>';inherits:false;initial-value:0deg}
+.glow{isolation:isolate}
+.glow::before,.stage::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;pointer-events:none;z-index:3;
+  background:conic-gradient(from var(--ang),transparent 0 56%,var(--cyan) 68%,var(--mag) 80%,transparent 92%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude;animation:spin 7s linear infinite}
+@keyframes spin{to{--ang:360deg}}
+.card::after,.pos::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .35s;
+  background:radial-gradient(380px circle at var(--mx,50%) var(--my,50%),rgba(39,216,255,.11),transparent 45%)}
+.card.lit::after,.pos.lit::after{opacity:1}
+.card.lit{box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 30px 70px -34px rgba(0,0,0,.95),0 0 50px -20px rgba(39,216,255,.5)}
+
 @media(max-width:700px){
+ .top{-webkit-backdrop-filter:none;backdrop-filter:none;background:#05060f}
+ .card,.pos{background:linear-gradient(160deg,rgba(20,26,62,.9),rgba(8,11,30,.92))}
+ .stage{background:linear-gradient(160deg,rgba(13,18,46,.9),rgba(5,7,20,.92))}
  .head{position:relative;padding:14px 14px 0;gap:10px}
  .core{width:clamp(118px,34vw,150px)}
  .big{font-size:clamp(32px,9.6vw,44px)}
@@ -199,7 +245,7 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px so
 </div></section>
 
 <section class="band"><div class="wrap grid2">
-  <div class="card">
+  <div class="card glow">
     <h2>Otak bot</h2>
     <p class="lbl" id="modeLine" style="margin:-6px 0 12px" hidden></p>
     <p class="status" aria-live="polite"><span id="status"></span><i class="caret"></i></p>
@@ -219,20 +265,39 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px so
   </div>
 </div></section>
 
-<section class="band" id="smart" hidden><div class="wrap grid2">
-  <div class="card">
-    <h2>Tebakan candle berikutnya</h2>
-    <div class="pr-main"><b id="prDir">-</b><strong id="prProb"></strong></div>
-    <p class="lbl" id="prSub">-</p>
-    <div class="pr-bar" aria-hidden="true"><i id="prKnob"></i></div>
-    <div class="pr-ends"><span>Turun</span><span>50%</span><span>Naik</span></div>
-    <div class="dots" id="prDots" role="img" aria-label="Tebakan terakhir: hijau benar, merah salah"></div>
-    <p class="lbl" id="prAcc">-</p>
+<section class="band" id="smart" hidden><div class="wrap">
+  <div class="card glow" id="aiCard" hidden>
+    <h2 id="aiTitle">Otak AI</h2>
+    <p class="lbl" id="aiHead">-</p>
+    <div class="ai">
+      <div class="ai-main">
+        <div class="pr-main"><b id="prDir">-</b><strong id="prProb"></strong></div>
+        <p class="lbl" id="prSub">-</p>
+        <div class="pr-bar" aria-hidden="true"><i id="prKnob"></i></div>
+        <div class="pr-ends"><span>Turun</span><span>50%</span><span>Naik</span></div>
+        <div class="dots" id="prDots" role="img" aria-label="Tebakan terakhir: hijau benar, merah salah"></div>
+        <p class="lbl" id="prDotsLbl" style="margin:0"></p>
+      </div>
+      <div class="mods" id="aiModels"></div>
+      <p class="lbl" id="prAcc">-</p>
+    </div>
   </div>
-  <div class="card">
-    <h2>Belajar dari hasil sendiri</h2>
-    <p class="lbl" id="lnHead">-</p>
-    <ul class="lnl" id="lnList"></ul>
+  <div class="grid2">
+    <div class="card" id="guardCard" hidden>
+      <h2>Penjaga entry</h2>
+      <p class="lbl" id="gdHead">-</p>
+      <div class="gd">
+        <div><b id="gd0">0</b><span>Ekor candle di jalur TP</span></div>
+        <div><b id="gd1">0</b><span>Rawan pucuk / dasar</span></div>
+        <div><b id="gd2">0</b><span>Lonjakan liar</span></div>
+      </div>
+      <p class="lbl" id="gdLast" style="margin:0">-</p>
+    </div>
+    <div class="card" id="learnCard" hidden>
+      <h2>Belajar dari hasil sendiri</h2>
+      <p class="lbl" id="lnHead">-</p>
+      <ul class="lnl" id="lnList"></ul>
+    </div>
   </div>
 </div></section>
 
@@ -301,7 +366,7 @@ const tzName = () => {
 };
 const dur = s => { const m = Math.max(0, Math.round(num(s) / 60)); return m < 60 ? m + ' mnt' : Math.floor(m / 60) + ' j' + (m % 60 ? ' ' + (m % 60) + ' mnt' : ''); };
 const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const C = {gain: cssv('--gain'), rose: cssv('--rose'), dusk: cssv('--dusk'), ink: cssv('--ink'), mute: cssv('--mute'), bg: '#ffffff', cyan: cssv('--cyan'), mag: cssv('--mag'), grid: 'rgba(11,16,38,.07)'};
+const C = {gain: cssv('--gain'), rose: cssv('--rose'), dusk: cssv('--dusk'), ink: cssv('--ink'), mute: cssv('--mute'), bg: '#04050d', cyan: cssv('--cyan'), mag: cssv('--mag'), grid: 'rgba(140,160,255,.10)'};
 
 /* ---------- angka yang berhitung ---------- */
 const anim = new Map();
@@ -411,14 +476,17 @@ function draw(now){
   for(let i = 4; i < n; i += Math.max(8, Math.round(n / 5))) cx.fillText(hm(cs[i][0]), xAt(i), V.h - 12);
   // EMA
   const ema = (idx, col, a) => {
-    cx.strokeStyle = col; cx.globalAlpha = a; cx.lineWidth = 2; cx.beginPath();
+    const pth = new Path2D();
     let on = false;
-    cs.forEach((c, i) => { const v = c[idx]; if(v == null){ on = false; return; } const yy = y(v); on ? cx.lineTo(xAt(i), yy) : cx.moveTo(xAt(i), yy); on = true; });
-    cx.stroke(); cx.globalAlpha = 1; cx.lineWidth = 1;
+    cs.forEach((c, i) => { const v = c[idx]; if(v == null){ on = false; return; } const yy = y(v); on ? pth.lineTo(xAt(i), yy) : pth.moveTo(xAt(i), yy); on = true; });
+    cx.strokeStyle = col; cx.lineJoin = 'round';
+    cx.globalAlpha = a * .16; cx.lineWidth = 8; cx.stroke(pth);
+    cx.globalAlpha = a; cx.lineWidth = 2; cx.stroke(pth);
+    cx.globalAlpha = 1; cx.lineWidth = 1;
   };
   ema(5, C.cyan, .9); ema(6, C.mag, .7);
   // candle (tumbuh dari tengah saat pertama tampil)
-  const bw = Math.max(2, slot * .62), gr = 1 - (1 - V.grow) ** 3;
+  const bw = Math.max(2, slot * .62), gr = 1 - (1 - V.grow) ** 3, glow = V.w > 700 && !reduce;
   cs.forEach((c, i) => {
     const last = i === n - 1, o = c[1], cl = last ? V.px : c[4];
     const h = last ? Math.max(c[2], cl) : c[2], l = last ? Math.min(c[3], cl) : c[3];
@@ -426,10 +494,11 @@ function draw(now){
     const col = cl >= o ? C.gain : C.rose, x = xAt(i);
     cx.globalAlpha = V.hover < 0 || V.hover === i ? 1 : .45;
     cx.strokeStyle = cx.fillStyle = col;
+    if(glow){ cx.shadowColor = col; cx.shadowBlur = last ? 16 : 7; }
     line(x, s(h), x, s(l));
     cx.fillRect(x - bw / 2, Math.min(s(o), s(cl)), bw, Math.max(1.5, Math.abs(s(cl) - s(o))));
   });
-  cx.globalAlpha = 1;
+  cx.globalAlpha = 1; cx.shadowBlur = 0;
   // garis posisi
   cx.setLineDash([5, 5]); cx.textAlign = 'left';
   const used = [];
@@ -452,7 +521,7 @@ function draw(now){
   cx.fillStyle = C.cyan; cx.globalAlpha = .4 * (1 - ph2);
   cx.beginPath(); cx.arc(xl, yp, 4 + ph2 * 16, 0, 7); cx.fill(); cx.globalAlpha = 1;
   cx.beginPath(); cx.arc(xl, yp, 4.5, 0, 7); cx.fill();
-  cx.fillStyle = C.ink; cx.fillRect(L + pw + 2, yp - 11, 70, 22);
+  cx.fillStyle = C.cyan; cx.shadowColor = C.cyan; cx.shadowBlur = reduce ? 0 : 14; cx.fillRect(L + pw + 2, yp - 11, 70, 22); cx.shadowBlur = 0;
   cx.fillStyle = C.bg; cx.font = '600 12px Inter, system-ui, sans-serif'; cx.fillText(V.px.toFixed(dg), L + pw + 8, yp);
   // crosshair
   if(V.hover >= 0 && V.hover < n){ cx.strokeStyle = C.mute; cx.globalAlpha = .4; line(xAt(V.hover), T, xAt(V.hover), T + ph); cx.globalAlpha = 1; }
@@ -478,12 +547,209 @@ cv.addEventListener('pointerdown', hover);
 cv.addEventListener('pointerleave', unhover);
 
 
+/* ---------- latar 3D neon bergerak ---------- */
+// Lantai grid neon yang bergerak mendekat, partikel yang terbang ke arah layar, dan batang emas,
+// candle serta bangun ruang 3D yang berputar. Warnanya mengikuti status bot (memindai, posisi
+// berjalan, jeda, berhenti). Mengikuti mouse / kemiringan HP dan scroll (paralaks),
+// ~30 fps di HP, dan diam bila sistem diatur "kurangi gerakan".
+const BG = {mood: 'sim'};
+{
+  const cvs = document.createElement('canvas');
+  cvs.id = 'bg3d'; cvs.setAttribute('aria-hidden', 'true');
+  document.body.prepend(cvs);
+  const g = cvs.getContext('2d');
+  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const rgb = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${Math.max(0, a).toFixed(3)})`;
+  const MOOD = {scan: ['#27d8ff', '#ff2ed1'], trade: ['#20f0a8', '#27d8ff'], pause: ['#ffb627', '#ff2ed1'], stop: ['#ff3b7b', '#8b5cff'], sim: ['#8b5cff', '#27d8ff']};
+  const GOLD = [255, 198, 72], UP = hex('#20f0a8'), DN = hex('#ff3b7b'), WHITE = [225, 232, 255];
+  const cA = hex(MOOD.sim[0]), cB = hex(MOOD.sim[1]);
+  let W = 0, H = 0, F = 1, small = false, t = 0, last = 0, mx = 0, my = 0, px = 0, py = 0;
+
+  // ---- bentuk 3D (titik, garis, sisi) ----
+  const PHI = (1 + Math.sqrt(5)) / 2;
+  const edgesOf = (v, len) => {
+    const e = [];
+    for(let i = 0; i < v.length; i++) for(let j = i + 1; j < v.length; j++)
+      if(Math.abs(Math.hypot(v[i][0] - v[j][0], v[i][1] - v[j][1], v[i][2] - v[j][2]) - len) < 1e-6) e.push([i, j]);
+    return e;
+  };
+  const icoV = [[0, 1, PHI], [0, -1, PHI], [0, 1, -PHI], [0, -1, -PHI], [1, PHI, 0], [-1, PHI, 0], [1, -PHI, 0], [-1, -PHI, 0],
+                [PHI, 0, 1], [-PHI, 0, 1], [PHI, 0, -1], [-PHI, 0, -1]].map(p => p.map(c => c / 1.9));
+  const ICO = {v: icoV, e: edgesOf(icoV, 2 / 1.9), f: []};
+  const octV = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const OCT = {v: octV, e: edgesOf(octV, Math.SQRT2), f: []};
+  const box = (x0, x1, y0, y1, z0, z1) => [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]];
+  const BOX_E = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const BOX_F = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [1, 2, 6, 5], [0, 3, 7, 4]];
+  // batang emas: alas lebar, atas lebih sempit (sumbu y ke bawah)
+  const INGOT = {v: [[-1.1, .3, -.55], [1.1, .3, -.55], [1.1, .3, .55], [-1.1, .3, .55], [-.82, -.3, -.32], [.82, -.3, -.32], [.82, -.3, .32], [-.82, -.3, .32]], e: BOX_E, f: BOX_F};
+  // candle 3D: badan kotak + sumbu atas dan bawah
+  const CANDLE = {v: [...box(-.24, .24, -.5, .5, -.24, .24), [0, -1, 0], [0, -.5, 0], [0, .5, 0], [0, 1.05, 0]], e: [...BOX_E, [8, 9], [10, 11]], f: BOX_F};
+  const ringV = Array.from({length: 48}, (_, i) => [Math.cos(i / 48 * Math.PI * 2), 0, Math.sin(i / 48 * Math.PI * 2)]);
+  const RING = {v: [...ringV, ...ringV.map(([x, y, z]) => [x * .78, y, z * .78])],
+                e: [...ringV.map((_, i) => [i, (i + 1) % 48]), ...ringV.map((_, i) => [48 + i, 48 + (i + 1) % 48]), ...Array.from({length: 12}, (_, i) => [i * 4, 48 + i * 4])], f: []};
+  // nx/ny = posisi di layar (-1..1) pada kedalaman z; ny > 1 muncul saat halaman di-scroll
+  const S = [
+    {m: INGOT, nx: .66, ny: -.45, z: 9, s: 1.25, c: GOLD, w: [.12, .32, .05], fill: .085},
+    {m: ICO, nx: -.72, ny: -.2, z: 11, s: 1.55, c: cA, w: [.18, .24, .07]},
+    {m: CANDLE, nx: -.5, ny: .62, z: 8.5, s: 1.05, c: UP, w: [.05, .45, .03], fill: .07},
+    {m: CANDLE, nx: .8, ny: .42, z: 12, s: 1.1, c: DN, w: [.04, -.38, .05], fill: .07},
+    {m: OCT, nx: .2, ny: 1.35, z: 14, s: 1.3, c: cB, w: [.22, .16, .1]},
+    {m: RING, nx: -.25, ny: 2.05, z: 15, s: 2.3, c: cA, w: [.45, .1, .2]},
+    {m: CANDLE, nx: .6, ny: 2.6, z: 10, s: 1, c: UP, w: [.06, .5, .02], fill: .07},
+    {m: ICO, nx: -.78, ny: 3.1, z: 13, s: 1.1, c: cB, w: [.2, .3, .05]},
+    {m: INGOT, nx: -.45, ny: 3.9, z: 10.5, s: 1, c: GOLD, w: [.1, -.28, .06], fill: .085},
+    {m: OCT, nx: .72, ny: 4.6, z: 12, s: 1.15, c: cA, w: [.16, .22, .12]},
+    {m: CANDLE, nx: -.7, ny: 5.3, z: 11, s: 1.05, c: DN, w: [.05, -.42, .04], fill: .07}
+  ];
+  S.forEach((o, i) => { o.r = [i * 1.7, i * 2.3, i * .9]; o.ph = i * 1.3; });
+
+  // ---- partikel ----
+  const parts = [];
+  const spawn = (p, far) => {
+    p.x = (Math.random() * 2 - 1) * 3.2; p.y = (Math.random() * 2 - 1) * 3.2;
+    p.z = far ? 28 + Math.random() * 4 : 2 + Math.random() * 30;
+    const r = Math.random();
+    p.c = r < .45 ? WHITE : r < .7 ? cA : r < .9 ? cB : GOLD; p.tw = Math.random() * 6.3;
+    return p;
+  };
+
+  function size(){
+    small = innerWidth < 700;
+    const dpr = Math.min(devicePixelRatio || 1, small ? 1.5 : 2);
+    W = innerWidth; H = innerHeight; F = Math.min(W, H) * .9;
+    cvs.width = Math.round(W * dpr); cvs.height = Math.round(H * dpr);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const n = small ? 60 : 140;
+    while(parts.length < n) parts.push(spawn({}, false));
+    parts.length = n;
+    if(reduce) render(0);
+  }
+
+  function shape(o, camX, camY, par){
+    let ny = o.ny - par * 9 / o.z + Math.sin(t * .7 + o.ph) * .05;
+    ny = ((ny + 1.6) % 6.4 + 6.4) % 6.4 - 1.6;              // muter terus saat di-scroll
+    if(ny < -1.5 || ny > 1.5) return;
+    const wx = o.nx * (W / 2) * o.z / F - camX, wy = ny * (H / 2) * o.z / F - camY;
+    const ax = o.r[0] + t * o.w[0], ay = o.r[1] + t * o.w[1], az = o.r[2] + t * o.w[2];
+    const ca = Math.cos(ax), sa = Math.sin(ax), cb = Math.cos(ay), sb = Math.sin(ay), cc = Math.cos(az), sc = Math.sin(az);
+    const P = o.m.v.map(([x, y, z]) => {
+      const x1 = x * cb + z * sb, z1 = -x * sb + z * cb, y1 = y * ca - z1 * sa, z2 = y * sa + z1 * ca;
+      const x2 = x1 * cc - y1 * sc, y2 = x1 * sc + y1 * cc, Z = o.z + z2 * o.s, q = F / Z;
+      return [W / 2 + (wx + x2 * o.s) * q, H / 2 + (wy + y2 * o.s) * q, z2];
+    });
+    const c = o.c, fog = Math.max(.35, Math.min(1, 1.3 - o.z / 22));
+    if(o.fill){
+      g.fillStyle = rgb(c, o.fill * fog);
+      for(const f of o.m.f){ g.beginPath(); f.forEach((vi, k) => k ? g.lineTo(P[vi][0], P[vi][1]) : g.moveTo(P[vi][0], P[vi][1])); g.closePath(); g.fill(); }
+    }
+    const back = new Path2D(), front = new Path2D();
+    for(const [i, j] of o.m.e){ const pth = P[i][2] + P[j][2] > 0 ? back : front; pth.moveTo(P[i][0], P[i][1]); pth.lineTo(P[j][0], P[j][1]); }
+    g.lineWidth = 6; g.strokeStyle = rgb(c, .08 * fog); g.stroke(front);
+    g.lineWidth = 1.1; g.strokeStyle = rgb(c, .28 * fog); g.stroke(back);
+    g.lineWidth = 1.6; g.strokeStyle = rgb(c, .85 * fog); g.stroke(front);
+    g.fillStyle = rgb(c, .95 * fog);
+    for(const p of P) if(p[2] <= 0){ g.beginPath(); g.arc(p[0], p[1], 1.8, 0, 7); g.fill(); }
+  }
+
+  function render(dt){
+    // warna ikut status bot, berubah pelan-pelan
+    const [tA, tB] = (MOOD[BG.mood] || MOOD.sim).map(hex), ease = reduce ? 1 : Math.min(1, dt * 2);
+    for(let k = 0; k < 3; k++){ cA[k] += (tA[k] - cA[k]) * ease; cB[k] += (tB[k] - cB[k]) * ease; }
+    px += (mx - px) * Math.min(1, dt * 2.5); py += (my - py) * Math.min(1, dt * 2.5);
+    const par = scrollY / (H / 2) * .45;
+    g.clearRect(0, 0, W, H);
+    g.globalCompositeOperation = 'lighter';
+
+    // horizon + lantai grid neon
+    const hy = H * .64 - py * 14, zN = 1.6, zF = 42, sp = (W / 9) * zN / F, camX = px * .7 + Math.sin(t * .23) * .3;
+    let gr = g.createRadialGradient(W / 2, hy, 0, W / 2, hy, Math.max(W, H) * .55);
+    gr.addColorStop(0, rgb(cB, .16)); gr.addColorStop(1, rgb(cB, 0));
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    gr = g.createLinearGradient(0, hy - 70, 0, hy + 40);
+    gr.addColorStop(0, rgb(cA, 0)); gr.addColorStop(.64, rgb(cA, .22)); gr.addColorStop(1, rgb(cA, 0));
+    g.fillStyle = gr; g.fillRect(0, hy - 70, W, 110);
+    const fy = z => hy + (H - hy) * zN / z, fx = (x, z) => W / 2 + (x - camX) * F / z;
+    g.lineWidth = 1;
+    for(let k = -26; k <= 26; k++){
+      const x = k * sp, x0 = fx(x, zN), x1 = fx(x, zF);
+      if((x0 < -W && x1 < 0) || (x0 > 2 * W && x1 > W)) continue;
+      const lg = g.createLinearGradient(0, H, 0, hy);
+      lg.addColorStop(0, rgb(cB, .38)); lg.addColorStop(1, rgb(cB, 0));
+      g.strokeStyle = lg; g.beginPath(); g.moveTo(x0, fy(zN)); g.lineTo(x1, fy(zF)); g.stroke();
+    }
+    const gap = 1.1, off = reduce ? 0 : (t * 1.7) % gap;
+    for(let j = 0; j < 40; j++){
+      const z = zN + j * gap - off;
+      if(z < zN * .98 || z > zF) continue;
+      const a = .5 * (1 - (z - zN) / (zF - zN)) ** 1.6, yy = fy(z);
+      g.strokeStyle = rgb(cA, a); g.lineWidth = z < 3 ? 1.6 : 1;
+      g.beginPath(); g.moveTo(0, yy); g.lineTo(W, yy); g.stroke();
+    }
+
+    // partikel terbang mendekat
+    const PR = Math.max(W, H) / 2 * .94;          // partikel terjauh (z = 30) mengisi layar
+    for(const p of parts){
+      if(!reduce){ p.z -= dt * 1.5; if(p.z < 1.2) spawn(p, true); }
+      const q = 10 / p.z, sx = W / 2 + (p.x - px * .05) * q * PR, sy = H / 2 + (p.y - py * .05) * q * PR;
+      if(sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20){ if(!reduce && p.z < 20) spawn(p, true); continue; }
+      const a = Math.min(1, (32 - p.z) / 8) * (.55 + .45 * Math.sin(t * 2 + p.tw)) * .85, r = Math.min(2.6, .35 + q * .55);
+      g.fillStyle = rgb(p.c, a);
+      if(p.z < 7){
+        const q2 = 10 / (p.z + .8);
+        g.strokeStyle = rgb(p.c, a * .6); g.lineWidth = r * .8;
+        g.beginPath(); g.moveTo(sx, sy); g.lineTo(W / 2 + (p.x - px * .05) * q2 * PR, H / 2 + (p.y - py * .05) * q2 * PR); g.stroke();
+      }
+      if(r > 1.2){ g.beginPath(); g.arc(sx, sy, r, 0, 7); g.fill(); } else g.fillRect(sx - r, sy - r, r * 2, r * 2);
+    }
+
+    // batang emas, candle dan bangun ruang 3D
+    const camY = py * .45 + Math.cos(t * .17) * .18;
+    for(const o of S) shape(o, camX, camY, par);
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  function frame(now){
+    requestAnimationFrame(frame);
+    if(now - last < (small ? 32 : 15)) return;          // ~30 fps di HP, ~60 fps di layar lebar
+    const dt = last ? Math.min(.06, (now - last) / 1000) : 0;
+    last = now; t += dt;
+    render(dt);
+  }
+  addEventListener('resize', size);
+  addEventListener('pointermove', e => { mx = e.clientX / W * 2 - 1; my = e.clientY / H * 2 - 1; }, {passive: true});
+  addEventListener('deviceorientation', e => {
+    if(e.gamma == null || e.beta == null) return;
+    mx = Math.max(-1, Math.min(1, e.gamma / 25)); my = Math.max(-1, Math.min(1, (e.beta - 40) / 25));
+  }, {passive: true});
+  size();
+  if(!reduce) requestAnimationFrame(frame);
+}
+
+/* ---------- kartu kaca: miring 3D dan sorotan mengikuti mouse (tidak di layar sentuh) ---------- */
+if(!reduce && matchMedia('(hover: hover) and (pointer: fine)').matches){
+  let lit = null;
+  const off = el => { el.classList.remove('lit'); el.style.transform = ''; };
+  addEventListener('pointermove', e => {
+    const el = e.target.closest ? e.target.closest('.card, .pos') : null;
+    if(lit && lit !== el) off(lit);
+    lit = el;
+    if(!el) return;
+    const r = el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    el.classList.add('lit');
+    el.style.setProperty('--mx', (x * 100).toFixed(1) + '%');
+    el.style.setProperty('--my', (y * 100).toFixed(1) + '%');
+    el.style.transform = `perspective(1200px) rotateX(${((.5 - y) * 3).toFixed(2)}deg) rotateY(${((x - .5) * 3).toFixed(2)}deg) translateY(-2px)`;
+  }, {passive: true});
+  document.documentElement.addEventListener('pointerleave', () => { if(lit){ off(lit); lit = null; } });
+}
+
 /* ---------- inti bot 3D neon ---------- */
 const kc = $('#core'), kx = kc.getContext('2d');
-const K = {w: 0, ang: 0, spd: .4, tgt: .4, col: ['#8c94b6', '#00a8ff'], base: 0, t0: 0, tf: 900, seen: true, last: 0, drawn: 0};
-const KCOL = {scan: ['#00a8ff', '#ff2ea6'], trade: ['#00c98a', '#00a8ff'], pause: ['#f0a000', '#ff2ea6'], stop: ['#e0164c', '#8c94b6'], sim: ['#8c94b6', '#00a8ff']};
+const K = {w: 0, ang: 0, spd: .4, tgt: .4, col: ['#8b5cff', '#27d8ff'], base: 0, t0: 0, tf: 900, seen: true, last: 0, drawn: 0};
+const KCOL = {scan: ['#27d8ff', '#ff2ed1'], trade: ['#20f0a8', '#27d8ff'], pause: ['#ffb627', '#ff2ed1'], stop: ['#ff3b7b', '#8b5cff'], sim: ['#8b5cff', '#27d8ff']};
 const KSPD = {scan: .7, trade: 1.4, pause: .25, stop: .05, sim: .45};
-const KTXT = {scan: '#0072c4', trade: '#03936b', pause: '#9a5c00', stop: '#e0164c', sim: '#0b1026'};
+const KTXT = {scan: '#27d8ff', trade: '#20f0a8', pause: '#ffb627', stop: '#ff3b7b', sim: '#c9bfff'};
 const KPT = [], KED = [];
 { // titik di permukaan bola (spiral fibonacci) + garis ke tetangga terdekat
   const n = 84, ga = Math.PI * (3 - Math.sqrt(5));
@@ -512,12 +778,12 @@ function drawCore(now){
   kx.clearRect(0, 0, W, W);
   // cahaya lembut di belakang
   let g = kx.createRadialGradient(c, c, 0, c, c, W * .5);
-  g.addColorStop(0, rgba(A, .2 + pulse * .1)); g.addColorStop(1, rgba(A, 0));
+  g.addColorStop(0, rgba(A, .3 + pulse * .16)); g.addColorStop(1, rgba(A, 0));
   kx.fillStyle = g; kx.fillRect(0, 0, W, W);
   // cincin hitung mundur ke candle berikutnya
   const elapsed = K.base ? ((K.base + (now - K.t0) / 1000) % K.tf) / K.tf : 0, rr = W * .46;
   kx.lineCap = 'round';
-  kx.lineWidth = 3; kx.strokeStyle = 'rgba(11,16,38,.08)';
+  kx.lineWidth = 3; kx.strokeStyle = 'rgba(140,160,255,.16)';
   kx.beginPath(); kx.arc(c, c, rr, 0, 7); kx.stroke();
   if(K.base){
     const a1 = -Math.PI / 2 + elapsed * Math.PI * 2, lg = kx.createLinearGradient(0, 0, W, W);
@@ -532,7 +798,7 @@ function drawCore(now){
     const x1 = x * ca + z * sa, z1 = -x * sa + z * ca, y1 = y * ct - z1 * st, z2 = y * st + z1 * ct, s = 1 + z2 * .14;
     return [c + x1 * R * s, c + y1 * R * s, z2];
   });
-  kx.lineWidth = 1;
+  kx.lineWidth = 1; kx.globalCompositeOperation = 'lighter';
   for(const [lo, hi, col, al] of [[-1.1, -.35, B, .14], [-.35, .3, B, .32], [.3, .7, A, .55], [.7, 1.1, A, .9]]){
     kx.strokeStyle = col; kx.globalAlpha = al; kx.beginPath();
     for(const [i, j] of KED){ const z = (P[i][2] + P[j][2]) / 2; if(z >= lo && z < hi){ kx.moveTo(P[i][0], P[i][1]); kx.lineTo(P[j][0], P[j][1]); } }
@@ -540,7 +806,7 @@ function drawCore(now){
   }
   kx.globalAlpha = 1; kx.fillStyle = A; kx.beginPath();
   for(const p of P) if(p[2] > -.1){ const r = 1 + (p[2] + 1) * .9; kx.moveTo(p[0] + r, p[1]); kx.arc(p[0], p[1], r, 0, 7); }
-  kx.fill();
+  kx.fill(); kx.globalCompositeOperation = 'source-over';
   // inti bercahaya
   const cr = R * (.32 + pulse * .04);
   g = kx.createRadialGradient(c - cr * .35, c - cr * .35, cr * .1, c, c, cr);
@@ -573,7 +839,7 @@ function setCore(d, mode){
     st = 'pause'; head = 'Jeda sementara';
     sub = b.newsBlock ? 'ada berita besar' : b.weekend ? 'jelang weekend' : !b.session ? 'di luar sesi' : 'spread terlalu lebar';
   }
-  K.col = KCOL[st]; K.tgt = KSPD[st];
+  K.col = KCOL[st]; K.tgt = KSPD[st]; BG.mood = st;
   K.tf = TFS[d.tf] || 900;
   if(d.time){ K.base = d.time; K.t0 = performance.now(); }
   if(!sub && d.time){ const left = K.tf - d.time % K.tf; sub = 'cek candle ' + p2(Math.floor(left / 60)) + ':' + p2(left % 60); }
@@ -647,7 +913,7 @@ function renderCurve(){
     <line x1="${P}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="${C.dusk}" stroke-dasharray="4 5"/>
     <text x="${W - R + 8}" y="${Y(0)}" fill="${C.mute}" font-size="12" dominant-baseline="middle">0</text>
     <path d="${d}L${X(last[0])} ${Y(0)}L${X(pts[0][0])} ${Y(0)}Z" fill="url(#cg)"/>
-    <path id="cl" d="${d}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round"/>
+    <path id="cl" d="${d}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round" style="filter:drop-shadow(0 0 6px ${col})"/>
     <circle cx="${X(last[0])}" cy="${Y(last[1])}" r="5" fill="${col}"/>
     <text x="${W - R + 8}" y="${Y(last[1])}" fill="${col}" font-size="13" font-weight="600" dominant-baseline="middle">${esc(sgn(last[1]))}</text>`;
   if(!curveDrawn && !reduce){
@@ -679,36 +945,114 @@ function renderHistory(h, dg){
   }).join('') : '<p class="empty">Belum ada trade tertutup.</p>';
 }
 
-/* ---------- tebakan candle & belajar ---------- */
+/* ---------- otak AI, penjaga entry & belajar ---------- */
 const LEVELS = ['Data kurang', 'Normal', 'Hati-hati: lot ½', 'Lemah: lot minimum'];
+const tfMin = tf => { const m = /^([MHDW])(\d*)$/.exec(tf || ''); return m ? +(m[2] || 1) * {M: 1, H: 60, D: 1440, W: 10080}[m[1]] : 5; };
+const minTxt = n => n >= 60 && n % 60 === 0 ? n / 60 + ' jam' : n + ' menit';
+const pctOf = p => Math.round(Math.max(num(p), 1 - num(p)) * 100);
+const cap = t => t ? t[0].toUpperCase() + t.slice(1) : '';
+const zf = z => (num(z) < 0 ? '−' : '') + fmt(Math.abs(num(z)), 1);
+const cnt = v => num(v).toLocaleString('id-ID');
+function aiQuestion(md, ar){
+  const mins = minTxt(tfMin(ar.tf) * num(md.h)), d = fmt(ar.d, 2);
+  if(md.race) return num(ar.d) > 0 ? `Harga lebih dulu sentuh +${d} atau −${d} (jarak TP)? Maks ${mins}.` : `Harga lebih dulu sentuh jarak TP ke atas atau ke bawah? Maks ${mins}.`;
+  return num(md.h) === 1 ? `Candle ${ar.tf} berikutnya ditutup naik atau turun?` : `Harga ${mins} lagi lebih tinggi atau lebih rendah?`;
+}
+function aiSays(md, ar, up){
+  const d = fmt(ar.d, 2);
+  if(md.race) return `harga lebih dulu menyentuh ${up ? '+' : '−'}${d} sebelum ${up ? '−' : '+'}${d}`;
+  if(num(md.h) === 1) return `candle ${ar.tf} jam ${hm(ar.bar)} ${tzName()} ditutup ${up ? 'naik' : 'turun'}`;
+  return `harga ${minTxt(tfMin(ar.tf) * num(md.h))} lagi ${up ? 'lebih tinggi' : 'lebih rendah'} dari sekarang`;
+}
+function setDots(rec, label){
+  $('#prDots').innerHTML = (rec || []).slice().reverse().map(h => `<i class="${h ? 'h' : 'm'}"></i>`).join('');
+  $('#prDotsLbl').textContent = label || '';
+}
+function renderArena(ar){
+  const ms = ar.models || [], ready = !!(ar.on && ar.ready), ci = ready ? num(ar.champ) : -1, ch = ci >= 0 ? ms[ci] : null;
+  const minZ = num(ar.minZ) || 3, minAcc = num(ar.minAcc) || 52, ai = ar.ai || {}, th = Math.round(num(ai.minProb) * 100) || 60;
+  let maxN = 0, best = -1;
+  ms.forEach((m, i) => { maxN = Math.max(maxN, num(m.n)); if(num(m.n) > 0 && (best < 0 || num(m.z) > num(ms[best].z))) best = i; });
+  $('#aiTitle').textContent = `Otak AI: ${ms.length || 4} model beradu`;
+  $('#aiHead').textContent = `Tiap candle ${ar.tf || 'M5'}, tiap model menebak hal yang berbeda lalu dinilai jujur pada candle yang belum pernah ia lihat. `
+    + `Hanya model terbukti (akurasi ≥${fmt(minAcc, 0)}% dari ≥1000 tebakan uji dan bukti ≥${fmt(minZ, 1)}) yang boleh ikut menentukan entry; yang buktinya paling kuat jadi juara.`;
+  const up = ch ? num(ch.p) >= .5 : false, dir = $('#prDir');
+  dir.textContent = !ar.on ? 'Mati' : !ready ? 'Belajar…' : ch ? (up ? '▲ Naik' : '▼ Turun') : 'Belum ada juara';
+  dir.className = ch ? (up ? 'up' : 'dn') : 'fl';
+  $('#prProb').textContent = ch ? pctOf(ch.p) + '%' : '';
+  $('#prSub').textContent = !ar.on ? 'Otak AI dimatikan di pengaturan EA (InpPredict = false).'
+    : !ready ? (ar.note ? cap(ar.note) + '.' : 'Model sedang dilatih dari histori candle.')
+    : ch ? `Juara ${ch.name} menebak ${aiSays(ch, ar, up)}.` + (ar.fresh ? '' : ' Tebakan untuk candle ini belum diperbarui.')
+    : maxN < 1000 ? `Model masih mengumpulkan tebakan uji (${maxN}/1000). Sementara itu bot tetap entry lewat mesin Skor, Momentum dan Pullback.`
+    : 'Belum ada model yang terbukti lebih baik dari lempar koin'
+      + (best >= 0 ? ` (terdekat: ${ms[best].name}, akurasi ${fmt(ms[best].acc, 1)}%, bukti ${zf(ms[best].z)} dari perlu ${fmt(minZ, 1)})` : '')
+      + '. Bot tetap entry lewat mesin Skor, Momentum dan Pullback; otak AI belum ikut menahan entry.';
+  $('#prKnob').style.left = (ch ? num(ch.p) * 100 : 50) + '%';
+  const fm = ready ? (ch || (best >= 0 ? ms[best] : null)) : null, fr = fm ? fm.recent || [] : [];
+  setDots(fr, fr.length ? `${fr.length} tebakan terakhir ${fm.name}${ch ? ' (juara)' : ''}: hijau benar, merah salah.` : '');
+  $('#aiModels').innerHTML = ms.map((m, i) => {
+    const n = num(m.n), z = num(m.z), st = i === ci ? 'champ' : m.proven ? 'proven' : 'wait', mu = num(m.p) >= .5;
+    const chip = st === 'champ' ? 'Juara' : st === 'proven' ? 'Terbukti' : n < 1000 ? `Uji ${n}/1000` : 'Belum terbukti';
+    const w = Math.max(0, Math.min(100, z / minZ * 100));
+    return `<div class="mdl" data-s="${st}">
+      <div class="mh"><b>${esc(m.name)}</b><em data-s="${st}">${esc(chip)}</em></div>
+      <p class="mq">${esc(aiQuestion(m, ar))}</p>
+      <div class="mv ${ready ? (mu ? 'up' : 'dn') : 'fl'}">${ready ? (mu ? '▲ Naik ' : '▼ Turun ') + pctOf(m.p) + '%' : '-'}</div>
+      <div class="ev" role="img" aria-label="Bukti ${esc(zf(z))} dari perlu ${esc(fmt(minZ, 1))}"><i${m.proven ? ' data-s="ok"' : ''} style="width:${w.toFixed(0)}%"></i></div>
+      <span class="ms">${n ? `Akurasi ${esc(fmt(m.acc, 1))}% dari ${esc(cnt(n))} uji · bukti ${esc(zf(z))}/${esc(fmt(minZ, 1))}` : 'Belum ada tebakan yang dinilai'}</span>
+      <span class="ms">${num(m.confN) ? `Saat yakin ≥${th}%: benar ${esc(fmt(m.confAcc, 1))}% dari ${esc(cnt(m.confN))}` : `Belum pernah yakin ≥${th}%`}</span>
+    </div>`;
+  }).join('');
+  const filt = !ar.filter ? 'Filter entry dari tebakan dimatikan.'
+    : ch ? 'Entry dari mesin lain yang berlawanan dengan tebakan juara ditahan.' : 'Begitu ada juara, entry yang berlawanan dengan tebakannya akan ditahan.';
+  const eng = !ai.on ? ' Mesin entry AI dimatikan.'
+    : ` Mesin entry AI: ${ai.note || '-'}. AI hanya entry sendiri bila juara yakin ≥${th}% dan tebakan seyakin itu sudah benar ≥${fmt(minAcc, 0)}% dari ≥${num(ai.minConfN) || 50} kali.`;
+  $('#prAcc').textContent = filt + eng + ` "Bukti" (skor z) mengukur seberapa jauh akurasi di atas 50% dibanding naik-turun kebetulan; perlu ≥${fmt(minZ, 1)} supaya bukan sekadar untung-untungan.`
+    + ' Pasar emas jangka pendek sangat acak: akurasi 52–56% yang terbukti sudah tergolong bagus.';
+}
+function renderPred(pr){
+  /* EA versi lama (≤1.18): satu model tebakan candle */
+  $('#aiTitle').textContent = 'Tebakan candle berikutnya';
+  $('#aiHead').textContent = 'EA masih versi lama dengan satu model tebakan. Jalankan sgea update untuk otak AI 4 model dan penjaga entry.';
+  const ready = pr.on && pr.ready, up = num(pr.p) >= .5, dir = $('#prDir');
+  dir.textContent = !pr.on ? 'Mati' : ready ? (up ? '▲ Naik' : '▼ Turun') : 'Belajar…';
+  dir.className = ready ? (up ? 'up' : 'dn') : 'fl';
+  $('#prProb').textContent = ready ? pctOf(pr.p) + '%' : '';
+  $('#prSub').textContent = !pr.on ? 'Prediksi dimatikan di pengaturan EA.'
+    : ready ? `Peluang candle ${pr.tf} jam ${hm(pr.bar)} ${tzName()} ditutup ${up ? 'lebih tinggi' : 'lebih rendah'} dari candle sebelumnya.`
+    : (pr.note || 'Model sedang dilatih dari histori candle.');
+  $('#prKnob').style.left = (ready ? num(pr.p) * 100 : 50) + '%';
+  setDots(pr.recent, (pr.recent || []).length ? 'Tebakan terakhir: hijau benar, merah salah.' : '');
+  $('#aiModels').innerHTML = '';
+  $('#prAcc').textContent = !num(pr.n) ? 'Akurasi belum ada: menunggu tebakan pertama dinilai.'
+    : `Akurasi ${fmt(pr.acc, 1)}% dari ${num(pr.n)} tebakan uji.` + (pr.proven ? ' Model terbukti.' : ` Belum terbukti (perlu ≥${fmt(pr.minAcc, 0)}% dari ≥1000 tebakan).`);
+}
+function renderGuard(g){
+  $('#guardCard').hidden = !g;
+  if(!g) return;
+  const t = g.today || [];
+  $('#gdHead').textContent = !g.on ? 'Penjaga entry dimatikan di pengaturan EA (InpGuard = false).'
+    : `Sebelum order dikirim, bot membaca candle sebelumnya dan menahan entry di harga buruk: ada ekor candle panjang (≥${fmt(g.wickPct, 0)}% candle dan ≥${fmt(g.wickATR, 1)} ATR) di jalur TP, `
+      + `harga sudah lari ≥${fmt(g.runATR, 1)} ATR dalam 2 jam dan berada dekat pucuk (untuk BUY) atau dasar (untuk SELL), atau ada lonjakan liar ≥${fmt(g.spikeATR, 1)} ATR. `
+      + 'Selama candle sinyal masih berjalan, bot mengecek ulang tiap tick: bila harga membaik, entry tetap jalan.';
+  [0, 1, 2].forEach(k => { const el = $('#gd' + k); el.textContent = num(t[k]); el.className = num(t[k]) > 0 ? 'hot' : ''; });
+  const at = num(g.lastAt), today = at > 0 && D && D.time && dmy(at).slice(0, 5) === dmy(D.time).slice(0, 5);
+  $('#gdLast').textContent = g.last ? `Terakhir ditahan ${at > 0 ? (today ? 'jam ' + hm(at) : dmy(at)) + ' ' + tzName() : ''}: ${g.last}.`
+    : 'Hitungan sinyal yang ditahan hari ini. Belum ada sinyal yang ditahan.';
+}
 function renderSmart(b){
-  const pr = b.pred, ln = b.learn;
-  $('#smart').hidden = !pr && !ln;
-  if(pr){
-    const ready = pr.on && pr.ready, up = num(pr.p) >= .5, pc = Math.round(Math.max(num(pr.p), 1 - num(pr.p)) * 100);
-    const dir = $('#prDir');
-    dir.textContent = !pr.on ? 'Mati' : ready ? (up ? '▲ Naik' : '▼ Turun') : 'Belajar…';
-    dir.className = ready ? (up ? 'up' : 'dn') : 'fl';
-    $('#prProb').textContent = ready ? pc + '%' : '';
-    $('#prSub').textContent = !pr.on ? 'Prediksi dimatikan di pengaturan EA.'
-      : ready ? `Peluang candle ${pr.tf} jam ${hm(pr.bar)} ${tzName()} ditutup ${up ? 'lebih tinggi' : 'lebih rendah'} dari candle sebelumnya.`
-      : (pr.note || 'Model sedang dilatih dari histori candle.');
-    $('#prKnob').style.left = (ready ? num(pr.p) * 100 : 50) + '%';
-    const rec = (pr.recent || []).slice().reverse();
-    $('#prDots').innerHTML = rec.map(h => `<i class="${h ? 'h' : 'm'}"></i>`).join('');
-    const acc = pr.acc == null ? '-' : fmt(pr.acc, 1) + '%';
-    $('#prAcc').textContent = !num(pr.n) ? 'Akurasi belum ada: menunggu tebakan pertama dinilai.'
-      : `Akurasi ${acc} dari ${num(pr.n)} tebakan uji` + (pr.acc500 != null ? ` (500 terakhir ${fmt(pr.acc500, 1)}%` : '')
-        + (pr.confAcc != null && num(pr.confN) > 0 ? `, saat yakin ≥55%: ${fmt(pr.confAcc, 1)}% dari ${num(pr.confN)}` : '') + (pr.acc500 != null ? ').' : '.')
-        + (pr.proven ? (pr.filter ? ' Model terbukti, jadi entry yang berlawanan dengan tebakan ditahan.' : ' Model terbukti; filter entry dimatikan.')
-                     : ` Belum terbukti (perlu ≥${fmt(pr.minAcc, 0)}% dari ≥1000 tebakan), jadi tebakan belum menahan entry.`)
-        + ' Pasar emas M5 sangat acak: 51–55% sudah tergolong bagus.';
-  }
+  const ar = b.arena, pr = b.pred, ln = b.learn;
+  $('#smart').hidden = !ar && !pr && !ln && !b.guard;
+  $('#aiCard').hidden = !ar && !pr;
+  if(ar) renderArena(ar); else if(pr) renderPred(pr);
+  renderGuard(b.guard);
+  $('#learnCard').hidden = !ln;
   if(ln){
     const ctx = (ln.ctx || []).slice().sort((x, y) => y[1] - x[1]);
     const adj = num(ln.scoreAdj);
     $('#lnHead').textContent = !ln.on ? 'Fitur belajar dimatikan di pengaturan EA.'
-      : (num(ln.trades) ? `Dipelajari dari ${num(ln.trades)} trade bot (${num(ln.days)} hari terakhir), diukur dalam R: +0,35R ≈ TP kecil, −1R = kena SL penuh.`
+      : (num(ln.trades) ? `Dipelajari dari ${num(ln.trades)} trade bot (${num(ln.days)} hari terakhir), diukur dalam R (hasil ÷ risiko di SL): `
+                          + (b.slEqTp ? 'dengan SL = TP, kena TP ≈ +1R dan kena SL = −1R.' : '+0,35R ≈ TP kecil, −1R = kena SL penuh.')
                         : `Belum ada trade tertutup untuk dipelajari.`)
         + ` Penyesuaian dimulai setelah ${num(ln.min)} trade per kondisi.`
         + (adj > 0 ? ` Ambang skor dinaikkan ${adj} karena mesin Skor sedang sering rugi.` : adj < 0 ? ' Ambang skor diturunkan 1 karena mesin Skor terbukti bagus.' : '')
@@ -748,8 +1092,9 @@ function show(d, mode, msg){
   const ml = $('#modeLine');
   ml.hidden = !b.direction;
   if(b.direction) ml.textContent = (b.momentum || b.score ? `Mode agresif: pullback ${d.tf}` + (b.momentum ? ` + momentum ${b.momTf}` : '') + (b.score ? ` + skor candle ${b.momTf}` : '') : `Mode pullback ${d.tf}`)
-    + (b.pred?.on ? ` + tebakan candle ${b.pred.tf}` : '') + (b.learn?.on ? ' + belajar dari hasil' : '')
-    + ` · ${b.direction}` + (b.trade24h ? ' · 24 jam' : '') + (num(b.maxHoldMin) > 0 ? ` · tutup otomatis setelah ${b.maxHoldMin} menit` : '');
+    + (b.arena?.on ? ` + otak AI ${(b.arena.models || []).length || 4} model` : b.pred?.on ? ` + tebakan candle ${b.pred.tf}` : '')
+    + (b.guard?.on ? ' + penjaga entry' : '') + (b.learn?.on ? ' + belajar dari hasil' : '')
+    + ` · ${b.direction}` + (b.slEqTp ? ' · SL = TP' : '') + (b.trade24h ? ' · 24 jam' : '') + (num(b.maxHoldMin) > 0 ? ` · tutup otomatis setelah ${b.maxHoldMin} menit` : '');
   const rd = b.radar, sk = b.score, rl = $('#radarLine');
   rl.hidden = !rd && !sk;
   let rt = '';
@@ -790,7 +1135,7 @@ function show(d, mode, msg){
   meter('mg', num(a.equity) > 0 ? num(a.margin) / a.equity * 100 : 0, `${fmt(a.margin)} ${cur}, bebas ${fmt(a.freeMargin)}`);
   const realPct = num(a.balance) > 0 && num(b.slMoney) > 0 ? ` (${fmt(b.slMoney / a.balance * 100, 2)}% balance)` : '';
   const plan = num(b.tpDist) > 0 && num(b.estLots) > 0
-    ? ` Trade berikutnya ${fmt(b.estLots)} lot: TP ${fmt(b.tpDist, pd)} dari entry ≈ +${fmt(b.tpMoney)} ${cur}, SL ${fmt(b.slDist, pd)} ≈ −${fmt(b.slMoney)} ${cur}${realPct}.`
+    ? ` Trade berikutnya ${fmt(b.estLots)} lot: TP ${fmt(b.tpDist, pd)} dari entry ≈ +${fmt(b.tpMoney)} ${cur}, SL ${fmt(b.slDist, pd)}${b.slEqTp ? ' (sama dengan TP)' : ''} ≈ −${fmt(b.slMoney)} ${cur}${realPct}.`
     : '';
   const lots = num(b.maxLots) > 0 ? ` Lot per entry ${fmt(b.minLots)}–${fmt(b.maxLots)}.` : '';
   $('#riskLine').textContent = `Batas risiko ${fmt(b.riskPct, 1)}% per trade ≈ ${fmt(num(a.balance) * num(b.riskPct) / 100)} ${cur}.${lots}${plan} Kill-switch berhenti di drawdown ${fmt(b.maxDDPct, 0)}%.`;
@@ -828,18 +1173,20 @@ function makeDemo(){
   const hist = [], curve = []; let cum = 0, tt = now - 29 * 86400;
   for(let i = 0; i < 26; i++){
     tt += rnd(30000, 95000); if(tt > now - 7200) break;
-    const p = +(Math.random() < .68 ? rnd(3, 5) : -rnd(5.5, 7.5)).toFixed(2);
+    const p = +(Math.random() < .6 ? rnd(3, 5) : -rnd(3, 5.2)).toFixed(2);
     cum += p; curve.push([Math.round(tt), +cum.toFixed(2)]);
     const side = Math.random() < .6 ? 'BUY' : 'SELL', price = +rnd(3600, 3720).toFixed(3), move = p / (100 * .01);
-    const held = p > 0 ? rnd(300, 3000) : rnd(600, 3500), tags = ['Skor', 'Momentum', 'Pullback'];
+    const held = p > 0 ? rnd(300, 3000) : rnd(600, 3500), tags = ['Skor', 'Momentum', 'AI', 'Pullback'];
     hist.push({time: Math.round(tt), side, lots: .01, price, profit: p, openTime: Math.round(tt - held),
-               openPrice: +(side === 'BUY' ? price - move : price + move).toFixed(3), tag: tags[i % 3], reason: p > 0 ? 'TP' : 'SL'});
+               openPrice: +(side === 'BUY' ? price - move : price + move).toFixed(3), tag: tags[i % 4], reason: p > 0 ? 'TP' : 'SL'});
   }
   let bal = 1000 + cum;
-  const open = side => { const o = px; return {ticket: 51873402 + ticks, symbol: 'XAUUSDm', side, lots: .01, open: o, sl: side === 'BUY' ? o - 6.4 : o + 6.4, tp: side === 'BUY' ? o + 3.6 : o - 3.6, time: now, tag: 'Skor', bot: true}; };
-  const predRec = Array.from({length: 24}, () => Math.random() < .54 ? 1 : 0);
-  let predP = .57;
-  let pos = open('BUY'); pos.time = now - 1080; pos.open = cs[n - 4][4]; pos.sl = pos.open - 6.4; pos.tp = pos.open + 3.6;
+  const open = side => { const o = px; return {ticket: 51873402 + ticks, symbol: 'XAUUSDm', side, lots: .01, open: o, sl: side === 'BUY' ? o - 3.6 : o + 3.6, tp: side === 'BUY' ? o + 3.6 : o - 3.6, time: now, tag: 'Skor', bot: true}; };
+  const AR = [['Candle 5 menit', 1, false, 6000, 53.6, 54.2, 6000, 412, 57.3], ['Arah 15 menit', 3, false, 6000, 52.4, 51.8, 2000, 230, 54.8],
+              ['Arah 1 jam', 12, false, 6000, 51.2, 50.6, 500, 96, 52.1], ['Balapan TP', 12, true, 4100, 52.9, 53.4, 820, 310, 55.2]];
+  const arRec = AR.map(() => Array.from({length: 24}, () => Math.random() < .55 ? 1 : 0));
+  let hold = '', holdT = 0, arP = [.62, .55, .52, .58], guardCnt = [2, 1, 0], guardLast = 'SKOR BUY: ada ekor atas panjang (3714.880) di jalur TP: penjual menolak harga di situ', guardAt = now - 2460;
+  let pos = open('BUY'); pos.time = now - 1080; pos.open = cs[n - 4][4]; pos.sl = pos.open - 3.6; pos.tp = pos.open + 3.6;
   const gainOf = () => pos ? (pos.side === 'BUY' ? px - pos.open : pos.open - px) : 0;
   return {next(){
     ticks++; now = Math.floor(Date.now() / 1000);
@@ -849,11 +1196,11 @@ function makeDemo(){
     last[4] = px; last[2] = Math.max(last[2], px); last[3] = Math.min(last[3], px);
     if(ticks % 12 === 0){
       cs.shift(); cs.push([last[0] + step, px, px, px, px, null, null]);
-      predRec.unshift(Math.random() < .54 ? 1 : 0); predRec.length = 24;
-      predP = Math.min(.68, Math.max(.32, .5 + (Math.random() - .5) * .3));
+      arRec.forEach(r => { r.unshift(Math.random() < .55 ? 1 : 0); r.length = 24; });
+      arP = arP.map(() => Math.min(.7, Math.max(.3, .5 + (Math.random() - .5) * .34)));
     }
     ema();
-    let status = 'Tren naik, menunggu pullback ke EMA + candle pantulan';
+    let status = holdT-- > 0 ? hold : 'Tren naik, menunggu pullback ke EMA + candle pantulan';
     if(pos){
       const g = gainOf(), buy = pos.side === 'BUY';
       if(g >= .6 * Math.abs(pos.tp - pos.open) && (buy ? pos.sl < pos.open : pos.sl > pos.open)) pos.sl = buy ? pos.open + .6 : pos.open - .6;
@@ -865,34 +1212,50 @@ function makeDemo(){
         hist.push({time: now, side: pos.side, lots: pos.lots, price: +px.toFixed(3), profit: p, openTime: pos.time, openPrice: +pos.open.toFixed(3),
                    tag: pos.tag, reason: hitTP ? 'TP' : p >= 0 ? 'BE' : 'SL'});
         pos = null; wait = 20;
-        status = hitTP ? 'Take profit tercapai, menunggu setup berikutnya' : 'Stop loss tersentuh, risiko tetap 1% sesuai rencana';
+        status = hold = hitTP ? 'Take profit tercapai, menunggu setup berikutnya' : 'Stop loss tersentuh (sama jauh dengan TP), risiko tetap 0,5% sesuai rencana'; holdT = 8;
       } else {
         const be = buy ? pos.sl >= pos.open : pos.sl <= pos.open;
         status = `Posisi ${pos.side} berjalan, ` + (be ? 'SL sudah di atas titik impas, menunggu TP' : 'break-even aktif saat profit 60% jarak TP');
       }
     } else if(--wait <= 0){
-      if(entries < 3){ pos = open(cs[n - 1][5] > cs[n - 1][6] ? 'BUY' : 'SELL'); entries++; status = `Entry SKOR ${pos.side} 0,01 lot`; }
+      const sd = cs[n - 1][5] > cs[n - 1][6] ? 'BUY' : 'SELL';
+      if(entries < 3 && Math.random() < .35){
+        guardLast = `SKOR ${sd}: ada ekor ${sd === 'BUY' ? 'atas' : 'bawah'} panjang (${(px + (sd === 'BUY' ? 1.8 : -1.8)).toFixed(3)}) di jalur TP: ${sd === 'BUY' ? 'penjual' : 'pembeli'} menolak harga di situ`;
+        guardCnt[0]++; guardAt = now; wait = 10; status = hold = 'Sinyal ' + guardLast.replace(':', ' ditahan penjaga entry:'); holdT = 9;
+      }
+      else if(entries < 3){ pos = open(sd); entries++; status = `Entry SKOR ${pos.side} 0,01 lot`; }
       else status = 'Batas jumlah entry harian tercapai, lanjut besok';
     }
     const prof = pos ? +(gainOf() * 100 * pos.lots).toFixed(2) : 0, eq = bal + prof;
     peak = Math.max(peak, eq);
     const wins = hist.filter(h => h.profit >= 0), gw = wins.reduce((s, h) => s + h.profit, 0), gl = -hist.filter(h => h.profit < 0).reduce((s, h) => s + h.profit, 0);
     return {
-      v: 1, version: '1.17', time: now, gmtOffset: 0, symbol: 'XAUUSDm', tf: 'M15', trendTf: 'H1', digits: 3, age: 0,
+      v: 1, version: '1.19', time: now, gmtOffset: 0, symbol: 'XAUUSDm', tf: 'M15', trendTf: 'H1', digits: 3, age: 0,
       account: {login: 0, server: 'Exness-MT5Trial', currency: 'USD', balance: bal, equity: eq, margin: pos ? 18.5 : 0, freeMargin: eq - (pos ? 18.5 : 0), leverage: 200, demo: true},
       bot: {status, trend: cs[n - 1][5] > cs[n - 1][6] ? 'NAIK' : 'TURUN', news: 'berikutnya USD Core CPI m/m 13:30', newsBlock: false, halted: false, algo: true, signal: 0, session: true, weekend: false,
             riskPct: .5, maxDailyLossPct: 3, maxDDPct: 20, peak, consecLosses: 0, maxConsecLosses: 3, maxPositions: 1,
             momentum: true, momTf: 'M5', direction: 'BUY & SELL', maxHoldMin: 60, trade24h: true,
             score: {value: -5, max: 11, need: 6, entry: 6, idle: 4, idleMin: 30},
             minLots: .01, maxLots: .02,
-            pred: {on: true, ready: true, tf: 'M5', p: predP, bar: Math.ceil(now / 300) * 300, n: 2000, acc: 53.4, n500: 500, acc500: 52.8,
-                   confN: 412, confAcc: 56.1, trained: 9850, proven: true, minAcc: 52, filter: true, note: '', recent: predRec.slice()},
+            slEqTp: true,
+            arena: (() => {
+              const models = AR.map(([name, h, race, n, acc, acc500, neff, confN, confAcc], i) => {
+                const z = (acc / 100 - .5) / Math.sqrt(.25 / neff);
+                return {name, h, race, p: arP[i], trained: 9850, n, acc, n500: 500, acc500, neff, z, confN, confAcc, proven: n >= 1000 && acc >= 52 && z >= 3, recent: arRec[i].slice()};
+              });
+              const c = models[0], cf = Math.round(Math.max(c.p, 1 - c.p) * 100), side = c.p >= .5 ? 'NAIK' : 'TURUN';
+              const note = cf >= 60 ? `Sinyal AI ${c.p >= .5 ? 'BUY' : 'SELL'}: juara ${c.name} yakin ${cf}% (akurasi ${c.acc}%, saat yakin ${c.confAcc}% dari ${c.confN})`
+                                    : `juara ${c.name} ${side} ${cf}%, belum cukup yakin (perlu 60%)`;
+              return {on: true, ready: true, tf: 'M5', bar: Math.ceil(now / 300) * 300, fresh: true, champ: 0, filter: true, minAcc: 52, minZ: 3, win: 6000,
+                      d: Math.min(5, Math.max(3, .5 * atr)), note: `juara ${c.name}: ${side} ${cf}%`, ai: {on: true, minProb: .6, minConfN: 50, note}, models};
+            })(),
+            guard: {on: true, wickPct: 60, wickATR: .4, runATR: 2.5, edgePct: 70, spikeATR: 3, today: guardCnt.slice(), last: guardLast, lastAt: guardAt},
             learn: {on: true, days: 60, min: 6, trades: 26, scoreAdj: 0, note: '',
                     ctx: [['Skor', 11, 8, .06, 1], ['Momentum', 8, 5, -.04, 2], ['Pullback', 7, 5, .03, 1], ['Skor BUY', 7, 5, .04, 1],
                           ['Sesi London', 9, 7, .09, 1], ['Sesi New York', 8, 5, -.02, 2], ['Sesi malam', 6, 3, -.24, 3], ['Searah tren', 15, 11, .05, 1], ['Lawan tren', 4, 2, -.1, 0]]},
             radar: {checked: 96, breakouts: 11, signals: 1, rejects: [['lawan arah EMA tren', 4], ['tanpa lonjakan volume', 3], ['badan candle kecil', 2], ['RSI di luar zona', 1]]},
-            ...(() => { const tpDist = Math.min(5, Math.max(3, .5 * atr)), lots = Math.max(.01, Math.floor(bal / 200 / (atr * 100) / .01) * .01);
-                        return {slDist: atr, tpDist, estLots: lots, tpMoney: tpDist * 100 * lots, slMoney: atr * 100 * lots}; })()},
+            ...(() => { const tpDist = Math.min(5, Math.max(3, .5 * atr)), lots = Math.min(.02, Math.max(.01, Math.floor(bal * .005 / (tpDist * 100) / .01) * .01));
+                        return {slDist: tpDist, tpDist, estLots: lots, tpMoney: tpDist * 100 * lots, slMoney: tpDist * 100 * lots}; })()},
       market: {bid: px, ask: px + spread, spread, maxSpread: Math.min(.15 * atr, .2 * Math.min(5, Math.max(3, .5 * atr))), atr},
       today: {closed: todayClosed, floating: prof, entries, maxEntries: 30, dayStartBalance: bal - todayClosed},
       positions: pos ? [{...pos, price: px, profit: prof}] : [],

@@ -7,16 +7,16 @@
 //| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
 //+------------------------------------------------------------------+
 #property copyright   "SmartGoldEA"
-#property version     "1.18"
-#property description "Pullback M15 + momentum M5 + skor candle M5, TP cepat $3-5 (EMA, RSI, ADX, ATR, volume)."
+#property version     "1.19"
+#property description "Pullback M15 + momentum M5 + skor candle M5 + otak AI (4 model beradu), TP cepat $3-5, SL = TP."
 #property description "Risiko % per trade, batas rugi harian, kill-switch drawdown,"
-#property description "filter spread/sesi/berita, break-even dan trailing stop."
+#property description "penjaga entry anti pucuk & anti ekor, filter spread/sesi/berita, break-even."
 #property description "Mengirim status ke dashboard web (file sgea_status.json)."
 
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
 
-#define EA_VERSION "1.18"
+#define EA_VERSION "1.19"
 
 // TP kecil gampang termakan spread dan harga yang sudah lari, jadi keduanya dibatasi relatif ke jarak TP
 #define SPREAD_MAX_TP 0.20 // spread maks 20% dari jarak TP
@@ -67,11 +67,22 @@ input int    InpScoreEntry          = 6;      // Skor minimal untuk entry (maks 
 input int    InpScoreIdle           = 4;      // Skor minimal bila sudah lama tanpa entry
 input int    InpIdleMinutes         = 30;     // Menit tanpa entry sebelum ambang skor diturunkan (0 = mati)
 
-input group "=== Prediksi candle berikutnya ==="
-input bool   InpPredict             = true;   // Tebak arah candle berikutnya (model belajar dari ribuan candle)
+input group "=== Otak AI: 4 model tebakan beradu ==="
+input bool   InpPredict             = true;   // Otak AI: 4 model menebak arah harga dan dinilai jujur tiap candle
 input int    InpPredBars            = 10000;  // Jumlah candle histori untuk melatih model saat EA mulai
-input bool   InpPredFilter          = true;   // Tahan entry yang berlawanan dengan tebakan (hanya bila model terbukti)
-input double InpPredMinAcc          = 52.0;   // Model dianggap terbukti bila akurasinya >= X% dari >= 1000 tebakan uji
+input bool   InpPredFilter          = true;   // Tahan entry yang berlawanan dengan tebakan model juara
+input double InpPredMinAcc          = 52.0;   // Model terbukti bila akurasinya >= X% dari >= 1000 tebakan uji...
+input double InpPredMinZ            = 3.0;    // ...dan bukti statistiknya >= Z (3 = peluang cuma kebetulan sekitar 1:700)
+input bool   InpUseAI               = true;   // Mesin AI: entry sendiri bila model juara sangat yakin
+input double InpAIMinProb           = 0.60;   // Keyakinan minimal model juara untuk entry AI (0.60 = 60%)
+
+input group "=== Penjaga entry: anti beli di pucuk & anti ekor candle ==="
+input bool   InpGuard               = true;   // Tahan entry di harga buruk: pucuk/dasar, ekor penolakan, lonjakan liar
+input double InpGuardWickPct        = 60.0;   // Ekor dianggap penolakan bila >= X% panjang candle...
+input double InpGuardWickATR        = 0.4;    // ...dan >= X ATR (dicek di candle berjalan + 3 candle TF sinyal terakhir)
+input double InpGuardRunATR         = 2.5;    // Rawan pucuk/dasar: harga sudah bergerak >= X ATR dalam 2 jam...
+input double InpGuardEdgePct        = 70.0;   // ...dan ada di X% teratas range (BUY) / terbawah (SELL)
+input double InpGuardSpikeATR       = 3.0;    // Tahan entry bila ada candle TF momentum sepanjang >= X ATR (lonjakan)
 
 input group "=== Belajar dari hasil sendiri ==="
 input bool   InpLearn               = true;   // Bot menilai trade-nya sendiri dan menyesuaikan lot & ambang skor
@@ -98,7 +109,8 @@ input double InpADXMin              = 20.0;   // ADX minimum (tren cukup kuat)
 input int    InpATRPeriod           = 14;     // Periode ATR
 input double InpPullbackATR         = 0.30;   // Low/high candle harus mendekati EMA cepat (x ATR)
 input double InpMaxExtensionATR     = 1.00;   // Close maks sejauh ini dari EMA cepat (x ATR)
-input double InpStopLossATR         = 1.0;    // Stop loss (x ATR)
+input bool   InpSLEqualTP           = true;   // SL sama jauh dengan TP (1:1). false = pakai InpStopLossATR
+input double InpStopLossATR         = 1.0;    // Stop loss (x ATR), dipakai bila InpSLEqualTP = false
 input double InpTakeProfitATR       = 0.5;    // Take profit (x ATR, 0 = tanpa TP)
 input double InpTPMinPrice          = 3.0;    // TP minimal, jarak harga (3.0 = $3 per ons), 0 = tanpa batas
 input double InpTPMaxPrice          = 5.0;    // TP maksimal, jarak harga (5.0 = $5 per ons), 0 = tanpa batas
@@ -186,34 +198,75 @@ int      gScoreVal  = 0;
 int      gScoreNeed = 0;
 datetime gStartTime = 0;
 
-// Prediksi candle berikutnya: regresi logistik kecil yang terus belajar
-#define PF        14      // jumlah fitur
-#define PRED_WIN  2000    // tebakan terakhir yang dipakai menilai akurasi
-#define PRED_WARM 500     // tebakan awal (model masih kosong) tidak ikut dinilai
-#define PRED_LR   0.01
-#define PRED_L2   0.0001
-double   gPW[PF];
-double   gPB          = 0.0;
-bool     gPredReady   = false;
-int      gPredTrained = 0;
-double   gPredP       = 0.5;    // peluang candle berikutnya NAIK
-double   gPredX[PF];
-bool     gPredHas     = false;
-datetime gPredBar     = 0;      // jam buka candle yang ditebak
-double   gPredBase    = 0.0;    // close candle terakhir saat menebak
-double   gPredAtr     = 0.0;
-uchar    gPredHit[PRED_WIN];
-uchar    gPredConf[PRED_WIN];
-int      gPredN       = 0;
-int      gPredPos     = 0;
+// Otak AI: 4 model tebakan beradu (lihat bagian OTAK AI)
+#define AM            4       // jumlah model
+#define PF            17      // jumlah fitur
+#define PRED_WIN      6000    // tebakan uji terakhir per model yang dipakai menilai akurasi
+#define PRED_WARM     1000    // tebakan awal (model masih kosong) tidak ikut dinilai
+#define PRED_LR       0.003
+#define PRED_L2       0.0001
+#define AQ_MAX        64      // antrean tebakan yang menunggu hasil
+#define AI_MIN_CONF_N 50      // mesin AI: minimal tebakan yakin yang sudah dinilai
+int      gAH[AM]    = {1, 3, 12, 12};              // horizon tiap model (candle)
+bool     gARace[AM] = {false, false, false, true}; // model balapan TP
+string   gAName[AM];
+double   gAW[AM * PF];
+double   gAB[AM];
+int      gATrained[AM];
+double   gAP[AM];                                  // tebakan terbaru: peluang NAIK
+uchar    gAHit[AM * PRED_WIN];
+uchar    gAConf[AM * PRED_WIN];                    // keyakinan saat menebak (50-100%)
+uchar    gABars[AM * PRED_WIN];                    // candle sampai hasilnya diketahui
+int      gAN[AM];
+int      gAPos[AM];
+int      gSN[AM];
+int      gSN500[AM];
+int      gSConfN[AM];
+double   gSAcc[AM];
+double   gSAcc500[AM];
+double   gSNeff[AM];
+double   gSZ[AM];
+double   gSConfAcc[AM];
+bool     gSProven[AM];
+int      gQN = 0;                                  // antrean tebakan yang menunggu hasil
+int      gQm[AQ_MAX];
+double   gQx[AQ_MAX * PF];
+double   gQbase[AQ_MAX];
+double   gQd[AQ_MAX];
+double   gQflat[AQ_MAX];
+double   gQp[AQ_MAX];
+int      gQbars[AQ_MAX];
+bool     gArenaReady  = false;
+bool     gArenaHas    = false;
+datetime gArenaBar    = 0;      // jam buka candle yang sedang ditebak
+datetime gArenaLast   = 0;      // candle close terakhir yang sudah diproses
+double   gArenaD      = 0.0;    // jarak balapan TP
+int      gChamp       = -1;     // model juara (-1 = belum ada yang terbukti)
 datetime gLastPredBar = 0;
 string   gPredNote    = "menunggu data candle";
+string   gAINote      = "menunggu model terbukti";
+
+// Penjaga entry
+#define GUARD_OK         0
+#define GUARD_WICK       1
+#define GUARD_TOP        2
+#define GUARD_SPIKE      3
+#define GUARD_WICK_BARS  3   // candle TF sinyal yang dicek ekornya (+ candle berjalan)
+#define GUARD_RANGE_BARS 8   // candle TF sinyal untuk range pucuk/dasar (+ candle berjalan)
+int      gGuardCnt[4];
+datetime gGuardDay    = 0;
+datetime gGuardSigBar = 0;
+int      gGuardSigDir = 0;
+string   gGuardSigTag = "";
+string   gGuardLast   = "";
+datetime gGuardLastAt = 0;
 
 // Belajar: statistik hasil trade per kondisi (dihitung ulang dari histori akun)
-#define LEARN_CTX   16
+#define LEARN_CTX   19
 #define LEARN_PRIOR 5.0   // trade "netral" bayangan, agar hasil dari sedikit trade tidak terlalu dipercaya
-string   gLCName[LEARN_CTX] = {"Skor", "Momentum", "Pullback",
+string   gLCName[LEARN_CTX] = {"Skor", "Momentum", "Pullback", "AI",
                                "Skor BUY", "Skor SELL", "Momentum BUY", "Momentum SELL", "Pullback BUY", "Pullback SELL",
+                               "AI BUY", "AI SELL",
                                "Sesi Asia", "Sesi London", "Sesi New York", "Sesi malam",
                                "Searah tren", "Lawan tren", "Tren datar"};
 int      gLCN[LEARN_CTX];
@@ -306,11 +359,6 @@ double MinStopDistance()
 }
 
 // Jarak SL dan TP dari harga entry, dalam harga (mis. 4.0 = $4 per ons emas)
-double SLDistance(const double atr)
-{
-   return InpStopLossATR * atr;
-}
-
 // TP = kelipatan ATR, dijepit ke rentang InpTPMinPrice..InpTPMaxPrice
 double TPDistance(const double atr)
 {
@@ -322,6 +370,18 @@ double TPDistance(const double atr)
    if(InpTPMaxPrice > 0.0)
       d = MathMin(d, InpTPMaxPrice);
    return d;
+}
+
+// SL sama jauh dengan TP (1:1) bila InpSLEqualTP, selain itu kelipatan ATR
+double SLDistance(const double atr)
+{
+   if(InpSLEqualTP)
+   {
+      double tp = TPDistance(atr);
+      if(tp > 0.0)
+         return tp;
+   }
+   return InpStopLossATR * atr;
 }
 
 double MaxSpread(const double atr)
@@ -407,6 +467,8 @@ bool IsMyDeal(const ulong ticket)
 // Mesin entry dari komentar order ("SGEA SKOR BUY" -> "Skor")
 string TagFromComment(const string c)
 {
+   if(StringFind(c, "SGEA AI ") >= 0)
+      return "AI";
    if(StringFind(c, "SKOR") >= 0)
       return "Skor";
    if(StringFind(c, "MOM") >= 0)
@@ -989,12 +1051,21 @@ int ComputeScoreSignal(const int need, double &refPrice, int &score, string &not
 }
 
 //==================================================================
-// PREDIKSI CANDLE BERIKUTNYA
-// Model kecil (regresi logistik) dilatih dari ribuan candle TF momentum.
-// Tiap candle baru: tebakan sebelumnya dicek benar/salah, model belajar
-// dari hasilnya, lalu menebak candle berikutnya. Akurasi hanya dihitung
-// dari tebakan yang dibuat SEBELUM hasilnya diketahui, jadi jujur.
-// Pasar emas M5 sangat acak: akurasi 51-55% sudah tergolong bagus.
+// OTAK AI: 4 MODEL TEBAKAN BERADU
+// Empat model kecil (regresi logistik) belajar dari ribuan candle TF
+// momentum. Masing-masing menebak hal yang berbeda:
+//   0. arah candle berikutnya
+//   1. arah 3 candle ke depan (15 menit di M5)
+//   2. arah 12 candle ke depan (1 jam di M5)
+//   3. balapan TP: harga lebih dulu naik atau turun sejauh jarak TP (maks 12 candle)
+// Setiap tebakan baru dinilai SETELAH hasilnya diketahui, lalu model
+// belajar dari jawabannya, jadi akurasi yang ditampilkan jujur. Model
+// dianggap terbukti bila akurasinya >= InpPredMinAcc dari >= 1000 tebakan
+// uji DAN bukti statistiknya >= InpPredMinZ (kecil kemungkinan cuma
+// kebetulan). Model terbukti dengan bukti terkuat menjadi juara:
+// tebakannya menahan entry yang berlawanan, dan bila sangat yakin membuka
+// entry sendiri (mesin AI). Tanpa model terbukti, bot berjalan seperti biasa.
+// Pasar emas sangat acak: akurasi 52-56% sudah tergolong bagus.
 //==================================================================
 // Indikator dihitung sendiri dari candle urut lama -> baru
 void PredSeries(const MqlRates &r[], const int n, double &atr[], double &e21[], double &e100[], double &rsi[])
@@ -1056,15 +1127,24 @@ bool PredFeatures(const MqlRates &r[], const int i, const double &atr[], const d
    double a = atr[i];
    if(i < 120 || a <= 0.0)
       return false;
-   double hh = r[i].high, ll = r[i].low, va = 0.0;
+   double hh = r[i].high, ll = r[i].low, va = 0.0, am = 0.0;
    for(int k = i - 11; k < i; k++)
    {
       hh = MathMax(hh, r[k].high);
       ll = MathMin(ll, r[k].low);
    }
+   double hh4 = hh, ll4 = ll;
+   for(int k = i - 47; k < i - 11; k++)
+   {
+      hh4 = MathMax(hh4, r[k].high);
+      ll4 = MathMin(ll4, r[k].low);
+   }
    for(int k = i - 20; k < i; k++)
       va += (double)r[k].tick_volume;
    va /= 20.0;
+   for(int k = i - 49; k <= i; k++)
+      am += atr[k];
+   am /= 50.0;
    double o = r[i].open, c = r[i].close, body = c - o;
    double sg = (body > 0.0) ? 1.0 : ((body < 0.0) ? -1.0 : 0.0);
    long   gmt = (long)r[i].time - GmtOffset();
@@ -1084,59 +1164,231 @@ bool PredFeatures(const MqlRates &r[], const int i, const double &atr[], const d
    x[11] = (e21[i] - e100[i]) / a / 2.0;             // tren pendek vs panjang
    x[12] = MathSin(2.0 * M_PI * hr / 24.0);          // jam (GMT)
    x[13] = MathCos(2.0 * M_PI * hr / 24.0);
+   x[14] = (am > 0.0) ? a / am - 1.0 : 0.0;          // volatilitas sedang naik atau turun
+   x[15] = (hh4 > ll4) ? 2.0 * (c - ll4) / (hh4 - ll4) - 1.0 : 0.0; // posisi dalam range 48 candle
+   x[16] = (c - r[i - 48].close) / a / 4.0;          // gerak 48 candle (4 jam di M5)
    for(int k = 0; k < PF; k++)
       x[k] = MathMax(-4.0, MathMin(4.0, x[k]));
    return true;
 }
 
-double PredProb(const double &x[])
+string MinutesText(const int minutes)
 {
-   double z = gPB;
+   if(minutes >= 60 && minutes % 60 == 0)
+      return IntegerToString(minutes / 60) + " jam";
+   return IntegerToString(minutes) + " menit";
+}
+
+void ArenaNames()
+{
+   int mins = PeriodSeconds(InpMomTF) / 60;
+   gAName[0] = "Candle " + MinutesText(mins * gAH[0]);
+   gAName[1] = "Arah " + MinutesText(mins * gAH[1]);
+   gAName[2] = "Arah " + MinutesText(mins * gAH[2]);
+   gAName[3] = "Balapan TP";
+}
+
+string PredDirText(const double p) { return (p >= 0.5) ? "NAIK" : "TURUN"; }
+
+// Keyakinan tebakan dalam persen (50-100)
+int ConfPct(const double p)
+{
+   return (int)MathRound(100.0 * MathMax(p, 1.0 - p));
+}
+
+// Jarak balapan = perkiraan jarak TP, dari ATR TF momentum (ATR TF sinyal ~ ATR momentum x akar rasio TF)
+double RaceDistance(const double atrMom)
+{
+   double ratio = MathSqrt((double)PeriodSeconds(InpSignalTF) / (double)PeriodSeconds(InpMomTF));
+   double d     = TPDistance(atrMom * ratio);
+   return (d > 0.0) ? d : atrMom;
+}
+
+// Peluang NAIK menurut model m; x[xo .. xo+PF-1] = fitur
+double ArenaProb(const int m, const double &x[], const int xo)
+{
+   double z = gAB[m];
    for(int k = 0; k < PF; k++)
-      z += gPW[k] * x[k];
+      z += gAW[m * PF + k] * x[xo + k];
    z = MathMax(-30.0, MathMin(30.0, z));
    return 1.0 / (1.0 + MathExp(-z));
 }
 
-void PredLearn(const double &x[], const double p, const int y)
+void ArenaLearn(const int m, const double &x[], const int xo, const int y)
 {
-   double g = p - y;
+   double g = ArenaProb(m, x, xo) - y;
    for(int k = 0; k < PF; k++)
-      gPW[k] -= PRED_LR * (g * x[k] + PRED_L2 * gPW[k]);
-   gPB -= PRED_LR * g;
-   gPredTrained++;
+      gAW[m * PF + k] -= PRED_LR * (g * x[xo + k] + PRED_L2 * gAW[m * PF + k]);
+   gAB[m] -= PRED_LR * g;
 }
 
-void PredRecord(const double p, const int y)
+// Hasil tebakan antrean q sudah diketahui (y = 1 naik, 0 turun): catat benar/salah, lalu belajar
+void ArenaResolve(const int q, const int y)
 {
-   gPredHit[gPredPos]  = (uchar)(((p >= 0.5) == (y == 1)) ? 1 : 0);
-   gPredConf[gPredPos] = (uchar)((MathAbs(p - 0.5) >= 0.05) ? 1 : 0);
-   gPredPos = (gPredPos + 1) % PRED_WIN;
-   if(gPredN < PRED_WIN)
-      gPredN++;
-}
-
-// Akurasi (%) dari m tebakan terakhir; confOnly = hanya tebakan yang yakin (>= 55%)
-double PredAcc(const int m, const bool confOnly, int &cnt)
-{
-   cnt = 0;
-   int hits = 0;
-   for(int k = 0; k < m && k < gPredN; k++)
+   int m = gQm[q];
+   if(gATrained[m] >= PRED_WARM)
    {
-      int ix = (gPredPos - 1 - k + PRED_WIN) % PRED_WIN;
-      if(confOnly && gPredConf[ix] == 0)
-         continue;
-      cnt++;
-      hits += gPredHit[ix];
+      double p  = gQp[q];
+      int    ix = m * PRED_WIN + gAPos[m];
+      gAHit[ix]  = (uchar)(((p >= 0.5) == (y == 1)) ? 1 : 0);
+      gAConf[ix] = (uchar)ConfPct(p);
+      gABars[ix] = (uchar)MathMin(255, gQbars[q]);
+      gAPos[m]   = (gAPos[m] + 1) % PRED_WIN;
+      if(gAN[m] < PRED_WIN)
+         gAN[m]++;
    }
-   return (cnt > 0) ? 100.0 * hits / cnt : 0.0;
+   ArenaLearn(m, gQx, q * PF, y);
+   gATrained[m]++;
 }
 
-bool PredProven()
+void ArenaQCopy(const int from, const int to)
 {
-   int    cnt;
-   double acc = PredAcc(PRED_WIN, false, cnt);
-   return (gPredReady && cnt >= 1000 && acc >= InpPredMinAcc);
+   gQm[to] = gQm[from];
+   for(int k = 0; k < PF; k++)
+      gQx[to * PF + k] = gQx[from * PF + k];
+   gQbase[to] = gQbase[from];
+   gQd[to]    = gQd[from];
+   gQflat[to] = gQflat[from];
+   gQp[to]    = gQp[from];
+   gQbars[to] = gQbars[from];
+}
+
+// Satu candle close: nilai tebakan yang hasilnya sudah ada, lalu buat tebakan baru dari candle ini
+void ArenaStep(const MqlRates &r[], const int i, const double &atr[], const double &e21[], const double &e100[],
+               const double &rsi[])
+{
+   double hi = r[i].high, lo = r[i].low, cl = r[i].close;
+   int keep = 0;
+   for(int q = 0; q < gQN; q++)
+   {
+      int  m    = gQm[q];
+      bool done = false;
+      gQbars[q]++;
+      if(gARace[m])
+      {
+         bool up = (hi >= gQbase[q] + gQd[q]);
+         bool dn = (lo <= gQbase[q] - gQd[q]);
+         if(up && dn)
+            done = true;                  // dua sisi kena di candle yang sama: tidak jelas, dibuang
+         else if(up || dn)
+         {
+            ArenaResolve(q, up ? 1 : 0);
+            done = true;
+         }
+         else if(gQbars[q] >= gAH[m])
+            done = true;                  // waktu habis tanpa pemenang: dibuang
+      }
+      else if(gQbars[q] >= gAH[m])
+      {
+         double mv = cl - gQbase[q];
+         if(MathAbs(mv) >= gQflat[q])     // gerak terlalu kecil (datar) tidak dinilai
+            ArenaResolve(q, (mv > 0.0) ? 1 : 0);
+         done = true;
+      }
+      if(!done)
+      {
+         if(keep != q)
+            ArenaQCopy(q, keep);
+         keep++;
+      }
+   }
+   gQN = keep;
+
+   gArenaHas = false;
+   double x[PF];
+   if(!PredFeatures(r, i, atr, e21, e100, rsi, x))
+      return;
+   double d = RaceDistance(atr[i]);
+   for(int m = 0; m < AM; m++)
+   {
+      double p = ArenaProb(m, x, 0);
+      gAP[m] = p;
+      if(gQN >= AQ_MAX)
+         continue;
+      int q = gQN;
+      gQN++;
+      gQm[q] = m;
+      for(int k = 0; k < PF; k++)
+         gQx[q * PF + k] = x[k];
+      gQbase[q] = cl;
+      gQd[q]    = d;
+      gQflat[q] = 0.05 * atr[i] * MathSqrt((double)gAH[m]);
+      gQp[q]    = p;
+      gQbars[q] = 0;
+   }
+   gArenaD   = d;
+   gArenaHas = true;
+}
+
+// Akurasi, bukti statistik, dan juara. Tebakan yang saling tumpang tindih
+// (horizon lebih dari 1 candle) dihitung sebagai lebih sedikit bukti.
+void ArenaStats()
+{
+   int th = (int)MathRound(100.0 * InpAIMinProb);
+   for(int m = 0; m < AM; m++)
+   {
+      int n = gAN[m], hits = 0, bars = 0, n5 = 0, h5 = 0, cn = 0, ch = 0;
+      for(int k = 0; k < n; k++)
+      {
+         int ix = m * PRED_WIN + (gAPos[m] - 1 - k + PRED_WIN) % PRED_WIN;
+         hits += gAHit[ix];
+         bars += gABars[ix];
+         if(k < 500)
+         {
+            n5++;
+            h5 += gAHit[ix];
+         }
+         if(gAConf[ix] >= th)
+         {
+            cn++;
+            ch += gAHit[ix];
+         }
+      }
+      gSN[m]       = n;
+      gSAcc[m]     = (n > 0) ? 100.0 * hits / n : 0.0;
+      gSN500[m]    = n5;
+      gSAcc500[m]  = (n5 > 0) ? 100.0 * h5 / n5 : 0.0;
+      gSNeff[m]    = (n > 0) ? n / MathMax(1.0, (double)bars / n) : 0.0;
+      gSZ[m]       = (n > 0) ? (gSAcc[m] / 100.0 - 0.5) / MathSqrt(0.25 / gSNeff[m]) : 0.0;
+      gSConfN[m]   = cn;
+      gSConfAcc[m] = (cn > 0) ? 100.0 * ch / cn : 0.0;
+      gSProven[m]  = (n >= 1000 && gSAcc[m] >= InpPredMinAcc && gSZ[m] >= InpPredMinZ);
+   }
+   gChamp = -1;
+   double bz = -1e9;
+   for(int m = 0; m < AM; m++)
+   {
+      if(gSProven[m] && gSZ[m] > bz)
+      {
+         gChamp = m;
+         bz     = gSZ[m];
+      }
+   }
+}
+
+void ArenaReset()
+{
+   ArrayInitialize(gAW, 0.0);
+   ArrayInitialize(gAB, 0.0);
+   ArrayInitialize(gAP, 0.5);
+   ArrayInitialize(gATrained, 0);
+   ArrayInitialize(gAN, 0);
+   ArrayInitialize(gAPos, 0);
+   for(int m = 0; m < AM; m++)
+   {
+      gSN[m]       = 0;
+      gSN500[m]    = 0;
+      gSConfN[m]   = 0;
+      gSAcc[m]     = 0.0;
+      gSAcc500[m]  = 0.0;
+      gSNeff[m]    = 0.0;
+      gSZ[m]       = 0.0;
+      gSConfAcc[m] = 0.0;
+      gSProven[m]  = false;
+   }
+   gQN       = 0;
+   gArenaHas = false;
+   gChamp    = -1;
 }
 
 int PredLoad(const int count, MqlRates &r[], double &atr[], double &e21[], double &e100[], double &rsi[])
@@ -1149,27 +1401,42 @@ int PredLoad(const int count, MqlRates &r[], double &atr[], double &e21[], doubl
    return n;
 }
 
-// Tebak candle yang sedang berjalan, dari candle terakhir yang sudah close
-void PredMake(const MqlRates &r[], const int last, const double &atr[], const double &e21[], const double &e100[],
-              const double &rsi[])
+void ArenaNote()
 {
-   gPredHas = false;
-   double x[PF];
-   if(!PredFeatures(r, last, atr, e21, e100, rsi, x))
+   if(!gArenaHas)
       return;
-   ArrayCopy(gPredX, x);
-   gPredP    = PredProb(x);
-   gPredBase = r[last].close;
-   gPredAtr  = atr[last];
+   if(gChamp >= 0)
+   {
+      double p = gAP[gChamp];
+      gPredNote = StringFormat("juara %s: %s %d%% (akurasi %.1f%%, bukti %.1f)", gAName[gChamp], PredDirText(p),
+                               ConfPct(p), gSAcc[gChamp], gSZ[gChamp]);
+      return;
+   }
+   int best = 0, maxN = 0;
+   for(int m = 0; m < AM; m++)
+   {
+      maxN = (int)MathMax(maxN, gSN[m]);
+      if(gSZ[m] > gSZ[best])
+         best = m;
+   }
+   if(maxN < 1000)
+      gPredNote = StringFormat("model masih mengumpulkan tebakan uji (%d/1000)", maxN);
+   else
+      gPredNote = StringFormat("belum ada model terbukti (terbaik %s %.1f%%, bukti %.1f, perlu %.1f)", gAName[best],
+                               gSAcc[best], gSZ[best], InpPredMinZ);
+}
+
+// Setelah candle diproses: candle mana yang sedang ditebak, statistik, juara
+void ArenaAfterBar(const datetime lastClosed)
+{
    datetime cur = iTime(_Symbol, InpMomTF, 0);
-   gPredBar  = (cur > r[last].time) ? cur : (datetime)((long)r[last].time + PeriodSeconds(InpMomTF));
-   gPredHas  = true;
-   gPredNote = StringFormat("candle %s berikutnya %s %.0f%%", TfName(InpMomTF), (gPredP >= 0.5) ? "NAIK" : "TURUN",
-                            100.0 * MathMax(gPredP, 1.0 - gPredP));
+   gArenaBar = (cur > lastClosed) ? cur : (datetime)((long)lastClosed + PeriodSeconds(InpMomTF));
+   ArenaStats();
+   ArenaNote();
 }
 
 // Latih ulang dari histori: tiap candle ditebak dulu, baru model belajar dari jawabannya
-void PredTrain()
+void ArenaTrain()
 {
    MqlRates r[];
    double   atr[], e21[], e100[], rsi[];
@@ -1179,80 +1446,246 @@ void PredTrain()
       gPredNote = StringFormat("menunggu histori candle %s (%d/1500)", TfName(InpMomTF), (int)MathMax(n, 0));
       return;
    }
-   ArrayInitialize(gPW, 0.0);
-   gPB          = 0.0;
-   gPredTrained = 0;
-   gPredN       = 0;
-   gPredPos     = 0;
-   double x[PF];
-   for(int i = 120; i < n - 1; i++)
-   {
-      if(!PredFeatures(r, i, atr, e21, e100, rsi, x))
-         continue;
-      double mv = r[i + 1].close - r[i].close;
-      if(MathAbs(mv) < 0.05 * atr[i])
-         continue; // candle datar tidak dihitung
-      int    y = (mv > 0.0) ? 1 : 0;
-      double p = PredProb(x);
-      if(gPredTrained >= PRED_WARM)
-         PredRecord(p, y);
-      PredLearn(x, p, y);
-   }
-   gPredReady = true;
-   PredMake(r, n - 1, atr, e21, e100, rsi);
-   int    cnt;
-   double acc = PredAcc(PRED_WIN, false, cnt);
-   PrintFormat("Model prediksi %s dilatih dari %d candle: akurasi uji %.1f%% dari %d tebakan terakhir",
-               TfName(InpMomTF), gPredTrained, acc, cnt);
+   ArenaReset();
+   for(int i = 0; i < n; i++)
+      ArenaStep(r, i, atr, e21, e100, rsi);
+   gArenaLast  = r[n - 1].time;
+   gArenaReady = true;
+   ArenaAfterBar(gArenaLast);
+   PrintFormat("Otak AI dilatih dari %d candle %s. Akurasi uji: %s %.1f%%, %s %.1f%%, %s %.1f%%, %s %.1f%%. %s",
+               n, TfName(InpMomTF), gAName[0], gSAcc[0], gAName[1], gSAcc[1], gAName[2], gSAcc[2],
+               gAName[3], gSAcc[3], gPredNote);
 }
 
-void PredOnNewBar()
+void ArenaOnNewBar()
 {
    if(!InpPredict)
       return;
-   if(!gPredReady)
+   if(!gArenaReady)
    {
-      PredTrain();
+      ArenaTrain();
       return;
    }
    MqlRates r[];
    double   atr[], e21[], e100[], rsi[];
-   int n = PredLoad(400, r, atr, e21, e100, rsi);
-   if(n < 200)
+   int n = PredLoad(800, r, atr, e21, e100, rsi);
+   if(n < 600)
       return;
-   int last = n - 1;
-   // Candle yang ditebak sudah close: nilai tebakannya, lalu belajar
-   if(gPredHas && r[last].time == gPredBar)
+   int first = n;
+   while(first > 0 && r[first - 1].time > gArenaLast)
+      first--;
+   if(first >= n)
+      return; // belum ada candle baru yang close
+   if(first < 500)
    {
-      double mv = r[last].close - gPredBase;
-      if(MathAbs(mv) >= 0.05 * gPredAtr)
-      {
-         int y = (mv > 0.0) ? 1 : 0;
-         PredRecord(gPredP, y);
-         PredLearn(gPredX, gPredP, y);
-      }
+      ArenaTrain(); // terlalu banyak candle terlewat (mis. koneksi lama putus): latih ulang
+      return;
    }
-   PredMake(r, last, atr, e21, e100, rsi);
+   for(int i = first; i < n; i++)
+      ArenaStep(r, i, atr, e21, e100, rsi);
+   gArenaLast = r[n - 1].time;
+   ArenaAfterBar(gArenaLast);
 }
 
-// false bila tebakan candle berikutnya berlawanan dengan arah entry (hanya bila model terbukti)
+// Tebakan masih untuk candle yang sedang berjalan?
+bool ArenaFresh()
+{
+   return (gArenaHas && gArenaBar == iTime(_Symbol, InpMomTF, 0));
+}
+
+// false bila model juara menebak berlawanan dengan arah entry (tanpa juara: selalu boleh)
 bool PredAllows(const int dir, string &why)
 {
    why = "";
-   if(!InpPredict || !InpPredFilter || !gPredHas || !PredProven())
+   if(!InpPredict || !InpPredFilter || gChamp < 0 || !ArenaFresh())
       return true;
-   if(gPredBar != iTime(_Symbol, InpMomTF, 0))
-      return true; // tebakan sudah kedaluwarsa
-   bool ok = (dir > 0) ? (gPredP >= 0.5) : (gPredP <= 0.5);
+   double p  = gAP[gChamp];
+   bool   ok = (dir > 0) ? (p >= 0.5) : (p <= 0.5);
    if(!ok)
-      why = "tebakan " + gPredNote;
+      why = StringFormat("model juara %s menebak %s %d%%", gAName[gChamp], PredDirText(p), ConfPct(p));
    return ok;
+}
+
+// Mesin AI: entry sendiri bila model juara sangat yakin DAN tebakan yakinnya terbukti sering benar
+int ComputeAISignal(double &refPrice, string &note)
+{
+   refPrice = 0.0;
+   if(!gArenaReady || !gArenaHas)
+   {
+      note = "model masih belajar";
+      return 0;
+   }
+   if(gChamp < 0)
+   {
+      note = "menunggu model terbukti";
+      return 0;
+   }
+   if(!ArenaFresh())
+   {
+      note = "tebakan belum diperbarui";
+      return 0;
+   }
+   int    m    = gChamp;
+   double p    = gAP[m];
+   int    conf = ConfPct(p);
+   int    need = (int)MathRound(100.0 * InpAIMinProb);
+   string side = PredDirText(p);
+   if(conf < need)
+   {
+      note = StringFormat("juara %s %s %d%%, belum cukup yakin (perlu %d%%)", gAName[m], side, conf, need);
+      return 0;
+   }
+   if(gSConfN[m] < AI_MIN_CONF_N || gSConfAcc[m] < InpPredMinAcc)
+   {
+      note = StringFormat("juara %s %s %d%%, tapi tebakan yakin >= %d%% baru benar %.1f%% dari %d (perlu >= %.0f%% dari %d)",
+                          gAName[m], side, conf, need, gSConfAcc[m], gSConfN[m], InpPredMinAcc, AI_MIN_CONF_N);
+      return 0;
+   }
+   int dir = (p >= 0.5) ? 1 : -1;
+   refPrice = iClose(_Symbol, InpMomTF, 1);
+   if(refPrice <= 0.0)
+      refPrice = SymbolInfoDouble(_Symbol, (dir > 0) ? SYMBOL_ASK : SYMBOL_BID);
+   note = StringFormat("Sinyal AI %s: juara %s yakin %d%% (akurasi %.1f%%, saat yakin %.1f%% dari %d)",
+                       DirName(dir), gAName[m], conf, gSAcc[m], gSConfAcc[m], gSConfN[m]);
+   return dir;
+}
+
+//==================================================================
+// PENJAGA ENTRY: ANTI BELI DI PUCUK & ANTI EKOR CANDLE
+// Arah sinyal yang benar pun bisa rugi bila harga entry-nya buruk.
+// Sebelum order dikirim, penjaga membaca candle sebelumnya:
+//   1. Ekor penolakan: ada ekor panjang melawan arah entry di jalur TP
+//      (mis. mau BUY padahal barusan ada ekor atas panjang di situ =
+//      penjual menolak harga itu).
+//   2. Rawan pucuk/dasar: harga sudah naik (BUY) atau turun (SELL) jauh
+//      dalam 2 jam terakhir dan sedang di ujung range: rawan berbalik.
+//   3. Lonjakan liar: ada candle sangat panjang barusan (berita/spike).
+// Selama candle sinyal masih berjalan, penjaga mengecek ulang tiap tick:
+// bila harga membaik, entry tetap bisa jalan.
+//==================================================================
+// ATR TF momentum (indikator bila ada, kalau tidak diperkirakan dari ATR TF sinyal)
+double MomATR(const double atrSignal)
+{
+   if(hMomATR != INVALID_HANDLE)
+   {
+      double a = GetBuffer(hMomATR, 0, 1);
+      if(a != EMPTY_VALUE && a > 0.0)
+         return a;
+   }
+   return atrSignal * MathSqrt((double)PeriodSeconds(InpMomTF) / (double)PeriodSeconds(InpSignalTF));
+}
+
+// Ekor candle yang melawan arah entry dan menutupi jalur TP: [price, price+tp] untuk BUY, [price-tp, price] untuk SELL
+bool WickInPath(const MqlRates &c, const int dir, const double price, const double tp, const double atr)
+{
+   double rng = c.high - c.low;
+   if(rng <= 0.0)
+      return false;
+   double top  = (dir > 0) ? c.high : MathMin(c.open, c.close);
+   double bot  = (dir > 0) ? MathMax(c.open, c.close) : c.low;
+   double wick = top - bot;
+   if(wick < InpGuardWickPct / 100.0 * rng || wick < InpGuardWickATR * atr)
+      return false;
+   if(dir > 0)
+      return (top > price && bot < price + tp);
+   return (bot < price && top > price - tp);
+}
+
+// GUARD_OK = harga entry aman; selain itu kode alasan (penjelasan di why)
+int EntryGuard(const int dir, const double price, const double atr, string &why)
+{
+   why = "";
+   if(!InpGuard || atr <= 0.0 || price <= 0.0)
+      return GUARD_OK;
+   double tp = TPDistance(atr);
+   if(tp <= 0.0)
+      tp = 0.5 * atr;
+
+   MqlRates s[];
+   ArraySetAsSeries(s, true); // s[0] = candle yang sedang berjalan
+   int n = CopyRates(_Symbol, InpSignalTF, 0, GUARD_RANGE_BARS + 1, s);
+   if(n >= 2)
+   {
+      // 1. Ekor penolakan di jalur TP: candle berjalan + 3 candle terakhir
+      for(int k = 0; k < n && k <= GUARD_WICK_BARS; k++)
+      {
+         if(!WickInPath(s[k], dir, price, tp, atr))
+            continue;
+         why = StringFormat("ada ekor %s panjang (%s) di jalur TP: %s menolak harga di situ",
+                            (dir > 0) ? "atas" : "bawah",
+                            DoubleToString((dir > 0) ? s[k].high : s[k].low, _Digits),
+                            (dir > 0) ? "penjual" : "pembeli");
+         return GUARD_WICK;
+      }
+      // 2. Rawan pucuk/dasar: sudah bergerak jauh dalam ~2 jam dan harga di ujung range
+      double hh = s[0].high, ll = s[0].low;
+      for(int k = 1; k < n; k++)
+      {
+         hh = MathMax(hh, s[k].high);
+         ll = MathMin(ll, s[k].low);
+      }
+      double rng = hh - ll;
+      if(rng > 0.0)
+      {
+         double pos  = (price - ll) / rng;                  // 0 = dasar range, 1 = pucuk range
+         double run  = (dir > 0) ? price - ll : hh - price;  // jarak yang sudah ditempuh harga
+         double edge = (dir > 0) ? pos : 1.0 - pos;
+         if(run >= InpGuardRunATR * atr && edge >= InpGuardEdgePct / 100.0)
+         {
+            why = StringFormat("rawan %s: harga sudah %s %.1f ATR dalam %s terakhir dan ada di posisi %d%% range (%s)",
+                               (dir > 0) ? "beli di pucuk" : "jual di dasar", (dir > 0) ? "naik" : "turun", run / atr,
+                               MinutesText(PeriodSeconds(InpSignalTF) / 60 * GUARD_RANGE_BARS),
+                               (int)MathRound(100.0 * MathMax(0.0, MathMin(1.0, pos))),
+                               (dir > 0) ? "100% = pucuk" : "0% = dasar");
+            return GUARD_TOP;
+         }
+      }
+   }
+   // 3. Lonjakan liar di TF momentum: candle berjalan + 3 candle terakhir
+   double atrM = MomATR(atr);
+   MqlRates m[];
+   ArraySetAsSeries(m, true);
+   int nm = CopyRates(_Symbol, InpMomTF, 0, 4, m);
+   for(int k = 0; k < nm && atrM > 0.0; k++)
+   {
+      double len = m[k].high - m[k].low;
+      if(len < InpGuardSpikeATR * atrM)
+         continue;
+      why = StringFormat("ada lonjakan liar: candle %s sepanjang %.1f ATR, tunggu harga tenang", TfName(InpMomTF), len / atrM);
+      return GUARD_SPIKE;
+   }
+   return GUARD_OK;
+}
+
+int GuardToday(const int code)
+{
+   return (gGuardDay == DayStart(TimeCurrent())) ? gGuardCnt[code] : 0;
+}
+
+// Catat sinyal yang ditahan penjaga (sekali per sinyal) untuk panel dan dashboard
+void GuardRecord(const int code, const string why)
+{
+   datetime day = DayStart(TimeCurrent());
+   if(day != gGuardDay)
+   {
+      gGuardDay = day;
+      ArrayInitialize(gGuardCnt, 0);
+   }
+   if(gGuardSigBar == gSignalBarTime && gGuardSigDir == gSignalDir && gGuardSigTag == gSignalTag)
+      return; // sinyal ini sudah dicatat
+   gGuardSigBar = gSignalBarTime;
+   gGuardSigDir = gSignalDir;
+   gGuardSigTag = gSignalTag;
+   gGuardCnt[code]++;
+   gGuardLast   = gSignalTag + DirName(gSignalDir) + ": " + why;
+   gGuardLastAt = TimeCurrent();
+   Print("Penjaga entry menahan sinyal " + gGuardLast);
 }
 
 //==================================================================
 // BELAJAR DARI HASIL SENDIRI
-// Tiap trade bot yang sudah tutup diukur dalam R (hasil dibagi risiko awal:
-// +0.35R = TP kecil, -1R = kena SL penuh). Rata-ratanya dihitung per kondisi
+// Tiap trade bot yang sudah tutup diukur dalam R (hasil dibagi risiko awal di SL:
+// dengan SL = TP, kena TP ~ +1R dan kena SL = -1R). Rata-ratanya dihitung per kondisi
 // (mesin entry, arah, sesi, posisi terhadap tren). Kondisi yang terbukti
 // sering rugi dapat lot lebih kecil; data diambil dari histori akun, jadi
 // "ingatan" ini tetap ada walau MT5/VPS di-restart.
@@ -1272,6 +1705,8 @@ int EngineIdx(const string name)
       return 1;
    if(name == "Pullback")
       return 2;
+   if(name == "AI")
+      return 3;
    return -1;
 }
 
@@ -1281,6 +1716,8 @@ int EngineOfTag(const string tag)
       return 0;
    if(tag == "MOM ")
       return 1;
+   if(tag == "AI ")
+      return 3;
    return 2;
 }
 
@@ -1325,12 +1762,12 @@ void CtxList(const int eng, const int dir, const int ses, const int trd, int &id
    if(eng >= 0)
    {
       PushIdx(idx, eng);
-      PushIdx(idx, 3 + eng * 2 + ((dir > 0) ? 0 : 1));
+      PushIdx(idx, 4 + eng * 2 + ((dir > 0) ? 0 : 1));
    }
    if(ses >= 0)
-      PushIdx(idx, 9 + ses);
+      PushIdx(idx, 12 + ses);
    if(trd >= 0)
-      PushIdx(idx, 13 + trd);
+      PushIdx(idx, 16 + trd);
 }
 
 // Rata-rata R yang "disusutkan" ke 0: sedikit trade = belum dipercaya penuh
@@ -1753,6 +2190,15 @@ void TryExecuteSignal(const double atr)
       gSignalDir = 0;
       return;
    }
+   // Penjaga entry: harga buruk (pucuk/dasar, ekor penolakan, lonjakan) -> tunggu, dicek lagi tiap tick
+   // selama candle sinyal masih berjalan
+   int guard = EntryGuard(gSignalDir, price, atr, reason);
+   if(guard != GUARD_OK)
+   {
+      GuardRecord(guard, reason);
+      gStatus = "Sinyal " + gSignalTag + DirName(gSignalDir) + " ditahan penjaga entry: " + reason;
+      return;
+   }
 
    int res = OpenTrade(gSignalDir, atr, gSignalTag);
    if(res != 0 || ++gSignalTries >= 3)
@@ -1898,6 +2344,7 @@ void UpdatePanel(const double atr)
    s += "SmartGoldEA v" + EA_VERSION + "  |  " + _Symbol + "  " + TfName(InpSignalTF) + "\n";
    s += "Mode    : pullback " + TfName(InpSignalTF) + (InpUseMomentum ? " + momentum " + TfName(InpMomTF) : "")
       + (InpUseScore ? " + skor candle " + TfName(InpMomTF) : "")
+      + ((InpPredict && InpUseAI) ? " + AI" : "")
       + ", " + DirModeText() + "\n";
    s += "Status  : " + gStatus + "\n";
    s += "Tren " + TfName(InpTrendTF) + " : " + gTrendText + "\n";
@@ -1912,11 +2359,13 @@ void UpdatePanel(const double atr)
    s += StringFormat("Lot     : %.2f - %.2f per entry\n", LotMin(), LotCap());
    if(InpPredict)
    {
-      int    pc;
-      double pacc = PredAcc(PRED_WIN, false, pc);
-      s += "Tebakan : " + gPredNote + (pc > 0 ? StringFormat(" (akurasi %.1f%% dari %d, %s)", pacc, pc,
-                                         PredProven() ? "terbukti" : "belum terbukti") : "") + "\n";
+      s += "Otak AI : " + gPredNote + "\n";
+      if(InpUseAI)
+         s += "Mesin AI: " + gAINote + "\n";
    }
+   if(InpGuard)
+      s += StringFormat("Penjaga : sinyal ditahan hari ini: ekor %d, pucuk/dasar %d, lonjakan %d\n",
+                        GuardToday(GUARD_WICK), GuardToday(GUARD_TOP), GuardToday(GUARD_SPIKE));
    if(InpLearn)
       s += StringFormat("Belajar : %d trade dipelajari, ambang skor %+d\n", gLearnTrades, gScoreAdj);
    s += "Berita  : " + gNewsText + "\n";
@@ -1951,28 +2400,48 @@ string JNum(const double v, const int digits)
 
 string JBool(const bool b) { return b ? "true" : "false"; }
 
-string PredJson()
+string ArenaJson()
 {
-   int    pc, rc, cc;
-   double acc  = PredAcc(PRED_WIN, false, pc);
-   double acc5 = PredAcc(500, false, rc);
-   double cacc = PredAcc(PRED_WIN, true, cc);
-   string j = ",\"pred\":{\"on\":" + JBool(InpPredict) + ",\"ready\":" + JBool(gPredReady && gPredHas);
-   j += ",\"tf\":" + JStr(TfName(InpMomTF)) + ",\"p\":" + JNum(gPredP, 3) + ",\"bar\":" + IntegerToString((long)gPredBar);
-   j += ",\"n\":" + IntegerToString(pc) + ",\"acc\":" + ((pc > 0) ? JNum(acc, 1) : "null");
-   j += ",\"n500\":" + IntegerToString(rc) + ",\"acc500\":" + ((rc > 0) ? JNum(acc5, 1) : "null");
-   j += ",\"confN\":" + IntegerToString(cc) + ",\"confAcc\":" + ((cc > 0) ? JNum(cacc, 1) : "null");
-   j += ",\"trained\":" + IntegerToString(gPredTrained) + ",\"proven\":" + JBool(PredProven());
-   j += ",\"minAcc\":" + JNum(InpPredMinAcc, 1) + ",\"filter\":" + JBool(InpPredFilter) + ",\"note\":" + JStr(gPredNote);
-   j += ",\"recent\":[";
-   for(int k = 0; k < 24 && k < gPredN; k++)
+   string j = ",\"arena\":{\"on\":" + JBool(InpPredict) + ",\"ready\":" + JBool(gArenaReady && gArenaHas);
+   j += ",\"tf\":" + JStr(TfName(InpMomTF)) + ",\"bar\":" + IntegerToString((long)gArenaBar);
+   j += ",\"fresh\":" + JBool(ArenaFresh()) + ",\"champ\":" + IntegerToString(gChamp);
+   j += ",\"filter\":" + JBool(InpPredFilter) + ",\"minAcc\":" + JNum(InpPredMinAcc, 1) + ",\"minZ\":" + JNum(InpPredMinZ, 1);
+   j += ",\"win\":" + IntegerToString(PRED_WIN) + ",\"d\":" + JNum(gArenaD, _Digits) + ",\"note\":" + JStr(gPredNote);
+   j += ",\"ai\":{\"on\":" + JBool(InpUseAI) + ",\"minProb\":" + JNum(InpAIMinProb, 2);
+   j += ",\"minConfN\":" + IntegerToString(AI_MIN_CONF_N) + ",\"note\":" + JStr(gAINote) + "}";
+   j += ",\"models\":[";
+   for(int m = 0; m < AM; m++)
    {
-      int ix = (gPredPos - 1 - k + PRED_WIN) % PRED_WIN;
-      if(k > 0)
+      if(m > 0)
          j += ",";
-      j += IntegerToString(gPredHit[ix]);
+      j += "{\"name\":" + JStr(gAName[m]) + ",\"h\":" + IntegerToString(gAH[m]) + ",\"race\":" + JBool(gARace[m]);
+      j += ",\"p\":" + JNum(gAP[m], 3) + ",\"trained\":" + IntegerToString(gATrained[m]);
+      j += ",\"n\":" + IntegerToString(gSN[m]) + ",\"acc\":" + ((gSN[m] > 0) ? JNum(gSAcc[m], 1) : "null");
+      j += ",\"n500\":" + IntegerToString(gSN500[m]) + ",\"acc500\":" + ((gSN500[m] > 0) ? JNum(gSAcc500[m], 1) : "null");
+      j += ",\"neff\":" + JNum(gSNeff[m], 0) + ",\"z\":" + JNum(gSZ[m], 2);
+      j += ",\"confN\":" + IntegerToString(gSConfN[m]) + ",\"confAcc\":" + ((gSConfN[m] > 0) ? JNum(gSConfAcc[m], 1) : "null");
+      j += ",\"proven\":" + JBool(gSProven[m]) + ",\"recent\":[";
+      for(int k = 0; k < 24 && k < gAN[m]; k++)
+      {
+         int ix = m * PRED_WIN + (gAPos[m] - 1 - k + PRED_WIN) % PRED_WIN;
+         if(k > 0)
+            j += ",";
+         j += IntegerToString(gAHit[ix]);
+      }
+      j += "]}";
    }
    return j + "]}";
+}
+
+string GuardJson()
+{
+   string j = ",\"guard\":{\"on\":" + JBool(InpGuard) + ",\"wickPct\":" + JNum(InpGuardWickPct, 0);
+   j += ",\"wickATR\":" + JNum(InpGuardWickATR, 2) + ",\"runATR\":" + JNum(InpGuardRunATR, 1);
+   j += ",\"edgePct\":" + JNum(InpGuardEdgePct, 0) + ",\"spikeATR\":" + JNum(InpGuardSpikeATR, 1);
+   j += ",\"today\":[" + IntegerToString(GuardToday(GUARD_WICK)) + "," + IntegerToString(GuardToday(GUARD_TOP));
+   j += "," + IntegerToString(GuardToday(GUARD_SPIKE)) + "]";
+   j += ",\"last\":" + JStr(gGuardLast) + ",\"lastAt\":" + IntegerToString((long)gGuardLastAt) + "}";
+   return j;
 }
 
 string LearnJson()
@@ -2090,7 +2559,8 @@ string BuildStatusJson()
    }
    j += ",\"estLots\":" + JNum(estLots, 2) + ",\"tpMoney\":" + JNum(tpMoney, 2) + ",\"slMoney\":" + JNum(slMoney, 2);
    j += ",\"minLots\":" + JNum(LotMin(), 2) + ",\"maxLots\":" + JNum(LotCap(), 2);
-   j += PredJson() + LearnJson() + "}";
+   j += ",\"slEqTp\":" + JBool(InpSLEqualTP);
+   j += ArenaJson() + GuardJson() + LearnJson() + "}";
 
    j += ",\"market\":{\"bid\":" + JNum(tick.bid, d) + ",\"ask\":" + JNum(tick.ask, d);
    j += ",\"spread\":" + JNum(tick.ask - tick.bid, d) + ",\"maxSpread\":" + JNum(MaxSpread(atr), d);
@@ -2342,6 +2812,17 @@ int OnInit()
       Print("InpMomLookback harus di antara 2 dan 50");
       return INIT_PARAMETERS_INCORRECT;
    }
+   if(InpPredict && (InpPredMinZ < 0.0 || InpAIMinProb < 0.5 || InpAIMinProb > 0.95))
+   {
+      Print("Pengaturan otak AI salah: InpPredMinZ >= 0 dan InpAIMinProb antara 0.50 dan 0.95");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpGuard && (InpGuardWickPct <= 0.0 || InpGuardWickPct > 100.0 || InpGuardWickATR < 0.0 || InpGuardRunATR <= 0.0 ||
+                   InpGuardEdgePct < 50.0 || InpGuardEdgePct > 100.0 || InpGuardSpikeATR <= 0.0))
+   {
+      Print("Pengaturan penjaga entry salah: 0 < InpGuardWickPct <= 100, 50 <= InpGuardEdgePct <= 100, nilai ATR > 0");
+      return INIT_PARAMETERS_INCORRECT;
+   }
    if(PeriodSeconds(InpTrendTF) < PeriodSeconds(InpSignalTF))
    {
       Print("Timeframe tren harus sama atau lebih besar dari timeframe sinyal");
@@ -2380,6 +2861,11 @@ int OnInit()
    }
 
    gStartTime = TimeCurrent();
+   ArenaNames();
+   ArenaReset();
+   if(!InpPredict)
+      gPredNote = "otak AI dimatikan (InpPredict = false)";
+   gAINote = !InpPredict ? "mati (otak AI dimatikan)" : (InpUseAI ? "menunggu model terbukti" : "mati (InpUseAI = false)");
    gPeakKey = "SGEA_PEAK_" + (string)InpMagic + "_" + _Symbol;
    if(IsTester())
       GlobalVariableDel(gPeakKey); // setiap backtest mulai dari nol
@@ -2396,7 +2882,8 @@ int OnInit()
       EventSetTimer(1); // detak kunci + kirim data ke dashboard
 
    PrintFormat("SmartGoldEA aktif di %s (%s%s, %s). Risiko %.2f%%/trade, batas rugi harian %.1f%%, kill-switch %.1f%%.",
-               _Symbol, TfName(InpSignalTF), (InpUseMomentum ? " + momentum " + TfName(InpMomTF) : "") + (InpUseScore ? " + skor candle" : ""), DirModeText(),
+               _Symbol, TfName(InpSignalTF), (InpUseMomentum ? " + momentum " + TfName(InpMomTF) : "") + (InpUseScore ? " + skor candle" : "")
+               + (InpPredict ? " + otak AI" : "") + (InpGuard ? " + penjaga entry" : ""), DirModeText(),
                InpRiskPerTradePct, InpMaxDailyLossPct, InpMaxDrawdownPct);
    return INIT_SUCCEEDED;
 }
@@ -2444,12 +2931,14 @@ void OnTick()
       return;
    }
 
-   // Tebak arah candle berikutnya (dan nilai tebakan sebelumnya) di tiap candle baru
-   datetime pBar = iTime(_Symbol, InpMomTF, 0);
+   // Otak AI: nilai tebakan yang hasilnya sudah ada dan buat tebakan baru di tiap candle baru
+   datetime pBar  = iTime(_Symbol, InpMomTF, 0);
+   bool     aiBar = false;
    if(InpPredict && pBar > 0 && pBar != gLastPredBar)
    {
+      aiBar        = (gLastPredBar != 0); // candle pertama setelah EA dipasang tidak dipakai entry
       gLastPredBar = pBar;
-      PredOnNewBar();
+      ArenaOnNewBar();
    }
 
    // Sinyal dihitung sekali per candle baru, dari candle yang baru saja close.
@@ -2550,6 +3039,31 @@ void OnTick()
       }
    }
 
+   // Mesin AI: entry dari tebakan model juara (paling akhir, hanya bila belum ada sinyal lain)
+   if(aiBar && InpUseAI)
+   {
+      double ref;
+      string note;
+      int dir = ComputeAISignal(ref, note);
+      if(dir != 0 && !DirAllowed(dir))
+      {
+         note = "sinyal " + DirName(dir) + " dilewati (" + DirModeText() + ")";
+         dir  = 0;
+      }
+      gAINote   = note;
+      evaluated = true;
+      if(dir != 0 && gSignalDir == 0)
+      {
+         gSignalDir     = dir;
+         gSignalPrice   = ref;
+         gSignalBarTime = pBar;
+         gSignalTF      = InpMomTF;
+         gSignalTag     = "AI ";
+         gSignalTries   = 0;
+         sigNote        = note;
+      }
+   }
+
    if(evaluated)
    {
       string sum = "";
@@ -2558,6 +3072,8 @@ void OnTick()
       if(InpUseMomentum)
          sum += " | Momentum: " + gMomNote;
       sum += " | Pullback " + TfName(InpSignalTF) + ": " + gPullNote;
+      if(InpPredict && InpUseAI)
+         sum += " | AI: " + gAINote;
       gStatus = (sigNote != "") ? sigNote : StringSubstr(sum, 3);
    }
 
