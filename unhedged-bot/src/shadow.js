@@ -14,7 +14,7 @@
 //    sisi itu murah (< 0.50). Rugi paling banyak modal kecilnya, bila menang dibayar berlipat. Dipisah per harga,
 //    per yakin, dan apakah penjual murah itu MASIH ADA saat dicek lagi (bukan harga sekejap).
 import path from 'node:path';
-import { forEachRecord, isSettleRecord, fitTemperature } from './analytics.js';
+import { forEachRecord, isSettleRecord, fitTemperature, tradesFromRecords } from './analytics.js';
 import { feeFor } from './strategy.js';
 
 const DAY = 86_400_000;
@@ -233,7 +233,65 @@ export function summarizeCheap(shots) {
   return { all, ...by, avgWin: all.wins ? winSum / all.wins : null, recent: list.slice(-10) };
 }
 
-export function formatShadow({ opener, calNow, sniper, endShadow = null, cheap = null, days, minEdge, sniperOn }) {
+/**
+ * Berbalik murah UANG ASLI (CHEAP_ENABLED): tiap order yang benar-benar dikirim (kind 'order', strategy 'cheap')
+ * + hasil round. Terisi = catatan settle mencatat posisi 'cheap'; tidak terisi = penjual murah sudah hilang saat order
+ * tiba (order dibatalkan, tidak ada uang terpakai). `wouldWin` = seandainya terisi, menang atau kalah.
+ */
+export function collectCheapLive(accounts, sinceMs) {
+  const out = [];
+  for (const a of accounts) {
+    const orders = new Map(); // marketId -> order berbalik murah pertama
+    forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
+      if (r?.kind === 'order' && r.live === true && r.strategy === 'cheap' && r.marketId) {
+        if (!orders.has(r.marketId)) orders.set(r.marketId, r);
+        return;
+      }
+      if (!isSettleRecord(r) || !r.live || !orders.has(r.marketId)) return;
+      const o = orders.get(r.marketId);
+      orders.delete(r.marketId);
+      const endMs = Number.isFinite(r.endMs) ? r.endMs : Date.parse(r.ts);
+      if (!(endMs >= sinceMs)) return;
+      const t = tradesFromRecords([r])[0];
+      const filled = !!t && t.strategy === 'cheap';
+      out.push({
+        account: a.name,
+        marketId: r.marketId,
+        asset: r.asset ?? o.asset,
+        side: o.side,
+        price: Number(o.price),
+        prob: Number.isFinite(o.prob) ? o.prob : null,
+        secondsLeft: Number.isFinite(o.secondsLeft) ? Math.round(o.secondsLeft) : null,
+        shotMs: Date.parse(o.ts),
+        endMs,
+        filled,
+        wouldWin: (o.side === 'up' ? 1 : 0) === r.outcomeUp,
+        won: filled ? t.won : false,
+        pnl: filled ? t.pnl : 0,
+        cost: filled ? t.cost : 0,
+        qty: filled ? t.quantity : 0,
+        fillPrice: filled ? t.price : null,
+      });
+    });
+  }
+  return out.sort((x, y) => x.endMs - y.endMs);
+}
+
+/** Ringkasan berbalik murah uang asli: order dikirim, terisi (hasilnya), tidak terisi (seandainya terisi). */
+export function summarizeCheapLive(list) {
+  const filled = blank();
+  const missed = { n: 0, wouldWin: 0 };
+  for (const t of list) {
+    if (t.filled) add(filled, t);
+    else {
+      missed.n++;
+      if (t.wouldWin) missed.wouldWin++;
+    }
+  }
+  return { n: list.length, filled, missed, recent: list.slice(-10) };
+}
+
+export function formatShadow({ opener, calNow, sniper, endShadow = null, cheap = null, cheapLive = null, days, minEdge, sniperOn }) {
   const L = [`MODE BAYANGAN · ${days} hari terakhir · semua akun · hanya membaca (tidak ada uang yang dipakai)`];
   L.push('');
   L.push('1) PEMBUKA: BOT ASLI vs BOT KOREKSI YAKIN (bayangan)');
@@ -336,6 +394,23 @@ export function formatShadow({ opener, calNow, sniper, endShadow = null, cheap =
       for (const t of cheap.recent) {
         const still = t.stillThere === true ? 'masih ada' : t.stillThere === false ? 'hilang' : '?';
         L.push(`    ${wib(t.shotMs)} WIB ${t.account} ${t.asset} ${t.side.toUpperCase()} @ ${t.price.toFixed(2)} yakin ${Number.isFinite(t.prob) ? (t.prob * 100).toFixed(0) + '%' : '?'} sisa ${t.secondsLeft ?? '?'} dtk (${still}) → ${t.won ? 'MENANG' : 'KALAH'} ${usd(t.pnl)}`);
+      }
+    }
+  }
+  if (cheapLive) {
+    L.push('');
+    L.push('   BERBALIK MURAH UANG ASLI (akun dengan CHEAP_ENABLED=true): apakah harga murah itu benar-benar bisa dibeli?');
+    if (!cheapLive.n) L.push('  Belum ada order uang asli yang selesai (CHEAP_ENABLED mati, atau belum ada kesempatan).');
+    else {
+      const f = cheapLive.filled;
+      const m = cheapLive.missed;
+      L.push(`  Order dikirim ${cheapLive.n} · TERISI ${f.n} (${pct(f.n, cheapLive.n)}) · tidak terisi ${m.n} (penjual sudah hilang, $0 terpakai)`);
+      if (f.n) L.push(line('Yang terisi (uang asli)', f) + (f.qty > 0 ? ` · impas ${pct(f.cost, f.qty)}` : ''));
+      if (m.n) L.push(`  Yang tidak terisi, seandainya terisi: ${m.wouldWin} menang · ${m.n - m.wouldWin} kalah`);
+      L.push('  Terbaru:');
+      for (const t of cheapLive.recent) {
+        const res = t.filled ? `TERISI ${t.qty % 1 ? t.qty.toFixed(2) : t.qty} saham @ ${t.fillPrice.toFixed(2)} → ${t.won ? 'MENANG' : 'KALAH'} ${usd(t.pnl)}` : `tidak terisi (seandainya ${t.wouldWin ? 'MENANG' : 'KALAH'})`;
+        L.push(`    ${wib(t.shotMs)} WIB ${t.account} ${t.asset} ${t.side.toUpperCase()} @ ${t.price.toFixed(2)} yakin ${Number.isFinite(t.prob) ? (t.prob * 100).toFixed(0) + '%' : '?'} sisa ${t.secondsLeft ?? '?'} dtk → ${res}`);
       }
     }
   }

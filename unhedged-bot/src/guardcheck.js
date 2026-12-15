@@ -6,7 +6,7 @@ import path from 'node:path';
 import { forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
 import { freshCheck } from './sniperguard.js';
 
-const BOT = new Set(['sniper', 'opener', 'late']);
+const BOT = new Set(['sniper', 'opener', 'late', 'cheap']);
 const LOOKBACK_MS = 75_000;
 
 /** Tembakan sniper (live, bukan probe) yang sudah selesai sejak sinceMs, semua akun. */

@@ -709,11 +709,52 @@ node src/index.js bayangan 14
    banyak $2, bila menang dibayar berlipat (mis. 11 kontrak @ 0.16 -> +$9). Sekali per market; pada evaluasi
    berikutnya (1-8 detik kemudian) dicek apakah penjual murah itu **masih ada** (bukan harga sekejap yang tidak bisa
    dibeli). Laporan: menang vs **impas** (persen menang minimal agar tidak rugi), per harga, per yakin model, per
-   aset, dan masih ada / hilang. Angka setelan ada di `CHEAP` (`src/bot.js`).
+   aset, dan masih ada / hilang. Angka setelan ada di `CHEAP` (`src/strategy.js`, fungsi `decideCheap`).
    Di log: `bayangan BERBALIK MURAH: model UP 85.0%, pasar menjual @ 0.16 -> akan membeli 11 kontrak ..., tidak dikirim`.
 
-Tidak ada pengaturan baru dan tidak ada yang dibeli: ini hanya laporan. Bayangan menganggap order terisi penuh di
-harga yang dilihat bot, jadi hasil nyata bisa sedikit berbeda.
+Bagian 1-4 tidak membeli apa pun: ini hanya laporan. Bayangan menganggap order terisi penuh di harga yang dilihat
+bot, jadi hasil nyata bisa sedikit berbeda. Bila berbalik murah uang asli dinyalakan di satu akun (bagian berikut),
+laporan bagian 4 menambah **BERBALIK MURAH UANG ASLI**: jumlah order yang dikirim, berapa yang **terisi** dan
+hasilnya, serta yang **tidak terisi** (penjual sudah hilang, $0 terpakai) dan seandainya terisi menang atau kalah.
+
+## Berbalik murah UANG ASLI: uji kecil di satu akun (opsional, default mati)
+
+Bayangan berbalik murah terlihat sangat untung, tetapi hampir seluruh untungnya dari harga murah yang **hilang** 1-8
+detik kemudian. Satu-satunya cara tahu apakah harga itu benar-benar bisa dibeli: uji uang asli yang sangat kecil.
+
+```
+CHEAP_ENABLED=true            # default false
+CHEAP_USD=1                   # modal per pembelian (1-5)
+CHEAP_MAX_DAILY_LOSS_USD=5    # rem rugi harian berbalik murah (wajib >= CHEAP_USD)
+CHEAP_ASSETS=                 # kosong = semua aset; mis. BTC,CC
+CHEAP_NOTIFY=true             # Telegram saat membeli & hasilnya
+```
+
+- Aturan **sama persis** dengan bayangan (fungsi `decideCheap`): sisa 60 detik terakhir (sampai `SNIPE_MIN_SEC`),
+  model yakin >= 60% (yang paling hati-hati antara mentah & terkalibrasi), ask sisi itu < 0.50, untung >= 10¢ per
+  kontrak setelah fee. Beli di ask yang terlihat dengan modal `CHEAP_USD`.
+- **Sekali per round**, dan hanya bila round itu **belum ada posisi/order** (pembuka, sniper, pembeli akhir, atau
+  beli manual). Tidak pernah memegang dua sisi sekaligus.
+- Order yang tidak langsung terisi **dibatalkan** pada evaluasi berikutnya dan **tidak dikejar**; bila tidak terisi
+  sama sekali, tidak ada uang terpakai dan tidak dihitung menang/kalah.
+- Rem: rugi berbalik murah hari ini + modal berbalik murah yang masih dipertaruhkan (round belum selesai) + pembelian
+  baru tidak boleh melewati `CHEAP_MAX_DAILY_LOSS_USD`. Rem terpisah dari pembuka; rem darurat `MAX_DAILY_LOSS_USD`
+  tetap berlaku. Hari baru mulai 07:00 WIB.
+- Bayangan berbalik murah ($2) tetap dicatat di semua akun untuk perbandingan.
+- Di log: `[BERBALIK MURAH] ... -> BELI UP ...`; Telegram `🔻 BERBALIK MURAH`; di laporan `hasil`, `pnl`, `grok`/`banding`
+  dan ringkasan semua akun tercatat sebagai strategi **berbalik murah** (🔻, kolom "Murah").
+
+Cara menyalakan di satu akun (mis. Akun4), lalu restart akun itu saja saat "Posisi terbuka sekarang 0":
+
+```
+cd /root/Airdrop/unhedged-bot
+printf '\nCHEAP_ENABLED=true\nCHEAP_USD=1\nCHEAP_MAX_DAILY_LOSS_USD=5\n' >> .env.akun4
+pm2 restart unhedged-bot-akun4
+grep "BERBALIK MURAH UANG ASLI AKTIF" logs-akun4/bot.log | tail -1
+```
+
+Mematikan: ubah `CHEAP_ENABLED=true` menjadi `false` di file `.env` akun itu (`nano .env.akun4`), lalu restart.
+Hasilnya: `node src/index.js bayangan 7` (bagian 4, "BERBALIK MURAH UANG ASLI").
 
 ## Cek: riwayat hasil sejak awal (hanya membaca)
 
@@ -853,6 +894,8 @@ Hasil dipakai untuk memutuskan arah: tetap di crypto Up/Down, pindah ke market l
 | `MAX_ORDER_USD` | `5` | Maksimum USD per order |
 | `MAX_OPEN_EXPOSURE_USD` | `20` | Total maksimum dana yang terbuka bersamaan |
 | `MAX_DAILY_LOSS_USD` | `25` | Rem darurat rugi harian |
+| `CHEAP_ENABLED` | `false` | Berbalik murah UANG ASLI (uji kecil, lihat bagian di atas) |
+| `CHEAP_USD` / `CHEAP_MAX_DAILY_LOSS_USD` | `1` / `5` | Modal per pembelian & rem rugi harian berbalik murah |
 | `KELLY_FRACTION` | `0.25` | Agresivitas ukuran posisi |
 | `MIN_EDGE` | `0.05` | Margin minimal (5 sen per kontrak $1) |
 | `MAX_PRICE` / `MIN_PRICE` | `0.92` / `0.05` | Batas harga beli |

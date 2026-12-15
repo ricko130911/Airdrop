@@ -3,7 +3,7 @@
 import path from 'node:path';
 import { forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
 
-const OWN = new Set(['sniper', 'sniper-probe', 'opener', 'late']);
+const OWN = new Set(['sniper', 'sniper-probe', 'opener', 'late', 'cheap']);
 const DAY = 86_400_000;
 
 /** Periode laporan: hari ini (mulai 07:00 WIB = 00:00 UTC), 24 jam, 7 hari. */
@@ -182,9 +182,10 @@ const COMPARE = [
   { key: 'opener', label: 'Pembuka' },
   { key: 'sniper', label: 'Sniper' },
   { key: 'late', label: 'Akhir' },
+  { key: 'cheap', label: 'Murah' },
   { key: 'other', label: 'Bot lainnya' },
 ];
-const botGroup = (s) => (s === 'opener' ? 'opener' : s === 'sniper' || s === 'sniper-probe' ? 'sniper' : s === 'late' ? 'late' : 'other');
+const botGroup = (s) => (s === 'opener' ? 'opener' : s === 'sniper' || s === 'sniper-probe' ? 'sniper' : s === 'late' ? 'late' : s === 'cheap' ? 'cheap' : 'other');
 const ASSET_ORDER = ['BTC', 'ETH', 'SOL', 'CC'];
 
 /**

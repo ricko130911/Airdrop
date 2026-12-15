@@ -7,8 +7,8 @@ import { SNIPE_REASON_LABEL } from './strategy.js';
 
 const DAY = 86_400_000;
 const WIB = 7 * 3600_000;
-const BOT = new Set(['sniper', 'opener', 'late']);
-const LABEL = { sniper: 'sniper', opener: 'pembuka', late: 'akhir', model: 'model awal', manual: 'di luar bot' };
+const BOT = new Set(['sniper', 'opener', 'late', 'cheap']);
+const LABEL = { sniper: 'sniper', opener: 'pembuka', late: 'akhir', cheap: 'berbalik murah', model: 'model awal', manual: 'di luar bot' };
 
 /**
  * Semua posisi live (bukan probe) yang sudah selesai sejak sinceMs, semua akun.

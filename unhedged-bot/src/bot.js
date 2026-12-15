@@ -1,6 +1,6 @@
 import { discoverMarkets, extractStrike, marketType, resolverInfo, bookTop, marketTakerFee, priceSourceOf, durationLabel } from './markets.js';
 import { estimateVolatility, estimateDrift, probabilityUp, probabilityUpTwap, twapZ, brier } from './model.js';
-import { decideOrderBook, decideParimutuel, parimutuelPools, completeSetArb, decideSnipe, decideOpener, feeFor, updateSnipeScan, describeSnipeScan, lockStability } from './strategy.js';
+import { decideOrderBook, decideParimutuel, parimutuelPools, completeSetArb, decideSnipe, decideOpener, decideCheap, CHEAP, feeFor, updateSnipeScan, describeSnipeScan, lockStability } from './strategy.js';
 import { Learner, CHECKPOINTS, RECORD_VERSION, forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -11,10 +11,10 @@ import { freshCheck } from './sniperguard.js';
 import { discoverAccounts } from './summary.js';
 
 /**
- * Bayangan "berbalik murah" (tidak membeli): jendela sisa detik, yakin minimal model, harga maksimal (eksklusif),
- * untung minimal yang diharapkan per kontrak, dan modal per pembelian seandainya dibeli.
+ * Berbalik murah: jendela sisa detik, yakin minimal model, harga maksimal (eksklusif), untung minimal per kontrak,
+ * dan modal bayangan per pembelian. Aturannya di strategy.js (decideCheap), sama untuk bayangan & uang asli.
  */
-export const CHEAP = { sec: 60, minProb: 0.6, maxPrice: 0.5, minEdge: 0.1, usd: 2 };
+export { CHEAP };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmt = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(x) ? '-' : x.toFixed(d));
@@ -25,7 +25,7 @@ const usd = (x, sign = false) =>
 const fmtQty = (q) => (Math.abs(q - Math.round(q)) < 0.005 ? String(Math.round(q)) : Number(q).toFixed(2));
 
 /** Strategi yang dihitung sebagai hasil bot (bukan strategi lama 'model'). */
-const BOT_STRATEGIES = ['sniper', 'sniper-probe', 'opener', 'late'];
+const BOT_STRATEGIES = ['sniper', 'sniper-probe', 'opener', 'late', 'cheap'];
 
 /**
  * Harga TWAP untuk tampilan dashboard satu market.
@@ -147,6 +147,12 @@ export class Bot {
           : `maxOrder=$${c.maxOrderUsd} | minEdge=${c.minEdge} | trade saat sisa<=${c.tradeWhenSecondsLeft}s`) +
         ` | order book: ${this.liveBook ? 'LANGSUNG (WebSocket gateway, mode kilat)' : 'REST'}`,
     );
+    if (c.strategy === 'sniper' && c.cheapEnabled) {
+      this.log.warn(
+        `BERBALIK MURAH UANG ASLI AKTIF: $${c.cheapUsd} per pembelian, sisa ${CHEAP.sec} dtk terakhir, yakin >= ${CHEAP.minProb * 100}%, harga < ${CHEAP.maxPrice}` +
+          ` | aset ${c.cheapAssets?.length ? c.cheapAssets.join(',') : 'semua'} | rem rugi harian $${c.cheapMaxDailyLossUsd} (termasuk modal yang sedang dipertaruhkan)`,
+      );
+    }
     if (this.live) {
       const me = await this.api.me().catch((e) => {
         throw new Error(`API key tidak valid / scope user:read tidak ada: ${e.message}`);
@@ -165,6 +171,7 @@ export class Bot {
         `🤖 <b>Unhedged bot aktif</b> · ${this.live ? 'LIVE' : 'SIMULASI'}\n` +
           (this.live ? `Akun ${h(this.account.username ?? '-')} · saldo ${usd(this.account.available)}\n` : '') +
           (c.strategy === 'sniper' && c.snipeEnabled === false ? '🔕 Sniper MATI (mode pantau, tidak membeli)\n' : '') +
+          (c.strategy === 'sniper' && c.cheapEnabled ? `🔻 Berbalik murah UANG ASLI: ${usd(c.cheapUsd)} per pembelian · rem rugi ${usd(c.cheapMaxDailyLossUsd)}/hari\n` : '') +
           (c.strategy === 'sniper' ? `Sniper ${usd(c.snipeUsd)}–${usd(c.snipeMaxUsd)} per tembakan · market ${c.marketDurations.map((d) => (d >= 3600 ? d / 3600 + 'j' : d / 60 + 'm')).join('/')}` : `Strategi ${h(c.strategy)}`) +
           (this.liveBook ? '\n⚡ Mode kilat: order book langsung (WebSocket)' : ''),
       );
@@ -198,7 +205,8 @@ export class Bot {
     // Mode cepat (poll ~1 detik) selama ada market di/menjelang jendela tembak sniper
     const snipeWatchAt = startAt + this.warmupSec();
     const opener = this.cfg.strategy === 'sniper' && this.cfg.openerEnabled;
-    const watchAt = opener ? Math.max(snipeWatchAt, this.cfg.openerMaxSec) : snipeWatchAt;
+    const cheap = this.cfg.strategy === 'sniper' && this.cfg.cheapEnabled;
+    const watchAt = Math.max(snipeWatchAt, opener ? this.cfg.openerMaxSec : 0, cheap ? CHEAP.sec : 0);
     this.fastMode = this.cfg.strategy === 'sniper' && byEnd().some((e) => leftOf(e) <= snipeWatchAt + 3 && leftOf(e) > stopAt - 1);
 
     // Order book langsung: ikuti market yang mendekati penutupan, lepaskan yang sudah selesai
@@ -607,6 +615,10 @@ export class Bot {
       } else if (free && this.cfg.lateEnabled && secondsLeft <= this.cfg.lateMaxSec) {
         await this.handleOpener(entry, secondsLeft, est, pUpRaw, tag, info, exposureLeftUsd, 'late');
       }
+      // Berbalik murah UANG ASLI (CHEAP_ENABLED): hanya bila round ini belum ada posisi / order sama sekali
+      if (free && this.cfg.cheapEnabled && !entry.order && !entry.hasPosition && !entry.bet) {
+        await this.handleCheap(entry, secondsLeft, est, pUpRaw, tag, info, exposureLeftUsd);
+      }
       return;
     }
 
@@ -938,10 +950,13 @@ export class Bot {
       let paid = 0;
       let fee = 0;
       let openerQty = 0;
+      let cheapQty = 0;
       const openerIds = new Set((entry.opener?.orderIds ?? []).map(String));
+      const cheapIds = new Set((entry.cheapLive?.orderIds ?? []).map(String));
       for (const t of rows) {
         if (!ids.has(String(t.order_id)) || t.side !== 'bid') continue;
         if (openerIds.has(String(t.order_id))) openerQty += Number(t.qty) || 0;
+        if (cheapIds.has(String(t.order_id))) cheapQty += Number(t.qty) || 0;
         qty += Number(t.qty) || 0;
         paid += Math.abs(Number(t.payment) || 0);
         fee += Math.abs(Number(t.fee) || 0);
@@ -961,8 +976,10 @@ export class Bot {
         this.log.info(`[${this.label(entry)}] rekonsiliasi: terisi ${qty} kontrak @ ${price.toFixed(4)} (fee $${fee.toFixed(4)}), perkiraan bot ${entry.paper.quantity} @ ${entry.paper.price}`);
       }
       entry.paper = { ...(entry.paper ?? {}), side, price, quantity: qty, fee, reconciled: true };
+      // Berbalik murah hanya membeli bila round ini belum ada posisi: fill-nya = posisi berbalik murah
+      if (cheapQty > 0) entry.paper = { ...entry.paper, side: entry.cheapLive.side, strategy: 'cheap' };
       // Posisi pembuka/pembeli akhir (+ tambahan sniper): dicatat 'sniper' hanya bila tembakan sniper benar-benar terisi
-      if (entry.opener) entry.paper = { ...entry.paper, side: entry.opener.side, strategy: qty - openerQty > 0 ? 'sniper' : entry.opener.late ? 'late' : 'opener', openerQty, firstBuy: entry.opener.late ? 'late' : 'opener' };
+      else if (entry.opener) entry.paper = { ...entry.paper, side: entry.opener.side, strategy: qty - openerQty > 0 ? 'sniper' : entry.opener.late ? 'late' : 'opener', openerQty, firstBuy: entry.opener.late ? 'late' : 'opener' };
       entry.hasPosition = true;
     } catch (e) {
       this.log.warn(`[${this.label(entry)}] rekonsiliasi fill gagal (${e.message}); memakai perkiraan bot`);
@@ -1075,6 +1092,7 @@ export class Bot {
   notifyOn(strategy) {
     if (strategy === 'opener') return !!this.cfg.openerNotify;
     if (strategy === 'late') return this.cfg.lateNotify !== false;
+    if (strategy === 'cheap') return this.cfg.cheapNotify !== false;
     return true;
   }
 
@@ -1083,7 +1101,7 @@ export class Bot {
     const cost = d.quantity * price;
     const left = Math.max(0, Math.round((entry.window.endMs - Date.now()) / 1000));
     const prob = Number.isFinite(d.prob) ? ` · yakin ${(d.prob * 100).toFixed(1)}%` : '';
-    const head = d.strategy === 'opener' ? '🟦 <b>PEMBUKA' : d.strategy === 'late' ? '⏱️ <b>AKHIR' : entry.opener ? '🎯 <b>TAMBAH (sniper)' : '🎯 <b>TEMBAK';
+    const head = d.strategy === 'opener' ? '🟦 <b>PEMBUKA' : d.strategy === 'late' ? '⏱️ <b>AKHIR' : d.strategy === 'cheap' ? '🔻 <b>BERBALIK MURAH' : entry.opener ? '🎯 <b>TAMBAH (sniper)' : '🎯 <b>TEMBAK';
     this.notify(
       `${head} ${h(this.label(entry))} ${d.side.toUpperCase()}</b>${d.fast ? ' ⚡' : ''}${this.live ? '' : ' [SIMULASI]'}\n` +
         `${d.quantity} kontrak @ ${price.toFixed(2)} = ${usd(cost)}\n` +
@@ -1138,10 +1156,11 @@ export class Bot {
     const tot = this.botTotals();
     const cost = trade.cost ?? trade.quantity * trade.price;
     const first = entry.opener?.late ? 'akhir' : 'pembuka';
-    const kind = trade.strategy === 'opener' ? ' · pembuka' : trade.strategy === 'late' ? ' · akhir' : entry.opener ? ` · ${first} + sniper` : '';
+    const kind = trade.strategy === 'opener' ? ' · pembuka' : trade.strategy === 'late' ? ' · akhir' : trade.strategy === 'cheap' ? ' · berbalik murah' : entry.opener ? ` · ${first} + sniper` : '';
     const parts = [];
     if (this.cfg.openerEnabled || today.openerPnl) parts.push(`pembuka ${usd(today.openerPnl, true)}`);
     if (this.cfg.lateEnabled || today.latePnl) parts.push(`akhir ${usd(today.latePnl, true)}`);
+    if (this.cfg.cheapEnabled || today.cheapPnl) parts.push(`berbalik murah ${usd(today.cheapPnl, true)}`);
     this.notify(
       `${trade.won ? '✅ <b>MENANG</b>' : '❌ <b>KALAH</b>'} — ${h(this.label(entry))} ${trade.side.toUpperCase()}${kind}${this.live ? '' : ' [SIMULASI]'}\n` +
         `${fmtQty(trade.quantity)} saham @ ${trade.price.toFixed(2)} (biaya ${usd(cost)}) → <b>${usd(trade.pnl, true)}</b>\n` +
@@ -1202,6 +1221,7 @@ export class Bot {
     let sniperWins = 0;
     let openerPnl = 0;
     let latePnl = 0;
+    let cheapPnl = 0;
     // Semua posisi bot (sniper + pembuka): dipakai untuk PnL di Telegram, ringkasan gabungan & dashboard
     let botPnl = 0;
     let botTrades = 0;
@@ -1212,6 +1232,7 @@ export class Bot {
       pnl += t.pnl;
       if (t.strategy === 'opener') openerPnl += t.pnl;
       if (t.strategy === 'late') latePnl += t.pnl;
+      if (t.strategy === 'cheap') cheapPnl += t.pnl;
       if (BOT_STRATEGIES.includes(t.strategy)) {
         botPnl += t.pnl;
         botTrades++;
@@ -1225,7 +1246,7 @@ export class Bot {
       if (t.won) wins++;
       else if (t.strategy === 'sniper') snipeLosses++;
     }
-    return { day, pnl, trades, wins, snipeLosses, sniperPnl, sniperTrades, sniperWins, openerPnl, latePnl, botPnl, botTrades, botWins };
+    return { day, pnl, trades, wins, snipeLosses, sniperPnl, sniperTrades, sniperWins, openerPnl, latePnl, cheapPnl, botPnl, botTrades, botWins };
   }
 
   /**
@@ -1630,16 +1651,10 @@ export class Bot {
       this.writeCheapShadow(entry, ask !== null && ask <= p.price + 1e-9);
       return;
     }
-    const side = est.pUp >= 0.5 ? 'up' : 'down';
-    const sp = (x) => (side === 'up' ? x : 1 - x);
-    const prob = Math.min(sp(est.pUp), sp(pUpRaw)); // paling hati-hati: mentah vs terkalibrasi
-    if (!(prob >= CHEAP.minProb)) return;
-    const ask = entry.book?.[side]?.bestAsk ?? null;
-    if (ask === null || !(ask > 0) || ask >= CHEAP.maxPrice) return;
-    const fee = feeFor(ask, entry.feeRate ?? 0, this.cfg.feeModel);
-    if (prob - ask - fee < CHEAP.minEdge) return;
-    const quantity = Math.floor(CHEAP.usd / (ask + fee) + 1e-9);
-    if (quantity < 1) return;
+    // Aturan sama dengan uang asli (decideCheap); modal bayangan tetap CHEAP.usd ($2) agar laporan lama sebanding
+    const d = decideCheap({ pUp: est.pUp, pUpRaw, book: entry.book, feeRate: entry.feeRate ?? 0, feeModel: this.cfg.feeModel });
+    if (d.action !== 'buy') return;
+    const { side, prob, price: ask, quantity } = d;
     const held = entry.hasPosition ? (entry.opener?.side ?? entry.paper?.side ?? null) : null;
     entry.cheapShadow = { side, price: ask, quantity, prob, secondsLeft: Math.round(secondsLeft), feeRate: entry.feeRate ?? 0, at: new Date().toISOString(), atMs: Date.now(), held };
     this.log.info(`[${this.label(entry)} ${Math.round(secondsLeft)}s] bayangan BERBALIK MURAH: model ${side.toUpperCase()} ${(prob * 100).toFixed(1)}%, pasar menjual @ ${ask.toFixed(2)} -> akan membeli ${quantity} kontrak (~$${(quantity * ask).toFixed(2)}), tidak dikirim`);
@@ -1666,6 +1681,67 @@ export class Bot {
       recheckMs: stillThere === null ? null : Date.now() - p.atMs,
       heldSide: p.held,
     });
+  }
+
+  /**
+   * BERBALIK MURAH UANG ASLI (CHEAP_ENABLED=true, default mati). Aturan sama dengan bayangan (decideCheap): sisa
+   * CHEAP.sec detik terakhir, model yakin >= 60%, pasar menjual sisi itu < 0.50, untung >= 10¢/kontrak. Modal kecil
+   * CHEAP_USD, sekali per round, hanya bila round ini belum ada posisi/order. Order yang tidak langsung terisi
+   * dibatalkan pada evaluasi berikutnya (tidak dikejar). Rem CHEAP_MAX_DAILY_LOSS_USD: rugi berbalik murah hari ini
+   * + modal yang masih dipertaruhkan + pembelian ini tidak boleh melewati batas.
+   */
+  async handleCheap(entry, secondsLeft, est, pUpRaw, tag, info, exposureLeftUsd) {
+    const c = this.cfg;
+    if (entry.type === 'PARIMUTUEL' || entry.cheapLive || secondsLeft > CHEAP.sec || secondsLeft <= this.tradeWindow().stopAt) return;
+    if (c.cheapAssets?.length && !c.cheapAssets.includes(entry.asset)) return;
+    if (Date.now() < this.tradingPausedUntil || !est.dataOk) return;
+    const today = this.todayStats();
+    if (c.dailyProfitTargetUsd > 0 && today.pnl >= c.dailyProfitTargetUsd) return;
+    if (this.liveBook) {
+      const live = this.liveBook.top(entry.market.id);
+      if (live) {
+        entry.book = live;
+        entry.bookSource = 'gateway';
+      }
+    }
+    const d = decideCheap({ pUp: est.pUp, pUpRaw, book: entry.book, feeRate: entry.feeRate ?? 0, feeModel: c.feeModel, usd: c.cheapUsd, exposureLeftUsd });
+    if (d.action !== 'buy') return;
+    const base = entry.lastDecision ? `${entry.lastDecision} · ` : '';
+    const max = c.cheapMaxDailyLossUsd;
+    if (max > 0) {
+      const cost = d.quantity * (d.price + feeFor(d.price, entry.feeRate ?? 0, c.feeModel));
+      const lost = -today.cheapPnl;
+      if (lost + cost > max + 1e-9) {
+        if (this.cheapRemDay !== today.day) {
+          this.cheapRemDay = today.day;
+          this.log.warn(`Rem berbalik murah aktif: rugi berbalik murah hari ini $${Math.max(0, lost).toFixed(2)} (batas $${max}). Berbalik murah berhenti sampai 07:00 WIB.`);
+          this.notify(`🛑 <b>Rem berbalik murah aktif</b>: rugi hari ini ${usd(today.cheapPnl, true)} (batas $${max}). Berbalik murah berhenti sampai 07:00 WIB.`);
+        }
+        entry.lastDecision = `${base}berbalik murah: rem, rugi hari ini $${Math.max(0, lost).toFixed(2)}, lanjut besok`;
+        return;
+      }
+      const atRisk = this.cheapAtRisk();
+      if (lost + atRisk + cost > max + 1e-9) {
+        entry.lastDecision = `${base}berbalik murah: menunggu posisi berbalik murah lain selesai (modal dipertaruhkan $${atRisk.toFixed(2)}, batas rugi $${max})`;
+        return;
+      }
+    }
+    entry.cheapLive = { side: d.side, orderIds: [] };
+    entry.lastDecision = `${base}berbalik murah: BELI ${d.side.toUpperCase()} @ ${d.price.toFixed(2)} · $${d.stakeUsd.toFixed(2)} · yakin ${(d.prob * 100).toFixed(1)}%`;
+    await this.placeOrder(entry, d, `${tag} [BERBALIK MURAH]`, info);
+    if (entry.order?.id && !entry.order.dry) entry.cheapLive.orderIds.push(entry.order.id);
+    this.simulateFill(entry, tag);
+  }
+
+  /** Modal berbalik murah yang sedang dipertaruhkan (order terbuka + posisi yang belum selesai), semua market. */
+  cheapAtRisk() {
+    let total = 0;
+    for (const e of this.markets.values()) {
+      if (!e.cheapLive) continue;
+      if (e.order) total += e.order.price * e.order.quantity;
+      else if (e.hasPosition && e.paper?.strategy === 'cheap') total += e.paper.price * e.paper.quantity + (e.paper.fee ?? 0);
+    }
+    return total;
   }
 
   /** Sisa batas exposure (live: juga dibatasi saldo tersedia, sisakan 2% untuk fee & pembulatan). */

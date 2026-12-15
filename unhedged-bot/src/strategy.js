@@ -340,3 +340,31 @@ export function decideOpener({ prob, side, book, feeRate = 0, cfg, exposureLeftU
   if (quantity < 1) return { action: 'skip', code: 'size', reason: 'batas exposure tercapai / modal terlalu kecil' };
   return { action: 'buy', strategy: 'opener', side, prob, price: ask, ask, quantity, stakeUsd: quantity * ask, ev, edgeAtAsk: ev, fillsNow: true };
 }
+
+/**
+ * Aturan "berbalik murah" (sisa CHEAP.sec detik terakhir): model yakin >= CHEAP.minProb pada satu arah, tetapi pasar
+ * masih menjual sisi itu murah (< CHEAP.maxPrice) dan untung yang diharapkan >= CHEAP.minEdge per kontrak.
+ * `usd` = modal per pembelian (bayangan $2, uang asli CHEAP_USD).
+ */
+export const CHEAP = { sec: 60, minProb: 0.6, maxPrice: 0.5, minEdge: 0.1, usd: 2 };
+
+/**
+ * Keputusan berbalik murah, sama untuk bayangan & uang asli (CHEAP_ENABLED). Yakin = yang paling hati-hati antara
+ * model mentah & terkalibrasi. Membeli di ask yang terlihat (langsung terisi bila penjual masih ada).
+ */
+export function decideCheap({ pUp, pUpRaw, book, feeRate = 0, feeModel, usd = CHEAP.usd, exposureLeftUsd = Infinity }) {
+  if (!Number.isFinite(pUp) || !Number.isFinite(pUpRaw)) return { action: 'skip', code: 'no_prob', reason: 'peluang tidak tersedia' };
+  const side = pUp >= 0.5 ? 'up' : 'down';
+  const sp = (x) => (side === 'up' ? x : 1 - x);
+  const prob = Math.min(sp(pUp), sp(pUpRaw));
+  if (!(prob >= CHEAP.minProb)) return { action: 'skip', code: 'unsure', reason: `yakin ${(prob * 100).toFixed(1)}% < ${CHEAP.minProb * 100}%` };
+  const ask = book?.[side]?.bestAsk ?? null;
+  if (ask === null || !(ask > 0)) return { action: 'skip', code: 'no_ask', reason: `tidak ada penjual ${side.toUpperCase()}` };
+  if (ask >= CHEAP.maxPrice) return { action: 'skip', code: 'not_cheap', reason: `ask ${ask.toFixed(2)} >= ${CHEAP.maxPrice} (tidak murah)` };
+  const fee = feeFor(ask, feeRate, feeModel);
+  const ev = prob - ask - fee;
+  if (ev < CHEAP.minEdge) return { action: 'skip', code: 'thin_ev', reason: `untung tipis (${(ev * 100).toFixed(1)}¢ < ${(CHEAP.minEdge * 100).toFixed(0)}¢)` };
+  const quantity = Math.floor(Math.min(usd, Math.max(0, exposureLeftUsd)) / (ask + fee) + 1e-9);
+  if (quantity < 1) return { action: 'skip', code: 'size', reason: 'batas exposure tercapai / modal terlalu kecil' };
+  return { action: 'buy', strategy: 'cheap', side, prob, price: ask, ask, quantity, stakeUsd: quantity * ask, ev, edgeAtAsk: ev, fillsNow: true };
+}

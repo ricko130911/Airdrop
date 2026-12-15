@@ -192,6 +192,17 @@ export function loadConfig() {
     lateLearnTrades: num('LATE_LEARN_TRADES', 20),
     lateAddSnipe: bool('LATE_ADD_SNIPE', true),
     lateNotify: bool('LATE_NOTIFY', true),
+    // BERBALIK MURAH UANG ASLI (default MATI): di 60 detik terakhir, model yakin >= 60% tetapi pasar masih menjual
+    // sisi itu < 0.50 -> beli kecil CHEAP_USD (aturan sama dengan bayangan `bayangan` bagian 4). Sekali per round,
+    // hanya bila round itu belum ada posisi. Rem: rugi hari ini + modal yang dipertaruhkan <= CHEAP_MAX_DAILY_LOSS_USD.
+    cheapEnabled: bool('CHEAP_ENABLED', false),
+    cheapUsd: num('CHEAP_USD', 1),
+    cheapMaxDailyLossUsd: num('CHEAP_MAX_DAILY_LOSS_USD', 5),
+    cheapAssets: str('CHEAP_ASSETS', '')
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean),
+    cheapNotify: bool('CHEAP_NOTIFY', true),
     snipeMaxLossesPerDay: num('SNIPE_MAX_LOSSES_PER_DAY', 2),
     dailyProfitTargetUsd: num('DAILY_PROFIT_TARGET_USD', 0),
     // Selalu aktif: bila sniper tidak menembak, kirim order percobaan 1 kontrak di detik akhir.
@@ -283,6 +294,11 @@ export function loadConfig() {
     cfg.lateMinSec = Math.max(cfg.lateMinSec, cfg.snipeMinSec);
     if (!(cfg.lateMinSec < cfg.lateMaxSec)) throw new Error(`LATE_MIN_SEC harus < LATE_MAX_SEC (jendela akhir ${cfg.lateMinSec}-${cfg.lateMaxSec} dtk)`);
     if (!cfg.lateAssets.length) throw new Error('LATE_ASSETS kosong (contoh: BTC,CC)');
+  }
+  if (cfg.cheapEnabled) {
+    if (!(cfg.cheapUsd >= 1 && cfg.cheapUsd <= 5)) throw new Error('CHEAP_USD harus 1 sampai 5 (uji kecil berbalik murah)');
+    if (!(cfg.cheapMaxDailyLossUsd >= cfg.cheapUsd)) throw new Error('CHEAP_MAX_DAILY_LOSS_USD wajib diisi dan minimal sama dengan CHEAP_USD (rem rugi harian berbalik murah)');
+    if (cfg.strategy !== 'sniper') throw new Error('CHEAP_ENABLED hanya untuk STRATEGY=sniper');
   }
   validate(cfg);
   return cfg;

@@ -16,7 +16,7 @@ import { summarizePnl, formatPnl, periods } from './pnl.js';
 import { collectLosses, formatLosses, shotPath } from './losses.js';
 import { collectSniperShots, attachPaths, formatGuardCheck } from './guardcheck.js';
 import { collectHistory, summarizeHistory, formatHistory, collectRoundCauses, formatRoundCauses } from './sniperhistory.js';
-import { openerShadow, summarizeOpenerShadow, sideCalibration, collectSniperShadow, summarizeSniperShadow, collectShadow, summarizeEndShadow, summarizeCheap, formatShadow } from './shadow.js';
+import { openerShadow, summarizeOpenerShadow, sideCalibration, collectSniperShadow, summarizeSniperShadow, collectShadow, summarizeEndShadow, summarizeCheap, collectCheapLive, summarizeCheapLive, formatShadow } from './shadow.js';
 import { feesFromTrades, xpReport, formatXp, seasonBounds } from './xp.js';
 import { UsdIdrRate } from './fx.js';
 import { watchOrderBook } from './bookwatch.js';
@@ -268,7 +268,8 @@ async function main() {
     const extra = collectShadow(accounts, sinceMs, { feeModel: cfg.feeModel, strategies: ['opener-end', 'opener-flip', 'cheap'] });
     const endShadow = summarizeEndShadow(extra);
     const cheap = summarizeCheap(extra);
-    console.log(formatShadow({ opener: summarizeOpenerShadow(rows), calNow, sniper, endShadow, cheap, days, minEdge, sniperOn: cfg.snipeEnabled !== false }));
+    const cheapLive = summarizeCheapLive(collectCheapLive(accounts, sinceMs));
+    console.log(formatShadow({ opener: summarizeOpenerShadow(rows), calNow, sniper, endShadow, cheap, cheapLive, days, minEdge, sniperOn: cfg.snipeEnabled !== false }));
     return;
   }
   if (cmd === 'cek-pengaman') {
@@ -567,7 +568,7 @@ function analyze(cfg) {
   }
   console.log('\n== Menurut strategi ==');
   console.log(head);
-  for (const g of r.byStrategy) console.log(row(g, { 'sniper-probe': 'probe', late: 'akhir' }[g.key] ?? g.key));
+  for (const g of r.byStrategy) console.log(row(g, { 'sniper-probe': 'probe', late: 'akhir', cheap: 'berbalik murah' }[g.key] ?? g.key));
   if (r.byDuration.length) {
     console.log('\n== Sniper menurut durasi market ==');
     console.log(head);

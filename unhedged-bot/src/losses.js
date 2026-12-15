@@ -4,8 +4,8 @@ import path from 'node:path';
 import { forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
 import { discoverAccounts } from './summary.js';
 
-const BOT = new Set(['sniper', 'opener', 'late']);
-const LABEL = { sniper: 'sniper', opener: 'pembuka', late: 'akhir', manual: 'manual', model: 'model' };
+const BOT = new Set(['sniper', 'opener', 'late', 'cheap']);
+const LABEL = { sniper: 'sniper', opener: 'pembuka', late: 'akhir', cheap: 'berbalik murah', manual: 'manual', model: 'model' };
 
 export function collectLosses(dir, sinceMs) {
   return discoverAccounts(dir).map((a) => {
