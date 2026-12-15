@@ -639,7 +639,8 @@ di beberapa akun sekaligus ditandai sebagai satu kejadian.
 jendela TWAP lalu menampilkan: selisih harga dari acuan tiap 5 detik dan tiap detik sejak 5 detik sebelum tembak,
 TWAP berjalan saat tembak (sebenarnya vs yang dilihat bot), batas rata-rata sisa detik agar sisi yang dibeli kalah,
 dan kesimpulan: data bot tertinggal, harga sudah bergerak sebelum tembak, harga berbalik **setelah** tembak, atau
-hasil resmi memakai data yang berbeda.
+hasil resmi memakai data yang berbeda. Untuk **berbalik murah** (yang sengaja membeli sisi yang sedang kalah):
+"rata-rata berjalan masih di sisi lawan, harga tidak menyeberang cukup jauh" bila bot melihatnya dengan benar.
 
 ## Pengaman sniper data segar (SNIPE_FRESH_GUARD)
 

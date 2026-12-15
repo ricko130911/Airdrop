@@ -144,15 +144,20 @@ export function shotPath({ closes, strike, side, shotLeft, order = null }) {
   const up = side === 'up';
   const margin = up ? twapAtShot - strike : strike - twapAtShot;
   const wonByPath = up ? finalAvg >= strike : finalAvg < strike;
+  const seen = order && Number.isFinite(order.knownAvg) ? { avgPct: pct(order.knownAvg), count: order.knownCount ?? null } : null;
   let verdict;
-  if (margin <= 0) verdict = 'stale';
+  if (margin <= 0) {
+    // Berbalik murah sengaja membeli sisi yang sedang kalah (bertaruh harga menyeberang acuan). "Data tertinggal"
+    // hanya bila bot melihat rata-rata berjalan di sisi yang dibeli padahal sebenarnya sudah di sisi lawan.
+    const seenOnSide = seen ? (up ? seen.avgPct >= 0 : seen.avgPct < 0) : false;
+    verdict = order?.strategy === 'cheap' && !seenOnSide ? 'against' : 'stale';
+  }
   else if (wonByPath) verdict = 'source';
   else {
     const priceMove = up ? price5Before - priceAtShot : priceAtShot - price5Before; // >0 = sudah bergerak melawan
     const room = Math.abs(priceAtShot - threshold);
     verdict = priceMove > 0.5 * room ? 'moving' : 'reversal';
   }
-  const seen = order && Number.isFinite(order.knownAvg) ? { avgPct: pct(order.knownAvg), count: order.knownCount ?? null } : null;
   return {
     n,
     k,
@@ -175,6 +180,8 @@ const VERDICT = {
   source: 'Menurut harga Binance sisi yang dibeli seharusnya menang: hasil resmi memakai data yang berbeda.',
   moving: 'Harga sudah bergerak melawan dalam 5 dtk sebelum tembakan, lalu terus berlanjut sampai membalik hasil.',
   reversal: 'Harga stabil saat menembak, lalu jatuh/melonjak tajam SETELAH tembakan sampai membalik hasil.',
+  against:
+    'Saat membeli, rata-rata berjalan masih di sisi LAWAN (berbalik murah memang bertaruh harga akan menyeberang acuan); harga tidak menyeberang cukup jauh untuk membalik rata-rata 60 detik.',
 };
 
 /** Baris teks jejak harga (hasil shotPath, atau { error }). */

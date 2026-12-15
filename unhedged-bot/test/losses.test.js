@@ -85,6 +85,13 @@ test('kalah --harga: jejak harga per detik membedakan data tertinggal, berbalik 
   // 3) TWAP berjalan sebenarnya sudah di bawah acuan saat bot membeli UP
   const stale = Array.from({ length: 60 }, () => at(-0.02));
   assert.equal(shotPath({ closes: stale, strike: S, side: 'up', shotLeft: 10 }).verdict, 'stale');
+  // 3b) Berbalik murah: membeli UP saat rata-rata berjalan masih di bawah acuan = taruhan menyeberang, bukan data tertinggal
+  const cheapAgainst = shotPath({ closes: stale, strike: S, side: 'up', shotLeft: 40, order: { strategy: 'cheap', knownAvg: at(-0.02), knownCount: 20 } });
+  assert.equal(cheapAgainst.verdict, 'against');
+  assert.match(formatPath(cheapAgainst).join('\n'), /kesimpulan: Saat membeli, rata-rata berjalan masih di sisi LAWAN/);
+  assert.equal(shotPath({ closes: stale, strike: S, side: 'up', shotLeft: 40, order: { strategy: 'cheap' } }).verdict, 'against');
+  // ...tetapi bila bot MELIHAT rata-rata di sisi UP padahal sebenarnya di bawah: data tertinggal
+  assert.equal(shotPath({ closes: stale, strike: S, side: 'up', shotLeft: 40, order: { strategy: 'cheap', knownAvg: at(0.01), knownCount: 20 } }).verdict, 'stale');
   // 4) Menurut Binance seharusnya menang (DOWN dibeli, harga tetap di bawah acuan)
   const src = Array.from({ length: 60 }, () => at(-0.05));
   assert.equal(shotPath({ closes: src, strike: S, side: 'down', shotLeft: 10 }).verdict, 'source');
