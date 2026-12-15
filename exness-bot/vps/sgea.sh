@@ -13,7 +13,10 @@
 # =====================================================================
 set -euo pipefail
 
-REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/ricko130911/Airdrop/claude/serene-noether-lo9r7m/exness-bot}"
+REPO_SLUG="ricko130911/Airdrop"
+REPO_BRANCH="claude/serene-noether-lo9r7m"
+DEFAULT_RAW="https://raw.githubusercontent.com/$REPO_SLUG/$REPO_BRANCH/exness-bot"
+REPO_RAW="${REPO_RAW:-$DEFAULT_RAW}"
 TRADER="${TRADER:-trader}"
 HOME_T="${HOME_T:-/home/$TRADER}"
 PREFIX="$HOME_T/.mt5"
@@ -93,6 +96,18 @@ stop_mt5() {
   systemctl stop sgea-mt5 2>/dev/null || true
   as_trader wineserver -k >/dev/null 2>&1 || true # juga MT5 yang dibuka lewat Remote Desktop
   sleep 2
+}
+
+# raw.githubusercontent menyimpan cache nama branch sampai 5 menit. Ambil dari commit terbaru
+# (lewat API GitHub) supaya update langsung mendapat versi yang baru di-push.
+latest_raw() {
+  local sha=""
+  if [ "$REPO_RAW" = "$DEFAULT_RAW" ]; then
+    sha=$(wget -qO- "https://api.github.com/repos/$REPO_SLUG/commits/$REPO_BRANCH" 2>/dev/null \
+      | grep -m1 -oE '"sha": *"[0-9a-f]{40}"' | grep -oE '[0-9a-f]{40}' || true)
+  fi
+  if [ -n "$sha" ]; then printf 'https://raw.githubusercontent.com/%s/%s/exness-bot' "$REPO_SLUG" "$sha"
+  else printf '%s' "$REPO_RAW"; fi
 }
 
 # Nama file MetaEditor beda huruf besar-kecilnya antar versi MT5 (metaeditor64.exe / MetaEditor64.exe)
@@ -309,24 +324,27 @@ cmd_stop() {
 cmd_update() {
   need_root
   need_mt5
+  local raw="${SGEA_RAW:-}"
+  [ -n "$raw" ] || raw=$(latest_raw)
   # Perbarui perintah ini dulu, lalu jalankan ulang, supaya update memakai langkah terbaru
   if [ "${SGEA_SELF_UPDATED:-0}" != 1 ]; then
-    if wget -qO /usr/local/bin/sgea.new "$REPO_RAW/vps/sgea.sh" && bash -n /usr/local/bin/sgea.new; then
+    if wget -qO /usr/local/bin/sgea.new "$raw/vps/sgea.sh" && bash -n /usr/local/bin/sgea.new; then
       chmod 755 /usr/local/bin/sgea.new
       mv -f /usr/local/bin/sgea.new /usr/local/bin/sgea
-      SGEA_SELF_UPDATED=1 exec /usr/local/bin/sgea update
+      SGEA_SELF_UPDATED=1 SGEA_RAW="$raw" exec /usr/local/bin/sgea update
     fi
     rm -f /usr/local/bin/sgea.new
     warn "Perintah sgea tidak bisa diperbarui, lanjut dengan versi sekarang."
   fi
   local was
   was=$(systemctl is-active sgea-mt5 2>/dev/null || true)
-  info "Mengambil versi terbaru dari GitHub..."
+  info "Mengambil versi terbaru dari GitHub (${raw##*/Airdrop/})..."
   as_trader mkdir -p "$EXP_DIR"
-  as_trader wget -qO "$EXP_DIR/SmartGoldEA.mq5" "$REPO_RAW/SmartGoldEA.mq5"
+  as_trader wget -qO "$EXP_DIR/SmartGoldEA.mq5" "$raw/SmartGoldEA.mq5"
+  info "Versi EA yang diunduh: $(grep -m1 -oE 'EA_VERSION "[^"]+"' "$EXP_DIR/SmartGoldEA.mq5" 2>/dev/null | cut -d'"' -f2 || true)"
   if [ -d "$DASH_DIR" ]; then
-    wget -qO "$DASH_DIR/server.py" "$REPO_RAW/dashboard/server.py"
-    wget -qO "$DASH_DIR/index.html" "$REPO_RAW/dashboard/index.html"
+    wget -qO "$DASH_DIR/server.py" "$raw/dashboard/server.py"
+    wget -qO "$DASH_DIR/index.html" "$raw/dashboard/index.html"
     systemctl restart sgea-dashboard || true
   fi
   stop_mt5
