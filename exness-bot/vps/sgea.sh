@@ -95,21 +95,48 @@ stop_mt5() {
   sleep 2
 }
 
-compile_ea() {
-  [ -f "$MT5_DIR/metaeditor64.exe" ] || { warn "MetaEditor tidak ditemukan."; return 1; }
+# Nama file MetaEditor beda huruf besar-kecilnya antar versi MT5 (metaeditor64.exe / MetaEditor64.exe)
+metaeditor_exe() { find "$MT5_DIR" -maxdepth 1 -type f -iname 'metaeditor64.exe' -print -quit 2>/dev/null || true; }
+
+restore_ex5() {
   local ex5="$EXP_DIR/SmartGoldEA.ex5"
-  # Simpan EA lama: kalau compile versi baru gagal, bot tetap jalan dengan versi lama
+  if [ -f "$ex5.bak" ]; then
+    mv -f "$ex5.bak" "$ex5"
+    warn "EA versi sebelumnya dipakai lagi, jadi bot tetap berjalan."
+  fi
+}
+
+# Hasil: 0 = berhasil, 1 = gagal (EA lama dipulihkan), 2 = tanpa MetaEditor, MT5 yang akan meng-compile
+compile_ea() {
+  local ex5="$EXP_DIR/SmartGoldEA.ex5" me
+  me=$(metaeditor_exe)
+  # Simpan EA lama: kalau versi baru gagal di-compile, bot tetap jalan dengan versi lama
   if [ -f "$ex5" ]; then mv -f "$ex5" "$ex5.bak"; fi
-  as_trader timeout 300 xvfb-run -a wine "$MT5_DIR/metaeditor64.exe" \
+  if [ -z "$me" ]; then
+    warn "MetaEditor tidak ditemukan, EA akan di-compile oleh MT5 saat dijalankan."
+    return 2
+  fi
+  as_trader timeout 300 xvfb-run -a wine "$me" \
     '/compile:C:\Program Files\MetaTrader 5\MQL5\Experts\SmartGoldEA.mq5' \
     '/inc:C:\Program Files\MetaTrader 5\MQL5' /log >/dev/null 2>&1 || true
   if [ -f "$ex5" ]; then rm -f "$ex5.bak"; ok "EA berhasil di-compile."; return 0; fi
-  warn "Compile gagal. Ringkasan log compile:"
+  warn "Compile gagal. Kirim ringkasan log compile ini untuk diperbaiki:"
   log_text "$EXP_DIR/SmartGoldEA.log" | grep -iE "error|result" | tail -n 15 || true
-  if [ -f "$ex5.bak" ]; then
-    mv -f "$ex5.bak" "$ex5"
-    warn "EA versi sebelumnya dipakai lagi, jadi bot tetap berjalan. Kirim ringkasan di atas untuk diperbaiki."
-  fi
+  restore_ex5
+  return 1
+}
+
+# Tanpa MetaEditor: MT5 meng-compile sendiri EA yang .ex5-nya belum ada saat chart dibuka
+wait_terminal_compile() {
+  local ex5="$EXP_DIR/SmartGoldEA.ex5"
+  info "Menunggu MT5 meng-compile EA (maksimal 2 menit)..."
+  for _ in $(seq 1 40); do
+    if [ -f "$ex5" ]; then rm -f "$ex5.bak"; ok "EA berhasil di-compile oleh MT5."; return 0; fi
+    sleep 3
+  done
+  warn "MT5 belum meng-compile EA dalam 2 menit. Baris log MT5 yang terkait:"
+  log_text "$(latest_log "$MT5_DIR/logs")" | grep -iE "compil|SmartGoldEA|error" | tail -n 10 || true
+  restore_ex5
   return 1
 }
 
@@ -178,7 +205,9 @@ cmd_login() {
 
   if [ ! -f "$EXP_DIR/SmartGoldEA.ex5" ]; then
     info "Meng-compile SmartGoldEA..."
-    compile_ea || warn "MT5 tetap dijalankan, tetapi EA tidak akan aktif sebelum ter-compile."
+    local rc=0
+    compile_ea || rc=$?
+    [ "$rc" -ne 1 ] || warn "MT5 tetap dijalankan, tetapi EA tidak akan aktif sebelum ter-compile."
   fi
 
   install -d -o "$TRADER" -g "$TRADER" -m 700 "$INI_DIR"
@@ -215,6 +244,7 @@ with open(p, encoding="utf-8", errors="replace") as fh:
     d = json.load(fh)
 age = time.time() - os.path.getmtime(p)
 a, b, t = d.get("account", {}), d.get("bot", {}), d.get("today", {})
+print(f"Versi EA        : {d.get('version')}")
 print(f"Akun            : {a.get('login')} @ {a.get('server')} ({'demo' if a.get('demo') else 'REAL'})")
 print(f"Balance/Equity  : {a.get('balance')} / {a.get('equity')} {a.get('currency')}")
 print(f"P/L hari ini    : {round((t.get('closed') or 0) + (t.get('floating') or 0), 2)}")
@@ -284,12 +314,20 @@ cmd_update() {
     systemctl restart sgea-dashboard || true
   fi
   stop_mt5
-  compile_ea || true
+  local rc=0
+  compile_ea || rc=$?
   if [ "$was" = "active" ]; then
     ensure_service
     systemctl restart sgea-mt5
+    if [ "$rc" -eq 2 ] && ! wait_terminal_compile; then
+      stop_mt5
+      systemctl restart sgea-mt5
+    fi
+  elif [ "$rc" -eq 2 ]; then
+    restore_ex5
+    warn "MT5 sedang tidak berjalan, jadi EA baru belum bisa di-compile. Jalankan: sgea restart, lalu sgea update."
   fi
-  ok "Update selesai."
+  ok "Update selesai. Cek versi EA dengan: sgea status"
 }
 
 usage() {

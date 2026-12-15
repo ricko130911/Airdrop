@@ -166,7 +166,9 @@ wine --version || die "Wine gagal terpasang."
 say "5/8 Download dan install MetaTrader 5 (bisa 5-15 menit, mohon tunggu)"
 cd "$HOME_T"
 MT5_LOG=/var/log/sgea-mt5-install.log
-if [ ! -f "$MT5_DIR/terminal64.exe" ] || [ ! -f "$MT5_DIR/metaeditor64.exe" ]; then
+# Nama file MetaEditor beda huruf besar-kecilnya antar versi MT5 (metaeditor64.exe / MetaEditor64.exe)
+metaeditor_exe() { find "$MT5_DIR" -maxdepth 1 -type f -iname 'metaeditor64.exe' -print -quit 2>/dev/null || true; }
+if [ ! -f "$MT5_DIR/terminal64.exe" ] || [ -z "$(metaeditor_exe)" ]; then
   kill_wine # sisa percobaan sebelumnya
   : > "$MT5_LOG"
   echo "Download installer MT5..."
@@ -188,7 +190,7 @@ if [ ! -f "$MT5_DIR/terminal64.exe" ] || [ ! -f "$MT5_DIR/metaeditor64.exe" ]; t
   T0=$SECONDS
   IDLE_SINCE=0
   for i in $(seq 1 240); do
-    if [ -f "$MT5_DIR/terminal64.exe" ] && [ -f "$MT5_DIR/metaeditor64.exe" ]; then
+    if [ -f "$MT5_DIR/terminal64.exe" ] && [ -n "$(metaeditor_exe)" ]; then
       echo "File MT5 sudah ada, menunggu installer selesai menyalin..."
       sleep 30
       break
@@ -224,9 +226,10 @@ fi
 say "6/8 Memasang SmartGoldEA"
 as_trader mkdir -p "$EXP_DIR"
 as_trader wget -qO "$EXP_DIR/SmartGoldEA.mq5" "$REPO_RAW/SmartGoldEA.mq5"
-if [ -f "$MT5_DIR/metaeditor64.exe" ]; then
+ME_EXE=$(metaeditor_exe)
+if [ -n "$ME_EXE" ]; then
   rm -f "$EXP_DIR/SmartGoldEA.ex5"
-  as_trader timeout 300 xvfb-run -a wine "$MT5_DIR/metaeditor64.exe" \
+  as_trader timeout 300 xvfb-run -a wine "$ME_EXE" \
     '/compile:C:\Program Files\MetaTrader 5\MQL5\Experts\SmartGoldEA.mq5' \
     '/inc:C:\Program Files\MetaTrader 5\MQL5' /log >/dev/null 2>&1 || true
   if [ -f "$EXP_DIR/SmartGoldEA.ex5" ]; then
@@ -234,6 +237,8 @@ if [ -f "$MT5_DIR/metaeditor64.exe" ]; then
   else
     warn "Compile otomatis gagal. Compile manual di MT5: tekan F4 (MetaEditor), buka SmartGoldEA, tekan F7."
   fi
+else
+  echo "MetaEditor tidak ditemukan; MT5 akan meng-compile EA saat pertama dijalankan."
 fi
 wget -qO /usr/local/bin/sgea "$REPO_RAW/vps/sgea.sh"
 chmod 755 /usr/local/bin/sgea
