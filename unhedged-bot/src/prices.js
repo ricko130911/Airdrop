@@ -157,6 +157,22 @@ export class PriceFeed {
     return data;
   }
 
+  /**
+   * Harga yang diamati sekitar agoMs lalu (sampel terdekat dengan umur minMs..maxMs), untuk arah gerak harga.
+   * @returns {{p:number, ageMs:number}|null}
+   */
+  spotAgo(asset, agoMs = 10_000, { minMs = 5_000, maxMs = 20_000, now = Date.now() } = {}) {
+    const arr = this.samples.get(asset) ?? [];
+    let best = null;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const age = now - arr[i].t;
+      if (age < minMs) continue;
+      if (age > maxMs) break;
+      if (!best || Math.abs(age - agoMs) < Math.abs(now - best.t - agoMs)) best = arr[i];
+    }
+    return best ? { p: best.p, ageMs: now - best.t } : null;
+  }
+
   recordSample(asset, pt) {
     const arr = this.samples.get(asset) ?? [];
     if (!arr.length || pt.t > arr[arr.length - 1].t) arr.push(pt);

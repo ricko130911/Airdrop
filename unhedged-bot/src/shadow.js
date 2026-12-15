@@ -15,7 +15,7 @@
 //    per yakin, dan apakah penjual murah itu MASIH ADA saat dicek lagi (bukan harga sekejap).
 import path from 'node:path';
 import { forEachRecord, isSettleRecord, fitTemperature, tradesFromRecords } from './analytics.js';
-import { feeFor } from './strategy.js';
+import { feeFor, moveDir, vsAvgDir } from './strategy.js';
 
 const DAY = 86_400_000;
 const WIB = 7 * 3600_000;
@@ -146,6 +146,7 @@ export function collectShadow(accounts, sinceMs, { feeModel = 'official', strate
         const fee = feeFor(price, Number.isFinite(s.feeRate) ? s.feeRate : 0.05, feeModel) * q;
         const cost = q * price + fee;
         const shot = { account: a.name, strategy: s.strategy, marketId: r.marketId, asset: r.asset ?? s.asset, side: s.side, price, qty: q, cost, won, pnl: (won ? q : 0) - cost, prob: s.prob ?? null, secondsLeft: s.secondsLeft ?? null, suspicious: !!s.suspicious, stillThere: s.stillThere ?? null, shotMs: Date.parse(s.shotAt ?? s.ts), endMs };
+        if (s.move !== undefined || s.knownAvg !== undefined) Object.assign(shot, { move: s.move ?? null, spot: s.spot ?? null, knownAvg: s.knownAvg ?? null, knownCount: s.knownCount ?? 0 });
         if (s.held?.side) shot.held = { ...s.held, won: (s.held.side === 'up' ? 1 : 0) === r.outcomeUp };
         out.push(shot);
       }
@@ -211,12 +212,17 @@ const line = (label, s) => `  ${label.padEnd(26)} ${String(s.n).padStart(4)} pos
 const cheapPriceBucket = (p) => (p < 0.2 ? 'harga < 0.20' : p < 0.35 ? 'harga 0.20-0.35' : 'harga 0.35-0.50');
 const cheapProbBucket = (p) => (p >= 0.9 ? 'yakin 90%+' : p >= 0.8 ? 'yakin 80-90%' : p >= 0.7 ? 'yakin 70-80%' : 'yakin 60-70%');
 const STILL = { true: 'penjual masih ada', false: 'penjual sudah hilang', null: 'tidak sempat dicek' };
+const MOVE = { searah: 'searah', datar: 'datar', melawan: 'melawan', null: 'tidak tercatat' };
+const VSAVG = { mendukung: 'mendukung', melawan: 'melawan', null: 'belum ada rata-rata' };
+const moveKey = (t) => MOVE[String(moveDir(t.move))];
+const vsAvgKey = (t) => VSAVG[String(vsAvgDir(t))];
+const moveText = (m) => (moveDir(m) ? ` · harga ${Math.round(m.sec)} dtk ${moveDir(m)} ${m.pct >= 0 ? '+' : ''}${m.pct.toFixed(3)}%` : '');
 
 /** Ringkasan bayangan berbalik murah: total, per harga, per yakin model, per aset, dan masih ada / hilang. */
 export function summarizeCheap(shots) {
   const list = shots.filter((t) => t.strategy === 'cheap');
   const all = blank();
-  const by = { price: new Map(), prob: new Map(), asset: new Map(), still: new Map() };
+  const by = { price: new Map(), prob: new Map(), asset: new Map(), still: new Map(), move: new Map(), vsAvg: new Map(), moveStill: new Map() };
   const put = (map, key, t) => {
     if (!map.has(key)) map.set(key, blank());
     add(map.get(key), t);
@@ -229,6 +235,10 @@ export function summarizeCheap(shots) {
     put(by.prob, Number.isFinite(t.prob) ? cheapProbBucket(t.prob) : 'yakin ?', t);
     put(by.asset, t.asset, t);
     put(by.still, STILL[String(t.stillThere ?? null)], t);
+    put(by.move, moveKey(t), t);
+    put(by.vsAvg, vsAvgKey(t), t);
+    // Arah gerak khusus yang penjualnya MASIH ADA (yang benar-benar bisa dibeli)
+    if (t.stillThere === true) put(by.moveStill, moveKey(t), t);
   }
   return { all, ...by, avgWin: all.wins ? winSum / all.wins : null, recent: list.slice(-10) };
 }
@@ -271,6 +281,10 @@ export function collectCheapLive(accounts, sinceMs) {
         cost: filled ? t.cost : 0,
         qty: filled ? t.quantity : 0,
         fillPrice: filled ? t.price : null,
+        move: o.move ?? null,
+        spot: Number.isFinite(o.spot) ? o.spot : null,
+        knownAvg: Number.isFinite(o.knownAvg) ? o.knownAvg : null,
+        knownCount: o.knownCount ?? 0,
       });
     });
   }
@@ -379,11 +393,17 @@ export function formatShadow({ opener, calNow, sniper, endShadow = null, cheap =
       const be = (v) => (v.qty > 0 ? ` · impas ${pct(v.cost, v.qty)}` : '');
       L.push(line('Berbalik murah', cheap.all) + be(cheap.all));
       L.push(`  rata-rata menang ${cheap.avgWin === null ? '-' : usd(cheap.avgWin)} · kalah = modal $2 hilang`);
+      L.push('  Arah gerak: searah = 10 dtk terakhir harga bergerak ke sisi yang dibeli, melawan = menjauhinya (lebih dari');
+      L.push('  setengah gerak normal), datar = di antaranya. Rata-rata berjalan: mendukung = harga saat beli lebih jauh ke');
+      L.push('  sisi yang dibeli daripada rata-ratanya, melawan = harga sudah kembali ke arah acuan.');
       for (const [title, map, order] of [
         ['Per harga beli:', cheap.price, ['harga < 0.20', 'harga 0.20-0.35', 'harga 0.35-0.50']],
         ['Per yakin model:', cheap.prob, ['yakin 60-70%', 'yakin 70-80%', 'yakin 80-90%', 'yakin 90%+', 'yakin ?']],
         ['Penjual murah saat dicek lagi (1-8 dtk kemudian):', cheap.still, Object.values(STILL)],
         ['Per aset:', cheap.asset, [...cheap.asset.keys()].sort()],
+        ['Arah gerak harga ~10 dtk sebelum beli (dari sisi yang dibeli):', cheap.move, Object.values(MOVE)],
+        ['  ...hanya yang penjualnya MASIH ADA (bisa dibeli):', cheap.moveStill, Object.values(MOVE)],
+        ['Harga saat beli vs rata-rata 60 dtk yang sudah berjalan:', cheap.vsAvg, Object.values(VSAVG)],
       ]) {
         L.push(`  ${title}`);
         for (const k of order) if (map.get(k)?.n) L.push('  ' + line(k, map.get(k)) + be(map.get(k)));
@@ -393,7 +413,7 @@ export function formatShadow({ opener, calNow, sniper, endShadow = null, cheap =
       L.push('  Terbaru:');
       for (const t of cheap.recent) {
         const still = t.stillThere === true ? 'masih ada' : t.stillThere === false ? 'hilang' : '?';
-        L.push(`    ${wib(t.shotMs)} WIB ${t.account} ${t.asset} ${t.side.toUpperCase()} @ ${t.price.toFixed(2)} yakin ${Number.isFinite(t.prob) ? (t.prob * 100).toFixed(0) + '%' : '?'} sisa ${t.secondsLeft ?? '?'} dtk (${still}) → ${t.won ? 'MENANG' : 'KALAH'} ${usd(t.pnl)}`);
+        L.push(`    ${wib(t.shotMs)} WIB ${t.account} ${t.asset} ${t.side.toUpperCase()} @ ${t.price.toFixed(2)} yakin ${Number.isFinite(t.prob) ? (t.prob * 100).toFixed(0) + '%' : '?'} sisa ${t.secondsLeft ?? '?'} dtk (${still})${moveText(t.move)} → ${t.won ? 'MENANG' : 'KALAH'} ${usd(t.pnl)}`);
       }
     }
   }
@@ -410,7 +430,8 @@ export function formatShadow({ opener, calNow, sniper, endShadow = null, cheap =
       L.push('  Terbaru:');
       for (const t of cheapLive.recent) {
         const res = t.filled ? `TERISI ${t.qty % 1 ? t.qty.toFixed(2) : t.qty} saham @ ${t.fillPrice.toFixed(2)} → ${t.won ? 'MENANG' : 'KALAH'} ${usd(t.pnl)}` : `tidak terisi (seandainya ${t.wouldWin ? 'MENANG' : 'KALAH'})`;
-        L.push(`    ${wib(t.shotMs)} WIB ${t.account} ${t.asset} ${t.side.toUpperCase()} @ ${t.price.toFixed(2)} yakin ${Number.isFinite(t.prob) ? (t.prob * 100).toFixed(0) + '%' : '?'} sisa ${t.secondsLeft ?? '?'} dtk → ${res}`);
+        const avg = vsAvgDir(t) ? ` · vs rata-rata ${vsAvgDir(t)}` : '';
+        L.push(`    ${wib(t.shotMs)} WIB ${t.account} ${t.asset} ${t.side.toUpperCase()} @ ${t.price.toFixed(2)} yakin ${Number.isFinite(t.prob) ? (t.prob * 100).toFixed(0) + '%' : '?'} sisa ${t.secondsLeft ?? '?'} dtk${moveText(t.move)}${avg} → ${res}`);
       }
     }
   }

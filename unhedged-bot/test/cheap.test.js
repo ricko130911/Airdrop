@@ -7,16 +7,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { Bot } from '../src/bot.js';
 import { loadConfig } from '../src/config.js';
-import { decideCheap, CHEAP } from '../src/strategy.js';
+import { decideCheap, CHEAP, priceMove, moveDir, vsAvgDir } from '../src/strategy.js';
+import { PriceFeed } from '../src/prices.js';
 import { RECORD_VERSION } from '../src/analytics.js';
-import { collectCheapLive, summarizeCheapLive, formatShadow, summarizeOpenerShadow, summarizeSniperShadow } from '../src/shadow.js';
+import { collectCheapLive, summarizeCheapLive, formatShadow, summarizeOpenerShadow, summarizeSniperShadow, collectShadow, summarizeCheap } from '../src/shadow.js';
 import { formatResults } from '../src/summary.js';
 
 const fx = JSON.parse(fs.readFileSync(new URL('./fixtures/btc-5min.json', import.meta.url)));
 const silent = { info() {}, warn() {}, error() {}, debug() {} };
 const CHEAP_ON = { openerEnabled: false, lateEnabled: false, snipeEnabled: false, snipeProbeEveryRound: false, cheapEnabled: true, cheapUsd: 1, cheapMaxDailyLossUsd: 5, cheapAssets: [], cheapNotify: false };
 
-async function setup({ leftSec = 30, ask = '0.30', pUp = 0.7, cfgExtra = {} } = {}) {
+async function setup({ leftSec = 30, ask = '0.30', pUp = 0.7, cfgExtra = {}, spotAgo = null } = {}) {
   const m = structuredClone(fx);
   m.id = 'MKT1';
   const endMs = Date.now() + leftSec * 1000;
@@ -43,7 +44,8 @@ async function setup({ leftSec = 30, ask = '0.30', pUp = 0.7, cfgExtra = {} } = 
   const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-cheap-'));
   const cfg = { ...loadConfig(), ...CHEAP_ON, dryRun: false, strategy: 'sniper', assets: ['BTC'], logDir, maxOpenExposureUsd: 200, telegramNotifyShots: false, ...cfgExtra };
   const journal = [];
-  const bot = new Bot({ cfg, api, prices: { setAssetSource() {}, series: async () => null, twap: async () => null }, log: { ...silent, journal: (r) => journal.push(r) } });
+  const prices = { setAssetSource() {}, series: async () => null, twap: async () => null, ...(spotAgo ? { spotAgo: () => spotAgo } : {}) };
+  const bot = new Bot({ cfg, api, prices, log: { ...silent, journal: (r) => journal.push(r) } });
   bot.account.available = 1000;
   bot.lastRisk = Date.now();
   bot.computeProbability = async (entry) => {
@@ -260,4 +262,98 @@ test('laporan bayangan: berbalik murah UANG ASLI = order dikirim, terisi (hasil)
 test('laporan hasil: strategi cheap diberi label "berbalik murah"', () => {
   const txt = formatResults([{ name: 'Akun4', by: { cheap: { n: 2, wins: 1, pnl: 1.25 } }, sent: { cheap: new Set(['a', 'b']).size } }], 24);
   assert.match(txt, /berbalik murah 1\/2 menang \+\$1\.25/);
+});
+
+test('arah gerak harga: dilihat dari sisi yang dibeli, dinormalkan dengan gerak normal', () => {
+  // UP, harga turun 0.29% dalam 10 dtk, sigma 0.001/dtk -> gerak normal 10 dtk ~0.32% -> z ~ -0.92 = melawan
+  const m = priceMove({ side: 'up', spot: 68800, before: 69000, ageMs: 10_000, sigma: 0.001 });
+  assert.ok(Math.abs(m.pct - -0.289855) < 1e-6);
+  assert.ok(Math.abs(m.z - -0.918) < 0.001);
+  assert.equal(m.sec, 10);
+  assert.equal(moveDir(m), 'melawan');
+  // Sisi DOWN: penurunan yang sama = searah
+  assert.equal(moveDir(priceMove({ side: 'down', spot: 68800, before: 69000, ageMs: 10_000, sigma: 0.001 })), 'searah');
+  assert.equal(moveDir(priceMove({ side: 'up', spot: 68800, before: 68810, ageMs: 10_000, sigma: 0.001 })), 'datar');
+  // Tanpa sigma: ambang 0.005%
+  assert.equal(moveDir(priceMove({ side: 'up', spot: 55.77, before: 55.785, ageMs: 9000 })), 'melawan');
+  assert.equal(moveDir(priceMove({ side: 'up', spot: 55.7701, before: 55.77, ageMs: 9000 })), 'datar');
+  assert.equal(priceMove({ side: 'up', spot: 55.77, before: null, ageMs: 9000 }), null);
+  assert.equal(moveDir(null), null);
+  // Kejadian SOL 15/12: UP dibeli, harga 55.770 di bawah rata-rata berjalan 55.7853 (17 dtk) = melawan
+  assert.equal(vsAvgDir({ side: 'up', spot: 55.77, knownAvg: 55.7853, knownCount: 17 }), 'melawan');
+  assert.equal(vsAvgDir({ side: 'down', spot: 55.77, knownAvg: 55.7853, knownCount: 17 }), 'mendukung');
+  assert.equal(vsAvgDir({ side: 'up', spot: 55.77, knownAvg: 55.7853, knownCount: 3 }), null); // rata-rata baru 3 dtk
+});
+
+test('PriceFeed.spotAgo: harga ~10 detik lalu dari sampel yang diamati', () => {
+  const pf = new PriceFeed({ api: {}, logger: null });
+  const now = Date.now();
+  pf.samples.set('SOL', [
+    { t: now - 30_000, p: 55.9 },
+    { t: now - 17_000, p: 55.81 },
+    { t: now - 11_000, p: 55.79 },
+    { t: now - 2_000, p: 55.77 },
+  ]);
+  assert.deepEqual(pf.spotAgo('SOL', 10_000, { now }), { p: 55.79, ageMs: 11_000 });
+  assert.equal(pf.spotAgo('BTC', 10_000, { now }), null);
+  pf.samples.set('ETH', [{ t: now - 2_000, p: 1 }, { t: now - 40_000, p: 2 }].reverse());
+  assert.equal(pf.spotAgo('ETH', 10_000, { now }), null); // tidak ada sampel berumur 5-20 dtk
+});
+
+test('berbalik murah: arah gerak harga & rata-rata berjalan dicatat di bayangan dan order uang asli (tidak mengubah keputusan)', async () => {
+  const { bot, orders, journal } = await setup({ spotAgo: { p: 69000, ageMs: 10_000 } });
+  await bot.tick();
+  assert.equal(orders.length, 1); // tetap membeli: catatan saja
+  const o = journal.find((r) => r.kind === 'order');
+  assert.equal(moveDir(o.move), 'melawan');
+  assert.equal(o.sigma, 0.001);
+  await bot.tick();
+  const sh = journal.find((r) => r.kind === 'shadow' && r.strategy === 'cheap');
+  assert.equal(moveDir(sh.move), 'melawan');
+  assert.deepEqual([sh.spot, sh.strike, sh.knownCount], [68800, 68714.62, 30]);
+  // Tanpa harga pembanding: move null, bot tetap jalan
+  const b = await setup();
+  await b.bot.tick();
+  assert.equal(b.orders.length, 1);
+  assert.equal(b.journal.find((r) => r.kind === 'order').move, null);
+});
+
+test('laporan bayangan: berbalik murah dipisah per arah gerak harga & per posisi harga vs rata-rata berjalan', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-cheap-move-'));
+  const end = Date.parse('2026-12-15T10:05:00Z');
+  const iso = (ms) => new Date(ms).toISOString();
+  const recs = [];
+  const add = (id, side, outcomeUp, extra, endMs) => {
+    recs.push({ ts: iso(endMs - 40_000), kind: 'shadow', live: true, strategy: 'cheap', marketId: id, asset: 'SOL', side, price: 0.4, quantity: 4, prob: 0.62, secondsLeft: 43, feeRate: 0.05, shotAt: iso(endMs - 43_000), stillThere: true, ...extra });
+    recs.push({ kind: 'settle', v: RECORD_VERSION, live: true, ts: iso(endMs + 30_000), marketId: id, asset: 'SOL', endMs, outcomeUp, paper: null });
+  };
+  const against = { move: { pct: -0.027, z: -1.2, sec: 10 }, spot: 55.77, knownAvg: 55.7853, knownCount: 17 };
+  const withIt = { move: { pct: 0.03, z: 1.1, sec: 10 }, spot: 55.8, knownAvg: 55.78, knownCount: 17 };
+  add('A1', 'up', 0, against, end); // melawan, kalah
+  add('A2', 'up', 0, against, end + 300_000); // melawan, kalah
+  add('W1', 'up', 1, withIt, end + 600_000); // searah, menang
+  add('O1', 'up', 1, {}, end + 900_000); // catatan lama tanpa arah gerak
+  fs.writeFileSync(path.join(dir, 'decisions.jsonl'), recs.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const shots = collectShadow([{ name: 'Akun1', logDir: dir }], end - 3600_000, { strategies: ['cheap'] });
+  assert.equal(moveDir(shots[0].move), 'melawan');
+  assert.equal(shots[3].move, undefined);
+  const c = summarizeCheap(shots);
+  assert.deepEqual([c.move.get('melawan').n, c.move.get('melawan').wins, c.move.get('searah').n, c.move.get('tidak tercatat').n], [2, 0, 1, 1]);
+  assert.deepEqual([c.vsAvg.get('melawan').n, c.vsAvg.get('mendukung').n, c.vsAvg.get('belum ada rata-rata').n], [2, 1, 1]);
+  assert.equal(c.moveStill.get('melawan').n, 2);
+  const txt = formatShadow({ opener: summarizeOpenerShadow([]), calNow: new Map(), sniper: summarizeSniperShadow([]), cheap: c, days: 7, minEdge: 0.06, sniperOn: false });
+  assert.match(txt, /Arah gerak harga ~10 dtk sebelum beli \(dari sisi yang dibeli\):\n\s+searah\s+1 posisi · menang 100%/);
+  assert.match(txt, /\n\s+melawan\s+2 posisi · menang   0%/);
+  assert.match(txt, /Harga saat beli vs rata-rata 60 dtk yang sudah berjalan:/);
+  assert.match(txt, /SOL UP @ 0\.40 yakin 62% sisa 43 dtk \(masih ada\) · harga 10 dtk melawan -0\.027% → KALAH/);
+
+  // Uang asli: catatan order lama (tanpa arah gerak) tetap menunjukkan harga vs rata-rata berjalan
+  const live = [
+    { ts: iso(end - 43_000), kind: 'order', live: true, marketId: 'S1', asset: 'SOL', strategy: 'cheap', side: 'up', price: 0.46, quantity: 2, prob: 0.604, secondsLeft: 43, spot: 55.77, knownAvg: 55.7853, knownCount: 17 },
+    { kind: 'settle', v: RECORD_VERSION, live: true, ts: iso(end + 30_000), marketId: 'S1', asset: 'SOL', endMs: end, outcomeUp: 0, paper: null },
+  ];
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-cheap-move-live-'));
+  fs.writeFileSync(path.join(dir2, 'decisions.jsonl'), live.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const txt2 = formatShadow({ opener: summarizeOpenerShadow([]), calNow: new Map(), sniper: summarizeSniperShadow([]), cheapLive: summarizeCheapLive(collectCheapLive([{ name: 'Akun4', logDir: dir2 }], end - 3600_000)), days: 1, minEdge: 0.06, sniperOn: false });
+  assert.match(txt2, /Akun4 SOL UP @ 0\.46 yakin 60% sisa 43 dtk · vs rata-rata melawan → tidak terisi \(seandainya KALAH\)/);
 });

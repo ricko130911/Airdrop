@@ -368,3 +368,36 @@ export function decideCheap({ pUp, pUpRaw, book, feeRate = 0, feeModel, usd = CH
   if (quantity < 1) return { action: 'skip', code: 'size', reason: 'batas exposure tercapai / modal terlalu kecil' };
   return { action: 'buy', strategy: 'cheap', side, prob, price: ask, ask, quantity, stakeUsd: quantity * ask, ev, edgeAtAsk: ev, fillsNow: true };
 }
+
+/**
+ * Arah gerak harga sebelum membeli, dilihat dari sisi yang dibeli: pct = perubahan harga ~10 detik terakhir (% , positif =
+ * bergerak ke sisi yang dibeli), z = perubahan itu dibagi gerak normal (sigma per detik x akar detik). null bila tidak
+ * ada harga pembanding.
+ */
+export function priceMove({ side, spot, before, ageMs, sigma = null }) {
+  if (!(spot > 0) || !(before > 0) || !(ageMs > 0)) return null;
+  const sign = side === 'up' ? 1 : -1;
+  const sec = ageMs / 1000;
+  const pct = sign * ((spot - before) / before) * 100;
+  const z = sigma > 0 ? (sign * Math.log(spot / before)) / (sigma * Math.sqrt(sec)) : null;
+  return { pct: Math.round(pct * 1e6) / 1e6, z: z === null ? null : Math.round(z * 1000) / 1000, sec: Math.round(sec * 10) / 10 };
+}
+
+/** Kelompok arah gerak: 'searah' / 'datar' / 'melawan' (> setengah gerak normal), null bila tidak tercatat. */
+export function moveDir(move) {
+  if (!move) return null;
+  if (Number.isFinite(move.z)) return move.z >= 0.5 ? 'searah' : move.z <= -0.5 ? 'melawan' : 'datar';
+  if (!Number.isFinite(move.pct)) return null;
+  return move.pct >= 0.005 ? 'searah' : move.pct <= -0.005 ? 'melawan' : 'datar';
+}
+
+/**
+ * Harga saat membeli dibanding rata-rata 60 detik yang sudah berjalan, dari sisi yang dibeli: 'mendukung' = harga
+ * lebih jauh ke sisi yang dibeli daripada rata-ratanya, 'melawan' = harga sudah kembali ke arah acuan. null bila
+ * rata-rata baru < 5 detik.
+ */
+export function vsAvgDir({ side, spot, knownAvg, knownCount }) {
+  if (!(spot > 0) || !(knownAvg > 0) || !(knownCount >= 5)) return null;
+  const d = side === 'up' ? spot - knownAvg : knownAvg - spot;
+  return d >= 0 ? 'mendukung' : 'melawan';
+}

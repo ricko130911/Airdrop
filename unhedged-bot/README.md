@@ -711,6 +711,12 @@ node src/index.js bayangan 14
    berikutnya (1-8 detik kemudian) dicek apakah penjual murah itu **masih ada** (bukan harga sekejap yang tidak bisa
    dibeli). Laporan: menang vs **impas** (persen menang minimal agar tidak rugi), per harga, per yakin model, per
    aset, dan masih ada / hilang. Angka setelan ada di `CHEAP` (`src/strategy.js`, fungsi `decideCheap`).
+   Juga dipisah per **arah gerak harga** ~10 detik sebelum membeli, dilihat dari sisi yang dibeli: *searah* (harga
+   bergerak ke sisi itu), *melawan* (menjauhinya, lebih dari setengah gerak normal 10 detik), *datar*; satu kali lagi
+   khusus yang penjualnya masih ada. Lalu per **harga saat beli vs rata-rata 60 detik yang sudah berjalan**:
+   *mendukung* (harga lebih jauh ke sisi yang dibeli) atau *melawan* (harga sudah kembali ke arah acuan, seperti
+   kejadian SOL 15/12: UP dibeli saat harga 55.770 di bawah rata-rata 55.785). Hanya pencatatan: keputusan beli tidak
+   berubah. Catatan sebelum update ini tampil sebagai "tidak tercatat".
    Di log: `bayangan BERBALIK MURAH: model UP 85.0%, pasar menjual @ 0.16 -> akan membeli 11 kontrak ..., tidak dikirim`.
 
 Bagian 1-4 tidak membeli apa pun: ini hanya laporan. Bayangan menganggap order terisi penuh di harga yang dilihat

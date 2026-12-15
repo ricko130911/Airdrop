@@ -1,6 +1,6 @@
 import { discoverMarkets, extractStrike, marketType, resolverInfo, bookTop, marketTakerFee, priceSourceOf, durationLabel } from './markets.js';
 import { estimateVolatility, estimateDrift, probabilityUp, probabilityUpTwap, twapZ, brier } from './model.js';
-import { decideOrderBook, decideParimutuel, parimutuelPools, completeSetArb, decideSnipe, decideOpener, decideCheap, CHEAP, feeFor, updateSnipeScan, describeSnipeScan, lockStability } from './strategy.js';
+import { decideOrderBook, decideParimutuel, parimutuelPools, completeSetArb, decideSnipe, decideOpener, decideCheap, CHEAP, priceMove, moveDir, feeFor, updateSnipeScan, describeSnipeScan, lockStability } from './strategy.js';
 import { Learner, CHECKPOINTS, RECORD_VERSION, forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -1656,8 +1656,33 @@ export class Bot {
     if (d.action !== 'buy') return;
     const { side, prob, price: ask, quantity } = d;
     const held = entry.hasPosition ? (entry.opener?.side ?? entry.paper?.side ?? null) : null;
-    entry.cheapShadow = { side, price: ask, quantity, prob, secondsLeft: Math.round(secondsLeft), feeRate: entry.feeRate ?? 0, at: new Date().toISOString(), atMs: Date.now(), held };
-    this.log.info(`[${this.label(entry)} ${Math.round(secondsLeft)}s] bayangan BERBALIK MURAH: model ${side.toUpperCase()} ${(prob * 100).toFixed(1)}%, pasar menjual @ ${ask.toFixed(2)} -> akan membeli ${quantity} kontrak (~$${(quantity * ask).toFixed(2)}), tidak dikirim`);
+    const ctx = this.cheapContext(entry, side, est);
+    entry.cheapShadow = { side, price: ask, quantity, prob, secondsLeft: Math.round(secondsLeft), feeRate: entry.feeRate ?? 0, at: new Date().toISOString(), atMs: Date.now(), held, ...ctx };
+    this.log.info(`[${this.label(entry)} ${Math.round(secondsLeft)}s] bayangan BERBALIK MURAH: model ${side.toUpperCase()} ${(prob * 100).toFixed(1)}%, pasar menjual @ ${ask.toFixed(2)} -> akan membeli ${quantity} kontrak (~$${(quantity * ask).toFixed(2)})${this.moveNote(ctx.move)}, tidak dikirim`);
+  }
+
+  /**
+   * Keadaan harga saat berbalik murah memutuskan: harga, acuan, rata-rata 60 dtk yang sudah berjalan, dan arah gerak
+   * harga ~10 detik terakhir dilihat dari sisi yang dibeli (hanya dicatat untuk laporan, tidak memengaruhi keputusan).
+   */
+  cheapContext(entry, side, est) {
+    const spot = Number.isFinite(est.spot) ? est.spot : null;
+    const ago = typeof this.prices?.spotAgo === 'function' ? this.prices.spotAgo(entry.asset) : null;
+    const move = ago && spot ? priceMove({ side, spot, before: ago.p, ageMs: ago.ageMs, sigma: est.sigma }) : null;
+    return {
+      spot,
+      strike: Number.isFinite(entry.strike?.value) ? entry.strike.value : null,
+      knownAvg: Number.isFinite(est.knownAvg) ? est.knownAvg : null,
+      knownCount: est.knownCount ?? 0,
+      sigma: Number.isFinite(est.sigma) ? est.sigma : null,
+      move,
+    };
+  }
+
+  /** Teks log arah gerak harga, mis. " | harga 10 dtk: melawan -0.021%". */
+  moveNote(move) {
+    const dir = moveDir(move);
+    return dir ? ` | harga ${Math.round(move.sec)} dtk: ${dir} ${move.pct >= 0 ? '+' : ''}${move.pct.toFixed(3)}%` : '';
   }
 
   writeCheapShadow(entry, stillThere) {
@@ -1680,6 +1705,12 @@ export class Bot {
       stillThere, // true/false = penjual murah masih ada / sudah hilang saat dicek lagi; null = tidak sempat dicek
       recheckMs: stillThere === null ? null : Date.now() - p.atMs,
       heldSide: p.held,
+      spot: p.spot ?? null,
+      strike: p.strike ?? null,
+      knownAvg: p.knownAvg ?? null,
+      knownCount: p.knownCount ?? 0,
+      sigma: p.sigma ?? null,
+      move: p.move ?? null,
     });
   }
 
@@ -1704,8 +1735,10 @@ export class Bot {
         entry.bookSource = 'gateway';
       }
     }
-    const d = decideCheap({ pUp: est.pUp, pUpRaw, book: entry.book, feeRate: entry.feeRate ?? 0, feeModel: c.feeModel, usd: c.cheapUsd, exposureLeftUsd });
+    let d = decideCheap({ pUp: est.pUp, pUpRaw, book: entry.book, feeRate: entry.feeRate ?? 0, feeModel: c.feeModel, usd: c.cheapUsd, exposureLeftUsd });
     if (d.action !== 'buy') return;
+    const { move, sigma } = this.cheapContext(entry, d.side, est);
+    d = { ...d, move, sigma }; // dicatat di order (arah gerak harga), tidak memengaruhi keputusan
     const base = entry.lastDecision ? `${entry.lastDecision} · ` : '';
     const max = c.cheapMaxDailyLossUsd;
     if (max > 0) {
@@ -1728,7 +1761,7 @@ export class Bot {
     }
     entry.cheapLive = { side: d.side, orderIds: [] };
     entry.lastDecision = `${base}berbalik murah: BELI ${d.side.toUpperCase()} @ ${d.price.toFixed(2)} · $${d.stakeUsd.toFixed(2)} · yakin ${(d.prob * 100).toFixed(1)}%`;
-    await this.placeOrder(entry, d, `${tag} [BERBALIK MURAH]`, info);
+    await this.placeOrder(entry, d, `${tag} [BERBALIK MURAH]`, info + this.moveNote(move));
     if (entry.order?.id && !entry.order.dry) entry.cheapLive.orderIds.push(entry.order.id);
     this.simulateFill(entry, tag);
   }
