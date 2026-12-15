@@ -7,8 +7,8 @@
 //| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
 //+------------------------------------------------------------------+
 #property copyright   "SmartGoldEA"
-#property version     "1.12"
-#property description "Trend-pullback EA (EMA + RSI + ADX + ATR)."
+#property version     "1.13"
+#property description "Trend-pullback M15 + momentum breakout M5, TP cepat $3-5 (EMA, RSI, ADX, ATR, volume)."
 #property description "Risiko % per trade, batas rugi harian, kill-switch drawdown,"
 #property description "filter spread/sesi/berita, break-even dan trailing stop."
 #property description "Mengirim status ke dashboard web (file sgea_status.json)."
@@ -16,14 +16,23 @@
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
 
-#define EA_VERSION "1.12"
+#define EA_VERSION "1.13"
 
 // TP kecil gampang termakan spread dan harga yang sudah lari, jadi keduanya dibatasi relatif ke jarak TP
 #define SPREAD_MAX_TP 0.20 // spread maks 20% dari jarak TP
 #define CHASE_MAX_TP  0.25 // batal entry bila harga sudah lari > 25% dari jarak TP
 
+enum ENUM_SGEA_DIR
+{
+   SGEA_DIR_BOTH = 0, // BUY dan SELL (ikut arah pasar)
+   SGEA_DIR_BUY  = 1, // Hanya BUY
+   SGEA_DIR_SELL = 2  // Hanya SELL
+};
+
 //==================================================================
 // INPUT
+// Input yang default-nya diubah sengaja diberi nama baru: MT5 menyimpan
+// nilai input lama di profil chart, jadi nama lama akan memakai nilai lama.
 //==================================================================
 input group "=== Risiko ==="
 input double InpRiskPercent         = 1.0;    // Risiko per trade (% balance)
@@ -31,9 +40,24 @@ input bool   InpAllowMinLotOverRisk = false;  // Boleh pakai lot minimum walau r
 input double InpMaxDailyLossPct     = 3.0;    // Batas rugi harian (% balance awal hari, 0 = mati)
 input double InpMaxDrawdownPct      = 20.0;   // Kill-switch: berhenti bila equity turun X% dari puncak (0 = mati)
 input int    InpMaxPositions        = 1;      // Maks posisi EA terbuka bersamaan
-input int    InpMaxTradesPerDay     = 3;      // Maks entry per hari (0 = tanpa batas)
+input int    InpMaxEntriesPerDay    = 10;     // Maks entry per hari (0 = tanpa batas)
 input int    InpMaxConsecLosses     = 3;      // Jeda setelah N kali rugi beruntun (0 = mati)
 input int    InpCooldownHours       = 6;      // Lama jeda setelah rugi beruntun (jam)
+
+input group "=== Arah & mode ==="
+input ENUM_SGEA_DIR InpDirection    = SGEA_DIR_BOTH; // Arah trading
+input int    InpMaxHoldMinutes      = 60;     // Tutup posisi bila TP belum kena setelah X menit (0 = mati)
+
+input group "=== Momentum scalping (agresif) ==="
+input bool   InpUseMomentum         = true;   // Entry juga saat ada breakout momentum (lebih sering entry)
+input ENUM_TIMEFRAMES InpMomTF      = PERIOD_M5; // Timeframe momentum
+input int    InpMomLookback         = 6;      // Close harus menembus high/low N candle sebelumnya
+input double InpMomBodyATR          = 0.5;    // Badan candle breakout minimal (x ATR TF momentum)
+input double InpMomMaxRangeATR      = 2.5;    // Lewati candle spike yang terlalu panjang (x ATR TF momentum)
+input double InpMomVolMult          = 1.2;    // Tick volume minimal x rata-rata 20 candle (0 = mati)
+input double InpMomRSIBuyMax        = 75.0;   // RSI maks untuk BUY momentum (min 55)
+input double InpMomRSISellMin       = 25.0;   // RSI min untuk SELL momentum (maks 45)
+input double InpMomMaxExtATR        = 1.5;    // Close maks sejauh ini dari EMA21 TF momentum (x ATR)
 
 input group "=== Strategi (trend pullback) ==="
 input ENUM_TIMEFRAMES InpSignalTF   = PERIOD_M15; // Timeframe sinyal
@@ -69,8 +93,8 @@ input double InpTrailDistATR        = 1.5;    // Jarak trailing (x ATR)
 input group "=== Filter ==="
 input double InpMaxSpreadATR        = 0.15;   // Spread maks (x ATR)
 input bool   InpUseSession          = true;   // Hanya entry di jam tertentu
-input int    InpSessionStartHour    = 7;      // Jam mulai (jam server)
-input int    InpSessionEndHour      = 20;     // Jam selesai (jam server)
+input int    InpTradeStartHour      = 1;      // Jam mulai entry (jam server, 1 = 08:00 WIB)
+input int    InpTradeEndHour        = 20;     // Jam selesai entry (jam server, 20 = 03:00 WIB)
 input bool   InpUseNewsFilter       = true;   // Hindari berita high-impact (kalender MT5, hanya live)
 input int    InpNewsMinutesBefore   = 30;     // Menit sebelum berita
 input int    InpNewsMinutesAfter    = 30;     // Menit sesudah berita
@@ -95,12 +119,20 @@ int hSlowEMA  = INVALID_HANDLE;
 int hRSI      = INVALID_HANDLE;
 int hADX      = INVALID_HANDLE;
 int hATR      = INVALID_HANDLE;
+int hMomEMA   = INVALID_HANDLE;
+int hMomRSI   = INVALID_HANDLE;
+int hMomATR   = INVALID_HANDLE;
 
 datetime gLastBarTime   = 0;
 int      gSignalDir     = 0;     // +1 BUY, -1 SELL, 0 tidak ada sinyal
 double   gSignalPrice   = 0.0;   // harga close candle sinyal
 datetime gSignalBarTime = 0;
 int      gSignalTries   = 0;
+ENUM_TIMEFRAMES gSignalTF = PERIOD_M15; // TF candle tempat sinyal muncul (sinyal kedaluwarsa di candle berikutnya)
+string   gSignalTag     = "";    // "MOM " untuk entry momentum, kosong untuk pullback
+datetime gLastMomBar    = 0;
+string   gPullNote      = "menunggu candle baru";
+string   gMomNote       = "menunggu candle baru";
 
 string   gStatus    = "Menunggu candle baru...";
 string   gTrendText = "-";
@@ -127,6 +159,24 @@ datetime gLastPanel     = 0;
 bool IsTester() { return (MQLInfoInteger(MQL_TESTER) != 0); }
 
 string DirName(const int dir) { return (dir > 0) ? "BUY" : "SELL"; }
+
+bool DirAllowed(const int dir)
+{
+   if(InpDirection == SGEA_DIR_BUY)
+      return dir > 0;
+   if(InpDirection == SGEA_DIR_SELL)
+      return dir < 0;
+   return true;
+}
+
+string DirModeText()
+{
+   if(InpDirection == SGEA_DIR_BUY)
+      return "hanya BUY";
+   if(InpDirection == SGEA_DIR_SELL)
+      return "hanya SELL";
+   return "BUY & SELL";
+}
 
 string TfName(const ENUM_TIMEFRAMES tf)
 {
@@ -306,13 +356,13 @@ int ConsecutiveLosses(datetime &lastLossTime)
 
 bool InSession()
 {
-   if(!InpUseSession || InpSessionStartHour == InpSessionEndHour)
+   if(!InpUseSession || InpTradeStartHour == InpTradeEndHour)
       return true;
    MqlDateTime dt;
    TimeToStruct(TimeCurrent(), dt);
-   if(InpSessionStartHour < InpSessionEndHour)
-      return (dt.hour >= InpSessionStartHour && dt.hour < InpSessionEndHour);
-   return (dt.hour >= InpSessionStartHour || dt.hour < InpSessionEndHour); // sesi melewati tengah malam
+   if(InpTradeStartHour < InpTradeEndHour)
+      return (dt.hour >= InpTradeStartHour && dt.hour < InpTradeEndHour);
+   return (dt.hour >= InpTradeStartHour || dt.hour < InpTradeEndHour); // sesi melewati tengah malam
 }
 
 bool IsWeekendWindow()
@@ -526,6 +576,112 @@ int ComputeSignal(const double atr, double &refPrice, string &note)
    return 0;
 }
 
+// Momentum: candle TF momentum yang baru close menembus high/low N candle sebelumnya,
+// berbadan besar, ditutup dekat ujungnya, dengan lonjakan tick volume, searah EMA TF sinyal.
+int ComputeMomentumSignal(double &refPrice, string &note)
+{
+   refPrice = 0.0;
+
+   double fastNow = GetBuffer(hFastEMA, 0, 1);
+   double slowNow = GetBuffer(hSlowEMA, 0, 1);
+   double ema     = GetBuffer(hMomEMA, 0, 1);
+   double rsi     = GetBuffer(hMomRSI, 0, 1);
+   double atrM    = GetBuffer(hMomATR, 0, 1);
+   if(fastNow == EMPTY_VALUE || slowNow == EMPTY_VALUE || ema == EMPTY_VALUE ||
+      rsi == EMPTY_VALUE || atrM == EMPTY_VALUE || atrM <= 0.0)
+   {
+      note = "data belum siap";
+      return 0;
+   }
+
+   int n = InpMomLookback;
+   MqlRates r[];
+   ArraySetAsSeries(r, true);
+   if(CopyRates(_Symbol, InpMomTF, 1, n + 1, r) != n + 1)
+   {
+      note = "data candle belum siap";
+      return 0;
+   }
+   double o = r[0].open, h = r[0].high, l = r[0].low, c = r[0].close;
+   double hh = r[1].high, ll = r[1].low;
+   for(int k = 2; k <= n; k++)
+   {
+      hh = MathMax(hh, r[k].high);
+      ll = MathMin(ll, r[k].low);
+   }
+   double rng = h - l;
+
+   int dir = 0;
+   if(c > hh && c > o)
+      dir = 1;
+   else if(c < ll && c < o)
+      dir = -1;
+   if(dir == 0)
+   {
+      note = "belum ada breakout";
+      return 0;
+   }
+   string side = DirName(dir);
+
+   if((dir > 0) ? (fastNow <= slowNow) : (fastNow >= slowNow))
+   {
+      note = "breakout " + side + " melawan arah EMA " + TfName(InpSignalTF) + ", dilewati";
+      return 0;
+   }
+   if(MathAbs(c - o) < InpMomBodyATR * atrM)
+   {
+      note = "breakout " + side + " lemah (badan candle kecil)";
+      return 0;
+   }
+   if(rng > InpMomMaxRangeATR * atrM)
+   {
+      note = "candle " + side + " terlalu panjang (spike), dilewati";
+      return 0;
+   }
+   if(rng > 0.0 && ((dir > 0) ? (h - c) : (c - l)) > 0.35 * rng)
+   {
+      note = "breakout " + side + " ditolak (ekor candle panjang)";
+      return 0;
+   }
+   if((dir > 0) ? (rsi < 55.0 || rsi > InpMomRSIBuyMax) : (rsi > 45.0 || rsi < InpMomRSISellMin))
+   {
+      note = StringFormat("RSI %.0f di luar zona momentum %s", rsi, side);
+      return 0;
+   }
+   double ext = (dir > 0) ? (c - ema) : (ema - c);
+   if(ext < 0.0)
+   {
+      note = "breakout " + side + " masih di sisi lain EMA";
+      return 0;
+   }
+   if(ext > InpMomMaxExtATR * atrM)
+   {
+      note = "harga terlalu jauh dari EMA, rawan balik";
+      return 0;
+   }
+   if(InpMomVolMult > 0.0)
+   {
+      long v[];
+      ArraySetAsSeries(v, true);
+      if(CopyTickVolume(_Symbol, InpMomTF, 1, 21, v) == 21)
+      {
+         double avg = 0.0;
+         for(int k = 1; k <= 20; k++)
+            avg += (double)v[k];
+         avg /= 20.0;
+         if(avg > 0.0 && (double)v[0] < InpMomVolMult * avg)
+         {
+            note = "breakout " + side + " tanpa lonjakan volume";
+            return 0;
+         }
+      }
+   }
+
+   refPrice = c;
+   note = "Sinyal " + side + " momentum: breakout " + TfName(InpMomTF) + " + lonjakan volume";
+   return dir;
+}
+
 //==================================================================
 // CEK SEBELUM ENTRY
 //==================================================================
@@ -554,7 +710,7 @@ int CheckGates(const double atr, string &reason)
    }
    if(!InSession())
    {
-      reason = StringFormat("Di luar sesi %02d:00-%02d:00 (jam server)", InpSessionStartHour, InpSessionEndHour);
+      reason = StringFormat("Di luar sesi %02d:00-%02d:00 (jam server)", InpTradeStartHour, InpTradeEndHour);
       return GATE_BLOCK;
    }
    if(CountMyPositions() >= InpMaxPositions)
@@ -579,7 +735,7 @@ int CheckGates(const double atr, string &reason)
       reason = "Batas rugi harian tercapai, lanjut besok";
       return GATE_BLOCK;
    }
-   if(InpMaxTradesPerDay > 0 && entries >= InpMaxTradesPerDay)
+   if(InpMaxEntriesPerDay > 0 && entries >= InpMaxEntriesPerDay)
    {
       reason = "Batas jumlah entry harian tercapai";
       return GATE_BLOCK;
@@ -679,7 +835,7 @@ double CalcLots(const int dir, const double price, const double sl, string &why)
 // EKSEKUSI
 //==================================================================
 // 1 = berhasil, 0 = gagal sementara (boleh coba lagi), -1 = jangan coba lagi
-int OpenTrade(const int dir, const double atr)
+int OpenTrade(const int dir, const double atr, const string tag)
 {
    MqlTick tick;
    if(!SymbolInfoTick(_Symbol, tick))
@@ -705,7 +861,7 @@ int OpenTrade(const int dir, const double atr)
       return -1;
    }
 
-   string comment = "SGEA " + DirName(dir);
+   string comment = "SGEA " + tag + DirName(dir);
    bool sent = (dir > 0) ? trade.Buy(lots, _Symbol, price, sl, tp, comment)
                          : trade.Sell(lots, _Symbol, price, sl, tp, comment);
    uint rc = trade.ResultRetcode();
@@ -716,17 +872,17 @@ int OpenTrade(const int dir, const double atr)
       return 0;
    }
 
-   PrintFormat("ENTRY %s %.2f lot @ %s | SL %s | TP %s | ATR %s",
-               DirName(dir), lots, DoubleToString(price, _Digits), DoubleToString(sl, _Digits),
+   PrintFormat("ENTRY %s%s %.2f lot @ %s | SL %s | TP %s | ATR %s",
+               tag, DirName(dir), lots, DoubleToString(price, _Digits), DoubleToString(sl, _Digits),
                (tp > 0.0 ? DoubleToString(tp, _Digits) : "-"), DoubleToString(atr, _Digits));
-   gStatus = StringFormat("Entry %s %.2f lot", DirName(dir), lots);
+   gStatus = StringFormat("Entry %s%s %.2f lot", tag, DirName(dir), lots);
    return 1;
 }
 
 void TryExecuteSignal(const double atr)
 {
    // Sinyal hanya berlaku selama candle tempat ia muncul
-   if(iTime(_Symbol, InpSignalTF, 0) != gSignalBarTime)
+   if(iTime(_Symbol, gSignalTF, 0) != gSignalBarTime)
    {
       gSignalDir = 0;
       return;
@@ -753,7 +909,7 @@ void TryExecuteSignal(const double atr)
       return;
    }
 
-   int res = OpenTrade(gSignalDir, atr);
+   int res = OpenTrade(gSignalDir, atr, gSignalTag);
    if(res != 0 || ++gSignalTries >= 3)
       gSignalDir = 0;
 }
@@ -827,6 +983,30 @@ void ManagePositions(const double atr)
    }
 }
 
+// Scalping: kalau TP belum kena dalam X menit, momentum dianggap habis dan posisi ditutup
+void CheckTimeExit()
+{
+   if(InpMaxHoldMinutes <= 0)
+      return;
+   datetime now = TimeCurrent();
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(!posInfo.SelectByIndex(i) || !IsMine())
+         continue;
+      if((long)now - (long)posInfo.Time() < (long)InpMaxHoldMinutes * 60)
+         continue;
+      ulong  ticket = posInfo.Ticket();
+      double pl     = posInfo.Profit() + posInfo.Swap();
+      if(trade.PositionClose(ticket))
+      {
+         PrintFormat("Posisi #%I64u ditutup: TP belum tercapai dalam %d menit (P/L %.2f)", ticket, InpMaxHoldMinutes, pl);
+         gStatus = StringFormat("Posisi ditutup setelah %d menit tanpa TP (P/L %.2f)", InpMaxHoldMinutes, pl);
+      }
+      else
+         PrintFormat("Gagal menutup #%I64u: %s", ticket, trade.ResultRetcodeDescription());
+   }
+}
+
 //==================================================================
 // PANEL INFO DI CHART
 //==================================================================
@@ -871,6 +1051,8 @@ void UpdatePanel(const double atr)
 
    string s = "";
    s += "SmartGoldEA v" + EA_VERSION + "  |  " + _Symbol + "  " + TfName(InpSignalTF) + "\n";
+   s += "Mode    : " + (InpUseMomentum ? "agresif (pullback " + TfName(InpSignalTF) + " + momentum " + TfName(InpMomTF) + ")" : "pullback " + TfName(InpSignalTF))
+      + ", " + DirModeText() + "\n";
    s += "Status  : " + gStatus + "\n";
    s += "Tren " + TfName(InpTrendTF) + " : " + gTrendText + "\n";
    s += "ATR     : " + DoubleToString(atr, _Digits) + "   Spread: " + DoubleToString(spread, _Digits)
@@ -878,7 +1060,7 @@ void UpdatePanel(const double atr)
    s += "TP / SL : " + (TPDistance(atr) > 0.0 ? DoubleToString(TPDistance(atr), _Digits) : "-") + " / "
       + DoubleToString(SLDistance(atr), _Digits) + " (jarak harga dari entry)\n";
    s += StringFormat("Hari ini: P/L %.2f %s | entry %d/%d | posisi %d/%d\n",
-                     closed + floating, ccy, entries, InpMaxTradesPerDay, CountMyPositions(), InpMaxPositions);
+                     closed + floating, ccy, entries, InpMaxEntriesPerDay, CountMyPositions(), InpMaxPositions);
    s += StringFormat("Risiko  : %.2f%% per trade (~%.2f %s)\n", InpRiskPercent, balance * InpRiskPercent / 100.0, ccy);
    s += "Lot min : " + minLotInfo + "\n";
    s += "Berita  : " + gNewsText + "\n";
@@ -978,6 +1160,8 @@ string BuildStatusJson()
    j += ",\"maxConsecLosses\":" + IntegerToString(InpMaxConsecLosses);
    j += ",\"maxPositions\":" + IntegerToString(InpMaxPositions);
    j += ",\"slDist\":" + JNum(slD, d) + ",\"tpDist\":" + JNum(tpD, d);
+   j += ",\"momentum\":" + JBool(InpUseMomentum) + ",\"momTf\":" + JStr(TfName(InpMomTF));
+   j += ",\"direction\":" + JStr(DirModeText()) + ",\"maxHoldMin\":" + IntegerToString(InpMaxHoldMinutes);
    j += ",\"estLots\":" + JNum(estLots, 2) + ",\"tpMoney\":" + JNum(tpMoney, 2) + ",\"slMoney\":" + JNum(slMoney, 2) + "}";
 
    j += ",\"market\":{\"bid\":" + JNum(tick.bid, d) + ",\"ask\":" + JNum(tick.ask, d);
@@ -985,7 +1169,7 @@ string BuildStatusJson()
    j += ",\"atr\":" + JNum(atr, d) + "}";
 
    j += ",\"today\":{\"closed\":" + JNum(closed, 2) + ",\"floating\":" + JNum(floating, 2);
-   j += ",\"entries\":" + IntegerToString(entries) + ",\"maxEntries\":" + IntegerToString(InpMaxTradesPerDay);
+   j += ",\"entries\":" + IntegerToString(entries) + ",\"maxEntries\":" + IntegerToString(InpMaxEntriesPerDay);
    j += ",\"dayStartBalance\":" + JNum(balance - closed, 2) + "}";
 
    // Semua posisi di akun (posisi manual ditandai bot=false)
@@ -1181,12 +1365,17 @@ int OnInit()
       Print("Pengaturan TP salah: nilai tidak boleh negatif dan InpTPMinPrice harus <= InpTPMaxPrice");
       return INIT_PARAMETERS_INCORRECT;
    }
+   if(InpUseMomentum && (InpMomLookback < 2 || InpMomLookback > 50))
+   {
+      Print("InpMomLookback harus di antara 2 dan 50");
+      return INIT_PARAMETERS_INCORRECT;
+   }
    if(PeriodSeconds(InpTrendTF) < PeriodSeconds(InpSignalTF))
    {
       Print("Timeframe tren harus sama atau lebih besar dari timeframe sinyal");
       return INIT_PARAMETERS_INCORRECT;
    }
-   if(InpSessionStartHour < 0 || InpSessionStartHour > 23 || InpSessionEndHour < 0 || InpSessionEndHour > 23 ||
+   if(InpTradeStartHour < 0 || InpTradeStartHour > 23 || InpTradeEndHour < 0 || InpTradeEndHour > 23 ||
       InpFridayCloseHour < 0 || InpFridayCloseHour > 23)
    {
       Print("Jam harus di antara 0 dan 23");
@@ -1204,8 +1393,15 @@ int OnInit()
    hRSI      = iRSI(_Symbol, InpSignalTF, InpRSIPeriod, PRICE_CLOSE);
    hADX      = iADX(_Symbol, InpSignalTF, InpADXPeriod);
    hATR      = iATR(_Symbol, InpSignalTF, InpATRPeriod);
+   if(InpUseMomentum)
+   {
+      hMomEMA = iMA(_Symbol, InpMomTF, InpFastEMA, 0, MODE_EMA, PRICE_CLOSE);
+      hMomRSI = iRSI(_Symbol, InpMomTF, InpRSIPeriod, PRICE_CLOSE);
+      hMomATR = iATR(_Symbol, InpMomTF, InpATRPeriod);
+   }
    if(hTrendEMA == INVALID_HANDLE || hFastEMA == INVALID_HANDLE || hSlowEMA == INVALID_HANDLE ||
-      hRSI == INVALID_HANDLE || hADX == INVALID_HANDLE || hATR == INVALID_HANDLE)
+      hRSI == INVALID_HANDLE || hADX == INVALID_HANDLE || hATR == INVALID_HANDLE ||
+      (InpUseMomentum && (hMomEMA == INVALID_HANDLE || hMomRSI == INVALID_HANDLE || hMomATR == INVALID_HANDLE)))
    {
       Print("Gagal membuat indikator, error ", GetLastError());
       return INIT_FAILED;
@@ -1226,8 +1422,9 @@ int OnInit()
    if(!IsTester())
       EventSetTimer(1); // detak kunci + kirim data ke dashboard
 
-   PrintFormat("SmartGoldEA aktif di %s (%s). Risiko %.2f%%/trade, batas rugi harian %.1f%%, kill-switch %.1f%%.",
-               _Symbol, TfName(InpSignalTF), InpRiskPercent, InpMaxDailyLossPct, InpMaxDrawdownPct);
+   PrintFormat("SmartGoldEA aktif di %s (%s%s, %s). Risiko %.2f%%/trade, batas rugi harian %.1f%%, kill-switch %.1f%%.",
+               _Symbol, TfName(InpSignalTF), (InpUseMomentum ? " + momentum " + TfName(InpMomTF) : ""), DirModeText(),
+               InpRiskPercent, InpMaxDailyLossPct, InpMaxDrawdownPct);
    return INIT_SUCCEEDED;
 }
 
@@ -1241,6 +1438,9 @@ void OnDeinit(const int reason)
    if(hRSI      != INVALID_HANDLE) IndicatorRelease(hRSI);
    if(hADX      != INVALID_HANDLE) IndicatorRelease(hADX);
    if(hATR      != INVALID_HANDLE) IndicatorRelease(hATR);
+   if(hMomEMA   != INVALID_HANDLE) IndicatorRelease(hMomEMA);
+   if(hMomRSI   != INVALID_HANDLE) IndicatorRelease(hMomRSI);
+   if(hMomATR   != INVALID_HANDLE) IndicatorRelease(hMomATR);
    Comment("");
 }
 
@@ -1258,6 +1458,7 @@ void OnTick()
 
    UpdateKillSwitch();
    ManagePositions(atr);
+   CheckTimeExit();
 
    if(IsWeekendWindow())
    {
@@ -1269,28 +1470,78 @@ void OnTick()
       return;
    }
 
-   // Sinyal dihitung sekali per candle baru, dari candle yang baru saja close
+   // Sinyal dihitung sekali per candle baru, dari candle yang baru saja close.
+   // Candle pertama setelah EA dipasang dilewati supaya tidak entry dari sinyal lama.
+   bool   evaluated = false;
+   string sigNote   = "";
+   if(gSignalDir != 0 && iTime(_Symbol, gSignalTF, 0) != gSignalBarTime)
+      gSignalDir = 0; // sinyal hanya berlaku selama candle tempat ia muncul
    datetime barTime = iTime(_Symbol, InpSignalTF, 0);
    if(barTime > 0 && barTime != gLastBarTime)
    {
       bool firstBar = (gLastBarTime == 0);
       gLastBarTime  = barTime;
-      gSignalDir    = 0;
-      if(!firstBar) // jangan entry dari sinyal lama saat EA baru dipasang
+      if(!firstBar)
       {
          double ref;
          string note;
          int dir = ComputeSignal(atr, ref, note);
-         gStatus = note;
+         if(dir != 0 && !DirAllowed(dir))
+         {
+            note = "Sinyal " + DirName(dir) + " pullback dilewati (" + DirModeText() + ")";
+            dir  = 0;
+         }
+         gPullNote = note;
+         evaluated = true;
          if(dir != 0)
          {
             gSignalDir     = dir;
             gSignalPrice   = ref;
             gSignalBarTime = barTime;
+            gSignalTF      = InpSignalTF;
+            gSignalTag     = "";
             gSignalTries   = 0;
+            sigNote        = note;
          }
       }
    }
+
+   if(InpUseMomentum)
+   {
+      datetime mBar = iTime(_Symbol, InpMomTF, 0);
+      if(mBar > 0 && mBar != gLastMomBar)
+      {
+         bool firstBar = (gLastMomBar == 0);
+         gLastMomBar   = mBar;
+         if(!firstBar)
+         {
+            double ref;
+            string note;
+            int dir = ComputeMomentumSignal(ref, note);
+            if(dir != 0 && !DirAllowed(dir))
+            {
+               note = "sinyal " + DirName(dir) + " dilewati (" + DirModeText() + ")";
+               dir  = 0;
+            }
+            gMomNote  = note;
+            evaluated = true;
+            if(dir != 0 && gSignalDir == 0)
+            {
+               gSignalDir     = dir;
+               gSignalPrice   = ref;
+               gSignalBarTime = mBar;
+               gSignalTF      = InpMomTF;
+               gSignalTag     = "MOM ";
+               gSignalTries   = 0;
+               sigNote        = note;
+            }
+         }
+      }
+   }
+
+   if(evaluated)
+      gStatus = (sigNote != "") ? sigNote
+              : gPullNote + (InpUseMomentum ? " | Momentum " + TfName(InpMomTF) + ": " + gMomNote : "");
 
    if(gSignalDir != 0)
       TryExecuteSignal(atr);

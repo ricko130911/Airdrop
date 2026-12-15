@@ -97,13 +97,19 @@ stop_mt5() {
 
 compile_ea() {
   [ -f "$MT5_DIR/metaeditor64.exe" ] || { warn "MetaEditor tidak ditemukan."; return 1; }
-  rm -f "$EXP_DIR/SmartGoldEA.ex5"
+  local ex5="$EXP_DIR/SmartGoldEA.ex5"
+  # Simpan EA lama: kalau compile versi baru gagal, bot tetap jalan dengan versi lama
+  if [ -f "$ex5" ]; then mv -f "$ex5" "$ex5.bak"; fi
   as_trader timeout 300 xvfb-run -a wine "$MT5_DIR/metaeditor64.exe" \
     '/compile:C:\Program Files\MetaTrader 5\MQL5\Experts\SmartGoldEA.mq5' \
     '/inc:C:\Program Files\MetaTrader 5\MQL5' /log >/dev/null 2>&1 || true
-  if [ -f "$EXP_DIR/SmartGoldEA.ex5" ]; then ok "EA berhasil di-compile."; return 0; fi
+  if [ -f "$ex5" ]; then rm -f "$ex5.bak"; ok "EA berhasil di-compile."; return 0; fi
   warn "Compile gagal. Ringkasan log compile:"
   log_text "$EXP_DIR/SmartGoldEA.log" | grep -iE "error|result" | tail -n 15 || true
+  if [ -f "$ex5.bak" ]; then
+    mv -f "$ex5.bak" "$ex5"
+    warn "EA versi sebelumnya dipakai lagi, jadi bot tetap berjalan. Kirim ringkasan di atas untuk diperbaiki."
+  fi
   return 1
 }
 
@@ -257,6 +263,16 @@ cmd_stop() {
 cmd_update() {
   need_root
   need_mt5
+  # Perbarui perintah ini dulu, lalu jalankan ulang, supaya update memakai langkah terbaru
+  if [ "${SGEA_SELF_UPDATED:-0}" != 1 ]; then
+    if wget -qO /usr/local/bin/sgea.new "$REPO_RAW/vps/sgea.sh" && bash -n /usr/local/bin/sgea.new; then
+      chmod 755 /usr/local/bin/sgea.new
+      mv -f /usr/local/bin/sgea.new /usr/local/bin/sgea
+      SGEA_SELF_UPDATED=1 exec /usr/local/bin/sgea update
+    fi
+    rm -f /usr/local/bin/sgea.new
+    warn "Perintah sgea tidak bisa diperbarui, lanjut dengan versi sekarang."
+  fi
   local was
   was=$(systemctl is-active sgea-mt5 2>/dev/null || true)
   info "Mengambil versi terbaru dari GitHub..."
@@ -272,11 +288,6 @@ cmd_update() {
   if [ "$was" = "active" ]; then
     ensure_service
     systemctl restart sgea-mt5
-  fi
-  # Ganti perintah ini sendiri lewat rename supaya proses yang sedang jalan tidak rusak
-  if wget -qO /usr/local/bin/sgea.new "$REPO_RAW/vps/sgea.sh"; then
-    chmod 755 /usr/local/bin/sgea.new
-    mv -f /usr/local/bin/sgea.new /usr/local/bin/sgea
   fi
   ok "Update selesai."
 }

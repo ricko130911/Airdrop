@@ -12,7 +12,7 @@ risikonya selalu dihitung lebih dulu.
 
 ---
 
-## 1. Cara kerja strategi (trend pullback)
+## 1. Cara kerja strategi (pullback + momentum)
 
 ```
 H1  : harga di atas EMA200 yang sedang naik  -> hanya cari BUY
@@ -36,6 +36,24 @@ strategi ini baru untung kalau tingkat menang di atas ±65%. Uji dulu di akun de
 Untuk kembali ke gaya lama (target jauh), set `InpTakeProfitATR` = 3, `InpTPMinPrice` dan
 `InpTPMaxPrice` = 0, `InpStopLossATR` = 1.5.
 
+**Mode agresif: momentum scalping M5** (aktif secara default, `InpUseMomentum`)
+
+```
+Arah  : ikut EMA21 vs EMA50 di M15 (BUY kalau EMA21 di atas, SELL kalau di bawah)
+M5    : candle close menembus high/low 6 candle sebelumnya (breakout)
+        badan candle >= 0.5 ATR M5, ditutup dekat ujungnya (bukan ekor panjang)
+        candle tidak terlalu panjang (> 2.5 ATR M5 = spike berita, dilewati)
+        tick volume >= 1.2 x rata-rata 20 candle (ada dorongan nyata)
+        RSI M5 55-75 untuk BUY / 25-45 untuk SELL, harga tidak terlalu jauh dari EMA21
+Keluar: TP/SL sama seperti di atas; kalau TP belum kena dalam 60 menit,
+        posisi ditutup karena momentumnya dianggap habis
+```
+
+Mode ini membuat bot jauh lebih sering entry, tetap dengan risiko 1% per trade, batas rugi
+harian 3%, jeda setelah 3 rugi beruntun, dan maksimal 10 entry per hari. Arah bisa
+dibatasi lewat `InpDirection` (BUY dan SELL, hanya BUY, atau hanya SELL). Membatasi ke
+hanya BUY saat tren turun biasanya justru merugikan, jadi default-nya mengikuti pasar.
+
 Semua sinyal dihitung dari candle yang **sudah close**, jadi tidak ada repaint.
 
 ## 2. Fitur keamanan
@@ -47,9 +65,9 @@ Semua sinyal dihitung dari candle yang **sudah close**, jadi tidak ada repaint.
 | Batas rugi harian | 3% | Berhenti entry sampai besok |
 | Kill-switch drawdown | 20% dari puncak equity | Tutup posisi EA dan berhenti total |
 | Rugi beruntun | 3x → jeda 6 jam | Mencegah "balas dendam" ke pasar |
-| Maks entry per hari | 3 | Mencegah overtrading |
+| Maks entry per hari | 10 | Mencegah overtrading |
 | Filter spread | maks 0.15 x ATR dan maks 20% jarak TP | Tidak entry saat spread melebar |
-| Filter sesi | 07:00–20:00 jam server | Hanya sesi London–New York |
+| Filter sesi | 01:00–20:00 jam server (08:00–03:00 WIB) | Sesi Asia akhir, London, dan New York |
 | Filter berita | 30 menit sebelum/sesudah berita USD high-impact | Pakai kalender ekonomi bawaan MT5 (hanya di live/demo) |
 | Weekend | Jumat 20:00 jam server | Tutup posisi EA sebelum pasar tutup |
 | Magic number | 20261214 | EA **tidak menyentuh** posisi manual Anda |
@@ -138,7 +156,11 @@ backtest. Setelah itu baru pertimbangkan akun real dengan risiko kecil.
 | `InpTakeProfitATR` | 0.5 | Jarak TP dalam kelipatan ATR (0 = tanpa TP) |
 | `InpTPMinPrice` / `InpTPMaxPrice` | 3.0 / 5.0 | TP dijepit ke rentang ini, dalam jarak harga ($ per ons). 0 = tanpa batas |
 | `InpBE_TriggerTP` | 0.6 | Break-even saat profit sudah 60% dari jarak TP (0 = hanya pakai `InpBE_TriggerATR`) |
-| `InpSessionStartHour` / `EndHour` | 7 / 20 | Jam server (cek jam di Market Watch MT5) |
+| `InpTradeStartHour` / `InpTradeEndHour` | 1 / 20 | Jam entry, jam server (cek jam di Market Watch MT5) |
+| `InpMaxEntriesPerDay` | 10 | Maks entry per hari (0 = tanpa batas) |
+| `InpDirection` | BUY dan SELL | Bisa dibatasi hanya BUY atau hanya SELL |
+| `InpUseMomentum` | true | Mode agresif momentum M5 (false = hanya pullback M15) |
+| `InpMaxHoldMinutes` | 60 | Tutup posisi bila TP belum kena setelah X menit (0 = mati) |
 | `InpFridayCloseHour` | 20 | Jumat: tutup posisi EA |
 | `InpMagic` | 20261214 | Ganti kalau memasang EA di beberapa chart/simbol sekaligus |
 
@@ -158,7 +180,7 @@ penarikan dana. Withdraw besar bisa memicu kill-switch, jadi reset juga setelah 
 | Tidak pernah entry | Lihat baris **Status** dan **Lot min** di panel. Paling sering penyebabnya saldo terlalu kecil, di luar sesi, tren sideways, atau spread lebar |
 | "Algo Trading belum diizinkan" | Tombol Algo Trading belum aktif atau Allow Algo Trading belum dicentang |
 | Order gagal "Invalid stops" | Stops level broker berubah; coba naikkan `InpStopLossATR` |
-| Trade lebih jarang dari harapan | Wajar. Strategi ini selektif, kira-kira 0–3 sinyal per hari |
+| Trade lebih jarang dari harapan | Pastikan EA versi 1.13 ke atas (mode momentum). Baris **Status** di dashboard menulis alasan tiap candle, misalnya "breakout tanpa lonjakan volume" |
 
 ## 9. Menjalankan di VPS Linux (Ubuntu/Debian) + dashboard
 
