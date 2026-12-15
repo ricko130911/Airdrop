@@ -119,6 +119,26 @@ h2{font:600 clamp(20px,2.4vw,26px)/1.1 Sora,Inter,sans-serif;margin:0 0 14px;let
 .h2 em.up{background:rgba(0,180,120,.12)}.h2 em.dn{background:rgba(230,40,90,.12)}
 .pt{margin:8px 0 0;font-size:13px;color:var(--mute)}
 
+/* tebakan candle & belajar */
+.pr-main{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;margin:2px 0 2px}
+.pr-main b{font:700 clamp(30px,4vw,40px)/1.1 "Inter Tight",Inter,sans-serif}
+.pr-main strong{font:600 clamp(22px,3vw,28px)/1 "Inter Tight",Inter,sans-serif}
+.pr-bar{position:relative;height:10px;border-radius:99px;margin:16px 0 6px;background:linear-gradient(90deg,var(--rose),var(--dusk) 50%,var(--gain))}
+.pr-bar i{position:absolute;top:-5px;left:50%;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:#fff;border:3px solid var(--ink);transition:left .8s cubic-bezier(.2,.8,.2,1)}
+.pr-ends{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
+.dots{display:flex;flex-wrap:wrap;gap:5px;margin:16px 0 4px}
+.dots i{width:12px;height:12px;border-radius:50%;background:var(--line)}
+.dots i.h{background:var(--gain)}.dots i.m{background:var(--rose);opacity:.7}
+.lnl{list-style:none;margin:8px 0 0;padding:0}
+.lnl li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
+.lnl li:last-child{border-bottom:0}
+.lnl b{font-weight:600}
+.lnl span{flex-basis:100%;color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.lnl em{margin-left:auto;font-style:normal;font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;background:rgba(11,16,38,.06);color:var(--mute)}
+.lnl em[data-l="1"]{background:rgba(3,147,107,.12);color:var(--gain)}
+.lnl em[data-l="2"]{background:#fff8ea;color:#9a6200}
+.lnl em[data-l="3"]{background:#fff1f4;color:var(--rose)}
+
 /* kaki */
 .foot{color:var(--mute);font-size:14px}
 .foot p{margin:0 0 8px;max-width:70ch}
@@ -196,6 +216,23 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px so
     <h2>Batas risiko</h2>
     <div id="meters"></div>
     <p class="lbl" id="riskLine">-</p>
+  </div>
+</div></section>
+
+<section class="band" id="smart" hidden><div class="wrap grid2">
+  <div class="card">
+    <h2>Tebakan candle berikutnya</h2>
+    <div class="pr-main"><b id="prDir">-</b><strong id="prProb"></strong></div>
+    <p class="lbl" id="prSub">-</p>
+    <div class="pr-bar" aria-hidden="true"><i id="prKnob"></i></div>
+    <div class="pr-ends"><span>Turun</span><span>50%</span><span>Naik</span></div>
+    <div class="dots" id="prDots" role="img" aria-label="Tebakan terakhir: hijau benar, merah salah"></div>
+    <p class="lbl" id="prAcc">-</p>
+  </div>
+  <div class="card">
+    <h2>Belajar dari hasil sendiri</h2>
+    <p class="lbl" id="lnHead">-</p>
+    <ul class="lnl" id="lnList"></ul>
   </div>
 </div></section>
 
@@ -642,6 +679,44 @@ function renderHistory(h, dg){
   }).join('') : '<p class="empty">Belum ada trade tertutup.</p>';
 }
 
+/* ---------- tebakan candle & belajar ---------- */
+const LEVELS = ['Data kurang', 'Normal', 'Hati-hati: lot ½', 'Lemah: lot minimum'];
+function renderSmart(b){
+  const pr = b.pred, ln = b.learn;
+  $('#smart').hidden = !pr && !ln;
+  if(pr){
+    const ready = pr.on && pr.ready, up = num(pr.p) >= .5, pc = Math.round(Math.max(num(pr.p), 1 - num(pr.p)) * 100);
+    const dir = $('#prDir');
+    dir.textContent = !pr.on ? 'Mati' : ready ? (up ? '▲ Naik' : '▼ Turun') : 'Belajar…';
+    dir.className = ready ? (up ? 'up' : 'dn') : 'fl';
+    $('#prProb').textContent = ready ? pc + '%' : '';
+    $('#prSub').textContent = !pr.on ? 'Prediksi dimatikan di pengaturan EA.'
+      : ready ? `Peluang candle ${pr.tf} jam ${hm(pr.bar)} ${tzName()} ditutup ${up ? 'lebih tinggi' : 'lebih rendah'} dari candle sebelumnya.`
+      : (pr.note || 'Model sedang dilatih dari histori candle.');
+    $('#prKnob').style.left = (ready ? num(pr.p) * 100 : 50) + '%';
+    const rec = (pr.recent || []).slice().reverse();
+    $('#prDots').innerHTML = rec.map(h => `<i class="${h ? 'h' : 'm'}"></i>`).join('');
+    const acc = pr.acc == null ? '-' : fmt(pr.acc, 1) + '%';
+    $('#prAcc').textContent = !num(pr.n) ? 'Akurasi belum ada: menunggu tebakan pertama dinilai.'
+      : `Akurasi ${acc} dari ${num(pr.n)} tebakan uji` + (pr.acc500 != null ? ` (500 terakhir ${fmt(pr.acc500, 1)}%` : '')
+        + (pr.confAcc != null && num(pr.confN) > 0 ? `, saat yakin ≥55%: ${fmt(pr.confAcc, 1)}% dari ${num(pr.confN)}` : '') + (pr.acc500 != null ? ').' : '.')
+        + (pr.proven ? (pr.filter ? ' Model terbukti, jadi entry yang berlawanan dengan tebakan ditahan.' : ' Model terbukti; filter entry dimatikan.')
+                     : ` Belum terbukti (perlu ≥${fmt(pr.minAcc, 0)}% dari ≥1000 tebakan), jadi tebakan belum menahan entry.`)
+        + ' Pasar emas M5 sangat acak: 51–55% sudah tergolong bagus.';
+  }
+  if(ln){
+    const ctx = (ln.ctx || []).slice().sort((x, y) => y[1] - x[1]);
+    const adj = num(ln.scoreAdj);
+    $('#lnHead').textContent = !ln.on ? 'Fitur belajar dimatikan di pengaturan EA.'
+      : (num(ln.trades) ? `Dipelajari dari ${num(ln.trades)} trade bot (${num(ln.days)} hari terakhir), diukur dalam R: +0,35R ≈ TP kecil, −1R = kena SL penuh.`
+                        : `Belum ada trade tertutup untuk dipelajari.`)
+        + ` Penyesuaian dimulai setelah ${num(ln.min)} trade per kondisi.`
+        + (adj > 0 ? ` Ambang skor dinaikkan ${adj} karena mesin Skor sedang sering rugi.` : adj < 0 ? ' Ambang skor diturunkan 1 karena mesin Skor terbukti bagus.' : '')
+        + (ln.note ? ` Entry terakhir: ${ln.note}.` : '');
+    $('#lnList').innerHTML = ctx.slice(0, 10).map(([name, n, w, e, l]) => `<li><b>${esc(name)}</b><em data-l="${num(l)}">${esc(LEVELS[num(l)] || '-')}</em><span>${num(n)} trade · menang ${n ? Math.round(w / n * 100) : 0}% · rata-rata ${e >= 0 ? '+' : '−'}${fmt(Math.abs(num(e)), 2)}R</span></li>`).join('');
+  }
+}
+
 /* ---------- render semua ---------- */
 const MODES = {live: 'Live', stale: 'Data tertunda', wait: 'Menunggu EA', demo: 'Simulasi', manual: 'Data tempelan'};
 function show(d, mode, msg){
@@ -673,6 +748,7 @@ function show(d, mode, msg){
   const ml = $('#modeLine');
   ml.hidden = !b.direction;
   if(b.direction) ml.textContent = (b.momentum || b.score ? `Mode agresif: pullback ${d.tf}` + (b.momentum ? ` + momentum ${b.momTf}` : '') + (b.score ? ` + skor candle ${b.momTf}` : '') : `Mode pullback ${d.tf}`)
+    + (b.pred?.on ? ` + tebakan candle ${b.pred.tf}` : '') + (b.learn?.on ? ' + belajar dari hasil' : '')
     + ` · ${b.direction}` + (b.trade24h ? ' · 24 jam' : '') + (num(b.maxHoldMin) > 0 ? ` · tutup otomatis setelah ${b.maxHoldMin} menit` : '');
   const rd = b.radar, sk = b.score, rl = $('#radarLine');
   rl.hidden = !rd && !sk;
@@ -712,11 +788,14 @@ function show(d, mode, msg){
   meter('tr', num(td.maxEntries) > 0 ? num(td.entries) / td.maxEntries * 100 : 0, `${num(td.entries)} / ${num(td.maxEntries) || '∞'}`);
   meter('sp', num(m.maxSpread) > 0 ? num(m.spread) / m.maxSpread * 100 : 0, `${fmt(m.spread, pd)} / ${fmt(m.maxSpread, pd)}`);
   meter('mg', num(a.equity) > 0 ? num(a.margin) / a.equity * 100 : 0, `${fmt(a.margin)} ${cur}, bebas ${fmt(a.freeMargin)}`);
+  const realPct = num(a.balance) > 0 && num(b.slMoney) > 0 ? ` (${fmt(b.slMoney / a.balance * 100, 2)}% balance)` : '';
   const plan = num(b.tpDist) > 0 && num(b.estLots) > 0
-    ? ` Trade berikutnya ±${fmt(b.estLots)} lot: TP ${fmt(b.tpDist, pd)} dari entry ≈ +${fmt(b.tpMoney)} ${cur}, SL ${fmt(b.slDist, pd)} ≈ −${fmt(b.slMoney)} ${cur}.`
+    ? ` Trade berikutnya ${fmt(b.estLots)} lot: TP ${fmt(b.tpDist, pd)} dari entry ≈ +${fmt(b.tpMoney)} ${cur}, SL ${fmt(b.slDist, pd)} ≈ −${fmt(b.slMoney)} ${cur}${realPct}.`
     : '';
-  $('#riskLine').textContent = `Risiko per trade ${fmt(b.riskPct, 1)}% ≈ ${fmt(num(a.balance) * num(b.riskPct) / 100)} ${cur}.${plan} Kill-switch berhenti di drawdown ${fmt(b.maxDDPct, 0)}%.`;
+  const lots = num(b.maxLots) > 0 ? ` Lot per entry ${fmt(b.minLots)}–${fmt(b.maxLots)}.` : '';
+  $('#riskLine').textContent = `Batas risiko ${fmt(b.riskPct, 1)}% per trade ≈ ${fmt(num(a.balance) * num(b.riskPct) / 100)} ${cur}.${lots}${plan} Kill-switch berhenti di drawdown ${fmt(b.maxDDPct, 0)}%.`;
 
+  renderSmart(b);
   renderPositions(d.positions || [], dg);
   renderCurve();
   renderHistory(d.history || [], dg);
@@ -758,6 +837,8 @@ function makeDemo(){
   }
   let bal = 1000 + cum;
   const open = side => { const o = px; return {ticket: 51873402 + ticks, symbol: 'XAUUSDm', side, lots: .01, open: o, sl: side === 'BUY' ? o - 6.4 : o + 6.4, tp: side === 'BUY' ? o + 3.6 : o - 3.6, time: now, tag: 'Skor', bot: true}; };
+  const predRec = Array.from({length: 24}, () => Math.random() < .54 ? 1 : 0);
+  let predP = .57;
   let pos = open('BUY'); pos.time = now - 1080; pos.open = cs[n - 4][4]; pos.sl = pos.open - 6.4; pos.tp = pos.open + 3.6;
   const gainOf = () => pos ? (pos.side === 'BUY' ? px - pos.open : pos.open - px) : 0;
   return {next(){
@@ -766,7 +847,11 @@ function makeDemo(){
     px += rnd(-.9, .95);
     let last = cs[n - 1];
     last[4] = px; last[2] = Math.max(last[2], px); last[3] = Math.min(last[3], px);
-    if(ticks % 12 === 0){ cs.shift(); cs.push([last[0] + step, px, px, px, px, null, null]); }
+    if(ticks % 12 === 0){
+      cs.shift(); cs.push([last[0] + step, px, px, px, px, null, null]);
+      predRec.unshift(Math.random() < .54 ? 1 : 0); predRec.length = 24;
+      predP = Math.min(.68, Math.max(.32, .5 + (Math.random() - .5) * .3));
+    }
     ema();
     let status = 'Tren naik, menunggu pullback ke EMA + candle pantulan';
     if(pos){
@@ -799,6 +884,12 @@ function makeDemo(){
             riskPct: .5, maxDailyLossPct: 3, maxDDPct: 20, peak, consecLosses: 0, maxConsecLosses: 3, maxPositions: 1,
             momentum: true, momTf: 'M5', direction: 'BUY & SELL', maxHoldMin: 60, trade24h: true,
             score: {value: -5, max: 11, need: 6, entry: 6, idle: 4, idleMin: 30},
+            minLots: .01, maxLots: .02,
+            pred: {on: true, ready: true, tf: 'M5', p: predP, bar: Math.ceil(now / 300) * 300, n: 2000, acc: 53.4, n500: 500, acc500: 52.8,
+                   confN: 412, confAcc: 56.1, trained: 9850, proven: true, minAcc: 52, filter: true, note: '', recent: predRec.slice()},
+            learn: {on: true, days: 60, min: 6, trades: 26, scoreAdj: 0, note: '',
+                    ctx: [['Skor', 11, 8, .06, 1], ['Momentum', 8, 5, -.04, 2], ['Pullback', 7, 5, .03, 1], ['Skor BUY', 7, 5, .04, 1],
+                          ['Sesi London', 9, 7, .09, 1], ['Sesi New York', 8, 5, -.02, 2], ['Sesi malam', 6, 3, -.24, 3], ['Searah tren', 15, 11, .05, 1], ['Lawan tren', 4, 2, -.1, 0]]},
             radar: {checked: 96, breakouts: 11, signals: 1, rejects: [['lawan arah EMA tren', 4], ['tanpa lonjakan volume', 3], ['badan candle kecil', 2], ['RSI di luar zona', 1]]},
             ...(() => { const tpDist = Math.min(5, Math.max(3, .5 * atr)), lots = Math.max(.01, Math.floor(bal / 200 / (atr * 100) / .01) * .01);
                         return {slDist: atr, tpDist, estLots: lots, tpMoney: tpDist * 100 * lots, slMoney: atr * 100 * lots}; })()},

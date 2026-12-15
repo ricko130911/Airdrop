@@ -74,11 +74,49 @@ mengikuti pasar.
 
 Semua sinyal dihitung dari candle yang **sudah close**, jadi tidak ada repaint.
 
+**Tebakan candle berikutnya** (EA 1.18, `InpPredict`)
+
+Saat EA mulai, sebuah model kecil (regresi logistik) dilatih dari sekitar 10.000 candle M5
+terakhir. Model ini membaca 14 ciri candle yang sudah close: gerak 1/3/12 candle, badan dan
+ekor candle, jarak dan kemiringan EMA21, RSI, posisi dalam range 1 jam, lonjakan volume,
+EMA21 vs EMA100, dan jam. Dari situ model menebak apakah candle M5 berikutnya ditutup lebih
+tinggi atau lebih rendah, lengkap dengan peluangnya (misalnya "TURUN 57%").
+
+Setiap candle baru, tebakan sebelumnya dinilai benar/salah, lalu model belajar dari
+jawabannya. Akurasi dihitung hanya dari tebakan yang dibuat **sebelum** hasilnya diketahui,
+jadi angkanya jujur. Pasar emas M5 sangat acak: akurasi 51–55% sudah tergolong bagus, dan
+tidak ada bot yang bisa menebak candle berikutnya dengan pasti.
+
+Tebakan baru dipakai untuk menahan entry bila model **sudah terbukti**, yaitu akurasinya
+minimal 52% dari minimal 1000 tebakan uji (`InpPredMinAcc`). Setelah itu, entry BUY ditahan
+bila model menebak candle berikutnya turun, dan sebaliknya. Selama belum terbukti, tebakan
+hanya ditampilkan di dashboard dan di `sgea status`.
+
+**Belajar dari hasil sendiri** (EA 1.18, `InpLearn`)
+
+Setiap trade bot yang sudah tutup diukur dalam R, yaitu hasilnya dibagi risiko awal
+(misalnya +0,33R untuk TP $4,6 dengan SL $14, atau −1R bila kena SL penuh). Rata-ratanya
+dihitung per kondisi: mesin entry (Skor/Momentum/Pullback), mesin + arah, sesi (Asia,
+London, New York, malam), dan posisi terhadap tren H1. Supaya bot tidak terlalu percaya pada
+sedikit trade, rata-rata itu ditarik ke nol seolah ada 5 trade netral tambahan.
+
+Setelah sebuah kondisi punya minimal 6 trade:
+
+- rata-rata di bawah 0R: lot dipotong separuh ("hati-hati")
+- rata-rata −0,20R atau lebih buruk: hanya lot minimum ("lemah"). Bot tetap entry kecil
+  supaya terus mengumpulkan data dan bisa pulih bila kondisinya membaik
+- mesin Skor sering rugi: ambang skor naik 1–2 (lebih pilih-pilih). Bila terbukti bagus
+  (≥ +0,10R dari 12 trade), ambang skor turun 1
+
+Bot tidak pernah menaikkan lot di atas batas Anda. Datanya diambil dari histori akun
+(60 hari terakhir), jadi "ingatan" bot tetap ada walau MT5 atau VPS di-restart.
+
 ## 2. Fitur keamanan
 
 | Fitur | Default | Fungsi |
 |---|---|---|
 | Risiko per trade | 0.5% balance | Lot dihitung otomatis dari jarak SL |
+| Rentang lot | 0.01 – 0.02 | Lot per entry tidak pernah lebih dari 0.02 (`InpMaxLots`), walau batas risiko mengizinkan lebih |
 | Saldo terlalu kecil | tidak entry | Kalau lot minimum (0.01) sudah melebihi batas risiko, EA **melewati** sinyal, tidak memaksakan |
 | Batas rugi harian | 3% | Berhenti entry sampai besok |
 | Kill-switch drawdown | 20% dari puncak equity | Tutup posisi EA dan berhenti total |
@@ -167,6 +205,11 @@ backtest. Setelah itu baru pertimbangkan akun real dengan risiko kecil.
 | Parameter | Default | Keterangan |
 |---|---|---|
 | `InpRiskPerTradePct` | 0.5 | % balance yang dipertaruhkan per trade (maks 5) |
+| `InpMinLots` / `InpMaxLots` | 0.01 / 0.02 | Lot terkecil dan terbesar per entry (`InpMaxLots` 0 = hanya ikut % risiko) |
+| `InpPredict` / `InpPredFilter` | true / true | Tebak candle M5 berikutnya, dan tahan entry yang berlawanan bila model terbukti |
+| `InpPredMinAcc` | 52 | Akurasi minimal (%) dari ≥ 1000 tebakan uji agar tebakan boleh menahan entry |
+| `InpLearn` | true | Belajar dari hasil trade sendiri (lot & ambang skor menyesuaikan) |
+| `InpLearnMinTrades` / `InpLearnDays` | 6 / 60 | Minimal trade per kondisi sebelum menyesuaikan, dan berapa hari histori yang dipelajari |
 | `InpMaxDailyLossPct` | 3.0 | Batas rugi harian |
 | `InpMaxDrawdownPct` | 20.0 | Kill-switch |
 | `InpSignalTF` / `InpTrendTF` | M15 / H1 | Timeframe sinyal / tren |
@@ -246,7 +289,7 @@ Password tidak tampil saat diketik. Perintah ini:
 
 | Perintah | Fungsi |
 |---|---|
-| `sgea status` | Ringkasan: MT5, akun, equity, entry hari ini, 3 trade terakhir, status bot, link dashboard |
+| `sgea status` | Ringkasan: MT5, akun, equity, entry hari ini, 3 trade terakhir, tebakan candle berikutnya, hasil belajar, status bot, link dashboard |
 | `sgea riwayat` | Jam & harga masuk/tutup, lama posisi, mesin entry, dan alasan tutup (TP/SL/BE/waktu habis) untuk 20 trade terakhir |
 | `sgea log` | 25 baris terakhir log MT5 dan log EA |
 | `sgea restart` | Jalankan ulang MT5 |

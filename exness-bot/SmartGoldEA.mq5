@@ -7,7 +7,7 @@
 //| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
 //+------------------------------------------------------------------+
 #property copyright   "SmartGoldEA"
-#property version     "1.17"
+#property version     "1.18"
 #property description "Pullback M15 + momentum M5 + skor candle M5, TP cepat $3-5 (EMA, RSI, ADX, ATR, volume)."
 #property description "Risiko % per trade, batas rugi harian, kill-switch drawdown,"
 #property description "filter spread/sesi/berita, break-even dan trailing stop."
@@ -16,7 +16,7 @@
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
 
-#define EA_VERSION "1.17"
+#define EA_VERSION "1.18"
 
 // TP kecil gampang termakan spread dan harga yang sudah lari, jadi keduanya dibatasi relatif ke jarak TP
 #define SPREAD_MAX_TP 0.20 // spread maks 20% dari jarak TP
@@ -37,6 +37,8 @@ enum ENUM_SGEA_DIR
 input group "=== Risiko ==="
 input double InpRiskPerTradePct     = 0.5;    // Risiko per trade (% balance)
 input bool   InpAllowMinLotOverRisk = false;  // Boleh pakai lot minimum walau risikonya melebihi batas?
+input double InpMinLots             = 0.01;   // Lot terkecil per entry
+input double InpMaxLots             = 0.02;   // Lot terbesar per entry (0 = tanpa batas, ikut % risiko)
 input double InpMaxDailyLossPct     = 3.0;    // Batas rugi harian (% balance awal hari, 0 = mati)
 input double InpMaxDrawdownPct      = 20.0;   // Kill-switch: berhenti bila equity turun X% dari puncak (0 = mati)
 input int    InpMaxPositions        = 1;      // Maks posisi EA terbuka bersamaan
@@ -64,6 +66,21 @@ input bool   InpUseScore            = true;   // Entry dari skor candle TF momen
 input int    InpScoreEntry          = 6;      // Skor minimal untuk entry (maks 11)
 input int    InpScoreIdle           = 4;      // Skor minimal bila sudah lama tanpa entry
 input int    InpIdleMinutes         = 30;     // Menit tanpa entry sebelum ambang skor diturunkan (0 = mati)
+
+input group "=== Prediksi candle berikutnya ==="
+input bool   InpPredict             = true;   // Tebak arah candle berikutnya (model belajar dari ribuan candle)
+input int    InpPredBars            = 10000;  // Jumlah candle histori untuk melatih model saat EA mulai
+input bool   InpPredFilter          = true;   // Tahan entry yang berlawanan dengan tebakan (hanya bila model terbukti)
+input double InpPredMinAcc          = 52.0;   // Model dianggap terbukti bila akurasinya >= X% dari >= 1000 tebakan uji
+
+input group "=== Belajar dari hasil sendiri ==="
+input bool   InpLearn               = true;   // Bot menilai trade-nya sendiri dan menyesuaikan lot & ambang skor
+input int    InpLearnDays           = 60;     // Trade berapa hari terakhir yang dipelajari
+input int    InpLearnMinTrades      = 6;      // Minimal trade per kondisi sebelum bot mulai menyesuaikan
+input double InpLearnCautionR       = 0.0;    // Rata-rata hasil (R) di bawah ini: lot dipotong separuh
+input double InpLearnWeakR          = -0.20;  // Rata-rata hasil (R) di bawah ini: hanya lot minimum (uji coba)
+input double InpLearnGoodR          = 0.10;   // Rata-rata hasil (R) di atas ini: ambang skor boleh turun 1
+input bool   InpLearnScoreAdj       = true;   // Ambang skor ikut naik/turun sesuai hasil mesin Skor
 
 input group "=== Strategi (trend pullback) ==="
 input ENUM_TIMEFRAMES InpSignalTF   = PERIOD_M15; // Timeframe sinyal
@@ -169,6 +186,45 @@ int      gScoreVal  = 0;
 int      gScoreNeed = 0;
 datetime gStartTime = 0;
 
+// Prediksi candle berikutnya: regresi logistik kecil yang terus belajar
+#define PF        14      // jumlah fitur
+#define PRED_WIN  2000    // tebakan terakhir yang dipakai menilai akurasi
+#define PRED_WARM 500     // tebakan awal (model masih kosong) tidak ikut dinilai
+#define PRED_LR   0.01
+#define PRED_L2   0.0001
+double   gPW[PF];
+double   gPB          = 0.0;
+bool     gPredReady   = false;
+int      gPredTrained = 0;
+double   gPredP       = 0.5;    // peluang candle berikutnya NAIK
+double   gPredX[PF];
+bool     gPredHas     = false;
+datetime gPredBar     = 0;      // jam buka candle yang ditebak
+double   gPredBase    = 0.0;    // close candle terakhir saat menebak
+double   gPredAtr     = 0.0;
+uchar    gPredHit[PRED_WIN];
+uchar    gPredConf[PRED_WIN];
+int      gPredN       = 0;
+int      gPredPos     = 0;
+datetime gLastPredBar = 0;
+string   gPredNote    = "menunggu data candle";
+
+// Belajar: statistik hasil trade per kondisi (dihitung ulang dari histori akun)
+#define LEARN_CTX   16
+#define LEARN_PRIOR 5.0   // trade "netral" bayangan, agar hasil dari sedikit trade tidak terlalu dipercaya
+string   gLCName[LEARN_CTX] = {"Skor", "Momentum", "Pullback",
+                               "Skor BUY", "Skor SELL", "Momentum BUY", "Momentum SELL", "Pullback BUY", "Pullback SELL",
+                               "Sesi Asia", "Sesi London", "Sesi New York", "Sesi malam",
+                               "Searah tren", "Lawan tren", "Tren datar"};
+int      gLCN[LEARN_CTX];
+int      gLCWin[LEARN_CTX];
+double   gLCSumR[LEARN_CTX];
+int      gLearnTrades = 0;
+int      gLearnDeals  = -1;
+datetime gLearnAt     = 0;
+int      gScoreAdj    = 0;
+string   gLearnNote   = "";
+
 string   gStatus    = "Menunggu candle baru...";
 string   gTrendText = "-";
 string   gNewsText  = "-";
@@ -194,6 +250,13 @@ datetime gLastPanel     = 0;
 bool IsTester() { return (MQLInfoInteger(MQL_TESTER) != 0); }
 
 string DirName(const int dir) { return (dir > 0) ? "BUY" : "SELL"; }
+
+// Selisih jam server terhadap GMT (detik), dibulatkan ke 15 menit
+long GmtOffset()
+{
+   long off = (long)TimeTradeServer() - (long)TimeGMT();
+   return (long)MathRound(off / 900.0) * 900;
+}
 
 bool DirAllowed(const int dir)
 {
@@ -789,11 +852,18 @@ datetime LastEntryTime()
 
 int ScoreNeed()
 {
-   if(InpIdleMinutes <= 0)
-      return InpScoreEntry;
-   datetime last = LastEntryTime();
-   datetime ref  = (last > 0) ? last : gStartTime;
-   return ((long)TimeCurrent() - (long)ref >= (long)InpIdleMinutes * 60) ? InpScoreIdle : InpScoreEntry;
+   int need = InpScoreEntry;
+   if(InpIdleMinutes > 0)
+   {
+      datetime last = LastEntryTime();
+      datetime ref  = (last > 0) ? last : gStartTime;
+      if((long)TimeCurrent() - (long)ref >= (long)InpIdleMinutes * 60)
+         need = InpScoreIdle;
+   }
+   // Hasil belajar: mesin Skor yang sering rugi jadi lebih pilih-pilih, yang terbukti bagus sedikit dilonggarkan
+   if(gScoreAdj != 0)
+      need = (int)MathMax(InpScoreIdle, MathMin(SCORE_MAX, need + gScoreAdj));
+   return need;
 }
 
 // Skor candle: membaca 4 candle terakhir di TF momentum dan menjumlahkan faktor yang
@@ -919,6 +989,502 @@ int ComputeScoreSignal(const int need, double &refPrice, int &score, string &not
 }
 
 //==================================================================
+// PREDIKSI CANDLE BERIKUTNYA
+// Model kecil (regresi logistik) dilatih dari ribuan candle TF momentum.
+// Tiap candle baru: tebakan sebelumnya dicek benar/salah, model belajar
+// dari hasilnya, lalu menebak candle berikutnya. Akurasi hanya dihitung
+// dari tebakan yang dibuat SEBELUM hasilnya diketahui, jadi jujur.
+// Pasar emas M5 sangat acak: akurasi 51-55% sudah tergolong bagus.
+//==================================================================
+// Indikator dihitung sendiri dari candle urut lama -> baru
+void PredSeries(const MqlRates &r[], const int n, double &atr[], double &e21[], double &e100[], double &rsi[])
+{
+   ArrayResize(atr, n);
+   ArrayResize(e21, n);
+   ArrayResize(e100, n);
+   ArrayResize(rsi, n);
+   double a21 = 2.0 / 22.0, a100 = 2.0 / 101.0, trSum = 0.0, ag = 0.0, al = 0.0;
+   for(int i = 0; i < n; i++)
+   {
+      double tr;
+      if(i == 0)
+      {
+         e21[i]  = r[0].close;
+         e100[i] = r[0].close;
+         tr      = r[0].high - r[0].low;
+      }
+      else
+      {
+         e21[i]  = e21[i - 1] + a21 * (r[i].close - e21[i - 1]);
+         e100[i] = e100[i - 1] + a100 * (r[i].close - e100[i - 1]);
+         tr      = MathMax(r[i].high - r[i].low,
+                           MathMax(MathAbs(r[i].high - r[i - 1].close), MathAbs(r[i].low - r[i - 1].close)));
+      }
+      if(i < 14)
+      {
+         trSum += tr;
+         atr[i] = trSum / (i + 1);
+      }
+      else
+         atr[i] = (atr[i - 1] * 13.0 + tr) / 14.0;
+
+      rsi[i] = 50.0;
+      if(i >= 1)
+      {
+         double ch = r[i].close - r[i - 1].close;
+         double up = MathMax(ch, 0.0), dn = MathMax(-ch, 0.0);
+         if(i <= 14)
+         {
+            ag += up / 14.0;
+            al += dn / 14.0;
+         }
+         else
+         {
+            ag = (ag * 13.0 + up) / 14.0;
+            al = (al * 13.0 + dn) / 14.0;
+         }
+         if(i >= 14)
+            rsi[i] = (al <= 0.0) ? 100.0 : 100.0 - 100.0 / (1.0 + ag / al);
+      }
+   }
+}
+
+// Fitur candle ke-i (semua dari candle yang sudah close, dinormalkan dengan ATR)
+bool PredFeatures(const MqlRates &r[], const int i, const double &atr[], const double &e21[], const double &e100[],
+                  const double &rsi[], double &x[])
+{
+   double a = atr[i];
+   if(i < 120 || a <= 0.0)
+      return false;
+   double hh = r[i].high, ll = r[i].low, va = 0.0;
+   for(int k = i - 11; k < i; k++)
+   {
+      hh = MathMax(hh, r[k].high);
+      ll = MathMin(ll, r[k].low);
+   }
+   for(int k = i - 20; k < i; k++)
+      va += (double)r[k].tick_volume;
+   va /= 20.0;
+   double o = r[i].open, c = r[i].close, body = c - o;
+   double sg = (body > 0.0) ? 1.0 : ((body < 0.0) ? -1.0 : 0.0);
+   long   gmt = (long)r[i].time - GmtOffset();
+   int    hr  = (int)((((gmt % 86400) + 86400) % 86400) / 3600);
+
+   x[0]  = (c - r[i - 1].close) / a;                 // gerak candle terakhir
+   x[1]  = (c - r[i - 3].close) / a;                 // gerak 3 candle
+   x[2]  = (c - r[i - 12].close) / a / 2.0;          // gerak 12 candle (1 jam di M5)
+   x[3]  = body / a;                                 // badan candle
+   x[4]  = (r[i].high - MathMax(o, c)) / a;          // ekor atas
+   x[5]  = (MathMin(o, c) - r[i].low) / a;           // ekor bawah
+   x[6]  = (c - e21[i]) / a;                         // jarak dari EMA21
+   x[7]  = (e21[i] - e21[i - 3]) / a;                // kemiringan EMA21
+   x[8]  = (rsi[i] - 50.0) / 25.0;                   // RSI
+   x[9]  = (hh > ll) ? 2.0 * (c - ll) / (hh - ll) - 1.0 : 0.0; // posisi dalam range 12 candle
+   x[10] = sg * MathLog(MathMax((double)r[i].tick_volume, 1.0) / MathMax(va, 1.0)); // lonjakan volume
+   x[11] = (e21[i] - e100[i]) / a / 2.0;             // tren pendek vs panjang
+   x[12] = MathSin(2.0 * M_PI * hr / 24.0);          // jam (GMT)
+   x[13] = MathCos(2.0 * M_PI * hr / 24.0);
+   for(int k = 0; k < PF; k++)
+      x[k] = MathMax(-4.0, MathMin(4.0, x[k]));
+   return true;
+}
+
+double PredProb(const double &x[])
+{
+   double z = gPB;
+   for(int k = 0; k < PF; k++)
+      z += gPW[k] * x[k];
+   z = MathMax(-30.0, MathMin(30.0, z));
+   return 1.0 / (1.0 + MathExp(-z));
+}
+
+void PredLearn(const double &x[], const double p, const int y)
+{
+   double g = p - y;
+   for(int k = 0; k < PF; k++)
+      gPW[k] -= PRED_LR * (g * x[k] + PRED_L2 * gPW[k]);
+   gPB -= PRED_LR * g;
+   gPredTrained++;
+}
+
+void PredRecord(const double p, const int y)
+{
+   gPredHit[gPredPos]  = (uchar)(((p >= 0.5) == (y == 1)) ? 1 : 0);
+   gPredConf[gPredPos] = (uchar)((MathAbs(p - 0.5) >= 0.05) ? 1 : 0);
+   gPredPos = (gPredPos + 1) % PRED_WIN;
+   if(gPredN < PRED_WIN)
+      gPredN++;
+}
+
+// Akurasi (%) dari m tebakan terakhir; confOnly = hanya tebakan yang yakin (>= 55%)
+double PredAcc(const int m, const bool confOnly, int &cnt)
+{
+   cnt = 0;
+   int hits = 0;
+   for(int k = 0; k < m && k < gPredN; k++)
+   {
+      int ix = (gPredPos - 1 - k + PRED_WIN) % PRED_WIN;
+      if(confOnly && gPredConf[ix] == 0)
+         continue;
+      cnt++;
+      hits += gPredHit[ix];
+   }
+   return (cnt > 0) ? 100.0 * hits / cnt : 0.0;
+}
+
+bool PredProven()
+{
+   int    cnt;
+   double acc = PredAcc(PRED_WIN, false, cnt);
+   return (gPredReady && cnt >= 1000 && acc >= InpPredMinAcc);
+}
+
+int PredLoad(const int count, MqlRates &r[], double &atr[], double &e21[], double &e100[], double &rsi[])
+{
+   ArraySetAsSeries(r, false);
+   int n = CopyRates(_Symbol, InpMomTF, 1, count, r);
+   if(n <= 0)
+      return 0;
+   PredSeries(r, n, atr, e21, e100, rsi);
+   return n;
+}
+
+// Tebak candle yang sedang berjalan, dari candle terakhir yang sudah close
+void PredMake(const MqlRates &r[], const int last, const double &atr[], const double &e21[], const double &e100[],
+              const double &rsi[])
+{
+   gPredHas = false;
+   double x[PF];
+   if(!PredFeatures(r, last, atr, e21, e100, rsi, x))
+      return;
+   ArrayCopy(gPredX, x);
+   gPredP    = PredProb(x);
+   gPredBase = r[last].close;
+   gPredAtr  = atr[last];
+   datetime cur = iTime(_Symbol, InpMomTF, 0);
+   gPredBar  = (cur > r[last].time) ? cur : (datetime)((long)r[last].time + PeriodSeconds(InpMomTF));
+   gPredHas  = true;
+   gPredNote = StringFormat("candle %s berikutnya %s %.0f%%", TfName(InpMomTF), (gPredP >= 0.5) ? "NAIK" : "TURUN",
+                            100.0 * MathMax(gPredP, 1.0 - gPredP));
+}
+
+// Latih ulang dari histori: tiap candle ditebak dulu, baru model belajar dari jawabannya
+void PredTrain()
+{
+   MqlRates r[];
+   double   atr[], e21[], e100[], rsi[];
+   int n = PredLoad((int)MathMax(2000, InpPredBars), r, atr, e21, e100, rsi);
+   if(n < 1500)
+   {
+      gPredNote = StringFormat("menunggu histori candle %s (%d/1500)", TfName(InpMomTF), (int)MathMax(n, 0));
+      return;
+   }
+   ArrayInitialize(gPW, 0.0);
+   gPB          = 0.0;
+   gPredTrained = 0;
+   gPredN       = 0;
+   gPredPos     = 0;
+   double x[PF];
+   for(int i = 120; i < n - 1; i++)
+   {
+      if(!PredFeatures(r, i, atr, e21, e100, rsi, x))
+         continue;
+      double mv = r[i + 1].close - r[i].close;
+      if(MathAbs(mv) < 0.05 * atr[i])
+         continue; // candle datar tidak dihitung
+      int    y = (mv > 0.0) ? 1 : 0;
+      double p = PredProb(x);
+      if(gPredTrained >= PRED_WARM)
+         PredRecord(p, y);
+      PredLearn(x, p, y);
+   }
+   gPredReady = true;
+   PredMake(r, n - 1, atr, e21, e100, rsi);
+   int    cnt;
+   double acc = PredAcc(PRED_WIN, false, cnt);
+   PrintFormat("Model prediksi %s dilatih dari %d candle: akurasi uji %.1f%% dari %d tebakan terakhir",
+               TfName(InpMomTF), gPredTrained, acc, cnt);
+}
+
+void PredOnNewBar()
+{
+   if(!InpPredict)
+      return;
+   if(!gPredReady)
+   {
+      PredTrain();
+      return;
+   }
+   MqlRates r[];
+   double   atr[], e21[], e100[], rsi[];
+   int n = PredLoad(400, r, atr, e21, e100, rsi);
+   if(n < 200)
+      return;
+   int last = n - 1;
+   // Candle yang ditebak sudah close: nilai tebakannya, lalu belajar
+   if(gPredHas && r[last].time == gPredBar)
+   {
+      double mv = r[last].close - gPredBase;
+      if(MathAbs(mv) >= 0.05 * gPredAtr)
+      {
+         int y = (mv > 0.0) ? 1 : 0;
+         PredRecord(gPredP, y);
+         PredLearn(gPredX, gPredP, y);
+      }
+   }
+   PredMake(r, last, atr, e21, e100, rsi);
+}
+
+// false bila tebakan candle berikutnya berlawanan dengan arah entry (hanya bila model terbukti)
+bool PredAllows(const int dir, string &why)
+{
+   why = "";
+   if(!InpPredict || !InpPredFilter || !gPredHas || !PredProven())
+      return true;
+   if(gPredBar != iTime(_Symbol, InpMomTF, 0))
+      return true; // tebakan sudah kedaluwarsa
+   bool ok = (dir > 0) ? (gPredP >= 0.5) : (gPredP <= 0.5);
+   if(!ok)
+      why = "tebakan " + gPredNote;
+   return ok;
+}
+
+//==================================================================
+// BELAJAR DARI HASIL SENDIRI
+// Tiap trade bot yang sudah tutup diukur dalam R (hasil dibagi risiko awal:
+// +0.35R = TP kecil, -1R = kena SL penuh). Rata-ratanya dihitung per kondisi
+// (mesin entry, arah, sesi, posisi terhadap tren). Kondisi yang terbukti
+// sering rugi dapat lot lebih kecil; data diambil dari histori akun, jadi
+// "ingatan" ini tetap ada walau MT5/VPS di-restart.
+//==================================================================
+void PushIdx(int &a[], const int v)
+{
+   int n = ArraySize(a);
+   ArrayResize(a, n + 1);
+   a[n] = v;
+}
+
+int EngineIdx(const string name)
+{
+   if(name == "Skor")
+      return 0;
+   if(name == "Momentum")
+      return 1;
+   if(name == "Pullback")
+      return 2;
+   return -1;
+}
+
+int EngineOfTag(const string tag)
+{
+   if(tag == "SKOR ")
+      return 0;
+   if(tag == "MOM ")
+      return 1;
+   return 2;
+}
+
+// Sesi menurut jam GMT: Asia 00-07, London 07-12, New York 12-17, malam 17-24
+int SessionIdx(const datetime serverTime)
+{
+   long gmt = (long)serverTime - GmtOffset();
+   int  h   = (int)(((gmt % 86400) + 86400) % 86400 / 3600);
+   if(h < 7)
+      return 0;
+   if(h < 12)
+      return 1;
+   if(h < 17)
+      return 2;
+   return 3;
+}
+
+// Kode tren di komentar order: t+ searah tren H1, t- melawan, t0 tren datar
+string TrendCode(const int dir)
+{
+   if(gTrendText == "NAIK")
+      return (dir > 0) ? "t+" : "t-";
+   if(gTrendText == "TURUN")
+      return (dir < 0) ? "t+" : "t-";
+   return "t0";
+}
+
+int TrendIdx(const string comment)
+{
+   if(StringFind(comment, " t+") >= 0)
+      return 0;
+   if(StringFind(comment, " t-") >= 0)
+      return 1;
+   if(StringFind(comment, " t0") >= 0)
+      return 2;
+   return -1;
+}
+
+void CtxList(const int eng, const int dir, const int ses, const int trd, int &idx[])
+{
+   ArrayResize(idx, 0);
+   if(eng >= 0)
+   {
+      PushIdx(idx, eng);
+      PushIdx(idx, 3 + eng * 2 + ((dir > 0) ? 0 : 1));
+   }
+   if(ses >= 0)
+      PushIdx(idx, 9 + ses);
+   if(trd >= 0)
+      PushIdx(idx, 13 + trd);
+}
+
+// Rata-rata R yang "disusutkan" ke 0: sedikit trade = belum dipercaya penuh
+double LearnEdge(const int c)
+{
+   return gLCSumR[c] / (gLCN[c] + LEARN_PRIOR);
+}
+
+// 0 = data belum cukup, 1 = normal, 2 = hati-hati (lot separuh), 3 = lemah (lot minimum)
+int LearnLevel(const int c)
+{
+   if(gLCN[c] < InpLearnMinTrades)
+      return 0;
+   double e = LearnEdge(c);
+   if(e <= InpLearnWeakR)
+      return 3;
+   if(e < InpLearnCautionR)
+      return 2;
+   return 1;
+}
+
+void LearnRefresh()
+{
+   if(!InpLearn)
+      return;
+   datetime now = TimeCurrent();
+   if(gLearnDeals >= 0 && (long)now - (long)gLearnAt < 60)
+      return;
+   gLearnAt = now;
+   if(!HistorySelect(now - (long)InpLearnDays * 86400, now + 60))
+      return;
+   int total = HistoryDealsTotal();
+   if(total == gLearnDeals)
+      return;
+   gLearnDeals = total;
+
+   ArrayInitialize(gLCN, 0);
+   ArrayInitialize(gLCWin, 0);
+   ArrayInitialize(gLCSumR, 0.0);
+   gLearnTrades = 0;
+
+   long     inPos[];
+   datetime inTime[];
+   double   inPrice[], inSL[];
+   int      inDir[];
+   string   inCm[];
+   int      ni = 0;
+   for(int i = 0; i < total; i++)
+   {
+      ulong t = HistoryDealGetTicket(i);
+      if(t == 0 || !IsMyDeal(t))
+         continue;
+      ENUM_DEAL_ENTRY e = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(t, DEAL_ENTRY);
+      if(e == DEAL_ENTRY_IN)
+      {
+         ArrayResize(inPos, ni + 1, 64);
+         ArrayResize(inTime, ni + 1, 64);
+         ArrayResize(inPrice, ni + 1, 64);
+         ArrayResize(inSL, ni + 1, 64);
+         ArrayResize(inDir, ni + 1, 64);
+         ArrayResize(inCm, ni + 1, 64);
+         inPos[ni]   = HistoryDealGetInteger(t, DEAL_POSITION_ID);
+         inTime[ni]  = (datetime)HistoryDealGetInteger(t, DEAL_TIME);
+         inPrice[ni] = HistoryDealGetDouble(t, DEAL_PRICE);
+         inDir[ni]   = (HistoryDealGetInteger(t, DEAL_TYPE) == DEAL_TYPE_BUY) ? 1 : -1;
+         inCm[ni]    = HistoryDealGetString(t, DEAL_COMMENT);
+         ulong ord   = (ulong)HistoryDealGetInteger(t, DEAL_ORDER);
+         inSL[ni]    = (ord > 0) ? HistoryOrderGetDouble(ord, ORDER_SL) : 0.0;
+         ni++;
+         continue;
+      }
+      if(e != DEAL_ENTRY_OUT && e != DEAL_ENTRY_OUT_BY && e != DEAL_ENTRY_INOUT)
+         continue;
+      long pid = HistoryDealGetInteger(t, DEAL_POSITION_ID);
+      int  ix  = -1;
+      for(int q = ni - 1; q >= 0; q--)
+      {
+         if(inPos[q] == pid)
+         {
+            ix = q;
+            break;
+         }
+      }
+      if(ix < 0)
+         continue;
+
+      double net  = DealNet(t);
+      double vol  = HistoryDealGetDouble(t, DEAL_VOLUME);
+      double risk = 0.0;
+      if(inSL[ix] > 0.0)
+      {
+         double pnl = 0.0;
+         ENUM_ORDER_TYPE ot = (inDir[ix] > 0) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+         if(OrderCalcProfit(ot, _Symbol, vol, inPrice[ix], inSL[ix], pnl) && pnl < 0.0)
+            risk = -pnl;
+      }
+      if(risk <= 0.0)
+         risk = AccountInfoDouble(ACCOUNT_BALANCE) * InpRiskPerTradePct / 100.0;
+      if(risk <= 0.0)
+         continue;
+      double r = MathMax(-3.0, MathMin(3.0, net / risk));
+
+      int idx[];
+      CtxList(EngineIdx(TagFromComment(inCm[ix])), inDir[ix], SessionIdx(inTime[ix]), TrendIdx(inCm[ix]), idx);
+      for(int k = 0; k < ArraySize(idx); k++)
+      {
+         gLCN[idx[k]]++;
+         gLCSumR[idx[k]] += r;
+         if(net > 0.0)
+            gLCWin[idx[k]]++;
+      }
+      gLearnTrades++;
+   }
+
+   gScoreAdj = 0;
+   if(InpLearnScoreAdj && gLCN[0] >= InpLearnMinTrades)
+   {
+      double e = LearnEdge(0);
+      if(e <= InpLearnWeakR)
+         gScoreAdj = 2;
+      else if(e < InpLearnCautionR)
+         gScoreAdj = 1;
+      else if(e >= InpLearnGoodR && gLCN[0] >= 2 * InpLearnMinTrades)
+         gScoreAdj = -1;
+   }
+}
+
+// Pengali lot untuk sinyal ini: 1 = normal, 0.5 = hati-hati, 0 = lot minimum (uji coba)
+double LearnLotFactor(const int dir, const string tag, string &note)
+{
+   note = "";
+   if(!InpLearn)
+      return 1.0;
+   int idx[];
+   int trd = (TrendCode(dir) == "t+") ? 0 : ((TrendCode(dir) == "t-") ? 1 : 2);
+   CtxList(EngineOfTag(tag), dir, SessionIdx(TimeCurrent()), trd, idx);
+   int worst = 1, wc = -1;
+   for(int k = 0; k < ArraySize(idx); k++)
+   {
+      int lv = LearnLevel(idx[k]);
+      if(lv > worst)
+      {
+         worst = lv;
+         wc    = idx[k];
+      }
+   }
+   if(worst <= 1 || wc < 0)
+      return 1.0;
+   note = StringFormat("%s: %s rata-rata %+.2fR dari %d trade", (worst == 3) ? "lemah, lot minimum" : "hati-hati, lot separuh",
+                       gLCName[wc], LearnEdge(wc), gLCN[wc]);
+   return (worst == 3) ? 0.0 : 0.5;
+}
+
+//==================================================================
 // CEK SEBELUM ENTRY
 //==================================================================
 int CheckGates(const double atr, string &reason)
@@ -1008,6 +1574,31 @@ int CheckGates(const double atr, string &reason)
 //==================================================================
 // UKURAN LOT BERDASARKAN RISIKO
 //==================================================================
+double LotStep()
+{
+   double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   return (step > 0.0) ? step : SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+}
+
+// Lot terkecil yang dipakai bot: lot minimum broker atau InpMinLots (mana yang lebih besar)
+double LotMin()
+{
+   double step = LotStep();
+   double m    = MathMax(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN), InpMinLots);
+   if(step <= 0.0)
+      return m;
+   return NormalizeDouble(MathCeil(m / step - 1e-9) * step, VolumeDigits(step));
+}
+
+// Lot terbesar: InpMaxLots (0 = hanya batas broker), tidak pernah di bawah LotMin()
+double LotCap()
+{
+   double cap = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
+   if(InpMaxLots > 0.0)
+      cap = MathMin(cap, InpMaxLots);
+   return MathMax(cap, LotMin());
+}
+
 double CalcLots(const int dir, const double price, const double sl, string &why)
 {
    why = "";
@@ -1031,11 +1622,9 @@ double CalcLots(const int dir, const double price, const double sl, string &why)
    }
    double lossPerLot = -pnl;
 
-   double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
-   double maxLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
-   double step   = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
-   if(step <= 0.0)
-      step = minLot;
+   double minLot = LotMin();
+   double maxLot = LotCap();
+   double step   = LotStep();
 
    double lots = MathFloor(riskMoney / lossPerLot / step + 1e-9) * step;
    if(lots < minLot)
@@ -1097,7 +1686,19 @@ int OpenTrade(const int dir, const double atr, const string tag)
       return -1;
    }
 
-   string comment = "SGEA " + tag + DirName(dir);
+   // Hasil belajar: kondisi yang terbukti sering rugi dapat lot lebih kecil
+   string lnote;
+   double lf = LearnLotFactor(dir, tag, lnote);
+   if(lf < 1.0)
+   {
+      double minLot = LotMin();
+      double step   = LotStep();
+      double nl = (lf <= 0.0) ? minLot : MathMax(minLot, MathFloor(lots * lf / step + 1e-9) * step);
+      lots = NormalizeDouble(MathMin(lots, nl), VolumeDigits(step));
+   }
+   gLearnNote = lnote;
+
+   string comment = "SGEA " + tag + DirName(dir) + " " + TrendCode(dir);
    bool sent = (dir > 0) ? trade.Buy(lots, _Symbol, price, sl, tp, comment)
                          : trade.Sell(lots, _Symbol, price, sl, tp, comment);
    uint rc = trade.ResultRetcode();
@@ -1108,10 +1709,11 @@ int OpenTrade(const int dir, const double atr, const string tag)
       return 0;
    }
 
-   PrintFormat("ENTRY %s%s %.2f lot @ %s | SL %s | TP %s | ATR %s",
+   PrintFormat("ENTRY %s%s %.2f lot @ %s | SL %s | TP %s | ATR %s%s",
                tag, DirName(dir), lots, DoubleToString(price, _Digits), DoubleToString(sl, _Digits),
-               (tp > 0.0 ? DoubleToString(tp, _Digits) : "-"), DoubleToString(atr, _Digits));
-   gStatus = StringFormat("Entry %s%s %.2f lot", tag, DirName(dir), lots);
+               (tp > 0.0 ? DoubleToString(tp, _Digits) : "-"), DoubleToString(atr, _Digits),
+               (lnote != "" ? " | belajar: " + lnote : ""));
+   gStatus = StringFormat("Entry %s%s %.2f lot", tag, DirName(dir), lots) + (lnote != "" ? " (" + lnote + ")" : "");
    return 1;
 }
 
@@ -1131,6 +1733,13 @@ void TryExecuteSignal(const double atr)
       gStatus = "Sinyal " + DirName(gSignalDir) + " ditahan: " + reason;
       if(gate == GATE_BLOCK)
          gSignalDir = 0;
+      return;
+   }
+   if(!PredAllows(gSignalDir, reason))
+   {
+      gStatus = "Sinyal " + gSignalTag + DirName(gSignalDir) + " dilewati: " + reason;
+      Print(gStatus);
+      gSignalDir = 0;
       return;
    }
 
@@ -1276,7 +1885,7 @@ void UpdatePanel(const double atr)
    string minLotInfo = "-";
    if(atr > 0.0 && tick.ask > 0.0 && balance > 0.0)
    {
-      double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+      double minLot = LotMin();
       double slDist = SLDistance(atr);
       double pnl    = 0.0;
       if(OrderCalcProfit(ORDER_TYPE_BUY, _Symbol, minLot, tick.ask, tick.ask - slDist, pnl) && pnl < 0.0)
@@ -1300,6 +1909,16 @@ void UpdatePanel(const double atr)
                      closed + floating, ccy, entries, InpMaxEntriesDay, CountMyPositions(), InpMaxPositions);
    s += StringFormat("Risiko  : %.2f%% per trade (~%.2f %s)\n", InpRiskPerTradePct, balance * InpRiskPerTradePct / 100.0, ccy);
    s += "Lot min : " + minLotInfo + "\n";
+   s += StringFormat("Lot     : %.2f - %.2f per entry\n", LotMin(), LotCap());
+   if(InpPredict)
+   {
+      int    pc;
+      double pacc = PredAcc(PRED_WIN, false, pc);
+      s += "Tebakan : " + gPredNote + (pc > 0 ? StringFormat(" (akurasi %.1f%% dari %d, %s)", pacc, pc,
+                                         PredProven() ? "terbukti" : "belum terbukti") : "") + "\n";
+   }
+   if(InpLearn)
+      s += StringFormat("Belajar : %d trade dipelajari, ambang skor %+d\n", gLearnTrades, gScoreAdj);
    s += "Berita  : " + gNewsText + "\n";
    if(gHalted)
       s += "!!! KILL-SWITCH AKTIF - EA berhenti membuka posisi !!!\n";
@@ -1331,6 +1950,49 @@ string JNum(const double v, const int digits)
 }
 
 string JBool(const bool b) { return b ? "true" : "false"; }
+
+string PredJson()
+{
+   int    pc, rc, cc;
+   double acc  = PredAcc(PRED_WIN, false, pc);
+   double acc5 = PredAcc(500, false, rc);
+   double cacc = PredAcc(PRED_WIN, true, cc);
+   string j = ",\"pred\":{\"on\":" + JBool(InpPredict) + ",\"ready\":" + JBool(gPredReady && gPredHas);
+   j += ",\"tf\":" + JStr(TfName(InpMomTF)) + ",\"p\":" + JNum(gPredP, 3) + ",\"bar\":" + IntegerToString((long)gPredBar);
+   j += ",\"n\":" + IntegerToString(pc) + ",\"acc\":" + ((pc > 0) ? JNum(acc, 1) : "null");
+   j += ",\"n500\":" + IntegerToString(rc) + ",\"acc500\":" + ((rc > 0) ? JNum(acc5, 1) : "null");
+   j += ",\"confN\":" + IntegerToString(cc) + ",\"confAcc\":" + ((cc > 0) ? JNum(cacc, 1) : "null");
+   j += ",\"trained\":" + IntegerToString(gPredTrained) + ",\"proven\":" + JBool(PredProven());
+   j += ",\"minAcc\":" + JNum(InpPredMinAcc, 1) + ",\"filter\":" + JBool(InpPredFilter) + ",\"note\":" + JStr(gPredNote);
+   j += ",\"recent\":[";
+   for(int k = 0; k < 24 && k < gPredN; k++)
+   {
+      int ix = (gPredPos - 1 - k + PRED_WIN) % PRED_WIN;
+      if(k > 0)
+         j += ",";
+      j += IntegerToString(gPredHit[ix]);
+   }
+   return j + "]}";
+}
+
+string LearnJson()
+{
+   string j = ",\"learn\":{\"on\":" + JBool(InpLearn) + ",\"days\":" + IntegerToString(InpLearnDays);
+   j += ",\"min\":" + IntegerToString(InpLearnMinTrades) + ",\"trades\":" + IntegerToString(gLearnTrades);
+   j += ",\"scoreAdj\":" + IntegerToString(gScoreAdj) + ",\"note\":" + JStr(gLearnNote) + ",\"ctx\":[";
+   int m = 0;
+   for(int c = 0; c < LEARN_CTX; c++)
+   {
+      if(gLCN[c] <= 0)
+         continue;
+      if(m > 0)
+         j += ",";
+      j += "[" + JStr(gLCName[c]) + "," + IntegerToString(gLCN[c]) + "," + IntegerToString(gLCWin[c]);
+      j += "," + JNum(LearnEdge(c), 2) + "," + IntegerToString(LearnLevel(c)) + "]";
+      m++;
+   }
+   return j + "]}";
+}
 
 string BuildStatusJson()
 {
@@ -1369,9 +2031,7 @@ string BuildStatusJson()
    string j = "{\"v\":1,\"version\":\"" + EA_VERSION + "\"";
    j += ",\"time\":" + IntegerToString((long)TimeCurrent());
    // Selisih jam server terhadap GMT (detik), agar dashboard bisa menampilkan jam lokal (WIB)
-   long gmtOff = (long)TimeTradeServer() - (long)TimeGMT();
-   gmtOff = (long)MathRound(gmtOff / 900.0) * 900;
-   j += ",\"gmtOffset\":" + IntegerToString(gmtOff);
+   j += ",\"gmtOffset\":" + IntegerToString(GmtOffset());
    j += ",\"symbol\":" + JStr(_Symbol) + ",\"tf\":" + JStr(TfName(InpSignalTF)) + ",\"trendTf\":" + JStr(TfName(InpTrendTF));
    j += ",\"digits\":" + IntegerToString(d);
 
@@ -1428,7 +2088,9 @@ string BuildStatusJson()
       }
       j += "]}";
    }
-   j += ",\"estLots\":" + JNum(estLots, 2) + ",\"tpMoney\":" + JNum(tpMoney, 2) + ",\"slMoney\":" + JNum(slMoney, 2) + "}";
+   j += ",\"estLots\":" + JNum(estLots, 2) + ",\"tpMoney\":" + JNum(tpMoney, 2) + ",\"slMoney\":" + JNum(slMoney, 2);
+   j += ",\"minLots\":" + JNum(LotMin(), 2) + ",\"maxLots\":" + JNum(LotCap(), 2);
+   j += PredJson() + LearnJson() + "}";
 
    j += ",\"market\":{\"bid\":" + JNum(tick.bid, d) + ",\"ask\":" + JNum(tick.ask, d);
    j += ",\"spread\":" + JNum(tick.ask - tick.bid, d) + ",\"maxSpread\":" + JNum(MaxSpread(atr), d);
@@ -1770,6 +2432,7 @@ void OnTick()
    UpdateKillSwitch();
    ManagePositions(atr);
    CheckTimeExit();
+   LearnRefresh();
 
    if(IsWeekendWindow())
    {
@@ -1779,6 +2442,14 @@ void OnTick()
       gStatus = "Menjelang weekend: posisi EA ditutup, tidak entry";
       UpdatePanel(atr);
       return;
+   }
+
+   // Tebak arah candle berikutnya (dan nilai tebakan sebelumnya) di tiap candle baru
+   datetime pBar = iTime(_Symbol, InpMomTF, 0);
+   if(InpPredict && pBar > 0 && pBar != gLastPredBar)
+   {
+      gLastPredBar = pBar;
+      PredOnNewBar();
    }
 
    // Sinyal dihitung sekali per candle baru, dari candle yang baru saja close.

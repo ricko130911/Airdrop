@@ -345,6 +345,30 @@ if hist:
     show_trades(hist[:3], "Trade terakhir")
     if len(hist) > 3:
         print("   ... lihat semua dengan: sgea riwayat")
+if b.get("maxLots"):
+    print(f"Lot per entry   : {b.get('minLots')} - {b.get('maxLots')}")
+pr = b.get("pred")
+if pr:
+    label = f"Tebakan {pr.get('tf') or 'M5'}".ljust(16)
+    if pr.get("on") and pr.get("ready"):
+        p_up = pr.get("p") or 0.5
+        hhmm = time.strftime("%H:%M", time.gmtime(local(pr.get("bar") or 0)))
+        print(f"{label}: {'NAIK' if p_up >= 0.5 else 'TURUN'} {round(max(p_up, 1 - p_up) * 100)}% untuk candle {hhmm} {TZ}")
+    else:
+        print(f"{label}: {'mati' if not pr.get('on') else (pr.get('note') or 'sedang belajar')}")
+    if pr.get("n"):
+        print(f"   akurasi {pr.get('acc')}% dari {pr.get('n')} tebakan uji"
+              + (f", saat yakin {pr.get('confAcc')}%" if pr.get("confAcc") is not None else "")
+              + (" -> terbukti, entry berlawanan ditahan" if pr.get("proven") and pr.get("filter")
+                 else " -> terbukti" if pr.get("proven") else " -> belum terbukti, belum menahan entry"))
+ln = b.get("learn")
+if ln and ln.get("on"):
+    adj = ln.get("scoreAdj") or 0
+    print(f"Belajar         : {ln.get('trades', 0)} trade dipelajari ({ln.get('days')} hari)"
+          + (f", ambang skor {adj:+d}" if adj else "")
+          + ("" if ln.get("trades", 0) >= (ln.get("min") or 6) else f", menyesuaikan setelah {ln.get('min')} trade per kondisi"))
+    for c in sorted([c for c in ln.get("ctx", []) if c[4] in (2, 3)], key=lambda c: c[3])[:4]:
+        print(f"   {'lemah (lot minimum)' if c[4] == 3 else 'hati-hati (lot separuh)'}: {c[0]}, rata-rata {c[3]:+.2f}R dari {c[1]} trade")
 print(f"Algo Trading    : {'aktif' if b.get('algo') else 'MATI'}")
 print(f"Status bot      : {b.get('status')}")
 print(f"Data terakhir   : {int(age)} detik lalu" + ("  << MT5/EA mungkin berhenti, cek: sgea log" if age > 30 else ""))
