@@ -7,8 +7,8 @@
 //| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
 //+------------------------------------------------------------------+
 #property copyright   "SmartGoldEA"
-#property version     "1.15"
-#property description "Trend-pullback M15 + momentum breakout M5, TP cepat $3-5 (EMA, RSI, ADX, ATR, volume)."
+#property version     "1.16"
+#property description "Pullback M15 + momentum M5 + skor candle M5, TP cepat $3-5 (EMA, RSI, ADX, ATR, volume)."
 #property description "Risiko % per trade, batas rugi harian, kill-switch drawdown,"
 #property description "filter spread/sesi/berita, break-even dan trailing stop."
 #property description "Mengirim status ke dashboard web (file sgea_status.json)."
@@ -16,7 +16,7 @@
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
 
-#define EA_VERSION "1.15"
+#define EA_VERSION "1.16"
 
 // TP kecil gampang termakan spread dan harga yang sudah lari, jadi keduanya dibatasi relatif ke jarak TP
 #define SPREAD_MAX_TP 0.20 // spread maks 20% dari jarak TP
@@ -35,14 +35,14 @@ enum ENUM_SGEA_DIR
 // nilai input lama di profil chart, jadi nama lama akan memakai nilai lama.
 //==================================================================
 input group "=== Risiko ==="
-input double InpRiskPercent         = 1.0;    // Risiko per trade (% balance)
+input double InpRiskPerTradePct     = 0.5;    // Risiko per trade (% balance)
 input bool   InpAllowMinLotOverRisk = false;  // Boleh pakai lot minimum walau risikonya melebihi batas?
 input double InpMaxDailyLossPct     = 3.0;    // Batas rugi harian (% balance awal hari, 0 = mati)
 input double InpMaxDrawdownPct      = 20.0;   // Kill-switch: berhenti bila equity turun X% dari puncak (0 = mati)
 input int    InpMaxPositions        = 1;      // Maks posisi EA terbuka bersamaan
-input int    InpMaxEntriesPerDay    = 10;     // Maks entry per hari (0 = tanpa batas)
+input int    InpMaxEntriesDay       = 30;     // Maks entry per hari (0 = tanpa batas)
 input int    InpMaxConsecLosses     = 3;      // Jeda setelah N kali rugi beruntun (0 = mati)
-input int    InpCooldownHours       = 6;      // Lama jeda setelah rugi beruntun (jam)
+input int    InpCooldownMinutes     = 120;    // Lama jeda setelah rugi beruntun (menit)
 
 input group "=== Arah & mode ==="
 input ENUM_SGEA_DIR InpDirection    = SGEA_DIR_BOTH; // Arah trading
@@ -58,6 +58,12 @@ input double InpMomVolMult          = 1.2;    // Tick volume minimal x rata-rata
 input double InpMomRSIBuyMax        = 75.0;   // RSI maks untuk BUY momentum (min 55)
 input double InpMomRSISellMin       = 25.0;   // RSI min untuk SELL momentum (maks 45)
 input double InpMomMaxExtATR        = 1.5;    // Close maks sejauh ini dari EMA21 TF momentum (x ATR)
+
+input group "=== Skor candle (paling agresif) ==="
+input bool   InpUseScore            = true;   // Entry dari skor candle TF momentum (membaca beberapa candle terakhir)
+input int    InpScoreEntry          = 6;      // Skor minimal untuk entry (maks 11)
+input int    InpScoreIdle           = 4;      // Skor minimal bila sudah lama tanpa entry
+input int    InpIdleMinutes         = 30;     // Menit tanpa entry sebelum ambang skor diturunkan (0 = mati)
 
 input group "=== Strategi (trend pullback) ==="
 input ENUM_TIMEFRAMES InpSignalTF   = PERIOD_M15; // Timeframe sinyal
@@ -156,6 +162,12 @@ string   gMRText[MR_COUNT] = {"data belum siap", "belum breakout", "lawan arah E
 int      gMRCount[MR_COUNT];
 datetime gMRDay     = 0;
 int      gMomReason = MR_DATA;
+
+#define SCORE_MAX 11
+string   gScoreNote = "menunggu candle baru";
+int      gScoreVal  = 0;
+int      gScoreNeed = 0;
+datetime gStartTime = 0;
 
 string   gStatus    = "Menunggu candle baru...";
 string   gTrendText = "-";
@@ -729,6 +741,154 @@ void RadarAdd(const int reason)
       gMRCount[reason]++;
 }
 
+// Waktu entry EA terakhir (dari histori), untuk menurunkan ambang skor bila lama tanpa entry
+datetime LastEntryTime()
+{
+   datetime now = TimeCurrent();
+   if(!HistorySelect(now - 7 * 86400, now + 60))
+      return 0;
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+   {
+      ulong t = HistoryDealGetTicket(i);
+      if(t == 0 || !IsMyDeal(t))
+         continue;
+      if((ENUM_DEAL_ENTRY)HistoryDealGetInteger(t, DEAL_ENTRY) == DEAL_ENTRY_IN)
+         return (datetime)HistoryDealGetInteger(t, DEAL_TIME);
+   }
+   return 0;
+}
+
+int ScoreNeed()
+{
+   if(InpIdleMinutes <= 0)
+      return InpScoreEntry;
+   datetime last = LastEntryTime();
+   datetime ref  = (last > 0) ? last : gStartTime;
+   return ((long)TimeCurrent() - (long)ref >= (long)InpIdleMinutes * 60) ? InpScoreIdle : InpScoreEntry;
+}
+
+// Skor candle: membaca 4 candle terakhir di TF momentum dan menjumlahkan faktor yang
+// mendukung BUY (+) atau SELL (-). Entry bila |skor| >= ambang dan searah EMA TF sinyal.
+int ComputeScoreSignal(const int need, double &refPrice, int &score, string &note)
+{
+   refPrice = 0.0;
+   score    = 0;
+   double fast = GetBuffer(hFastEMA, 0, 1);
+   double slow = GetBuffer(hSlowEMA, 0, 1);
+   double ema  = GetBuffer(hMomEMA, 0, 1);
+   double ema3 = GetBuffer(hMomEMA, 0, 4);
+   double rsi  = GetBuffer(hMomRSI, 0, 1);
+   double atrM = GetBuffer(hMomATR, 0, 1);
+   if(fast == EMPTY_VALUE || slow == EMPTY_VALUE || ema == EMPTY_VALUE || ema3 == EMPTY_VALUE ||
+      rsi == EMPTY_VALUE || atrM == EMPTY_VALUE || atrM <= 0.0)
+   {
+      note = "data belum siap";
+      return 0;
+   }
+   MqlRates r[];
+   ArraySetAsSeries(r, true);
+   if(CopyRates(_Symbol, InpMomTF, 1, 4, r) != 4)
+   {
+      note = "data candle belum siap";
+      return 0;
+   }
+   double o = r[0].open, h = r[0].high, l = r[0].low, c = r[0].close;
+   double rng = h - l, body = MathAbs(c - o);
+
+   int    sc = 0;
+   string up = "", dn = ""; // faktor pendukung BUY / SELL
+
+   // 1. Arah EMA TF sinyal (bobot 2)
+   if(fast > slow)      { sc += 2; up += ", EMA " + TfName(InpSignalTF) + " naik"; }
+   else if(fast < slow) { sc -= 2; dn += ", EMA " + TfName(InpSignalTF) + " turun"; }
+   // 2. Tren besar (dihitung modul pullback)
+   if(gTrendText == "NAIK")       { sc++; up += ", tren " + TfName(InpTrendTF) + " naik"; }
+   else if(gTrendText == "TURUN") { sc--; dn += ", tren " + TfName(InpTrendTF) + " turun"; }
+   // 3. Harga terhadap EMA21
+   if(c > ema)      { sc++; up += ", di atas EMA"; }
+   else if(c < ema) { sc--; dn += ", di bawah EMA"; }
+   // 4. Kemiringan EMA21 (3 candle)
+   if(ema - ema3 > 0.1 * atrM)      { sc++; up += ", EMA menanjak"; }
+   else if(ema3 - ema > 0.1 * atrM) { sc--; dn += ", EMA menurun"; }
+   // 5. Struktur harga dibanding 2 candle sebelumnya
+   if(h > r[2].high && l > r[2].low)      { sc++; up += ", higher high"; }
+   else if(h < r[2].high && l < r[2].low) { sc--; dn += ", lower low"; }
+   // 6. Candle terakhir kuat dan ditutup dekat ujungnya
+   if(rng > 0.0 && body >= 0.3 * atrM)
+   {
+      if(c > o && (h - c) <= rng / 3.0)      { sc++; up += ", candle bullish kuat"; }
+      else if(c < o && (c - l) <= rng / 3.0) { sc--; dn += ", candle bearish kuat"; }
+   }
+   // 7. Pola candle: engulfing atau pin bar
+   double po = r[1].open, pc = r[1].close;
+   double lowWick = MathMin(o, c) - l, upWick = h - MathMax(o, c);
+   bool bullPat = (pc < po && c > o && c >= po && o <= pc) ||
+                  (rng > 0.0 && lowWick >= 2.0 * body && lowWick >= 0.5 * rng);
+   bool bearPat = (pc > po && c < o && c <= po && o >= pc) ||
+                  (rng > 0.0 && upWick >= 2.0 * body && upWick >= 0.5 * rng);
+   if(bullPat && !bearPat)      { sc++; up += ", pola pantulan naik"; }
+   else if(bearPat && !bullPat) { sc--; dn += ", pola pantulan turun"; }
+   // 8. Momentum 3 candle
+   double mom = c - r[3].close;
+   if(mom >= 0.5 * atrM)       { sc++; up += ", momentum naik"; }
+   else if(mom <= -0.5 * atrM) { sc--; dn += ", momentum turun"; }
+   // 9. RSI
+   if(rsi > 55.0)      { sc++; up += ", RSI kuat"; }
+   else if(rsi < 45.0) { sc--; dn += ", RSI lemah"; }
+   // 10. Lonjakan volume searah candle terakhir
+   long v[];
+   ArraySetAsSeries(v, true);
+   if(CopyTickVolume(_Symbol, InpMomTF, 1, 21, v) == 21)
+   {
+      double avg = 0.0;
+      for(int k = 1; k <= 20; k++)
+         avg += (double)v[k];
+      avg /= 20.0;
+      if(avg > 0.0 && (double)v[0] >= 1.1 * avg)
+      {
+         if(c > o)      { sc++; up += ", volume beli"; }
+         else if(c < o) { sc--; dn += ", volume jual"; }
+      }
+   }
+
+   score = sc;
+   int    asc  = (sc < 0) ? -sc : sc;
+   int    dir  = (sc > 0) ? 1 : ((sc < 0) ? -1 : 0);
+   string side = (dir > 0) ? "BUY" : ((dir < 0) ? "SELL" : "netral");
+   note = StringFormat("%s %d/%d (perlu %d)", side, asc, SCORE_MAX, need);
+   if(dir == 0 || asc < need)
+      return 0;
+
+   // Veto: jangan melawan EMA tren, jangan kejar harga yang sudah jenuh atau spike
+   if((dir > 0) ? (fast <= slow) : (fast >= slow))
+   {
+      note += ", lawan arah EMA " + TfName(InpSignalTF);
+      return 0;
+   }
+   if((dir > 0) ? (rsi > 78.0) : (rsi < 22.0))
+   {
+      note += ", RSI sudah jenuh";
+      return 0;
+   }
+   if(rng > InpMomMaxRangeATR * atrM)
+   {
+      note += ", candle spike";
+      return 0;
+   }
+   if(MathAbs(c - ema) > 2.0 * atrM)
+   {
+      note += ", harga terlalu jauh dari EMA";
+      return 0;
+   }
+
+   string why = (dir > 0) ? up : dn;
+   if(StringLen(why) > 2)
+      why = StringSubstr(why, 2);
+   refPrice = c;
+   note = StringFormat("Sinyal %s skor %d/%d: %s", side, asc, SCORE_MAX, why);
+   return dir;
+}
+
 //==================================================================
 // CEK SEBELUM ENTRY
 //==================================================================
@@ -782,7 +942,7 @@ int CheckGates(const double atr, string &reason)
       reason = "Batas rugi harian tercapai, lanjut besok";
       return GATE_BLOCK;
    }
-   if(InpMaxEntriesPerDay > 0 && entries >= InpMaxEntriesPerDay)
+   if(InpMaxEntriesDay > 0 && entries >= InpMaxEntriesDay)
    {
       reason = "Batas jumlah entry harian tercapai";
       return GATE_BLOCK;
@@ -791,7 +951,7 @@ int CheckGates(const double atr, string &reason)
    {
       datetime lastLoss;
       int losses = ConsecutiveLosses(lastLoss);
-      datetime resume = lastLoss + InpCooldownHours * 3600;
+      datetime resume = lastLoss + InpCooldownMinutes * 60;
       if(losses >= InpMaxConsecLosses && TimeCurrent() < resume)
       {
          reason = StringFormat("Jeda setelah %d rugi beruntun, lanjut %s", losses, TimeToString(resume, TIME_DATE | TIME_MINUTES));
@@ -823,7 +983,7 @@ double CalcLots(const int dir, const double price, const double sl, string &why)
 {
    why = "";
    double balance   = AccountInfoDouble(ACCOUNT_BALANCE);
-   double riskMoney = balance * InpRiskPercent / 100.0;
+   double riskMoney = balance * InpRiskPerTradePct / 100.0;
    string ccy       = AccountInfoString(ACCOUNT_CURRENCY);
    ENUM_ORDER_TYPE type = (dir > 0) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
 
@@ -855,7 +1015,7 @@ double CalcLots(const int dir, const double price, const double sl, string &why)
       if(!InpAllowMinLotOverRisk)
       {
          why = StringFormat("saldo terlalu kecil: lot minimum %.2f berisiko %.2f %s (%.1f%% balance), batas Anda %.2f %s (%.1f%%)",
-                            minLot, riskAtMin, ccy, 100.0 * riskAtMin / balance, riskMoney, ccy, InpRiskPercent);
+                            minLot, riskAtMin, ccy, 100.0 * riskAtMin / balance, riskMoney, ccy, InpRiskPerTradePct);
          return 0.0;
       }
       lots = minLot;
@@ -1093,12 +1253,13 @@ void UpdatePanel(const double atr)
       if(OrderCalcProfit(ORDER_TYPE_BUY, _Symbol, minLot, tick.ask, tick.ask - slDist, pnl) && pnl < 0.0)
          minLotInfo = StringFormat("SL ~%s -> lot %.2f berisiko %.2f %s (%.1f%% balance)%s",
                                    DoubleToString(slDist, _Digits), minLot, -pnl, ccy, -100.0 * pnl / balance,
-                                   (-pnl > balance * InpRiskPercent / 100.0 && !InpAllowMinLotOverRisk) ? "  >> TERLALU BESAR, EA tidak akan entry" : "");
+                                   (-pnl > balance * InpRiskPerTradePct / 100.0 && !InpAllowMinLotOverRisk) ? "  >> TERLALU BESAR, EA tidak akan entry" : "");
    }
 
    string s = "";
    s += "SmartGoldEA v" + EA_VERSION + "  |  " + _Symbol + "  " + TfName(InpSignalTF) + "\n";
-   s += "Mode    : " + (InpUseMomentum ? "agresif (pullback " + TfName(InpSignalTF) + " + momentum " + TfName(InpMomTF) + ")" : "pullback " + TfName(InpSignalTF))
+   s += "Mode    : pullback " + TfName(InpSignalTF) + (InpUseMomentum ? " + momentum " + TfName(InpMomTF) : "")
+      + (InpUseScore ? " + skor candle " + TfName(InpMomTF) : "")
       + ", " + DirModeText() + "\n";
    s += "Status  : " + gStatus + "\n";
    s += "Tren " + TfName(InpTrendTF) + " : " + gTrendText + "\n";
@@ -1107,8 +1268,8 @@ void UpdatePanel(const double atr)
    s += "TP / SL : " + (TPDistance(atr) > 0.0 ? DoubleToString(TPDistance(atr), _Digits) : "-") + " / "
       + DoubleToString(SLDistance(atr), _Digits) + " (jarak harga dari entry)\n";
    s += StringFormat("Hari ini: P/L %.2f %s | entry %d/%d | posisi %d/%d\n",
-                     closed + floating, ccy, entries, InpMaxEntriesPerDay, CountMyPositions(), InpMaxPositions);
-   s += StringFormat("Risiko  : %.2f%% per trade (~%.2f %s)\n", InpRiskPercent, balance * InpRiskPercent / 100.0, ccy);
+                     closed + floating, ccy, entries, InpMaxEntriesDay, CountMyPositions(), InpMaxPositions);
+   s += StringFormat("Risiko  : %.2f%% per trade (~%.2f %s)\n", InpRiskPerTradePct, balance * InpRiskPerTradePct / 100.0, ccy);
    s += "Lot min : " + minLotInfo + "\n";
    s += "Berita  : " + gNewsText + "\n";
    if(gHalted)
@@ -1199,7 +1360,7 @@ string BuildStatusJson()
    j += ",\"signal\":" + IntegerToString(gSignalDir);
    j += ",\"session\":" + JBool(InSession()) + ",\"trade24h\":" + JBool(InpTrade24h);
    j += ",\"weekend\":" + JBool(IsWeekendWindow());
-   j += ",\"riskPct\":" + JNum(InpRiskPercent, 2);
+   j += ",\"riskPct\":" + JNum(InpRiskPerTradePct, 2);
    j += ",\"maxDailyLossPct\":" + JNum(InpMaxDailyLossPct, 2);
    j += ",\"maxDDPct\":" + JNum(InpMaxDrawdownPct, 2);
    j += ",\"peak\":" + JNum(peak, 2);
@@ -1208,6 +1369,13 @@ string BuildStatusJson()
    j += ",\"maxPositions\":" + IntegerToString(InpMaxPositions);
    j += ",\"slDist\":" + JNum(slD, d) + ",\"tpDist\":" + JNum(tpD, d);
    j += ",\"momentum\":" + JBool(InpUseMomentum) + ",\"momTf\":" + JStr(TfName(InpMomTF));
+   if(InpUseScore)
+   {
+      j += ",\"score\":{\"value\":" + IntegerToString(gScoreVal) + ",\"max\":" + IntegerToString(SCORE_MAX);
+      j += ",\"need\":" + IntegerToString(gScoreNeed > 0 ? gScoreNeed : InpScoreEntry);
+      j += ",\"entry\":" + IntegerToString(InpScoreEntry) + ",\"idle\":" + IntegerToString(InpScoreIdle);
+      j += ",\"idleMin\":" + IntegerToString(InpIdleMinutes) + "}";
+   }
    j += ",\"direction\":" + JStr(DirModeText()) + ",\"maxHoldMin\":" + IntegerToString(InpMaxHoldMinutes);
    if(InpUseMomentum)
    {
@@ -1234,7 +1402,7 @@ string BuildStatusJson()
    j += ",\"atr\":" + JNum(atr, d) + "}";
 
    j += ",\"today\":{\"closed\":" + JNum(closed, 2) + ",\"floating\":" + JNum(floating, 2);
-   j += ",\"entries\":" + IntegerToString(entries) + ",\"maxEntries\":" + IntegerToString(InpMaxEntriesPerDay);
+   j += ",\"entries\":" + IntegerToString(entries) + ",\"maxEntries\":" + IntegerToString(InpMaxEntriesDay);
    j += ",\"dayStartBalance\":" + JNum(balance - closed, 2) + "}";
 
    // Semua posisi di akun (posisi manual ditandai bot=false)
@@ -1409,9 +1577,9 @@ void ReleaseLock()
 //==================================================================
 int OnInit()
 {
-   if(InpRiskPercent <= 0.0 || InpRiskPercent > 5.0)
+   if(InpRiskPerTradePct <= 0.0 || InpRiskPerTradePct > 5.0)
    {
-      Print("InpRiskPercent harus di antara 0 dan 5");
+      Print("InpRiskPerTradePct harus di antara 0 dan 5");
       return INIT_PARAMETERS_INCORRECT;
    }
    if(InpFastEMA >= InpSlowEMA)
@@ -1428,6 +1596,11 @@ int OnInit()
       (InpTPMinPrice > 0.0 && InpTPMaxPrice > 0.0 && InpTPMinPrice > InpTPMaxPrice))
    {
       Print("Pengaturan TP salah: nilai tidak boleh negatif dan InpTPMinPrice harus <= InpTPMaxPrice");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpUseScore && (InpScoreEntry < 1 || InpScoreEntry > SCORE_MAX || InpScoreIdle < 1 || InpScoreIdle > InpScoreEntry))
+   {
+      Print("Ambang skor salah: 1 <= InpScoreIdle <= InpScoreEntry <= 11");
       return INIT_PARAMETERS_INCORRECT;
    }
    if(InpUseMomentum && (InpMomLookback < 2 || InpMomLookback > 50))
@@ -1458,7 +1631,7 @@ int OnInit()
    hRSI      = iRSI(_Symbol, InpSignalTF, InpRSIPeriod, PRICE_CLOSE);
    hADX      = iADX(_Symbol, InpSignalTF, InpADXPeriod);
    hATR      = iATR(_Symbol, InpSignalTF, InpATRPeriod);
-   if(InpUseMomentum)
+   if(InpUseMomentum || InpUseScore)
    {
       hMomEMA = iMA(_Symbol, InpMomTF, InpFastEMA, 0, MODE_EMA, PRICE_CLOSE);
       hMomRSI = iRSI(_Symbol, InpMomTF, InpRSIPeriod, PRICE_CLOSE);
@@ -1466,12 +1639,13 @@ int OnInit()
    }
    if(hTrendEMA == INVALID_HANDLE || hFastEMA == INVALID_HANDLE || hSlowEMA == INVALID_HANDLE ||
       hRSI == INVALID_HANDLE || hADX == INVALID_HANDLE || hATR == INVALID_HANDLE ||
-      (InpUseMomentum && (hMomEMA == INVALID_HANDLE || hMomRSI == INVALID_HANDLE || hMomATR == INVALID_HANDLE)))
+      ((InpUseMomentum || InpUseScore) && (hMomEMA == INVALID_HANDLE || hMomRSI == INVALID_HANDLE || hMomATR == INVALID_HANDLE)))
    {
       Print("Gagal membuat indikator, error ", GetLastError());
       return INIT_FAILED;
    }
 
+   gStartTime = TimeCurrent();
    gPeakKey = "SGEA_PEAK_" + (string)InpMagic + "_" + _Symbol;
    if(IsTester())
       GlobalVariableDel(gPeakKey); // setiap backtest mulai dari nol
@@ -1488,8 +1662,8 @@ int OnInit()
       EventSetTimer(1); // detak kunci + kirim data ke dashboard
 
    PrintFormat("SmartGoldEA aktif di %s (%s%s, %s). Risiko %.2f%%/trade, batas rugi harian %.1f%%, kill-switch %.1f%%.",
-               _Symbol, TfName(InpSignalTF), (InpUseMomentum ? " + momentum " + TfName(InpMomTF) : ""), DirModeText(),
-               InpRiskPercent, InpMaxDailyLossPct, InpMaxDrawdownPct);
+               _Symbol, TfName(InpSignalTF), (InpUseMomentum ? " + momentum " + TfName(InpMomTF) : "") + (InpUseScore ? " + skor candle" : ""), DirModeText(),
+               InpRiskPerTradePct, InpMaxDailyLossPct, InpMaxDrawdownPct);
    return INIT_SUCCEEDED;
 }
 
@@ -1571,14 +1745,14 @@ void OnTick()
       }
    }
 
-   if(InpUseMomentum)
+   if(InpUseMomentum || InpUseScore)
    {
       datetime mBar = iTime(_Symbol, InpMomTF, 0);
       if(mBar > 0 && mBar != gLastMomBar)
       {
          bool firstBar = (gLastMomBar == 0);
          gLastMomBar   = mBar;
-         if(!firstBar)
+         if(!firstBar && InpUseMomentum)
          {
             double ref;
             string note;
@@ -1603,12 +1777,46 @@ void OnTick()
                sigNote        = note;
             }
          }
+         if(!firstBar && InpUseScore)
+         {
+            double ref;
+            string note;
+            int    sc   = 0;
+            int    need = ScoreNeed();
+            int    dir  = ComputeScoreSignal(need, ref, sc, note);
+            if(dir != 0 && !DirAllowed(dir))
+            {
+               note = "sinyal " + DirName(dir) + " dilewati (" + DirModeText() + ")";
+               dir  = 0;
+            }
+            gScoreNote = note;
+            gScoreVal  = sc;
+            gScoreNeed = need;
+            evaluated  = true;
+            if(dir != 0 && gSignalDir == 0)
+            {
+               gSignalDir     = dir;
+               gSignalPrice   = ref;
+               gSignalBarTime = mBar;
+               gSignalTF      = InpMomTF;
+               gSignalTag     = "SKOR ";
+               gSignalTries   = 0;
+               sigNote        = note;
+            }
+         }
       }
    }
 
    if(evaluated)
-      gStatus = (sigNote != "") ? sigNote
-              : gPullNote + (InpUseMomentum ? " | Momentum " + TfName(InpMomTF) + ": " + gMomNote : "");
+   {
+      string sum = "";
+      if(InpUseScore)
+         sum += " | Skor " + TfName(InpMomTF) + ": " + gScoreNote;
+      if(InpUseMomentum)
+         sum += " | Momentum: " + gMomNote;
+      sum += " | Pullback " + TfName(InpSignalTF) + ": " + gPullNote;
+      gStatus = (sigNote != "") ? sigNote : StringSubstr(sum, 3);
+   }
 
    if(gSignalDir != 0)
       TryExecuteSignal(atr);

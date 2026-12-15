@@ -49,10 +49,28 @@ Keluar: TP/SL sama seperti di atas; kalau TP belum kena dalam 60 menit,
         posisi ditutup karena momentumnya dianggap habis
 ```
 
-Mode ini membuat bot jauh lebih sering entry, tetap dengan risiko 1% per trade, batas rugi
-harian 3%, jeda setelah 3 rugi beruntun, dan maksimal 10 entry per hari. Arah bisa
-dibatasi lewat `InpDirection` (BUY dan SELL, hanya BUY, atau hanya SELL). Membatasi ke
-hanya BUY saat tren turun biasanya justru merugikan, jadi default-nya mengikuti pasar.
+**Mode paling agresif: skor candle M5** (aktif secara default, `InpUseScore`)
+
+Setiap candle M5 selesai, bot membaca 4 candle terakhir dan memberi skor -11 sampai +11.
+Plus berarti mendukung BUY, minus mendukung SELL:
+
+```
++/-2  EMA21 vs EMA50 di M15 (arah tren pendek)
++/-1  tren H1, harga di atas/bawah EMA21 M5, kemiringan EMA21 M5,
+      higher high/lower low, candle kuat yang ditutup dekat ujungnya,
+      pola pantulan (engulfing / pin bar), momentum 3 candle, RSI > 55 / < 45,
+      lonjakan volume searah candle
+```
+
+Entry bila skor mencapai 6. Kalau sudah 30 menit tanpa entry, ambangnya turun ke 4 supaya
+bot tetap aktif. Bot tetap tidak masuk bila melawan arah EMA M15, RSI sudah jenuh
+(> 78 / < 22), candle spike, atau harga terlalu jauh dari EMA21.
+
+Karena jauh lebih sering transaksi, risiko per trade diturunkan ke 0.5% (lot lebih kecil),
+dengan batas rugi harian 3%, jeda 2 jam setelah 3 rugi beruntun, dan maksimal 30 entry
+per hari. Arah bisa dibatasi lewat `InpDirection` (BUY dan SELL, hanya BUY, atau hanya
+SELL). Membatasi ke hanya BUY saat tren turun biasanya justru merugikan, jadi default-nya
+mengikuti pasar.
 
 Semua sinyal dihitung dari candle yang **sudah close**, jadi tidak ada repaint.
 
@@ -60,12 +78,12 @@ Semua sinyal dihitung dari candle yang **sudah close**, jadi tidak ada repaint.
 
 | Fitur | Default | Fungsi |
 |---|---|---|
-| Risiko per trade | 1% balance | Lot dihitung otomatis dari jarak SL |
+| Risiko per trade | 0.5% balance | Lot dihitung otomatis dari jarak SL |
 | Saldo terlalu kecil | tidak entry | Kalau lot minimum (0.01) sudah melebihi batas risiko, EA **melewati** sinyal, tidak memaksakan |
 | Batas rugi harian | 3% | Berhenti entry sampai besok |
 | Kill-switch drawdown | 20% dari puncak equity | Tutup posisi EA dan berhenti total |
-| Rugi beruntun | 3x → jeda 6 jam | Mencegah "balas dendam" ke pasar |
-| Maks entry per hari | 10 | Mencegah overtrading |
+| Rugi beruntun | 3x → jeda 2 jam | Mencegah "balas dendam" ke pasar |
+| Maks entry per hari | 30 | Mencegah overtrading |
 | Filter spread | maks 0.15 x ATR dan maks 20% jarak TP | Tidak entry saat spread melebar |
 | Jam trading | 24 jam (`InpTrade24h`) | Entry kapan saja selama pasar buka. Spread melebar saat pergantian hari dan pasar sepi tetap disaring oleh filter spread |
 | Filter berita | 30 menit sebelum/sesudah berita USD high-impact | Pakai kalender ekonomi bawaan MT5 (hanya di live/demo) |
@@ -87,8 +105,8 @@ Contoh kalau ATR M15 sekitar 6 USD:
 |---|---|
 | Jarak SL (1 × ATR) | ~6 USD |
 | Rugi jika SL kena dengan lot minimum 0.01 | ~6 USD = **~9% dari 67 USD** |
-| Risiko 1% dari 67 USD | 0.67 USD |
-| Balance minimum agar 0.01 lot = risiko 1% | ~600 USD |
+| Risiko 0.5% dari 67 USD | 0.34 USD |
+| Balance minimum agar 0.01 lot = risiko 0.5% | ~1200 USD |
 
 Dengan setting default, EA **tidak akan entry** di akun Standard 67 USD, dan panel akan
 menulis alasannya. Ini disengaja. Pilihan Anda:
@@ -148,7 +166,7 @@ backtest. Setelah itu baru pertimbangkan akun real dengan risiko kecil.
 
 | Parameter | Default | Keterangan |
 |---|---|---|
-| `InpRiskPercent` | 1.0 | % balance yang dipertaruhkan per trade (maks 5) |
+| `InpRiskPerTradePct` | 0.5 | % balance yang dipertaruhkan per trade (maks 5) |
 | `InpMaxDailyLossPct` | 3.0 | Batas rugi harian |
 | `InpMaxDrawdownPct` | 20.0 | Kill-switch |
 | `InpSignalTF` / `InpTrendTF` | M15 / H1 | Timeframe sinyal / tren |
@@ -158,7 +176,11 @@ backtest. Setelah itu baru pertimbangkan akun real dengan risiko kecil.
 | `InpBE_TriggerTP` | 0.6 | Break-even saat profit sudah 60% dari jarak TP (0 = hanya pakai `InpBE_TriggerATR`) |
 | `InpTrade24h` | true | Trading 24 jam. Set false untuk memakai jam di bawah |
 | `InpTradeStartHour` / `InpTradeEndHour` | 1 / 20 | Jam entry, jam server (cek jam di Market Watch MT5), hanya bila `InpTrade24h` = false |
-| `InpMaxEntriesPerDay` | 10 | Maks entry per hari (0 = tanpa batas) |
+| `InpMaxEntriesDay` | 30 | Maks entry per hari (0 = tanpa batas) |
+| `InpCooldownMinutes` | 120 | Lama jeda setelah 3 rugi beruntun |
+| `InpUseScore` | true | Mode skor candle M5 |
+| `InpScoreEntry` / `InpScoreIdle` | 6 / 4 | Skor minimal entry (maks 11), dan skor minimal setelah lama tanpa entry |
+| `InpIdleMinutes` | 30 | Menit tanpa entry sebelum ambang skor diturunkan |
 | `InpDirection` | BUY dan SELL | Bisa dibatasi hanya BUY atau hanya SELL |
 | `InpUseMomentum` | true | Mode agresif momentum M5 (false = hanya pullback M15) |
 | `InpMaxHoldMinutes` | 60 | Tutup posisi bila TP belum kena setelah X menit (0 = mati) |

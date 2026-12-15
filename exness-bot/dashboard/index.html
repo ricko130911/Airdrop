@@ -639,15 +639,19 @@ function show(d, mode, msg){
   setCore(d, mode);
   const ml = $('#modeLine');
   ml.hidden = !b.direction;
-  if(b.direction) ml.textContent = (b.momentum ? `Mode agresif: pullback ${d.tf} + momentum ${b.momTf}` : `Mode pullback ${d.tf}`)
+  if(b.direction) ml.textContent = (b.momentum || b.score ? `Mode agresif: pullback ${d.tf}` + (b.momentum ? ` + momentum ${b.momTf}` : '') + (b.score ? ` + skor candle ${b.momTf}` : '') : `Mode pullback ${d.tf}`)
     + ` · ${b.direction}` + (b.trade24h ? ' · 24 jam' : '') + (num(b.maxHoldMin) > 0 ? ` · tutup otomatis setelah ${b.maxHoldMin} menit` : '');
-  const rd = b.radar, rl = $('#radarLine');
-  rl.hidden = !rd;
+  const rd = b.radar, sk = b.score, rl = $('#radarLine');
+  rl.hidden = !rd && !sk;
+  let rt = '';
+  if(sk) rt += `Skor candle terakhir ${Math.abs(num(sk.value))}/${sk.max} ${num(sk.value) > 0 ? 'ke arah BUY' : num(sk.value) < 0 ? 'ke arah SELL' : '(netral)'}, perlu ${sk.need} untuk entry`
+    + (num(sk.idleMin) > 0 && sk.idle < sk.entry ? ` (turun dari ${sk.entry} ke ${sk.idle} setelah ${sk.idleMin} menit tanpa entry).` : '.');
   if(rd){
-    const rej = (rd.rejects || []).slice().sort((x, y) => y[1] - x[1]).slice(0, 4).map(([t, n]) => `${n}× ${t}`);
-    rl.textContent = `Radar momentum hari ini: ${num(rd.checked)} candle ${b.momTf || 'M5'} dicek, ${num(rd.breakouts)} breakout, ${num(rd.signals)} sinyal.`
-      + (rej.length ? ` Breakout ditolak karena ${rej.join(', ')}.` : '');
+    const rej = (rd.rejects || []).slice().sort((x, y) => y[1] - x[1]).slice(0, 3).map(([t, n]) => `${n}× ${t}`);
+    rt += ` Radar momentum hari ini: ${num(rd.checked)} candle dicek, ${num(rd.breakouts)} breakout, ${num(rd.signals)} sinyal`
+      + (rej.length ? `; ditolak karena ${rej.join(', ')}.` : '.');
   }
+  if(rl.hidden === false) rl.textContent = rt.trim();
   typeStatus(b.status || '-');
   $('#trendLbl').textContent = 'Tren ' + (d.trendTf || 'H1');
   const tr = $('#trend');
@@ -755,13 +759,14 @@ function makeDemo(){
       v: 1, version: '1.10', time: now, symbol: 'XAUUSDm', tf: 'M15', trendTf: 'H1', digits: 3, age: 0,
       account: {login: 0, server: 'Exness-MT5Trial', currency: 'USD', balance: bal, equity: eq, margin: pos ? 18.5 : 0, freeMargin: eq - (pos ? 18.5 : 0), leverage: 200, demo: true},
       bot: {status, trend: cs[n - 1][5] > cs[n - 1][6] ? 'NAIK' : 'TURUN', news: 'berikutnya USD Core CPI m/m 13:30', newsBlock: false, halted: false, algo: true, signal: 0, session: true, weekend: false,
-            riskPct: 1, maxDailyLossPct: 3, maxDDPct: 20, peak, consecLosses: 0, maxConsecLosses: 3, maxPositions: 1,
+            riskPct: .5, maxDailyLossPct: 3, maxDDPct: 20, peak, consecLosses: 0, maxConsecLosses: 3, maxPositions: 1,
             momentum: true, momTf: 'M5', direction: 'BUY & SELL', maxHoldMin: 60, trade24h: true,
+            score: {value: -5, max: 11, need: 6, entry: 6, idle: 4, idleMin: 30},
             radar: {checked: 96, breakouts: 11, signals: 1, rejects: [['lawan arah EMA tren', 4], ['tanpa lonjakan volume', 3], ['badan candle kecil', 2], ['RSI di luar zona', 1]]},
-            ...(() => { const tpDist = Math.min(5, Math.max(3, .5 * atr)), lots = Math.floor(bal / 100 / (atr * 100) / .01) * .01;
+            ...(() => { const tpDist = Math.min(5, Math.max(3, .5 * atr)), lots = Math.max(.01, Math.floor(bal / 200 / (atr * 100) / .01) * .01);
                         return {slDist: atr, tpDist, estLots: lots, tpMoney: tpDist * 100 * lots, slMoney: atr * 100 * lots}; })()},
       market: {bid: px, ask: px + spread, spread, maxSpread: Math.min(.15 * atr, .2 * Math.min(5, Math.max(3, .5 * atr))), atr},
-      today: {closed: todayClosed, floating: prof, entries, maxEntries: 10, dayStartBalance: bal - todayClosed},
+      today: {closed: todayClosed, floating: prof, entries, maxEntries: 30, dayStartBalance: bal - todayClosed},
       positions: pos ? [{...pos, price: px, profit: prof}] : [],
       stats: {trades: hist.length, wins: wins.length, winRate: hist.length ? wins.length / hist.length * 100 : null, pf: gl > 0 ? gw / gl : null, net: cum},
       curve: curve.slice(-200), history: hist.slice(-20).reverse(), candles: cs.map(c => c.slice())
