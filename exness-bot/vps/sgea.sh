@@ -279,7 +279,22 @@ print(f"Versi EA        : {d.get('version')}")
 print(f"Akun            : {a.get('login')} @ {a.get('server')} ({'demo' if a.get('demo') else 'REAL'})")
 print(f"Balance/Equity  : {a.get('balance')} / {a.get('equity')} {a.get('currency')}")
 print(f"P/L hari ini    : {round((t.get('closed') or 0) + (t.get('floating') or 0), 2)}")
-print(f"Posisi terbuka  : {len(d.get('positions', []))}")
+print(f"Entry hari ini  : {t.get('entries', 0)} / {t.get('maxEntries') or 'tanpa batas'}")
+pos = d.get("positions", [])
+print(f"Posisi terbuka  : {len(pos)}")
+for p_ in pos:
+    print(f"   {p_.get('side')} {p_.get('lots')} lot @ {p_.get('open')}  P/L {p_.get('profit')}  ({'bot' if p_.get('bot') else 'manual'})")
+st = d.get("stats", {})
+if st.get("trades"):
+    wr = st.get("winRate")
+    print(f"Trade 30 hari   : {st.get('trades')} tertutup, menang {st.get('wins')}"
+          + (f" ({wr:.0f}%)" if wr is not None else "") + f", net {st.get('net')}")
+hist = d.get("history", [])
+if hist:
+    print("Trade terakhir  :")
+    for h in hist[:5]:
+        tm = time.strftime("%d-%m %H:%M", time.gmtime(h.get("time", 0)))
+        print(f"   {tm} (server)  {h.get('side'):4} {h.get('lots')} lot  P/L {h.get('profit')}")
 print(f"Algo Trading    : {'aktif' if b.get('algo') else 'MATI'}")
 print(f"Status bot      : {b.get('status')}")
 print(f"Data terakhir   : {int(age)} detik lalu" + ("  << MT5/EA mungkin berhenti, cek: sgea log" if age > 30 else ""))
