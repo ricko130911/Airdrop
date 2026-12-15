@@ -106,9 +106,15 @@ restore_ex5() {
   fi
 }
 
-# Hasil: 0 = berhasil, 1 = gagal (EA lama dipulihkan), 2 = tanpa MetaEditor, MT5 yang akan meng-compile
+# Log MetaEditor bisa UTF-16 atau UTF-8: buang byte NUL, CR, dan BOM supaya bisa di-grep
+plain_text() {
+  [ -f "$1" ] || return 0
+  tr -d '\000\r' < "$1" | LC_ALL=C sed -e '1s/^\xEF\xBB\xBF//' -e '1s/^\xFF\xFE//' || true
+}
+
+# Hasil: 0 = berhasil, 1 = kode error (EA lama dipulihkan), 2 = MT5 yang akan meng-compile saat start
 compile_ea() {
-  local ex5="$EXP_DIR/SmartGoldEA.ex5" me
+  local ex5="$EXP_DIR/SmartGoldEA.ex5" clog="$EXP_DIR/SmartGoldEA.log" me rc=0 t0
   me=$(metaeditor_exe)
   # Simpan EA lama: kalau versi baru gagal di-compile, bot tetap jalan dengan versi lama
   if [ -f "$ex5" ]; then mv -f "$ex5" "$ex5.bak"; fi
@@ -116,14 +122,24 @@ compile_ea() {
     warn "MetaEditor tidak ditemukan, EA akan di-compile oleh MT5 saat dijalankan."
     return 2
   fi
-  as_trader timeout 300 xvfb-run -a wine "$me" \
+  info "Meng-compile EA dengan MetaEditor (maksimal 3 menit)..."
+  rm -f "$clog"
+  t0=$SECONDS
+  as_trader timeout 180 xvfb-run -a wine "$me" \
     '/compile:C:\Program Files\MetaTrader 5\MQL5\Experts\SmartGoldEA.mq5' \
-    '/inc:C:\Program Files\MetaTrader 5\MQL5' /log >/dev/null 2>&1 || true
+    '/inc:C:\Program Files\MetaTrader 5\MQL5' /log >/dev/null 2>&1 || rc=$?
+  as_trader wineserver -k >/dev/null 2>&1 || true # jangan tinggalkan MetaEditor yang macet
   if [ -f "$ex5" ]; then rm -f "$ex5.bak"; ok "EA berhasil di-compile."; return 0; fi
-  warn "Compile gagal. Kirim ringkasan log compile ini untuk diperbaiki:"
-  log_text "$EXP_DIR/SmartGoldEA.log" | grep -iE "error|result" | tail -n 15 || true
-  restore_ex5
-  return 1
+  if plain_text "$clog" | grep -qiE ": error|[1-9][0-9]* errors?"; then
+    warn "Compile gagal karena error di kode. Kirim ringkasan ini untuk diperbaiki:"
+    plain_text "$clog" | grep -iE "error|result" | tail -n 15 || true
+    restore_ex5
+    return 1
+  fi
+  warn "MetaEditor tidak menghasilkan EA (kode keluar $rc, $((SECONDS - t0)) detik, log $( [ -f "$clog" ] && echo ada || echo tidak ada))."
+  plain_text "$clog" | tail -n 5
+  warn "EA akan di-compile oleh MT5 saat dijalankan."
+  return 2
 }
 
 # Tanpa MetaEditor: MT5 meng-compile sendiri EA yang .ex5-nya belum ada saat chart dibuka
