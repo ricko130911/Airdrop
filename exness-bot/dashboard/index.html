@@ -106,11 +106,18 @@ h2{font:600 clamp(20px,2.4vw,26px)/1.1 Sora,Inter,sans-serif;margin:0 0 14px;let
 .stats span{display:block;font-size:13px;color:var(--mute)}
 .stats b{font:600 clamp(20px,2.4vw,26px)/1.1 "Inter Tight",Inter,sans-serif}
 .draw{stroke-dasharray:var(--len);stroke-dashoffset:var(--len);animation:draw 1.6s ease-out forwards}
-.scroll{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-size:15px}
-th{font-size:13px;font-weight:500;color:var(--mute);text-align:start;padding:6px 8px;border-bottom:1px solid var(--line)}
-td{padding:9px 8px;border-bottom:1px solid var(--line)}
-td:last-child,th:last-child{text-align:end}
+.hl{max-height:470px;overflow-y:auto;margin-top:6px}
+.hr{padding:11px 2px;border-bottom:1px solid var(--line)}
+.hr:last-child{border-bottom:0}
+.h1,.h2{display:flex;align-items:baseline;gap:6px 8px;flex-wrap:wrap}
+.h1{font-size:15px}
+.h1 .tg{color:var(--mute);font-size:13px}
+.h1 strong{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
+.h2{margin-top:4px;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.h2 span{min-width:42px;color:var(--ink);font-weight:500}
+.h2 em{margin-left:auto;font-style:normal;font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;background:rgba(11,16,38,.06)}
+.h2 em.up{background:rgba(0,180,120,.12)}.h2 em.dn{background:rgba(230,40,90,.12)}
+.pt{margin:8px 0 0;font-size:13px;color:var(--mute)}
 
 /* kaki */
 .foot{color:var(--mute);font-size:14px}
@@ -210,10 +217,8 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px so
   </div>
   <div class="card">
     <h2>Riwayat trade</h2>
-    <div class="scroll"><table>
-      <thead><tr><th>Waktu (server)</th><th>Arah</th><th>Lot</th><th>P/L</th></tr></thead>
-      <tbody id="hist"></tbody>
-    </table></div>
+    <p class="lbl" id="histTz">-</p>
+    <div id="hist" class="hl"></div>
   </div>
 </div></section>
 </main>
@@ -241,10 +246,23 @@ const fmt = (v, d = 2) => num(v).toLocaleString('id-ID', {minimumFractionDigits:
 const sgn = (v, d = 2) => (num(v) > 0 ? '+' : num(v) < 0 ? '−' : '') + fmt(Math.abs(num(v)), d);
 const tone = v => num(v) > 0 ? 'up' : num(v) < 0 ? 'dn' : 'fl';
 const p2 = n => String(n).padStart(2, '0');
-// Waktu MT5 = jam dinding server yang disimpan sebagai detik "UTC"
-const hms = t => { const d = new Date(t * 1000); return p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) + ':' + p2(d.getUTCSeconds()); };
+// Waktu MT5 = jam dinding server yang disimpan sebagai detik "UTC".
+// EA 1.17+ mengirim gmtOffset, jadi jam bisa diubah ke jam lokal browser (WIB di Indonesia barat).
+let OFF = null;
+const wall = t => {
+  const d = new Date((OFF == null ? t : t - OFF) * 1000);
+  return OFF == null ? [d.getUTCDate(), d.getUTCMonth() + 1, d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()]
+                     : [d.getDate(), d.getMonth() + 1, d.getHours(), d.getMinutes(), d.getSeconds()];
+};
+const hms = t => { const w = wall(t); return p2(w[2]) + ':' + p2(w[3]) + ':' + p2(w[4]); };
 const hm = t => hms(t).slice(0, 5);
-const dmy = t => { const d = new Date(t * 1000); return p2(d.getUTCDate()) + '/' + p2(d.getUTCMonth() + 1) + ' ' + hm(t); };
+const dmy = t => { const w = wall(t); return p2(w[0]) + '/' + p2(w[1]) + ' ' + hm(t); };
+const tzName = () => {
+  if(OFF == null) return 'server';
+  const m = -new Date().getTimezoneOffset();
+  return {420: 'WIB', 480: 'WITA', 540: 'WIT'}[m] || 'GMT' + (m >= 0 ? '+' : '−') + Math.abs(m) / 60;
+};
+const dur = s => { const m = Math.max(0, Math.round(num(s) / 60)); return m < 60 ? m + ' mnt' : Math.floor(m / 60) + ' j' + (m % 60 ? ' ' + (m % 60) + ' mnt' : ''); };
 const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const C = {gain: cssv('--gain'), rose: cssv('--rose'), dusk: cssv('--dusk'), ink: cssv('--ink'), mute: cssv('--mute'), bg: '#ffffff', cyan: cssv('--cyan'), mag: cssv('--mag'), grid: 'rgba(11,16,38,.07)'};
 
@@ -540,6 +558,7 @@ function renderPositions(list, dg){
           <span class="tag">${p.bot ? 'Bot' : 'Manual'}</span>
           <strong class="pp">-</strong>
         </div>
+        <p class="pt"></p>
         <div class="lane"><i class="en" title="Entry"></i><i class="cur" title="Harga sekarang"></i></div>
         <div class="ends"><span class="e-sl">SL -</span><span class="e-mid">Entry -</span><span class="e-tp">TP -</span></div>
       </article>`).join('') : '<p class="empty">Belum ada posisi terbuka. Bot hanya masuk saat semua syarat terpenuhi.</p>';
@@ -553,6 +572,9 @@ function renderPositions(list, dg){
     el.querySelector('.e-sl').textContent = 'SL ' + (p.sl > 0 ? fmt(p.sl, d) : 'tidak ada');
     el.querySelector('.e-tp').textContent = 'TP ' + (p.tp > 0 ? fmt(p.tp, d) : 'tidak ada');
     el.querySelector('.e-mid').textContent = 'Entry ' + fmt(p.open, d) + ' → ' + fmt(p.price, d);
+    el.querySelector('.pt').textContent = p.time > 0
+      ? `Masuk ${dmy(p.time)} ${tzName()} · berjalan ${dur(num(D.time) - p.time)}` + (p.tag ? ` · ${p.tag}` : '')
+      : '';
     const lane = el.querySelector('.lane');
     if(p.sl > 0 && p.tp > 0){
       const at = v => Math.max(0, Math.min(100, (v - p.sl) / (p.tp - p.sl) * 100)) + '%';
@@ -602,18 +624,29 @@ const curveRO = new ResizeObserver(() => { curveKey = ''; if(D) renderCurve(); }
 curveRO.observe($('#curve'));
 
 let histKey = '';
-function renderHistory(h){
-  const key = JSON.stringify(h);
+const REASON_TONE = {TP: 'up', BE: 'fl', SL: 'dn', 'Stop out': 'dn'};
+function renderHistory(h, dg){
+  const key = JSON.stringify(h) + '|' + OFF + '|' + dg;
   if(key === histKey) return;
   histKey = key;
-  $('#hist').innerHTML = h.length ? h.map(r => `<tr><td>${esc(dmy(r.time))}</td><td class="${r.side === 'BUY' ? 'up' : 'dn'}">${esc(r.side)}</td><td>${esc(fmt(r.lots, 2))}</td><td class="${tone(r.profit)}">${esc(sgn(r.profit))}</td></tr>`).join('')
-    : '<tr><td colspan="4">Belum ada trade tertutup.</td></tr>';
+  const d = Math.min(2, dg);
+  $('#histTz').textContent = h.length ? `${h.length} trade tertutup terakhir · jam ${tzName()}` : '';
+  $('#hist').innerHTML = h.length ? h.map(r => {
+    const op = num(r.openTime) > 0, same = op && dmy(r.openTime).slice(0, 5) === dmy(r.time).slice(0, 5);
+    const reason = r.reason ? `<em class="${REASON_TONE[r.reason] || 'fl'}">${esc(r.reason)}</em>` : '';
+    return `<div class="hr">
+      <div class="h1"><b class="${r.side === 'BUY' ? 'up' : 'dn'}">${esc(r.side)}</b><span>${esc(fmt(r.lots, 2))} lot</span>${r.tag ? `<span class="tg">${esc(r.tag)}</span>` : ''}<strong class="${tone(r.profit)}">${esc(sgn(r.profit))}</strong></div>
+      ${op ? `<div class="h2"><span>Masuk</span>${esc(dmy(r.openTime))} @ ${esc(fmt(r.openPrice, d))}${reason}</div>` : ''}
+      <div class="h2"><span>Tutup</span>${esc(same ? hm(r.time) : dmy(r.time))} @ ${esc(fmt(r.price, d))}${op ? ' · ' + esc(dur(r.time - r.openTime)) : ''}${op ? '' : reason}</div>
+    </div>`;
+  }).join('') : '<p class="empty">Belum ada trade tertutup.</p>';
 }
 
 /* ---------- render semua ---------- */
 const MODES = {live: 'Live', stale: 'Data tertunda', wait: 'Menunggu EA', demo: 'Simulasi', manual: 'Data tempelan'};
 function show(d, mode, msg){
   D = d;
+  OFF = typeof d.gmtOffset === 'number' ? d.gmtOffset : null;
   const a = d.account || {}, b = d.bot || {}, m = d.market || {}, td = d.today || {}, st = d.stats || {};
   const dg = d.digits ?? 2, pd = Math.min(2, dg), cur = a.currency || 'USD';
   $('#mode').dataset.k = mode;
@@ -627,7 +660,7 @@ function show(d, mode, msg){
   };
   $('#note').textContent = msg || notes[mode];
   $('#sym').textContent = `${d.symbol || '-'} · ${d.tf || '-'}`;
-  $('#clock').textContent = 'jam server ' + (d.time ? hms(d.time) : '--:--:--');
+  $('#clock').textContent = 'jam ' + tzName() + ' ' + (d.time ? hms(d.time) : '--:--:--');
 
   const pnl = num(td.closed) + num(td.floating);
   count('#equity', a.equity); $('#ccy').textContent = cur;
@@ -686,7 +719,7 @@ function show(d, mode, msg){
 
   renderPositions(d.positions || [], dg);
   renderCurve();
-  renderHistory(d.history || []);
+  renderHistory(d.history || [], dg);
   $('#stTrades').textContent = num(st.trades);
   $('#stWin').textContent = st.winRate == null ? '-' : fmt(st.winRate, 1) + '%';
   $('#stPf').textContent = st.pf == null ? '-' : fmt(st.pf, 2);
@@ -718,11 +751,14 @@ function makeDemo(){
     tt += rnd(30000, 95000); if(tt > now - 7200) break;
     const p = +(Math.random() < .68 ? rnd(3, 5) : -rnd(5.5, 7.5)).toFixed(2);
     cum += p; curve.push([Math.round(tt), +cum.toFixed(2)]);
-    hist.push({time: Math.round(tt), side: Math.random() < .6 ? 'BUY' : 'SELL', lots: .01, price: +rnd(3600, 3720).toFixed(3), profit: p});
+    const side = Math.random() < .6 ? 'BUY' : 'SELL', price = +rnd(3600, 3720).toFixed(3), move = p / (100 * .01);
+    const held = p > 0 ? rnd(300, 3000) : rnd(600, 3500), tags = ['Skor', 'Momentum', 'Pullback'];
+    hist.push({time: Math.round(tt), side, lots: .01, price, profit: p, openTime: Math.round(tt - held),
+               openPrice: +(side === 'BUY' ? price - move : price + move).toFixed(3), tag: tags[i % 3], reason: p > 0 ? 'TP' : 'SL'});
   }
   let bal = 1000 + cum;
-  const open = side => { const o = px; return {ticket: 51873402 + ticks, symbol: 'XAUUSDm', side, lots: .01, open: o, sl: side === 'BUY' ? o - 6.4 : o + 6.4, tp: side === 'BUY' ? o + 3.6 : o - 3.6, time: now, bot: true}; };
-  let pos = open('BUY'); pos.open = cs[n - 4][4]; pos.sl = pos.open - 6.4; pos.tp = pos.open + 3.6;
+  const open = side => { const o = px; return {ticket: 51873402 + ticks, symbol: 'XAUUSDm', side, lots: .01, open: o, sl: side === 'BUY' ? o - 6.4 : o + 6.4, tp: side === 'BUY' ? o + 3.6 : o - 3.6, time: now, tag: 'Skor', bot: true}; };
+  let pos = open('BUY'); pos.time = now - 1080; pos.open = cs[n - 4][4]; pos.sl = pos.open - 6.4; pos.tp = pos.open + 3.6;
   const gainOf = () => pos ? (pos.side === 'BUY' ? px - pos.open : pos.open - px) : 0;
   return {next(){
     ticks++; now = Math.floor(Date.now() / 1000);
@@ -741,7 +777,8 @@ function makeDemo(){
         const p = +(g * 100 * pos.lots).toFixed(2);
         cum += p; todayClosed += p; bal += p;
         curve.push([now, +cum.toFixed(2)]);
-        hist.push({time: now, side: pos.side, lots: pos.lots, price: +px.toFixed(3), profit: p});
+        hist.push({time: now, side: pos.side, lots: pos.lots, price: +px.toFixed(3), profit: p, openTime: pos.time, openPrice: +pos.open.toFixed(3),
+                   tag: pos.tag, reason: hitTP ? 'TP' : p >= 0 ? 'BE' : 'SL'});
         pos = null; wait = 20;
         status = hitTP ? 'Take profit tercapai, menunggu setup berikutnya' : 'Stop loss tersentuh, risiko tetap 1% sesuai rencana';
       } else {
@@ -749,14 +786,14 @@ function makeDemo(){
         status = `Posisi ${pos.side} berjalan, ` + (be ? 'SL sudah di atas titik impas, menunggu TP' : 'break-even aktif saat profit 60% jarak TP');
       }
     } else if(--wait <= 0){
-      if(entries < 3){ pos = open(cs[n - 1][5] > cs[n - 1][6] ? 'BUY' : 'SELL'); entries++; status = `Entry ${pos.side} 0,01 lot, SL 1,5 ATR, TP 3 ATR`; }
+      if(entries < 3){ pos = open(cs[n - 1][5] > cs[n - 1][6] ? 'BUY' : 'SELL'); entries++; status = `Entry SKOR ${pos.side} 0,01 lot`; }
       else status = 'Batas jumlah entry harian tercapai, lanjut besok';
     }
     const prof = pos ? +(gainOf() * 100 * pos.lots).toFixed(2) : 0, eq = bal + prof;
     peak = Math.max(peak, eq);
     const wins = hist.filter(h => h.profit >= 0), gw = wins.reduce((s, h) => s + h.profit, 0), gl = -hist.filter(h => h.profit < 0).reduce((s, h) => s + h.profit, 0);
     return {
-      v: 1, version: '1.10', time: now, symbol: 'XAUUSDm', tf: 'M15', trendTf: 'H1', digits: 3, age: 0,
+      v: 1, version: '1.17', time: now, gmtOffset: 0, symbol: 'XAUUSDm', tf: 'M15', trendTf: 'H1', digits: 3, age: 0,
       account: {login: 0, server: 'Exness-MT5Trial', currency: 'USD', balance: bal, equity: eq, margin: pos ? 18.5 : 0, freeMargin: eq - (pos ? 18.5 : 0), leverage: 200, demo: true},
       bot: {status, trend: cs[n - 1][5] > cs[n - 1][6] ? 'NAIK' : 'TURUN', news: 'berikutnya USD Core CPI m/m 13:30', newsBlock: false, halted: false, algo: true, signal: 0, session: true, weekend: false,
             riskPct: .5, maxDailyLossPct: 3, maxDDPct: 20, peak, consecLosses: 0, maxConsecLosses: 3, maxPositions: 1,

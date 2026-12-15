@@ -6,6 +6,7 @@
 #
 #   sgea login    login akun MT5 dan jalankan EA otomatis (MT5 tanpa layar)
 #   sgea status   ringkasan MT5, akun, bot, dan link dashboard
+#   sgea riwayat  jam & harga masuk/tutup tiap trade bot (20 terakhir)
 #   sgea log      log terbaru MT5 dan EA
 #   sgea restart  jalankan ulang MT5
 #   sgea stop     hentikan MT5 (misalnya untuk membukanya lewat Remote Desktop)
@@ -262,43 +263,101 @@ cmd_login() {
   wait_login "$login" "$start" "$bfile" "$blines"
 }
 
+# Ringkasan dari file status EA. Mode: status (ringkas) atau riwayat (semua trade)
+report() {
+  python3 - "$1" "$2" <<'PY'
+import json, os, sys, time
+p, mode = sys.argv[1], sys.argv[2]
+with open(p, encoding="utf-8", errors="replace") as fh:
+    d = json.load(fh)
+age = time.time() - os.path.getmtime(p)
+a, b, t = d.get("account", {}), d.get("bot", {}), d.get("today", {})
+off = d.get("gmtOffset")
+TZ = "WIB" if isinstance(off, (int, float)) else "server"
+
+def local(ts):
+    # Jam server -> WIB (GMT+7) bila EA mengirim gmtOffset (EA 1.17+)
+    return ts - off + 7 * 3600 if TZ == "WIB" else ts
+
+def tstr(ts, ref=None):
+    tl = time.gmtime(local(ts))
+    if ref and time.strftime("%d-%m", tl) == time.strftime("%d-%m", time.gmtime(local(ref))):
+        return time.strftime("%H:%M", tl)
+    return time.strftime("%d-%m %H:%M", tl)
+
+def dur(sec):
+    m = max(0, round(sec / 60))
+    if m < 60:
+        return f"{m} mnt"
+    return f"{m // 60} j" + (f" {m % 60} mnt" if m % 60 else "")
+
+def money(v):
+    return f"{(v or 0):+.2f}"
+
+def show_positions(pos):
+    print(f"Posisi terbuka  : {len(pos)}")
+    for q in pos:
+        who = "bot" if q.get("bot") else "manual"
+        if q.get("tag"):
+            who += ", " + q["tag"]
+        print(f"   {q.get('side')} {q.get('lots')} lot @ {q.get('open')}  P/L {money(q.get('profit'))}  ({who})")
+        if q.get("time"):
+            print(f"      masuk {tstr(q['time'])} {TZ}, berjalan {dur((d.get('time') or q['time']) - q['time'])}"
+                  f"  | SL {q.get('sl') or '-'}  TP {q.get('tp') or '-'}")
+
+def show_trades(hist, title):
+    if not hist:
+        print(f"{title}: belum ada trade tertutup")
+        return
+    print(f"{title} (jam {TZ}):")
+    for h in hist:
+        ot, ct = h.get("openTime") or 0, h.get("time") or 0
+        tag = f" {h['tag']}" if h.get("tag") else ""
+        reason = f"  [{h['reason']}]" if h.get("reason") else ""
+        if ot:
+            print(f"   {tstr(ot)} -> {tstr(ct, ot)} ({dur(ct - ot)})  {h.get('side')} {h.get('lots')} lot{tag}")
+            print(f"      harga {h.get('openPrice')} -> {h.get('price')}{reason}  P/L {money(h.get('profit'))}")
+        else:
+            print(f"   tutup {tstr(ct)}  {h.get('side')} {h.get('lots')} lot{tag}")
+            print(f"      harga tutup {h.get('price')}{reason}  P/L {money(h.get('profit'))}")
+
+st, hist = d.get("stats", {}), d.get("history", [])
+if mode == "riwayat":
+    show_positions(d.get("positions", []))
+    show_trades(hist, f"Trade tertutup, {len(hist)} terakhir")
+    if st.get("trades"):
+        print(f"Total 30 hari   : {st.get('trades')} trade, menang {st.get('wins')}, net {money(st.get('net'))}")
+    if TZ != "WIB":
+        print("Catatan: jam masih jam server. Jalankan sgea update agar EA 1.17+ mengirim zona waktu.")
+    sys.exit(0)
+
+print(f"Versi EA        : {d.get('version')}")
+print(f"Akun            : {a.get('login')} @ {a.get('server')} ({'demo' if a.get('demo') else 'REAL'})")
+print(f"Balance/Equity  : {a.get('balance')} / {a.get('equity')} {a.get('currency')}")
+print(f"P/L hari ini    : {round((t.get('closed') or 0) + (t.get('floating') or 0), 2)}")
+print(f"Entry hari ini  : {t.get('entries', 0)} / {t.get('maxEntries') or 'tanpa batas'}")
+show_positions(d.get("positions", []))
+if st.get("trades"):
+    wr = st.get("winRate")
+    print(f"Trade 30 hari   : {st.get('trades')} tertutup, menang {st.get('wins')}"
+          + (f" ({wr:.0f}%)" if wr is not None else "") + f", net {money(st.get('net'))}")
+if hist:
+    show_trades(hist[:3], "Trade terakhir")
+    if len(hist) > 3:
+        print("   ... lihat semua dengan: sgea riwayat")
+print(f"Algo Trading    : {'aktif' if b.get('algo') else 'MATI'}")
+print(f"Status bot      : {b.get('status')}")
+print(f"Data terakhir   : {int(age)} detik lalu" + ("  << MT5/EA mungkin berhenti, cek: sgea log" if age > 30 else ""))
+PY
+}
+
 cmd_status() {
   local sf ip tok port
   echo "MT5 tanpa layar : $(systemctl is-active sgea-mt5 2>/dev/null || true)"
   echo "Dashboard       : $(systemctl is-active sgea-dashboard 2>/dev/null || true)"
   sf=$(status_file)
   if [ -n "$sf" ]; then
-    python3 - "$sf" <<'PY' || warn "Data status belum bisa dibaca."
-import json, os, sys, time
-p = sys.argv[1]
-with open(p, encoding="utf-8", errors="replace") as fh:
-    d = json.load(fh)
-age = time.time() - os.path.getmtime(p)
-a, b, t = d.get("account", {}), d.get("bot", {}), d.get("today", {})
-print(f"Versi EA        : {d.get('version')}")
-print(f"Akun            : {a.get('login')} @ {a.get('server')} ({'demo' if a.get('demo') else 'REAL'})")
-print(f"Balance/Equity  : {a.get('balance')} / {a.get('equity')} {a.get('currency')}")
-print(f"P/L hari ini    : {round((t.get('closed') or 0) + (t.get('floating') or 0), 2)}")
-print(f"Entry hari ini  : {t.get('entries', 0)} / {t.get('maxEntries') or 'tanpa batas'}")
-pos = d.get("positions", [])
-print(f"Posisi terbuka  : {len(pos)}")
-for p_ in pos:
-    print(f"   {p_.get('side')} {p_.get('lots')} lot @ {p_.get('open')}  P/L {p_.get('profit')}  ({'bot' if p_.get('bot') else 'manual'})")
-st = d.get("stats", {})
-if st.get("trades"):
-    wr = st.get("winRate")
-    print(f"Trade 30 hari   : {st.get('trades')} tertutup, menang {st.get('wins')}"
-          + (f" ({wr:.0f}%)" if wr is not None else "") + f", net {st.get('net')}")
-hist = d.get("history", [])
-if hist:
-    print("Trade terakhir  :")
-    for h in hist[:5]:
-        tm = time.strftime("%d-%m %H:%M", time.gmtime(h.get("time", 0)))
-        print(f"   {tm} (server)  {h.get('side'):4} {h.get('lots')} lot  P/L {h.get('profit')}")
-print(f"Algo Trading    : {'aktif' if b.get('algo') else 'MATI'}")
-print(f"Status bot      : {b.get('status')}")
-print(f"Data terakhir   : {int(age)} detik lalu" + ("  << MT5/EA mungkin berhenti, cek: sgea log" if age > 30 else ""))
-PY
+    report "$sf" status || warn "Data status belum bisa dibaca."
   else
     warn "Belum ada data dari EA (belum login atau EA belum jalan)."
   fi
@@ -308,6 +367,13 @@ PY
     port=$(grep '^SGEA_PORT=' "$ENV_FILE" | cut -d= -f2)
     echo "Dashboard URL   : http://$ip:$port/?key=$tok"
   fi
+}
+
+cmd_riwayat() {
+  local sf
+  sf=$(status_file)
+  [ -n "$sf" ] || die "Belum ada data dari EA (belum login atau EA belum jalan)."
+  report "$sf" riwayat || die "Data status belum bisa dibaca."
 }
 
 cmd_log() {
@@ -385,6 +451,7 @@ Pemakaian: sgea <perintah>
 
   login    login akun MT5 dan jalankan SmartGoldEA otomatis (tanpa Remote Desktop)
   status   ringkasan MT5, akun, bot, dan link dashboard
+  riwayat  jam & harga masuk/tutup tiap trade bot (20 terakhir)
   log      log terbaru MT5 dan EA
   restart  jalankan ulang MT5
   stop     hentikan MT5 (misalnya untuk dibuka lewat Remote Desktop)
@@ -396,6 +463,7 @@ main() {
   case "${1:-}" in
     login)    cmd_login ;;
     status)   cmd_status ;;
+    riwayat|history) cmd_riwayat ;;
     log|logs) cmd_log ;;
     restart)  cmd_restart ;;
     stop)     cmd_stop ;;

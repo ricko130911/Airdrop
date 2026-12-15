@@ -7,7 +7,7 @@
 //| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
 //+------------------------------------------------------------------+
 #property copyright   "SmartGoldEA"
-#property version     "1.16"
+#property version     "1.17"
 #property description "Pullback M15 + momentum M5 + skor candle M5, TP cepat $3-5 (EMA, RSI, ADX, ATR, volume)."
 #property description "Risiko % per trade, batas rugi harian, kill-switch drawdown,"
 #property description "filter spread/sesi/berita, break-even dan trailing stop."
@@ -16,7 +16,7 @@
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
 
-#define EA_VERSION "1.16"
+#define EA_VERSION "1.17"
 
 // TP kecil gampang termakan spread dan harga yang sudah lari, jadi keduanya dibatasi relatif ke jarak TP
 #define SPREAD_MAX_TP 0.20 // spread maks 20% dari jarak TP
@@ -339,6 +339,35 @@ bool IsMyDeal(const ulong ticket)
 {
    return ((ulong)HistoryDealGetInteger(ticket, DEAL_MAGIC) == InpMagic
            && HistoryDealGetString(ticket, DEAL_SYMBOL) == _Symbol);
+}
+
+// Mesin entry dari komentar order ("SGEA SKOR BUY" -> "Skor")
+string TagFromComment(const string c)
+{
+   if(StringFind(c, "SKOR") >= 0)
+      return "Skor";
+   if(StringFind(c, "MOM") >= 0)
+      return "Momentum";
+   if(StringFind(c, "SGEA") >= 0)
+      return "Pullback";
+   return "";
+}
+
+// Alasan posisi ditutup, dibaca dari deal penutupnya
+string CloseReason(const ulong ticket, const double net, const long heldSec)
+{
+   ENUM_DEAL_REASON r = (ENUM_DEAL_REASON)HistoryDealGetInteger(ticket, DEAL_REASON);
+   if(r == DEAL_REASON_TP)
+      return "TP";
+   if(r == DEAL_REASON_SL)
+      return (net >= 0.0 ? "BE" : "SL");
+   if(r == DEAL_REASON_SO)
+      return "Stop out";
+   if(r == DEAL_REASON_EXPERT)
+      return (InpMaxHoldMinutes > 0 && heldSec >= (long)InpMaxHoldMinutes * 60 - 30) ? "Waktu habis" : "Ditutup bot";
+   if(r == DEAL_REASON_CLIENT || r == DEAL_REASON_MOBILE || r == DEAL_REASON_WEB)
+      return "Manual";
+   return "Lainnya";
 }
 
 // P/L yang sudah terealisasi hari ini + jumlah entry hari ini (khusus EA ini)
@@ -1339,6 +1368,10 @@ string BuildStatusJson()
 
    string j = "{\"v\":1,\"version\":\"" + EA_VERSION + "\"";
    j += ",\"time\":" + IntegerToString((long)TimeCurrent());
+   // Selisih jam server terhadap GMT (detik), agar dashboard bisa menampilkan jam lokal (WIB)
+   long gmtOff = (long)TimeTradeServer() - (long)TimeGMT();
+   gmtOff = (long)MathRound(gmtOff / 900.0) * 900;
+   j += ",\"gmtOffset\":" + IntegerToString(gmtOff);
    j += ",\"symbol\":" + JStr(_Symbol) + ",\"tf\":" + JStr(TfName(InpSignalTF)) + ",\"trendTf\":" + JStr(TfName(InpTrendTF));
    j += ",\"digits\":" + IntegerToString(d);
 
@@ -1425,16 +1458,22 @@ string BuildStatusJson()
       j += ",\"price\":" + JNum(posInfo.PriceCurrent(), pd);
       j += ",\"profit\":" + JNum(posInfo.Profit() + posInfo.Swap(), 2);
       j += ",\"time\":" + IntegerToString((long)posInfo.Time());
+      j += ",\"tag\":" + JStr(IsMine() ? TagFromComment(posInfo.Comment()) : "");
       j += ",\"bot\":" + JBool(IsMine()) + "}";
       np++;
    }
    j += "]";
 
    // Trade EA yang sudah ditutup dalam 30 hari: kurva P/L, riwayat, statistik
-   long   hTime[];
-   double hNet[], hLots[], hPrice[];
-   string hSide[];
+   long   hTime[], hOpenT[];
+   double hNet[], hLots[], hPrice[], hOpenP[];
+   string hSide[], hTag[], hReason[];
    int    nh = 0, wins = 0;
+   // Deal entry (IN) per posisi, untuk waktu & harga masuk
+   long   inPos[], inTime[];
+   double inPrice[];
+   string inTag[];
+   int    ni = 0;
    double grossWin = 0.0, grossLoss = 0.0;
    datetime now = TimeCurrent();
    if(HistorySelect(now - 30 * 86400, now + 60))
@@ -1446,6 +1485,19 @@ string BuildStatusJson()
          if(t == 0 || !IsMyDeal(t))
             continue;
          ENUM_DEAL_ENTRY e = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(t, DEAL_ENTRY);
+         if(e == DEAL_ENTRY_IN)
+         {
+            ArrayResize(inPos, ni + 1, 64);
+            ArrayResize(inTime, ni + 1, 64);
+            ArrayResize(inPrice, ni + 1, 64);
+            ArrayResize(inTag, ni + 1, 64);
+            inPos[ni]   = HistoryDealGetInteger(t, DEAL_POSITION_ID);
+            inTime[ni]  = HistoryDealGetInteger(t, DEAL_TIME);
+            inPrice[ni] = HistoryDealGetDouble(t, DEAL_PRICE);
+            inTag[ni]   = TagFromComment(HistoryDealGetString(t, DEAL_COMMENT));
+            ni++;
+            continue;
+         }
          if(e != DEAL_ENTRY_OUT && e != DEAL_ENTRY_OUT_BY && e != DEAL_ENTRY_INOUT)
             continue;
          double net = DealNet(t);
@@ -1454,7 +1506,25 @@ string BuildStatusJson()
          ArrayResize(hLots, nh + 1);
          ArrayResize(hPrice, nh + 1);
          ArrayResize(hSide, nh + 1);
+         ArrayResize(hOpenT, nh + 1);
+         ArrayResize(hOpenP, nh + 1);
+         ArrayResize(hTag, nh + 1);
+         ArrayResize(hReason, nh + 1);
+         long pid = HistoryDealGetInteger(t, DEAL_POSITION_ID);
+         int  ix  = -1;
+         for(int q = ni - 1; q >= 0; q--)
+         {
+            if(inPos[q] == pid)
+            {
+               ix = q;
+               break;
+            }
+         }
          hTime[nh]  = HistoryDealGetInteger(t, DEAL_TIME);
+         hOpenT[nh] = (ix >= 0) ? inTime[ix] : (long)0;
+         hOpenP[nh] = (ix >= 0) ? inPrice[ix] : 0.0;
+         hTag[nh]   = (ix >= 0) ? inTag[ix] : "";
+         hReason[nh] = CloseReason(t, net, (ix >= 0) ? hTime[nh] - inTime[ix] : (long)0);
          hNet[nh]   = net;
          hLots[nh]  = HistoryDealGetDouble(t, DEAL_VOLUME);
          hPrice[nh] = HistoryDealGetDouble(t, DEAL_PRICE);
@@ -1487,7 +1557,9 @@ string BuildStatusJson()
          j += ",";
       j += "{\"time\":" + IntegerToString(hTime[i]) + ",\"side\":" + JStr(hSide[i]);
       j += ",\"lots\":" + JNum(hLots[i], 2) + ",\"price\":" + JNum(hPrice[i], d);
-      j += ",\"profit\":" + JNum(hNet[i], 2) + "}";
+      j += ",\"profit\":" + JNum(hNet[i], 2);
+      j += ",\"openTime\":" + IntegerToString(hOpenT[i]) + ",\"openPrice\":" + JNum(hOpenP[i], d);
+      j += ",\"tag\":" + JStr(hTag[i]) + ",\"reason\":" + JStr(hReason[i]) + "}";
    }
    j += "]";
 

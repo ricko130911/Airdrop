@@ -246,7 +246,8 @@ Password tidak tampil saat diketik. Perintah ini:
 
 | Perintah | Fungsi |
 |---|---|
-| `sgea status` | Ringkasan: MT5, akun, equity, status bot, link dashboard |
+| `sgea status` | Ringkasan: MT5, akun, equity, entry hari ini, 3 trade terakhir, status bot, link dashboard |
+| `sgea riwayat` | Jam & harga masuk/tutup, lama posisi, mesin entry, dan alasan tutup (TP/SL/BE/waktu habis) untuk 20 trade terakhir |
 | `sgea log` | 25 baris terakhir log MT5 dan log EA |
 | `sgea restart` | Jalankan ulang MT5 |
 | `sgea stop` | Hentikan MT5 (juga tidak jalan otomatis lagi) |
@@ -287,7 +288,7 @@ menyajikannya ke browser HP. Dashboard menampilkan:
 - equity, P/L hari ini, status "otak bot", tren, berita, checklist filter
 - meter batas risiko (rugi harian, drawdown, entry, spread, margin)
 - posisi terbuka dengan jalur SL → harga → TP
-- kurva P/L 30 hari, win rate, profit factor, dan riwayat trade
+- kurva P/L 30 hari, win rate, profit factor, dan riwayat trade: jam & harga masuk, jam & harga tutup, lama posisi, mesin entry (Skor/Momentum/Pullback), dan alasan tutup (TP/SL/BE/waktu habis). Jam ditampilkan dalam zona waktu HP/PC Anda (WIB di Indonesia barat).
 
 Dashboard **hanya membaca** dan tidak punya tombol order. Aksesnya dilindungi kunci
 `?key=...`. Tanpa HTTPS (lihat di bawah) koneksinya tidak terenkripsi, jadi jangan bagikan link-nya.
