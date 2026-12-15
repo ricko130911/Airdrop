@@ -25,9 +25,16 @@ M15 : EMA21 > EMA50 (searah tren) dan ADX >= 20 (tren cukup kuat)
       RSI 50-70 untuk BUY / 30-50 untuk SELL (hindari jenuh beli/jual)
 
 Entry: di awal candle berikutnya
-SL   : 1.5 x ATR        TP: 3 x ATR (rasio 1:2)
-Lalu : break-even saat profit 1 ATR, trailing stop mulai 1.5 ATR
+TP   : 0.5 x ATR, dijepit ke rentang $3–$5 jarak harga (ambil untung cepat)
+SL   : 1 x ATR
+Lalu : break-even saat profit sudah 60% dari jarak TP
 ```
+
+Contoh dengan ATR 7.5: TP sekitar $3.75 dari harga entry, SL sekitar $7.50. Untungnya
+kecil tapi cepat. Konsekuensinya, satu kali kena SL menghapus kira-kira dua kali TP, jadi
+strategi ini baru untung kalau tingkat menang di atas ±65%. Uji dulu di akun demo.
+Untuk kembali ke gaya lama (target jauh), set `InpTakeProfitATR` = 3, `InpTPMinPrice` dan
+`InpTPMaxPrice` = 0, `InpStopLossATR` = 1.5.
 
 Semua sinyal dihitung dari candle yang **sudah close**, jadi tidak ada repaint.
 
@@ -41,7 +48,7 @@ Semua sinyal dihitung dari candle yang **sudah close**, jadi tidak ada repaint.
 | Kill-switch drawdown | 20% dari puncak equity | Tutup posisi EA dan berhenti total |
 | Rugi beruntun | 3x → jeda 6 jam | Mencegah "balas dendam" ke pasar |
 | Maks entry per hari | 3 | Mencegah overtrading |
-| Filter spread | maks 0.15 x ATR | Tidak entry saat spread melebar |
+| Filter spread | maks 0.15 x ATR dan maks 20% jarak TP | Tidak entry saat spread melebar |
 | Filter sesi | 07:00–20:00 jam server | Hanya sesi London–New York |
 | Filter berita | 30 menit sebelum/sesudah berita USD high-impact | Pakai kalender ekonomi bawaan MT5 (hanya di live/demo) |
 | Weekend | Jumat 20:00 jam server | Tutup posisi EA sebelum pasar tutup |
@@ -60,10 +67,10 @@ Contoh kalau ATR M15 sekitar 6 USD:
 
 | | Nilai |
 |---|---|
-| Jarak SL (1.5 × ATR) | ~9 USD |
-| Rugi jika SL kena dengan lot minimum 0.01 | ~9 USD = **~13% dari 67 USD** |
+| Jarak SL (1 × ATR) | ~6 USD |
+| Rugi jika SL kena dengan lot minimum 0.01 | ~6 USD = **~9% dari 67 USD** |
 | Risiko 1% dari 67 USD | 0.67 USD |
-| Balance minimum agar 0.01 lot = risiko 1% | ~900 USD |
+| Balance minimum agar 0.01 lot = risiko 1% | ~600 USD |
 
 Dengan setting default, EA **tidak akan entry** di akun Standard 67 USD, dan panel akan
 menulis alasannya. Ini disengaja. Pilihan Anda:
@@ -127,7 +134,10 @@ backtest. Setelah itu baru pertimbangkan akun real dengan risiko kecil.
 | `InpMaxDailyLossPct` | 3.0 | Batas rugi harian |
 | `InpMaxDrawdownPct` | 20.0 | Kill-switch |
 | `InpSignalTF` / `InpTrendTF` | M15 / H1 | Timeframe sinyal / tren |
-| `InpSL_ATR` / `InpTP_ATR` | 1.5 / 3.0 | SL & TP dalam kelipatan ATR |
+| `InpStopLossATR` | 1.0 | Jarak SL dalam kelipatan ATR |
+| `InpTakeProfitATR` | 0.5 | Jarak TP dalam kelipatan ATR (0 = tanpa TP) |
+| `InpTPMinPrice` / `InpTPMaxPrice` | 3.0 / 5.0 | TP dijepit ke rentang ini, dalam jarak harga ($ per ons). 0 = tanpa batas |
+| `InpBE_TriggerTP` | 0.6 | Break-even saat profit sudah 60% dari jarak TP (0 = hanya pakai `InpBE_TriggerATR`) |
 | `InpSessionStartHour` / `EndHour` | 7 / 20 | Jam server (cek jam di Market Watch MT5) |
 | `InpFridayCloseHour` | 20 | Jumat: tutup posisi EA |
 | `InpMagic` | 20261214 | Ganti kalau memasang EA di beberapa chart/simbol sekaligus |
@@ -147,7 +157,7 @@ penarikan dana. Withdraw besar bisa memicu kill-switch, jadi reset juga setelah 
 |---|---|
 | Tidak pernah entry | Lihat baris **Status** dan **Lot min** di panel. Paling sering penyebabnya saldo terlalu kecil, di luar sesi, tren sideways, atau spread lebar |
 | "Algo Trading belum diizinkan" | Tombol Algo Trading belum aktif atau Allow Algo Trading belum dicentang |
-| Order gagal "Invalid stops" | Stops level broker berubah; coba naikkan `InpSL_ATR` |
+| Order gagal "Invalid stops" | Stops level broker berubah; coba naikkan `InpStopLossATR` |
 | Trade lebih jarang dari harapan | Wajar. Strategi ini selektif, kira-kira 0–3 sinyal per hari |
 
 ## 9. Menjalankan di VPS Linux (Ubuntu/Debian) + dashboard

@@ -7,7 +7,7 @@
 //| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
 //+------------------------------------------------------------------+
 #property copyright   "SmartGoldEA"
-#property version     "1.11"
+#property version     "1.12"
 #property description "Trend-pullback EA (EMA + RSI + ADX + ATR)."
 #property description "Risiko % per trade, batas rugi harian, kill-switch drawdown,"
 #property description "filter spread/sesi/berita, break-even dan trailing stop."
@@ -16,7 +16,11 @@
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
 
-#define EA_VERSION "1.11"
+#define EA_VERSION "1.12"
+
+// TP kecil gampang termakan spread dan harga yang sudah lari, jadi keduanya dibatasi relatif ke jarak TP
+#define SPREAD_MAX_TP 0.20 // spread maks 20% dari jarak TP
+#define CHASE_MAX_TP  0.25 // batal entry bila harga sudah lari > 25% dari jarak TP
 
 //==================================================================
 // INPUT
@@ -47,13 +51,16 @@ input double InpADXMin              = 20.0;   // ADX minimum (tren cukup kuat)
 input int    InpATRPeriod           = 14;     // Periode ATR
 input double InpPullbackATR         = 0.30;   // Low/high candle harus mendekati EMA cepat (x ATR)
 input double InpMaxExtensionATR     = 1.00;   // Close maks sejauh ini dari EMA cepat (x ATR)
-input double InpSL_ATR              = 1.5;    // Stop loss (x ATR)
-input double InpTP_ATR              = 3.0;    // Take profit (x ATR, 0 = tanpa TP)
+input double InpStopLossATR         = 1.0;    // Stop loss (x ATR)
+input double InpTakeProfitATR       = 0.5;    // Take profit (x ATR, 0 = tanpa TP)
+input double InpTPMinPrice          = 3.0;    // TP minimal, jarak harga (3.0 = $3 per ons), 0 = tanpa batas
+input double InpTPMaxPrice          = 5.0;    // TP maksimal, jarak harga (5.0 = $5 per ons), 0 = tanpa batas
 input double InpMaxChaseATR         = 0.5;    // Batal entry bila harga sudah lari > x ATR dari sinyal
 
 input group "=== Manajemen posisi ==="
 input bool   InpUseBreakEven        = true;   // Pakai break-even
 input double InpBE_TriggerATR       = 1.0;    // Break-even aktif saat profit >= x ATR
+input double InpBE_TriggerTP        = 0.6;    // ...atau lebih awal: saat profit >= bagian ini dari jarak TP (0 = mati)
 input double InpBE_LockATR          = 0.1;    // Kunci profit kecil (x ATR) dari harga entry
 input bool   InpUseTrailing         = true;   // Pakai trailing stop
 input double InpTrailStartATR       = 1.5;    // Mulai trailing saat profit >= x ATR
@@ -148,6 +155,43 @@ double MinStopDistance()
    double stops  = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL);
    double freeze = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_FREEZE_LEVEL);
    return MathMax(stops, freeze) * _Point + 2.0 * _Point;
+}
+
+// Jarak SL dan TP dari harga entry, dalam harga (mis. 4.0 = $4 per ons emas)
+double SLDistance(const double atr)
+{
+   return InpStopLossATR * atr;
+}
+
+// TP = kelipatan ATR, dijepit ke rentang InpTPMinPrice..InpTPMaxPrice
+double TPDistance(const double atr)
+{
+   if(InpTakeProfitATR <= 0.0)
+      return 0.0;
+   double d = InpTakeProfitATR * atr;
+   if(InpTPMinPrice > 0.0)
+      d = MathMax(d, InpTPMinPrice);
+   if(InpTPMaxPrice > 0.0)
+      d = MathMin(d, InpTPMaxPrice);
+   return d;
+}
+
+double MaxSpread(const double atr)
+{
+   double m  = InpMaxSpreadATR * atr;
+   double tp = TPDistance(atr);
+   if(tp > 0.0)
+      m = MathMin(m, SPREAD_MAX_TP * tp);
+   return m;
+}
+
+double MaxChase(const double atr)
+{
+   double m  = InpMaxChaseATR * atr;
+   double tp = TPDistance(atr);
+   if(tp > 0.0)
+      m = MathMin(m, CHASE_MAX_TP * tp);
+   return m;
 }
 
 double GetBuffer(const int handle, const int buffer, const int shift)
@@ -559,7 +603,7 @@ int CheckGates(const double atr, string &reason)
       return GATE_RETRY;
    }
    double spread    = tick.ask - tick.bid;
-   double maxSpread = InpMaxSpreadATR * atr;
+   double maxSpread = MaxSpread(atr);
    if(spread > maxSpread)
    {
       reason = "Spread terlalu lebar (" + DoubleToString(spread, _Digits) + " > " + DoubleToString(maxSpread, _Digits) + ")";
@@ -643,12 +687,12 @@ int OpenTrade(const int dir, const double atr)
 
    double price   = (dir > 0) ? tick.ask : tick.bid;
    double minDist = MinStopDistance();
-   double slDist  = MathMax(InpSL_ATR * atr, minDist);
+   double slDist  = MathMax(SLDistance(atr), minDist);
    double sl      = NormalizePrice((dir > 0) ? price - slDist : price + slDist);
    double tp      = 0.0;
-   if(InpTP_ATR > 0.0)
+   if(TPDistance(atr) > 0.0)
    {
-      double tpDist = MathMax(InpTP_ATR * atr, minDist);
+      double tpDist = MathMax(TPDistance(atr), minDist);
       tp = NormalizePrice((dir > 0) ? price + tpDist : price - tpDist);
    }
 
@@ -702,7 +746,7 @@ void TryExecuteSignal(const double atr)
    if(!SymbolInfoTick(_Symbol, tick))
       return;
    double price = (gSignalDir > 0) ? tick.ask : tick.bid;
-   if(MathAbs(price - gSignalPrice) > InpMaxChaseATR * atr)
+   if(MathAbs(price - gSignalPrice) > MaxChase(atr))
    {
       gStatus = "Sinyal " + DirName(gSignalDir) + " batal: harga sudah lari terlalu jauh";
       gSignalDir = 0;
@@ -743,11 +787,17 @@ void ManagePositions(const double atr)
       double tp    = posInfo.TakeProfit();
       double newSL = sl;
 
+      // Break-even di x ATR, atau lebih awal saat profit sudah sebagian dari jarak TP
+      double beTrig = InpBE_TriggerATR * atr;
+      if(tp > 0.0 && InpBE_TriggerTP > 0.0)
+         beTrig = MathMin(beTrig, InpBE_TriggerTP * MathAbs(tp - open));
+      double beLock = MathMin(InpBE_LockATR * atr, 0.5 * beTrig);
+
       if(posInfo.PositionType() == POSITION_TYPE_BUY)
       {
          double gain = tick.bid - open;
-         if(InpUseBreakEven && gain >= InpBE_TriggerATR * atr)
-            newSL = MathMax(newSL, open + InpBE_LockATR * atr);
+         if(InpUseBreakEven && gain >= beTrig)
+            newSL = MathMax(newSL, open + beLock);
          if(InpUseTrailing && gain >= InpTrailStartATR * atr)
             newSL = MathMax(newSL, tick.bid - InpTrailDistATR * atr);
          newSL = NormalizePrice(newSL);
@@ -757,9 +807,9 @@ void ManagePositions(const double atr)
       else
       {
          double gain = open - tick.ask;
-         if(InpUseBreakEven && gain >= InpBE_TriggerATR * atr)
+         if(InpUseBreakEven && gain >= beTrig)
          {
-            double be = open - InpBE_LockATR * atr;
+            double be = open - beLock;
             if(newSL == 0.0 || be < newSL)
                newSL = be;
          }
@@ -811,7 +861,7 @@ void UpdatePanel(const double atr)
    if(atr > 0.0 && tick.ask > 0.0 && balance > 0.0)
    {
       double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
-      double slDist = InpSL_ATR * atr;
+      double slDist = SLDistance(atr);
       double pnl    = 0.0;
       if(OrderCalcProfit(ORDER_TYPE_BUY, _Symbol, minLot, tick.ask, tick.ask - slDist, pnl) && pnl < 0.0)
          minLotInfo = StringFormat("SL ~%s -> lot %.2f berisiko %.2f %s (%.1f%% balance)%s",
@@ -824,7 +874,9 @@ void UpdatePanel(const double atr)
    s += "Status  : " + gStatus + "\n";
    s += "Tren " + TfName(InpTrendTF) + " : " + gTrendText + "\n";
    s += "ATR     : " + DoubleToString(atr, _Digits) + "   Spread: " + DoubleToString(spread, _Digits)
-      + " (maks " + DoubleToString(InpMaxSpreadATR * atr, _Digits) + ")\n";
+      + " (maks " + DoubleToString(MaxSpread(atr), _Digits) + ")\n";
+   s += "TP / SL : " + (TPDistance(atr) > 0.0 ? DoubleToString(TPDistance(atr), _Digits) : "-") + " / "
+      + DoubleToString(SLDistance(atr), _Digits) + " (jarak harga dari entry)\n";
    s += StringFormat("Hari ini: P/L %.2f %s | entry %d/%d | posisi %d/%d\n",
                      closed + floating, ccy, entries, InpMaxTradesPerDay, CountMyPositions(), InpMaxPositions);
    s += StringFormat("Risiko  : %.2f%% per trade (~%.2f %s)\n", InpRiskPercent, balance * InpRiskPercent / 100.0, ccy);
@@ -878,6 +930,20 @@ string BuildStatusJson()
    double peak     = GlobalVariableCheck(gPeakKey) ? GlobalVariableGet(gPeakKey) : equity;
    datetime lastLoss = 0;
    int    losses   = (InpMaxConsecLosses > 0) ? ConsecutiveLosses(lastLoss) : 0;
+
+   // Perkiraan trade berikutnya: lot dari risiko %, lalu untung di TP dan rugi di SL
+   double slD = SLDistance(atr), tpD = TPDistance(atr);
+   double estLots = 0.0, tpMoney = 0.0, slMoney = 0.0;
+   if(atr > 0.0 && tick.ask > 0.0)
+   {
+      string why;
+      estLots = CalcLots(1, tick.ask, tick.ask - slD, why);
+      double p = 0.0;
+      if(estLots > 0.0 && tpD > 0.0 && OrderCalcProfit(ORDER_TYPE_BUY, _Symbol, estLots, tick.ask, tick.ask + tpD, p))
+         tpMoney = p;
+      if(estLots > 0.0 && OrderCalcProfit(ORDER_TYPE_BUY, _Symbol, estLots, tick.ask, tick.ask - slD, p))
+         slMoney = -p;
+   }
    string newsInfo;
    bool   newsBlock = IsNewsBlackout(newsInfo);
 
@@ -910,10 +976,12 @@ string BuildStatusJson()
    j += ",\"peak\":" + JNum(peak, 2);
    j += ",\"consecLosses\":" + IntegerToString(losses);
    j += ",\"maxConsecLosses\":" + IntegerToString(InpMaxConsecLosses);
-   j += ",\"maxPositions\":" + IntegerToString(InpMaxPositions) + "}";
+   j += ",\"maxPositions\":" + IntegerToString(InpMaxPositions);
+   j += ",\"slDist\":" + JNum(slD, d) + ",\"tpDist\":" + JNum(tpD, d);
+   j += ",\"estLots\":" + JNum(estLots, 2) + ",\"tpMoney\":" + JNum(tpMoney, 2) + ",\"slMoney\":" + JNum(slMoney, 2) + "}";
 
    j += ",\"market\":{\"bid\":" + JNum(tick.bid, d) + ",\"ask\":" + JNum(tick.ask, d);
-   j += ",\"spread\":" + JNum(tick.ask - tick.bid, d) + ",\"maxSpread\":" + JNum(InpMaxSpreadATR * atr, d);
+   j += ",\"spread\":" + JNum(tick.ask - tick.bid, d) + ",\"maxSpread\":" + JNum(MaxSpread(atr), d);
    j += ",\"atr\":" + JNum(atr, d) + "}";
 
    j += ",\"today\":{\"closed\":" + JNum(closed, 2) + ",\"floating\":" + JNum(floating, 2);
@@ -1102,9 +1170,15 @@ int OnInit()
       Print("InpFastEMA harus lebih kecil dari InpSlowEMA");
       return INIT_PARAMETERS_INCORRECT;
    }
-   if(InpSL_ATR <= 0.0 || InpMaxPositions < 1)
+   if(InpStopLossATR <= 0.0 || InpMaxPositions < 1)
    {
-      Print("InpSL_ATR harus > 0 dan InpMaxPositions >= 1");
+      Print("InpStopLossATR harus > 0 dan InpMaxPositions >= 1");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpTakeProfitATR < 0.0 || InpTPMinPrice < 0.0 || InpTPMaxPrice < 0.0 ||
+      (InpTPMinPrice > 0.0 && InpTPMaxPrice > 0.0 && InpTPMinPrice > InpTPMaxPrice))
+   {
+      Print("Pengaturan TP salah: nilai tidak boleh negatif dan InpTPMinPrice harus <= InpTPMaxPrice");
       return INIT_PARAMETERS_INCORRECT;
    }
    if(PeriodSeconds(InpTrendTF) < PeriodSeconds(InpSignalTF))
