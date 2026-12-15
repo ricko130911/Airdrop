@@ -7,7 +7,7 @@
 //| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
 //+------------------------------------------------------------------+
 #property copyright   "SmartGoldEA"
-#property version     "1.14"
+#property version     "1.15"
 #property description "Trend-pullback M15 + momentum breakout M5, TP cepat $3-5 (EMA, RSI, ADX, ATR, volume)."
 #property description "Risiko % per trade, batas rugi harian, kill-switch drawdown,"
 #property description "filter spread/sesi/berita, break-even dan trailing stop."
@@ -16,7 +16,7 @@
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
 
-#define EA_VERSION "1.14"
+#define EA_VERSION "1.15"
 
 // TP kecil gampang termakan spread dan harga yang sudah lari, jadi keduanya dibatasi relatif ke jarak TP
 #define SPREAD_MAX_TP 0.20 // spread maks 20% dari jarak TP
@@ -134,6 +134,28 @@ string   gSignalTag     = "";    // "MOM " untuk entry momentum, kosong untuk pu
 datetime gLastMomBar    = 0;
 string   gPullNote      = "menunggu candle baru";
 string   gMomNote       = "menunggu candle baru";
+
+// Radar momentum: hasil pemeriksaan tiap candle momentum hari ini, ditampilkan di dashboard
+#define MR_DATA    0
+#define MR_NOBREAK 1
+#define MR_EMA     2
+#define MR_BODY    3
+#define MR_SPIKE   4
+#define MR_WICK    5
+#define MR_RSI     6
+#define MR_SIDE    7
+#define MR_FAR     8
+#define MR_VOL     9
+#define MR_DIR     10
+#define MR_SIGNAL  11
+#define MR_COUNT   12
+string   gMRText[MR_COUNT] = {"data belum siap", "belum breakout", "lawan arah EMA tren", "badan candle kecil",
+                              "spike terlalu panjang", "ekor candle panjang", "RSI di luar zona",
+                              "masih di sisi lain EMA", "terlalu jauh dari EMA", "tanpa lonjakan volume",
+                              "arah dimatikan", "sinyal"};
+int      gMRCount[MR_COUNT];
+datetime gMRDay     = 0;
+int      gMomReason = MR_DATA;
 
 string   gStatus    = "Menunggu candle baru...";
 string   gTrendText = "-";
@@ -592,6 +614,7 @@ int ComputeMomentumSignal(double &refPrice, string &note)
       rsi == EMPTY_VALUE || atrM == EMPTY_VALUE || atrM <= 0.0)
    {
       note = "data belum siap";
+      gMomReason = MR_DATA;
       return 0;
    }
 
@@ -601,6 +624,7 @@ int ComputeMomentumSignal(double &refPrice, string &note)
    if(CopyRates(_Symbol, InpMomTF, 1, n + 1, r) != n + 1)
    {
       note = "data candle belum siap";
+      gMomReason = MR_DATA;
       return 0;
    }
    double o = r[0].open, h = r[0].high, l = r[0].low, c = r[0].close;
@@ -620,6 +644,7 @@ int ComputeMomentumSignal(double &refPrice, string &note)
    if(dir == 0)
    {
       note = "belum ada breakout";
+      gMomReason = MR_NOBREAK;
       return 0;
    }
    string side = DirName(dir);
@@ -627,37 +652,44 @@ int ComputeMomentumSignal(double &refPrice, string &note)
    if((dir > 0) ? (fastNow <= slowNow) : (fastNow >= slowNow))
    {
       note = "breakout " + side + " melawan arah EMA " + TfName(InpSignalTF) + ", dilewati";
+      gMomReason = MR_EMA;
       return 0;
    }
    if(MathAbs(c - o) < InpMomBodyATR * atrM)
    {
       note = "breakout " + side + " lemah (badan candle kecil)";
+      gMomReason = MR_BODY;
       return 0;
    }
    if(rng > InpMomMaxRangeATR * atrM)
    {
       note = "candle " + side + " terlalu panjang (spike), dilewati";
+      gMomReason = MR_SPIKE;
       return 0;
    }
    if(rng > 0.0 && ((dir > 0) ? (h - c) : (c - l)) > 0.35 * rng)
    {
       note = "breakout " + side + " ditolak (ekor candle panjang)";
+      gMomReason = MR_WICK;
       return 0;
    }
    if((dir > 0) ? (rsi < 55.0 || rsi > InpMomRSIBuyMax) : (rsi > 45.0 || rsi < InpMomRSISellMin))
    {
       note = StringFormat("RSI %.0f di luar zona momentum %s", rsi, side);
+      gMomReason = MR_RSI;
       return 0;
    }
    double ext = (dir > 0) ? (c - ema) : (ema - c);
    if(ext < 0.0)
    {
       note = "breakout " + side + " masih di sisi lain EMA";
+      gMomReason = MR_SIDE;
       return 0;
    }
    if(ext > InpMomMaxExtATR * atrM)
    {
       note = "harga terlalu jauh dari EMA, rawan balik";
+      gMomReason = MR_FAR;
       return 0;
    }
    if(InpMomVolMult > 0.0)
@@ -673,6 +705,7 @@ int ComputeMomentumSignal(double &refPrice, string &note)
          if(avg > 0.0 && (double)v[0] < InpMomVolMult * avg)
          {
             note = "breakout " + side + " tanpa lonjakan volume";
+            gMomReason = MR_VOL;
             return 0;
          }
       }
@@ -680,7 +713,20 @@ int ComputeMomentumSignal(double &refPrice, string &note)
 
    refPrice = c;
    note = "Sinyal " + side + " momentum: breakout " + TfName(InpMomTF) + " + lonjakan volume";
+   gMomReason = MR_SIGNAL;
    return dir;
+}
+
+void RadarAdd(const int reason)
+{
+   datetime day = DayStart(TimeCurrent());
+   if(day != gMRDay)
+   {
+      ArrayInitialize(gMRCount, 0);
+      gMRDay = day;
+   }
+   if(reason >= 0 && reason < MR_COUNT)
+      gMRCount[reason]++;
 }
 
 //==================================================================
@@ -1163,6 +1209,24 @@ string BuildStatusJson()
    j += ",\"slDist\":" + JNum(slD, d) + ",\"tpDist\":" + JNum(tpD, d);
    j += ",\"momentum\":" + JBool(InpUseMomentum) + ",\"momTf\":" + JStr(TfName(InpMomTF));
    j += ",\"direction\":" + JStr(DirModeText()) + ",\"maxHoldMin\":" + IntegerToString(InpMaxHoldMinutes);
+   if(InpUseMomentum)
+   {
+      bool today = (gMRDay == DayStart(TimeCurrent()));
+      int  total = 0;
+      for(int k = 0; k < MR_COUNT; k++)
+         total += today ? gMRCount[k] : 0;
+      int  breakouts = today ? total - gMRCount[MR_DATA] - gMRCount[MR_NOBREAK] : 0;
+      j += ",\"radar\":{\"checked\":" + IntegerToString(total) + ",\"breakouts\":" + IntegerToString(breakouts);
+      j += ",\"signals\":" + IntegerToString(today ? gMRCount[MR_SIGNAL] : 0) + ",\"rejects\":[";
+      int nr = 0;
+      for(int k = MR_EMA; k <= MR_DIR; k++)
+      {
+         if(!today || gMRCount[k] == 0)
+            continue;
+         j += (nr++ > 0 ? "," : "") + "[" + JStr(gMRText[k]) + "," + IntegerToString(gMRCount[k]) + "]";
+      }
+      j += "]}";
+   }
    j += ",\"estLots\":" + JNum(estLots, 2) + ",\"tpMoney\":" + JNum(tpMoney, 2) + ",\"slMoney\":" + JNum(slMoney, 2) + "}";
 
    j += ",\"market\":{\"bid\":" + JNum(tick.bid, d) + ",\"ask\":" + JNum(tick.ask, d);
@@ -1523,7 +1587,9 @@ void OnTick()
             {
                note = "sinyal " + DirName(dir) + " dilewati (" + DirModeText() + ")";
                dir  = 0;
+               gMomReason = MR_DIR;
             }
+            RadarAdd(gMomReason);
             gMomNote  = note;
             evaluated = true;
             if(dir != 0 && gSignalDir == 0)
