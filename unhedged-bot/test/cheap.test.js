@@ -357,3 +357,28 @@ test('laporan bayangan: berbalik murah dipisah per arah gerak harga & per posisi
   const txt2 = formatShadow({ opener: summarizeOpenerShadow([]), calNow: new Map(), sniper: summarizeSniperShadow([]), cheapLive: summarizeCheapLive(collectCheapLive([{ name: 'Akun4', logDir: dir2 }], end - 3600_000)), days: 1, minEdge: 0.06, sniperOn: false });
   assert.match(txt2, /Akun4 SOL UP @ 0\.46 yakin 60% sisa 43 dtk · vs rata-rata melawan → tidak terisi \(seandainya KALAH\)/);
 });
+
+test('laporan bayangan: berbalik murah uang asli per akun & market yang dibeli lebih dari satu akun', () => {
+  const end = Date.parse('2026-12-16T05:05:00Z');
+  const iso = (ms) => new Date(ms).toISOString();
+  const order = (id, side, endMs) => ({ ts: iso(endMs - 40_000), kind: 'order', live: true, marketId: id, asset: 'SOL', strategy: 'cheap', side, price: 0.32, quantity: 3, prob: 0.7, secondsLeft: 40 });
+  const settle = (id, outcomeUp, filled, endMs) => ({ kind: 'settle', v: RECORD_VERSION, live: true, ts: iso(endMs + 30_000), marketId: id, asset: 'SOL', endMs, outcomeUp, paper: filled ? { side: 'up', price: 0.32, quantity: 3, fee: 0.03, strategy: 'cheap', reconciled: true } : null });
+  const write = (recs) => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'unh-cheap-acc-'));
+    fs.writeFileSync(path.join(d, 'decisions.jsonl'), recs.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    return d;
+  };
+  // M1: keduanya terisi (menang) · M2: Akun4 lebih cepat, Akun1 tidak terisi · M3: hanya Akun4 · M4: tidak ada yang terisi
+  const a4 = write([order('M1', 'up', end), settle('M1', 1, true, end), order('M2', 'up', end + 300_000), settle('M2', 0, true, end + 300_000), order('M3', 'up', end + 600_000), settle('M3', 1, true, end + 600_000), order('M4', 'up', end + 900_000), settle('M4', 1, false, end + 900_000)]);
+  const a1 = write([order('M1', 'up', end), settle('M1', 1, true, end), order('M2', 'up', end + 300_000), settle('M2', 0, false, end + 300_000), order('M4', 'up', end + 900_000), settle('M4', 1, false, end + 900_000)]);
+  const s = summarizeCheapLive(collectCheapLive([{ name: 'Akun1', logDir: a1 }, { name: 'Akun4', logDir: a4 }], end - 3600_000));
+  assert.deepEqual([s.n, s.filled.n, s.missed.n], [7, 4, 3]);
+  assert.deepEqual([s.byAccount.get('Akun1').n, s.byAccount.get('Akun1').filled.n, s.byAccount.get('Akun4').filled.n], [3, 1, 3]);
+  assert.deepEqual(s.shared, { n: 3, all: 1, some: 1, none: 1 });
+  const txt = formatShadow({ opener: summarizeOpenerShadow([]), calNow: new Map(), sniper: summarizeSniperShadow([]), cheapLive: s, days: 1, minEdge: 0.06, sniperOn: false });
+  assert.match(txt, /Per akun:\n\s+Akun1\s+order 3 · terisi 1 \(33%\) · menang 1\/1 · \+\$2\.01\n\s+Akun4\s+order 4 · terisi 3 \(75%\) · menang 2\/3 · \+\$3\.03/);
+  assert.match(txt, /lebih dari satu akun: 3 · semua akun terisi 1 · hanya sebagian terisi 1 · tidak ada yang terisi 1/);
+  // Satu akun saja: tanpa rincian per akun & tanpa baris market bersama
+  const one = formatShadow({ opener: summarizeOpenerShadow([]), calNow: new Map(), sniper: summarizeSniperShadow([]), cheapLive: summarizeCheapLive(collectCheapLive([{ name: 'Akun4', logDir: a4 }], end - 3600_000)), days: 1, minEdge: 0.06, sniperOn: false });
+  assert.doesNotMatch(one, /Per akun:|lebih dari satu akun/);
+});

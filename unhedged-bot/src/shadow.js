@@ -295,14 +295,34 @@ export function collectCheapLive(accounts, sinceMs) {
 export function summarizeCheapLive(list) {
   const filled = blank();
   const missed = { n: 0, wouldWin: 0 };
+  const byAccount = new Map(); // akun -> { n, filled, missed }
+  const byMarket = new Map(); // marketId -> [order tiap akun]
   for (const t of list) {
-    if (t.filled) add(filled, t);
-    else {
+    if (!byAccount.has(t.account)) byAccount.set(t.account, { n: 0, filled: blank(), missed: 0 });
+    const a = byAccount.get(t.account);
+    a.n++;
+    if (t.filled) {
+      add(filled, t);
+      add(a.filled, t);
+    } else {
       missed.n++;
+      a.missed++;
       if (t.wouldWin) missed.wouldWin++;
     }
+    if (!byMarket.has(t.marketId)) byMarket.set(t.marketId, []);
+    byMarket.get(t.marketId).push(t);
   }
-  return { n: list.length, filled, missed, recent: list.slice(-10) };
+  // Market yang dikirimi order oleh lebih dari satu akun: berebut penjual murah yang sama?
+  const shared = { n: 0, all: 0, some: 0, none: 0 };
+  for (const orders of byMarket.values()) {
+    if (new Set(orders.map((t) => t.account)).size < 2) continue;
+    shared.n++;
+    const k = orders.filter((t) => t.filled).length;
+    if (k === orders.length) shared.all++;
+    else if (k > 0) shared.some++;
+    else shared.none++;
+  }
+  return { n: list.length, filled, missed, byAccount, shared, recent: list.slice(-10) };
 }
 
 export function formatShadow({ opener, calNow, sniper, endShadow = null, cheap = null, cheapLive = null, days, minEdge, sniperOn }) {
@@ -427,6 +447,19 @@ export function formatShadow({ opener, calNow, sniper, endShadow = null, cheap =
       L.push(`  Order dikirim ${cheapLive.n} · TERISI ${f.n} (${pct(f.n, cheapLive.n)}) · tidak terisi ${m.n} (penjual sudah hilang, $0 terpakai)`);
       if (f.n) L.push(line('Yang terisi (uang asli)', f) + (f.qty > 0 ? ` · impas ${pct(f.cost, f.qty)}` : ''));
       if (m.n) L.push(`  Yang tidak terisi, seandainya terisi: ${m.wouldWin} menang · ${m.n - m.wouldWin} kalah`);
+      const accs = [...(cheapLive.byAccount ?? new Map()).entries()].sort(([a], [b]) => a.localeCompare(b));
+      if (accs.length > 1) {
+        L.push('  Per akun:');
+        for (const [name, a] of accs) {
+          const res = a.filled.n ? ` · menang ${a.filled.wins}/${a.filled.n} · ${usd(a.filled.pnl)}` : '';
+          L.push(`    ${name.padEnd(8)} order ${a.n} · terisi ${a.filled.n} (${pct(a.filled.n, a.n)})${res}`);
+        }
+      }
+      const sh = cheapLive.shared;
+      if (sh?.n) {
+        L.push(`  Market yang dikirimi order oleh lebih dari satu akun: ${sh.n} · semua akun terisi ${sh.all} · hanya sebagian terisi ${sh.some} · tidak ada yang terisi ${sh.none}`);
+        L.push('  (hanya sebagian terisi = penjual murah habis dibeli akun yang lebih cepat)');
+      }
       L.push('  Terbaru:');
       for (const t of cheapLive.recent) {
         const res = t.filled ? `TERISI ${t.qty % 1 ? t.qty.toFixed(2) : t.qty} saham @ ${t.fillPrice.toFixed(2)} → ${t.won ? 'MENANG' : 'KALAH'} ${usd(t.pnl)}` : `tidak terisi (seandainya ${t.wouldWin ? 'MENANG' : 'KALAH'})`;
