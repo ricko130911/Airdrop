@@ -19,7 +19,7 @@ tidak buruk, dan risikonya selalu dihitung lebih dulu.
 |---|---|
 | **Entry per hari tanpa batas** (`InpDailyEntryLimit` = 0) | Atas permintaan: jumlah entry harian tidak dibatasi lagi. Entry tetap hanya terjadi saat sinyal lolos semua filter, jadi jumlahnya mengikuti pasar. Isi angka (mis. 10) bila ingin dibatasi lagi |
 | **EA langsung mengirim status saat mulai** | Versi baru langsung terlihat di `sgea status` dan dashboard. `sgea update` kini menunggu sampai EA baru benar-benar berjalan dan menampilkan baris log bila tidak |
-| **Uji histori mesin range lebih ringan** | Data 90 hari diambil sekali, bukan ratusan permintaan per hari. EA tidak lagi tertahan di tick pertama saat histori MT5 belum lengkap; bila data belum siap, uji diulang semenit kemudian |
+| **Uji histori mesin range lebih ringan** | Data 90 hari diambil sekali per jenis, bukan hampir 200 permintaan terpisah hari demi hari. EA tidak lagi tertahan di tick pertama saat histori MT5 belum lengkap; bila data belum siap, uji diulang semenit kemudian |
 
 Batas lain tetap aktif: batas rugi harian 3%, kill-switch drawdown 20%, maksimal 1 posisi
 terbuka bersamaan, dan jeda 2 jam setelah 3 rugi beruntun.
