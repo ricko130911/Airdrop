@@ -13,6 +13,7 @@ import { collectOpener, summarizeOpener, formatOpener, strikeBook, summarizeTren
 import { formatSmart } from './openersmart.js';
 import { recomputeTwaps, loggedTwaps, fillOfficial, summarizeTwapCheck, strikesFrom, formatTwapCheck } from './twapcheck.js';
 import { summarizePnl, formatPnl, periods } from './pnl.js';
+import { checkAccount, formatAccountCheck } from './accountcheck.js';
 import { collectLosses, formatLosses, shotPath } from './losses.js';
 import { collectSniperShots, attachPaths, formatGuardCheck } from './guardcheck.js';
 import { collectHistory, summarizeHistory, formatHistory, collectRoundCauses, formatRoundCauses } from './sniperhistory.js';
@@ -47,6 +48,7 @@ Perintah:
   node src/index.js record [jam]   Rekam transaksi, order book & keyakinan model selama N jam (hanya membaca)
   node src/index.js record-report  Laporan rekaman: untung/rugi bila menembak lebih awal, transaksi >= 0.90
   node src/index.js pnl            PnL resmi Unhedged semua akun (hari ini, 24 jam, 7 hari, bulan ini) + saldo
+  node src/index.js cek-akun       Kolom status / verifikasi / pembatasan tiap akun dari API (hanya membaca, data pribadi disembunyikan)
   node src/index.js xp             XP musim, level & perkiraan hadiah tiap akun (10 XP per $1 fee)
   node src/index.js cocokkan [jam] Bandingkan catatan bot dengan Riwayat Pasar resmi Unhedged per akun (default 24 jam)
   node src/index.js grok [jam]     Hasil bot lain yang memakai akun ini (mis. bot buatan Grok): semua posisi yang TIDAK dibeli bot ini
@@ -77,7 +79,7 @@ async function main() {
   const cfg = loadConfig();
   // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
   // Proses pendukung memakai folder log sendiri agar tidak bercampur dengan log akun
-  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', banding: 'logs-radar', luar: 'logs-radar', 'cek-twap': 'logs-radar', 'cek-pengaman': 'logs-radar', riwayat: 'logs-radar', bayangan: 'logs-radar', pembuka: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar' }[cmd] ?? cfg.logDir;
+  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', banding: 'logs-radar', luar: 'logs-radar', 'cek-twap': 'logs-radar', 'cek-pengaman': 'logs-radar', riwayat: 'logs-radar', bayangan: 'logs-radar', pembuka: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar', 'cek-akun': 'logs-radar' }[cmd] ?? cfg.logDir;
   const log = createLogger({ level: cfg.logLevel, dir: logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
@@ -148,6 +150,22 @@ async function main() {
       }
     }
     console.log(formatLosses(rows, hours));
+    return;
+  }
+  if (cmd === 'cek-akun') {
+    // node src/index.js cek-akun  -> kolom status / verifikasi / pembatasan tiap akun dari API (HANYA membaca;
+    // GET /users/me & /balance). Data pribadi disembunyikan. Tidak bisa & tidak mencoba membuka blokir penarikan.
+    const rows = [];
+    for (const a of discoverAccounts(process.cwd())) {
+      const env = parseEnvFile(path.join(process.cwd(), a.file));
+      if (!env.UNHEDGED_API_KEY) {
+        rows.push({ name: a.name, error: 'UNHEDGED_API_KEY kosong' });
+        continue;
+      }
+      const accApi = new UnhedgedApi({ baseUrl: (env.API_BASE_URL || cfg.apiBaseUrl).replace(/\/+$/, ''), apiKey: env.UNHEDGED_API_KEY, logger: log });
+      rows.push({ name: a.name, ...(await checkAccount(accApi)) });
+    }
+    console.log(formatAccountCheck(rows));
     return;
   }
   if (cmd === 'pnl') {

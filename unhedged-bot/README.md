@@ -790,6 +790,21 @@ Per akun: saldo, lalu untung/rugi **resmi Unhedged** (sama dengan Riwayat Pasar)
 24 jam, 7 hari, dan bulan ini: jumlah market, persentase menang, modal, ROI, serta pemisahan bot vs di luar bot.
 Baris terakhir menjumlah semua akun.
 
+## Cek: status akun / pembatasan (hanya membaca)
+
+```bash
+node src/index.js cek-akun
+```
+
+Per akun: kolom status, verifikasi, dan izin yang diberikan API Unhedged (`GET /api/v1/users/me`) beserta angka saldo
+(`GET /api/v1/balance`). Email, nama, username, id, alamat dompet, kode referral, negara, dan sejenisnya **tidak dicetak**
+(hanya nama kolomnya), jadi hasilnya aman ditempel di chat. Bagian **BEDA ANTAR AKUN** menandai kolom yang nilainya
+berbeda antar akun, misalnya bila satu akun dibatasi.
+
+Perintah ini tidak menarik dana dan tidak mengubah apa pun. Bila muncul pesan "Withdrawals are unavailable for this
+account", blokir itu diputuskan di sisi Unhedged. Script tidak bisa membukanya; alasan dan cara membukanya hanya
+bisa dari support Unhedged.
+
 ## Cek: apakah PnL bot sama dengan website? (hanya membaca)
 
 ```bash
