@@ -94,8 +94,11 @@ h2{font:600 clamp(20px,2.4vw,26px)/1.1 Sora,Inter,sans-serif;margin:0 0 14px;let
 .tag{font-size:13px;color:var(--mute);border:1px solid var(--line);padding:2px 9px;border-radius:99px}
 .pp{margin-left:auto;font:600 26px/1 "Inter Tight",Inter,sans-serif}
 .lane{position:relative;height:34px;margin:16px 0 4px}
-.lane::before{content:"";position:absolute;left:0;right:0;top:15px;height:4px;border-radius:99px;background:linear-gradient(90deg,var(--rose),var(--dusk),var(--gain))}
+.lane::before{content:"";position:absolute;left:0;right:0;top:15px;height:4px;border-radius:99px;background:linear-gradient(90deg,var(--rose),var(--dusk) var(--mid,50%),var(--gain))}
 .lane i{position:absolute;top:7px;width:4px;height:20px;border-radius:2px;margin-left:-2px;background:var(--ink);transition:left .8s cubic-bezier(.2,.8,.2,1)}
+.lane i.r1{width:2px;margin-left:-1px;top:4px;height:26px;background:var(--gain);opacity:.75}
+.lane i.slm{background:var(--rose);box-shadow:0 0 10px var(--rose)}
+.lane i.slm[data-s=lock]{background:var(--gain);box-shadow:0 0 10px var(--gain)}
 .lane i.cur{width:14px;height:14px;top:10px;margin-left:-7px;border-radius:50%;background:var(--cyan);border:3px solid var(--bg);box-shadow:0 0 0 1px var(--cyan),0 0 14px var(--cyan)}
 .ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
 .empty{color:var(--mute);margin:0}
@@ -117,6 +120,7 @@ h2{font:600 clamp(20px,2.4vw,26px)/1.1 Sora,Inter,sans-serif;margin:0 0 14px;let
 .h2 span{min-width:42px;color:var(--ink);font-weight:500}
 .h2 em{margin-left:auto;font-style:normal;font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;background:rgba(140,160,255,.1)}
 .h2 em.up{background:rgba(32,240,168,.14)}.h2 em.dn{background:rgba(255,59,123,.15)}
+.h2 em.run{background:rgba(39,216,255,.15);color:var(--cyan)}
 .pt{margin:8px 0 0;font-size:13px;color:var(--mute)}
 
 /* otak AI, penjaga entry & belajar */
@@ -138,6 +142,34 @@ h2{font:600 clamp(20px,2.4vw,26px)/1.1 Sora,Inter,sans-serif;margin:0 0 14px;let
 .lnl em[data-l="1"]{background:rgba(32,240,168,.13);color:var(--gain)}
 .lnl em[data-l="2"]{background:rgba(255,182,39,.14);color:#ffcf6b}
 .lnl em[data-l="3"]{background:rgba(255,59,123,.15);color:#ff7ba6}
+.lnl em[data-l="4"]{background:rgba(139,92,255,.2);color:#c4b1ff;box-shadow:0 0 12px -4px var(--violet)}
+.blk{margin:12px 0 0;padding:10px 12px;border-radius:12px;border:1px solid rgba(139,92,255,.45);background:rgba(139,92,255,.09);font-size:14px;color:var(--ink)}
+.blk[data-s=ok]{border-color:var(--line);background:rgba(255,255,255,.025);color:var(--mute)}
+.col{display:grid;gap:18px;align-content:start}
+/* mesin breakout range Asia */
+.rgs{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px;margin:4px 0 10px}
+.rgs b{font:700 clamp(24px,3vw,30px)/1.1 "Inter Tight",Inter,sans-serif}
+.rgs b.cy{color:var(--cyan);text-shadow:0 0 16px rgba(39,216,255,.45)}
+.rgs em{margin-left:auto;font-style:normal;font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;background:rgba(140,160,255,.1);color:var(--mute)}
+.rgs em[data-s=live]{background:var(--gain);color:#02140d;box-shadow:0 0 12px -2px var(--gain)}
+.lad{list-style:none;margin:6px 0 12px;padding:0;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.lad li{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;padding:8px 12px;font-size:14px;border-bottom:1px solid var(--line)}
+.lad li:last-child{border-bottom:0}
+.lad li b{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
+.lad li small{flex-basis:100%;font-size:12px;color:var(--mute);margin-top:-2px}
+.lad li[data-k=up] span{color:var(--gain)}.lad li[data-k=dn] span{color:var(--rose)}
+.lad li[data-off]{opacity:.5}
+.lad li[data-hit]{background:rgba(32,240,168,.1);box-shadow:inset 3px 0 0 var(--gain)}
+.lad li[data-k=now]{background:rgba(39,216,255,.09);color:var(--cyan)}
+.lad li[data-k=now] b{color:var(--cyan);text-shadow:0 0 12px rgba(39,216,255,.6)}
+.lad li[data-k=box]{background:rgba(255,255,255,.025)}
+.pf3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0 4px}
+.pf3 div{border:1px solid var(--line);border-radius:14px;padding:9px 12px;background:rgba(255,255,255,.025)}
+.pf3 div[data-s=ok]{border-color:rgba(32,240,168,.5);background:rgba(32,240,168,.06)}
+.pf3 b{display:block;font:600 clamp(19px,2.4vw,24px)/1.15 "Inter Tight",Inter,sans-serif}
+.pf3 div[data-s=ok] b{color:var(--gain)}
+.pf3 span{display:block;font-size:12px;line-height:1.35;color:var(--mute)}
+.dots i.z{background:var(--dusk)}
 .ai{display:grid;gap:18px 32px;align-items:start;margin-top:4px;grid-template-areas:"main" "mods" "foot"}
 @media (min-width:900px){.ai{grid-template-columns:minmax(0,5fr) minmax(0,7fr);grid-template-rows:auto 1fr;grid-template-areas:"main mods" "foot mods"}}
 .ai-main{grid-area:main}.mods{grid-area:mods}#prAcc{grid-area:foot;margin:0}
@@ -253,6 +285,8 @@ code{color:#8ff3ff}
     <div class="facts">
       <div><span id="trendLbl">Tren H1</span><b id="trend">-</b></div>
       <div><span>Sinyal</span><b id="signal">-</b></div>
+      <div><span>Jam entry</span><b id="sess">-</b></div>
+      <div><span>Cara keluar</span><b id="exitMode">-</b></div>
       <div><span>ATR</span><b id="atr">-</b></div>
       <div><span>Berita</span><b id="news">-</b></div>
     </div>
@@ -283,19 +317,36 @@ code{color:#8ff3ff}
     </div>
   </div>
   <div class="grid2">
-    <div class="card" id="guardCard" hidden>
-      <h2>Penjaga entry</h2>
-      <p class="lbl" id="gdHead">-</p>
-      <div class="gd">
-        <div><b id="gd0">0</b><span>Ekor candle di jalur TP</span></div>
-        <div><b id="gd1">0</b><span>Rawan pucuk / dasar</span></div>
-        <div><b id="gd2">0</b><span>Lonjakan liar</span></div>
+    <div class="col" id="colL">
+      <div class="card" id="guardCard" hidden>
+        <h2>Penjaga entry</h2>
+        <p class="lbl" id="gdHead">-</p>
+        <div class="gd">
+          <div><b id="gd0">0</b><span>Ekor candle di jalur TP</span></div>
+          <div><b id="gd1">0</b><span>Rawan pucuk / dasar</span></div>
+          <div><b id="gd2">0</b><span>Lonjakan liar</span></div>
+        </div>
+        <p class="lbl" id="gdLast" style="margin:0">-</p>
       </div>
-      <p class="lbl" id="gdLast" style="margin:0">-</p>
+      <div class="card" id="rangeCard" hidden>
+        <h2>Breakout range Asia</h2>
+        <p class="lbl" id="rgHead">-</p>
+        <div class="rgs"><b id="rgState">-</b><em id="rgMode">-</em></div>
+        <ul class="lad" id="rgLad"></ul>
+        <p class="lbl" id="rgNote" style="margin:0">-</p>
+        <div class="pf3" role="group" aria-label="Syarat sebelum mesin range boleh entry sungguhan">
+          <div id="rgP0"><b>-</b><span>Hasil tercatat</span></div>
+          <div id="rgP1"><b>-</b><span>Rata-rata per trade</span></div>
+          <div id="rgP2"><b>-</b><span>Bukti statistik (t)</span></div>
+        </div>
+        <div class="dots" id="rgDots" role="img" aria-label="Hasil breakout terakhir: hijau untung, merah rugi, abu-abu impas"></div>
+        <p class="lbl" id="rgStats" style="margin:0">-</p>
+      </div>
     </div>
     <div class="card" id="learnCard" hidden>
       <h2>Belajar dari hasil sendiri</h2>
       <p class="lbl" id="lnHead">-</p>
+      <p class="blk" id="lnBlock" hidden></p>
       <ul class="lnl" id="lnList"></ul>
     </div>
   </div>
@@ -365,6 +416,17 @@ const tzName = () => {
   return {420: 'WIB', 480: 'WITA', 540: 'WIT'}[m] || 'GMT' + (m >= 0 ? '+' : '−') + Math.abs(m) / 60;
 };
 const dur = s => { const m = Math.max(0, Math.round(num(s) / 60)); return m < 60 ? m + ' mnt' : Math.floor(m / 60) + ' j' + (m % 60 ? ' ' + (m % 60) + ' mnt' : ''); };
+// hasil dalam R (1R = jarak stop loss awal)
+const sgnR = (v, d = 2) => sgn(v, d) + 'R';
+// jam GMT (dari pengaturan EA) -> jam lokal browser; end = tampilkan 24:00, bukan 00:00
+const gmtH = (h, end = false) => {
+  if(OFF == null) return p2(h) + ':00 GMT';
+  const x = ((h * 60 - new Date().getTimezoneOffset()) % 1440 + 1440) % 1440;
+  return end && x === 0 ? '24:00' : p2(Math.floor(x / 60)) + ':' + p2(x % 60);
+};
+const LDN_NY = s => /^London \+ New York/.test(s || '');
+const sessLocal = b => !b.sessText ? (b.trade24h ? '24 jam' : 'sesuai pengaturan EA')
+  : LDN_NY(b.sessText) && OFF != null ? `London + New York, ${gmtH(7)}–${gmtH(17, true)} ${tzName()}` : b.sessText;
 const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const C = {gain: cssv('--gain'), rose: cssv('--rose'), dusk: cssv('--dusk'), ink: cssv('--ink'), mute: cssv('--mute'), bg: '#04050d', cyan: cssv('--cyan'), mag: cssv('--mag'), grid: 'rgba(140,160,255,.10)'};
 
@@ -438,6 +500,21 @@ function resize(){
 const chartRO = new ResizeObserver(resize);
 chartRO.observe(cv);
 const symPositions = () => (D?.positions || []).filter(p => p.symbol === D.symbol);
+// [harga, warna, label, transparansi]: posisi dulu supaya labelnya menang saat bertumpuk
+function chartLines(){
+  const out = [], lockR = num(D.bot?.exit?.lockR) || .5;
+  for(const p of symPositions()){
+    const buy = p.side === 'BUY', locked = p.sl > 0 && (buy ? p.sl > p.open : p.sl < p.open);
+    out.push([p.open, C.ink, 'Entry'], [p.sl, locked ? C.gain : C.rose, locked ? 'SL kunci' : 'SL'], [p.tp, C.gain, 'TP']);
+    if(num(p.r0) > 0 && !(p.tp > 0) && num(p.slR) < lockR - .01) out.push([buy ? p.open + p.r0 : p.open - p.r0, C.gain, '+1R', .6]);
+  }
+  const rg = D.bot?.range;
+  if(rg?.on && rg.state === 1){
+    if(rg.okUp !== false) out.push([rg.up, C.cyan, 'Buy Stop', .55]);
+    if(rg.okDn !== false) out.push([rg.dn, C.mag, 'Sell Stop', .55]);
+  }
+  return out;
+}
 function geom(){
   const n = D.candles.length, L = 10, R = 74, T = Math.min(V.top, V.h * .5), B = 26;
   const pw = V.w - L - R, ph = V.h - T - B;
@@ -451,7 +528,8 @@ function draw(now){
   const bid = num(D.market?.bid) || cs[cs.length - 1][4];
   let lo = Infinity, hi = -Infinity;
   for(const c of cs){ lo = Math.min(lo, c[3]); hi = Math.max(hi, c[2]); }
-  for(const p of symPositions()) for(const v of [p.open, p.sl, p.tp]) if(v > 0 && Math.abs(v - bid) < (hi - lo) * 3){ lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const lines = chartLines();
+  for(const [v] of lines) if(v > 0 && Math.abs(v - bid) < (hi - lo) * 3){ lo = Math.min(lo, v); hi = Math.max(hi, v); }
   const pad = (hi - lo) * .08 || 1; lo -= pad; hi += pad;
   const k = reduce ? 1 : .12;
   V.lo = V.lo == null ? lo : V.lo + (lo - V.lo) * k;
@@ -499,20 +577,18 @@ function draw(now){
     cx.fillRect(x - bw / 2, Math.min(s(o), s(cl)), bw, Math.max(1.5, Math.abs(s(cl) - s(o))));
   });
   cx.globalAlpha = 1; cx.shadowBlur = 0;
-  // garis posisi
+  // garis posisi (entry, SL, TP / +1R runner) dan level breakout range Asia
   cx.setLineDash([5, 5]); cx.textAlign = 'left';
   const used = [];
-  for(const p of symPositions()){
-    for(const [v, col, t] of [[p.open, C.ink, 'Entry'], [p.sl, C.rose, 'SL'], [p.tp, C.gain, 'TP']]){
-      if(!(v > 0)) continue;
-      const yy = y(v); if(yy < T - 4 || yy > T + ph + 4) continue;
-      cx.strokeStyle = col; cx.globalAlpha = .8; line(L, yy, L + pw, yy); cx.globalAlpha = 1;
-      let ly = yy - 9;
-      if(used.some(u => Math.abs(u - ly) < 14)) ly = yy + 10;
-      if(used.some(u => Math.abs(u - ly) < 14)) continue;
-      used.push(ly);
-      cx.fillStyle = col; cx.fillText(t + ' ' + v.toFixed(dg), L + 6, ly);
-    }
+  for(const [v, col, t, al = .8] of lines){
+    if(!(v > 0)) continue;
+    const yy = y(v); if(yy < T - 4 || yy > T + ph + 4) continue;
+    cx.strokeStyle = col; cx.globalAlpha = al; line(L, yy, L + pw, yy); cx.globalAlpha = 1;
+    let ly = yy - 9;
+    if(used.some(u => Math.abs(u - ly) < 14)) ly = yy + 10;
+    if(used.some(u => Math.abs(u - ly) < 14)) continue;
+    used.push(ly);
+    cx.fillStyle = col; cx.fillText(t + ' ' + v.toFixed(dg), L + 6, ly);
   }
   // garis harga terkini + label + denyut
   const yp = y(V.px);
@@ -837,7 +913,8 @@ function setCore(d, mode){
   else if((d.positions || []).some(p => p.bot)){ st = 'trade'; head = 'Mengelola posisi'; }
   else if(b.newsBlock || b.weekend || !b.session || num(m.spread) > num(m.maxSpread)){
     st = 'pause'; head = 'Jeda sementara';
-    sub = b.newsBlock ? 'ada berita besar' : b.weekend ? 'jelang weekend' : !b.session ? 'di luar sesi' : 'spread terlalu lebar';
+    sub = b.newsBlock ? 'ada berita besar' : b.weekend ? 'jelang weekend'
+        : !b.session ? (LDN_NY(b.sessText) && OFF != null ? `entry buka ${gmtH(7)} ${tzName()}` : 'di luar jam entry') : 'spread terlalu lebar';
   }
   K.col = KCOL[st]; K.tgt = KSPD[st]; BG.mood = st;
   K.tf = TFS[d.tf] || 900;
@@ -862,28 +939,48 @@ function renderPositions(list, dg){
           <strong class="pp">-</strong>
         </div>
         <p class="pt"></p>
-        <div class="lane"><i class="en" title="Entry"></i><i class="cur" title="Harga sekarang"></i></div>
+        <div class="lane"><i class="r1" title="+1R: sebagian lot ditutup, SL dikunci"></i><i class="slm" title="Stop loss"></i><i class="en" title="Entry"></i><i class="cur" title="Harga sekarang"></i></div>
         <div class="ends"><span class="e-sl">SL -</span><span class="e-mid">Entry -</span><span class="e-tp">TP -</span></div>
       </article>`).join('') : '<p class="empty">Belum ada posisi terbuka. Bot hanya masuk saat semua syarat terpenuhi.</p>';
   }
+  const lockR = num(D.bot?.exit?.lockR) || .5;
   for(const p of list){
     const el = box.querySelector(`[data-id="${CSS.escape(String(p.ticket))}"]`);
     if(!el) continue;
     const pp = el.querySelector('.pp'), txt = sgn(p.profit);
     if(pp.textContent !== txt){ pp.textContent = txt; pp.className = 'pp ' + tone(p.profit); flash(pp); }
     const d = p.symbol === D.symbol ? Math.min(2, dg) : 2;
-    el.querySelector('.e-sl').textContent = 'SL ' + (p.sl > 0 ? fmt(p.sl, d) : 'tidak ada');
-    el.querySelector('.e-tp').textContent = 'TP ' + (p.tp > 0 ? fmt(p.tp, d) : 'tidak ada');
+    // runner: tanpa TP di server, 1R = jarak SL awal (EA 1.20+ mengirim r0, nowR, slR)
+    const run = num(p.r0) > 0 && !(p.tp > 0), buy = p.side === 'BUY', slR = p.slR == null ? null : num(p.slR);
+    const locked = run && slR != null && slR >= lockR - .01;
+    el.querySelector('.e-sl').textContent = 'SL ' + (p.sl > 0 ? fmt(p.sl, d) : 'tidak ada')
+      + (run && slR != null ? ` (${slR >= 0 ? 'kunci ' : ''}${sgnR(slR)})` : '');
+    el.querySelector('.e-tp').textContent = !run ? 'TP ' + (p.tp > 0 ? fmt(p.tp, d) : 'tidak ada')
+      : locked ? 'Trailing, tanpa TP' : '+1R ' + fmt(buy ? p.open + p.r0 : p.open - p.r0, d);
     el.querySelector('.e-mid').textContent = 'Entry ' + fmt(p.open, d) + ' → ' + fmt(p.price, d);
     el.querySelector('.pt').textContent = p.time > 0
       ? `Masuk ${dmy(p.time)} ${tzName()} · berjalan ${dur(num(D.time) - p.time)}` + (p.tag ? ` · ${p.tag}` : '')
+        + (run ? ` · sekarang ${sgnR(p.nowR)}` + (p.partial ? ' · sebagian lot sudah diambil' : locked ? ' · SL sudah di untung' : '') : '')
       : '';
-    const lane = el.querySelector('.lane');
-    if(p.sl > 0 && p.tp > 0){
+    const lane = el.querySelector('.lane'), r1 = lane.querySelector('.r1'), sm = lane.querySelector('.slm');
+    if(run){
+      // jalur dari −1R (SL awal) sampai minimal +2R, melebar bila harga terus lari
+      const hiR = Math.max(2, Math.ceil(Math.max(num(p.nowR), slR ?? 0) + .5));
+      const at = v => Math.max(0, Math.min(100, (v + 1) / (hiR + 1) * 100)) + '%';
+      lane.hidden = false;
+      lane.style.setProperty('--mid', at(0));
+      lane.querySelector('.en').style.left = at(0);
+      lane.querySelector('.cur').style.left = at(num(p.nowR));
+      r1.hidden = false; r1.style.left = at(1);
+      sm.hidden = slR == null;
+      if(slR != null){ sm.style.left = at(slR); sm.dataset.s = slR >= 0 ? 'lock' : ''; }
+    } else if(p.sl > 0 && p.tp > 0){
       const at = v => Math.max(0, Math.min(100, (v - p.sl) / (p.tp - p.sl) * 100)) + '%';
       lane.hidden = false;
+      lane.style.setProperty('--mid', at(p.open));
       lane.querySelector('.en').style.left = at(p.open);
       lane.querySelector('.cur').style.left = at(p.price);
+      r1.hidden = sm.hidden = true;
     } else lane.hidden = true;
   }
 }
@@ -927,26 +1024,29 @@ const curveRO = new ResizeObserver(() => { curveKey = ''; if(D) renderCurve(); }
 curveRO.observe($('#curve'));
 
 let histKey = '';
-const REASON_TONE = {TP: 'up', BE: 'fl', SL: 'dn', 'Stop out': 'dn'};
+const REASON_TONE = {TP: 'up', BE: 'fl', SL: 'dn', 'Stop out': 'dn', 'Kunci profit': 'up', 'Tutup weekend': 'fl', 'Waktu habis': 'fl', 'Ditutup bot': 'fl'};
+// EA 1.20 menjumlah satu posisi yang ditutup bertahap: "Sebagian + Kunci profit", atau running = sisa lot masih jalan
+const reasonTone = r => r.running ? 'run' : REASON_TONE[String(r.reason || '').replace(/^Sebagian \+ /, '')] || 'fl';
 function renderHistory(h, dg){
   const key = JSON.stringify(h) + '|' + OFF + '|' + dg;
   if(key === histKey) return;
   histKey = key;
   const d = Math.min(2, dg);
-  $('#histTz').textContent = h.length ? `${h.length} trade tertutup terakhir · jam ${tzName()}` : '';
+  $('#histTz').textContent = h.length ? `${h.length} trade terakhir · jam ${tzName()}` : '';
   $('#hist').innerHTML = h.length ? h.map(r => {
     const op = num(r.openTime) > 0, same = op && dmy(r.openTime).slice(0, 5) === dmy(r.time).slice(0, 5);
-    const reason = r.reason ? `<em class="${REASON_TONE[r.reason] || 'fl'}">${esc(r.reason)}</em>` : '';
+    const reason = r.reason ? `<em class="${reasonTone(r)}">${esc(r.reason)}</em>` : '';
+    const parts = num(r.parts) > 1 ? `<span class="tg">tutup ${num(r.parts)} tahap</span>` : '';
     return `<div class="hr">
-      <div class="h1"><b class="${r.side === 'BUY' ? 'up' : 'dn'}">${esc(r.side)}</b><span>${esc(fmt(r.lots, 2))} lot</span>${r.tag ? `<span class="tg">${esc(r.tag)}</span>` : ''}<strong class="${tone(r.profit)}">${esc(sgn(r.profit))}</strong></div>
+      <div class="h1"><b class="${r.side === 'BUY' ? 'up' : 'dn'}">${esc(r.side)}</b><span>${esc(fmt(r.lots, 2))} lot</span>${r.tag ? `<span class="tg">${esc(r.tag)}</span>` : ''}${parts}<strong class="${tone(r.profit)}">${esc(sgn(r.profit))}</strong></div>
       ${op ? `<div class="h2"><span>Masuk</span>${esc(dmy(r.openTime))} @ ${esc(fmt(r.openPrice, d))}${reason}</div>` : ''}
-      <div class="h2"><span>Tutup</span>${esc(same ? hm(r.time) : dmy(r.time))} @ ${esc(fmt(r.price, d))}${op ? ' · ' + esc(dur(r.time - r.openTime)) : ''}${op ? '' : reason}</div>
+      <div class="h2"><span>${r.running ? 'Ambil' : 'Tutup'}</span>${esc(same ? hm(r.time) : dmy(r.time))} @ ${esc(fmt(r.price, d))}${op ? ' · ' + esc(dur(r.time - r.openTime)) : ''}${op ? '' : reason}</div>
     </div>`;
   }).join('') : '<p class="empty">Belum ada trade tertutup.</p>';
 }
 
 /* ---------- otak AI, penjaga entry & belajar ---------- */
-const LEVELS = ['Data kurang', 'Normal', 'Hati-hati: lot ½', 'Lemah: lot minimum'];
+const LEVELS = ['Data kurang', 'Normal', 'Hati-hati: lot ½', 'Lemah: lot minimum', 'Diblok: bayangan'];
 const tfMin = tf => { const m = /^([MHDW])(\d*)$/.exec(tf || ''); return m ? +(m[2] || 1) * {M: 1, H: 60, D: 1440, W: 10080}[m[1]] : 5; };
 const minTxt = n => n >= 60 && n % 60 === 0 ? n / 60 + ' jam' : n + ' menit';
 const pctOf = p => Math.round(Math.max(num(p), 1 - num(p)) * 100);
@@ -1040,25 +1140,105 @@ function renderGuard(g){
   $('#gdLast').textContent = g.last ? `Terakhir ditahan ${at > 0 ? (today ? 'jam ' + hm(at) : dmy(at)) + ' ' + tzName() : ''}: ${g.last}.`
     : 'Hitungan sinyal yang ditahan hari ini. Belum ada sinyal yang ditahan.';
 }
+const whenTxt = at => { at = num(at); if(at <= 0) return ''; const today = D && D.time && dmy(at).slice(0, 5) === dmy(D.time).slice(0, 5); return (today ? 'jam ' + hm(at) : dmy(at)) + ' ' + tzName(); };
+function renderLearn(ln, b){
+  $('#learnCard').hidden = !ln;
+  if(!ln) return;
+  // blokir dulu, lalu yang paling banyak datanya
+  const ctx = (ln.ctx || []).slice().sort((x, y) => (num(y[4]) === 4) - (num(x[4]) === 4) || num(y[1]) - num(x[1]));
+  const adj = num(ln.scoreAdj);
+  $('#lnHead').textContent = !ln.on ? 'Fitur belajar dimatikan di pengaturan EA.'
+    : (num(ln.trades) ? `Dipelajari dari ${num(ln.trades)} trade bot (${num(ln.days)} hari terakhir), diukur dalam R (hasil ÷ risiko di SL): `
+                        + (b.exit?.mode === 'runner' ? 'kena SL = −1R, sedangkan runner yang terus ikut trailing bisa lebih dari +1R.'
+                           : b.slEqTp ? 'dengan SL = TP, kena TP ≈ +1R dan kena SL = −1R.' : '+0,35R ≈ TP kecil, −1R = kena SL penuh.')
+                      : `Belum ada trade tertutup untuk dipelajari.`)
+      + ` Penyesuaian lot dimulai setelah ${num(ln.min)} trade per kondisi.`
+      + (adj > 0 ? ` Ambang skor dinaikkan ${adj} karena mesin Skor sedang sering rugi.` : adj < 0 ? ' Ambang skor diturunkan 1 karena mesin Skor terbukti bagus.' : '')
+      + (ln.note ? ` Entry terakhir: ${ln.note}.` : '');
+  // EA 1.20+: mesin yang terbukti rugi diblok, sinyalnya dicatat sebagai trade bayangan
+  const bl = $('#lnBlock');
+  bl.hidden = !ln.on || !('block' in ln);
+  if(!bl.hidden){
+    const unN = num(ln.unN) || 10, unR = typeof ln.unR === 'number' ? ln.unR : .1, at = whenTxt(ln.blockLastAt);
+    bl.dataset.s = ln.block && ln.blocked ? 'blk' : 'ok';
+    bl.textContent = !ln.block ? 'Blokir mesin dimatikan (InpLearnBlock = false): mesin yang sering rugi hanya dikecilkan lotnya.'
+      : (ln.blocked ? `Sedang diblok: ${ln.blocked}. Sinyalnya tidak dieksekusi, hanya dicatat sebagai trade bayangan tanpa uang`
+                      + (num(ln.paper) ? ` (${num(ln.paper)} sedang berjalan)` : '') + '.'
+                    : 'Belum ada mesin yang diblok.')
+        + ` Mesin diblok bila rata-ratanya ≤ ${sgnR(ln.weakR)} setelah ≥ ${num(ln.blockMin)} trade, lalu aktif lagi bila hasil bayangannya rata-rata ≥ ${sgnR(unR)} dari ≥ ${unN} hasil (hasil lama makin kecil bobotnya).`
+        + (ln.blockLast ? ` Terakhir diblok${at ? ' ' + at : ''}: ${ln.blockLast}.` : '')
+        + (ln.unblockLast ? ` ${cap(ln.unblockLast)}.` : '');
+  }
+  $('#lnList').innerHTML = ctx.slice(0, 10).map(([name, n, w, e, l, pn, pm]) => {
+    const base = num(n) ? `${num(n)} trade · menang ${Math.round(num(w) / num(n) * 100)}% · rata-rata ${sgnR(e)}` : 'Belum ada trade sungguhan';
+    const shadow = num(pn) > 0 ? ` · bayangan ${fmt(pn, 1)} hasil berbobot, rata-rata ${pm == null ? '-' : sgnR(pm)}` : '';
+    return `<li><b>${esc(name)}</b><em data-l="${num(l)}">${esc(LEVELS[num(l)] || '-')}</em><span>${esc(base + shadow)}</span></li>`;
+  }).join('');
+}
+function renderRange(rg){
+  const card = $('#rangeCard');
+  card.hidden = !rg || !rg.on;
+  if(card.hidden) return;
+  const dg = Math.min(2, D.digits ?? 2), tz = tzName(), st = num(rg.state), dir = num(rg.dir), px = num(D.market?.bid);
+  $('#rgHead').textContent = `Harga tertinggi dan terendah sesi Asia (${gmtH(0)}–${gmtH(rg.end)} ${tz}) membentuk range harian. `
+    + `Setelah itu bot memasang Buy Stop di atas dan Sell Stop di bawahnya secara virtual (OCO): yang tersentuh duluan jadi sinyal, `
+    + `maksimal sekali per hari, hanya ke arah yang diizinkan aturan tren, sampai ${gmtH(rg.stop)} ${tz}. `
+    + (rg.mode === 'bayangan saja' ? 'Mode bayangan saja: breakout hanya dicatat, tidak pernah entry sungguhan.'
+       : rg.mode === 'aktif (entry sungguhan)' ? 'Mode live: breakout langsung jadi entry sungguhan tanpa menunggu bukti.'
+       : rg.live ? 'Mesin sudah terbukti, jadi breakout berikutnya jadi entry sungguhan.'
+       : 'Sampai terbukti, tiap breakout hanya dicatat sebagai trade bayangan (tanpa uang).');
+  const sEl = $('#rgState');
+  sEl.textContent = st === 0 ? 'Menunggu range Asia' : st === 1 ? 'Siap, menunggu breakout' : st === 2 ? (dir > 0 ? '▲ Breakout BUY' : '▼ Breakout SELL') : 'Selesai hari ini';
+  sEl.className = st === 2 ? (dir > 0 ? 'up' : 'dn') : st === 1 ? 'cy' : 'fl';
+  const md = $('#rgMode');
+  md.textContent = rg.live ? 'Entry sungguhan' : 'Bayangan';
+  md.dataset.s = rg.live ? 'live' : '';
+  // tangga harga: level breakout, range Asia dan harga sekarang, urut dari atas
+  // setelah breakout (atau hari selesai) kedua level tidak aktif lagi: maksimal 1 breakout per hari
+  const armed = st === 1, rows = [
+    {k: 'up', l: 'Buy Stop', v: num(rg.up), off: !armed || rg.okUp === false, why: armed && rg.okUp === false ? rg.whyUp : '', hit: st === 2 && dir > 0},
+    {k: 'box', l: 'Tertinggi Asia', v: num(rg.hi)},
+    {k: 'box', l: 'Terendah Asia', v: num(rg.lo)},
+    {k: 'dn', l: 'Sell Stop', v: num(rg.dn), off: !armed || rg.okDn === false, why: armed && rg.okDn === false ? rg.whyDn : '', hit: st === 2 && dir < 0}
+  ].filter(r => r.v > 0);
+  if(rows.length && px > 0) rows.push({k: 'now', l: 'Harga sekarang', v: px});
+  rows.sort((a, c) => c.v - a.v);
+  const lad = $('#rgLad');
+  lad.hidden = !rows.length;
+  lad.innerHTML = rows.map(r => {
+    const sm = r.hit ? 'tersentuh: breakout hari ini' : r.why ? 'tidak dipakai: ' + r.why
+             : (r.k === 'up' || r.k === 'dn') && armed && px > 0 ? `${fmt(Math.abs(r.v - px), dg)} dari harga sekarang` : '';
+    return `<li data-k="${r.k}"${r.off && !r.hit ? ' data-off' : ''}${r.hit ? ' data-hit' : ''}><span>${esc(r.l)}</span><b>${esc(fmt(r.v, dg))}</b>${sm ? `<small>${esc(sm)}</small>` : ''}</li>`;
+  }).join('');
+  $('#rgNote').textContent = st === 0 ? `Range dihitung setelah ${gmtH(rg.end)} ${tz}.`
+    : st === 1 ? `Menunggu harga menyentuh salah satu level sampai ${gmtH(rg.stop)} ${tz}.`
+    : rg.note ? cap(rg.note) + '.' : '';
+  // syarat sebelum boleh entry sungguhan (mode auto)
+  const n = num(rg.n), needN = num(rg.needN) || 30, needR = num(rg.needR) || .1, needT = num(rg.needT) || 2;
+  const cell = (id, ok, val, lbl) => { const el = $(id); el.dataset.s = ok ? 'ok' : ''; el.innerHTML = `<b>${esc(val)}</b><span>${esc(lbl)}</span>`; };
+  cell('#rgP0', n >= needN, `${n}/${needN}`, `Hasil tercatat (perlu ≥ ${needN})`);
+  cell('#rgP1', n > 0 && num(rg.avg) >= needR, n ? sgnR(rg.avg) : '-', `Rata-rata per trade (perlu ≥ ${sgnR(needR)})`);
+  cell('#rgP2', n > 0 && num(rg.t) >= needT, n ? fmt(rg.t, 1) : '-', `Bukti statistik t (perlu ≥ ${fmt(needT, 1)})`);
+  const rec = (rg.recent || []).slice().reverse();
+  $('#rgDots').innerHTML = rec.map(r => `<i class="${num(r) > .05 ? 'h' : num(r) < -.05 ? 'm' : 'z'}"></i>`).join('');
+  const live = n - num(rg.histN);
+  $('#rgStats').textContent = (n ? `${n} breakout tercatat` + (num(rg.histN) ? ` (${num(rg.histN)} dari uji histori, ${live} sejak EA berjalan)` : '')
+                                 + `: menang ${Math.round(num(rg.win) / n * 100)}%, rata-rata ${sgnR(rg.avg)} per trade.`
+                               : 'Belum ada breakout yang tercatat.')
+    + (rec.length ? ` Titik = ${rec.length} hasil terakhir, terbaru di kanan.` : '')
+    + (rg.fill ? ` ${cap(rg.fill)}.` : '')
+    + (num(rg.paper) ? ` ${num(rg.paper)} trade bayangan sedang berjalan.` : '')
+    + ' Tiap breakout dinilai seperti trade dengan SL 1R dan target 1R, atau hasilnya saat batas waktu.';
+}
 function renderSmart(b){
-  const ar = b.arena, pr = b.pred, ln = b.learn;
-  $('#smart').hidden = !ar && !pr && !ln && !b.guard;
+  const ar = b.arena, pr = b.pred, ln = b.learn, rg = b.range;
+  $('#smart').hidden = !ar && !pr && !ln && !b.guard && !rg?.on;
   $('#aiCard').hidden = !ar && !pr;
   if(ar) renderArena(ar); else if(pr) renderPred(pr);
   renderGuard(b.guard);
-  $('#learnCard').hidden = !ln;
-  if(ln){
-    const ctx = (ln.ctx || []).slice().sort((x, y) => y[1] - x[1]);
-    const adj = num(ln.scoreAdj);
-    $('#lnHead').textContent = !ln.on ? 'Fitur belajar dimatikan di pengaturan EA.'
-      : (num(ln.trades) ? `Dipelajari dari ${num(ln.trades)} trade bot (${num(ln.days)} hari terakhir), diukur dalam R (hasil ÷ risiko di SL): `
-                          + (b.slEqTp ? 'dengan SL = TP, kena TP ≈ +1R dan kena SL = −1R.' : '+0,35R ≈ TP kecil, −1R = kena SL penuh.')
-                        : `Belum ada trade tertutup untuk dipelajari.`)
-        + ` Penyesuaian dimulai setelah ${num(ln.min)} trade per kondisi.`
-        + (adj > 0 ? ` Ambang skor dinaikkan ${adj} karena mesin Skor sedang sering rugi.` : adj < 0 ? ' Ambang skor diturunkan 1 karena mesin Skor terbukti bagus.' : '')
-        + (ln.note ? ` Entry terakhir: ${ln.note}.` : '');
-    $('#lnList').innerHTML = ctx.slice(0, 10).map(([name, n, w, e, l]) => `<li><b>${esc(name)}</b><em data-l="${num(l)}">${esc(LEVELS[num(l)] || '-')}</em><span>${num(n)} trade · menang ${n ? Math.round(w / n * 100) : 0}% · rata-rata ${e >= 0 ? '+' : '−'}${fmt(Math.abs(num(e)), 2)}R</span></li>`).join('');
-  }
+  renderRange(rg);
+  $('#colL').hidden = $('#guardCard').hidden && $('#rangeCard').hidden;
+  renderLearn(ln, b);
 }
 
 /* ---------- render semua ---------- */
@@ -1091,10 +1271,14 @@ function show(d, mode, msg){
   setCore(d, mode);
   const ml = $('#modeLine');
   ml.hidden = !b.direction;
+  const runner = b.exit?.mode === 'runner';
   if(b.direction) ml.textContent = (b.momentum || b.score ? `Mode agresif: pullback ${d.tf}` + (b.momentum ? ` + momentum ${b.momTf}` : '') + (b.score ? ` + skor candle ${b.momTf}` : '') : `Mode pullback ${d.tf}`)
+    + (b.range?.on ? ' + breakout range Asia' + (b.range.live ? '' : ' (bayangan)') : '')
     + (b.arena?.on ? ` + otak AI ${(b.arena.models || []).length || 4} model` : b.pred?.on ? ` + tebakan candle ${b.pred.tf}` : '')
     + (b.guard?.on ? ' + penjaga entry' : '') + (b.learn?.on ? ' + belajar dari hasil' : '')
-    + ` · ${b.direction}` + (b.slEqTp ? ' · SL = TP' : '') + (b.trade24h ? ' · 24 jam' : '') + (num(b.maxHoldMin) > 0 ? ` · tutup otomatis setelah ${b.maxHoldMin} menit` : '');
+    + ` · ${b.direction}` + (b.trendRule ? ` · ${b.trendRule}` : '')
+    + (!b.exit && b.slEqTp ? ' · SL = TP' : '') + (!b.sessText && b.trade24h ? ' · 24 jam' : '')
+    + (num(b.maxHoldMin) > 0 ? ` · tutup otomatis setelah ${minTxt(num(b.maxHoldMin))}` + (runner ? ' bila SL belum di untung' : '') : '');
   const rd = b.radar, sk = b.score, rl = $('#radarLine');
   rl.hidden = !rd && !sk;
   let rt = '';
@@ -1112,6 +1296,9 @@ function show(d, mode, msg){
   tr.textContent = b.trend === 'NAIK' ? '▲ Naik' : b.trend === 'TURUN' ? '▼ Turun' : b.trend === 'SIDEWAYS' ? '◆ Sideways' : '-';
   tr.className = b.trend === 'NAIK' ? 'up' : b.trend === 'TURUN' ? 'dn' : 'fl';
   $('#signal').textContent = b.signal > 0 ? 'BUY, menunggu eksekusi' : b.signal < 0 ? 'SELL, menunggu eksekusi' : 'Tidak ada';
+  $('#sess').textContent = sessLocal(b);
+  $('#exitMode').textContent = !b.exit ? (b.slEqTp ? 'TP tetap, SL = TP' : 'TP tetap')
+    : runner ? `Runner: ${fmt(b.exit.partialPct, 0)}% lot di +1R, sisanya trailing` : 'TP tetap di 1R';
   $('#atr').textContent = fmt(m.atr, pd);
   $('#news').textContent = b.news || '-';
 
@@ -1134,9 +1321,18 @@ function show(d, mode, msg){
   meter('sp', num(m.maxSpread) > 0 ? num(m.spread) / m.maxSpread * 100 : 0, `${fmt(m.spread, pd)} / ${fmt(m.maxSpread, pd)}`);
   meter('mg', num(a.equity) > 0 ? num(a.margin) / a.equity * 100 : 0, `${fmt(a.margin)} ${cur}, bebas ${fmt(a.freeMargin)}`);
   const realPct = num(a.balance) > 0 && num(b.slMoney) > 0 ? ` (${fmt(b.slMoney / a.balance * 100, 2)}% balance)` : '';
-  const plan = num(b.tpDist) > 0 && num(b.estLots) > 0
-    ? ` Trade berikutnya ${fmt(b.estLots)} lot: TP ${fmt(b.tpDist, pd)} dari entry ≈ +${fmt(b.tpMoney)} ${cur}, SL ${fmt(b.slDist, pd)}${b.slEqTp ? ' (sama dengan TP)' : ''} ≈ −${fmt(b.slMoney)} ${cur}${realPct}.`
-    : '';
+  let plan = '';
+  if(num(b.tpDist) > 0 && num(b.estLots) > 0 && runner){
+    // runner: tidak ada TP di server; di +1R sebagian lot ditutup (bila lot bisa dibagi) dan SL dikunci
+    const ex = b.exit, minL = num(b.minLots) || .01, part = Math.floor(num(b.estLots) * num(ex.partialPct) / 100 / minL + 1e-9) * minL;
+    const pct = num(ex.partialPct), canSplit = part >= minL - 1e-9 && num(b.estLots) - part >= minL - 1e-9;
+    const tail = `SL dikunci di +${fmt(ex.lockR, 1)}R lalu ${canSplit ? 'sisanya' : 'seluruh lot'} ikut trailing ${fmt(ex.trailATR, 1)} ATR selama harga terus searah.`;
+    plan = ` Trade berikutnya ${fmt(b.estLots)} lot: SL ${fmt(b.slDist, pd)} dari entry ≈ −${fmt(b.slMoney)} ${cur}${realPct} = 1R, tanpa TP tetap. `
+      + `Di +1R (≈ +${fmt(b.tpMoney)} ${cur} untuk seluruh lot) `
+      + (pct >= 100 ? 'semua lot ditutup.' : pct <= 0 ? tail : canSplit ? `${fmt(part)} lot ditutup, ${tail}` : `lot ${fmt(b.estLots)} tidak bisa dibagi, jadi ${tail}`);
+  } else if(num(b.tpDist) > 0 && num(b.estLots) > 0){
+    plan = ` Trade berikutnya ${fmt(b.estLots)} lot: TP ${fmt(b.tpDist, pd)} dari entry ≈ +${fmt(b.tpMoney)} ${cur}, SL ${fmt(b.slDist, pd)}${b.slEqTp ? ' (sama dengan TP)' : ''} ≈ −${fmt(b.slMoney)} ${cur}${realPct}.`;
+  }
   const lots = num(b.maxLots) > 0 ? ` Lot per entry ${fmt(b.minLots)}–${fmt(b.maxLots)}.` : '';
   $('#riskLine').textContent = `Batas risiko ${fmt(b.riskPct, 1)}% per trade ≈ ${fmt(num(a.balance) * num(b.riskPct) / 100)} ${cur}.${lots}${plan} Kill-switch berhenti di drawdown ${fmt(b.maxDDPct, 0)}%.`;
 
@@ -1160,8 +1356,8 @@ function show(d, mode, msg){
 
 /* ---------- data simulasi (dipakai bila EA belum terhubung) ---------- */
 function makeDemo(){
-  const step = 900, n = 60, rnd = (a, b) => a + Math.random() * (b - a);
-  let now = Math.floor(Date.now() / 1000), px = 3712.4, ticks = 0, wait = 0, entries = 1, todayClosed = 0, peak = 0;
+  const step = 900, n = 60, rnd = (a, b) => a + Math.random() * (b - a), r2 = v => +v.toFixed(2), r3 = v => +v.toFixed(3);
+  let now = Math.floor(Date.now() / 1000), px = 3712.4, ticks = 0, wait = 0, entries = 1, todayClosed = 0, peak = 0, atr = 6.4;
   const cs = [], t0 = Math.floor(now / step) * step - (n - 1) * step;
   for(let i = 0; i < n; i++){
     const o = px; let h = o, l = o;
@@ -1170,27 +1366,39 @@ function makeDemo(){
   }
   const ema = () => { let f = null, s = null; for(const c of cs){ f = f == null ? c[4] : f + (c[4] - f) * 2 / 22; s = s == null ? c[4] : s + (c[4] - s) * 2 / 51; c[5] = f; c[6] = s; } };
   ema();
-  const hist = [], curve = []; let cum = 0, tt = now - 29 * 86400;
+  // riwayat 30 hari, gaya runner 0,02 lot: 1R = jarak SL; di +1R 0,01 lot ditutup, sisanya ikut trailing
+  const hist = [], curve = [], TAGS = ['Skor', 'Momentum', 'Pullback', 'AI', 'Range'];
+  let cum = 0, tt = now - 29 * 86400;
   for(let i = 0; i < 26; i++){
     tt += rnd(30000, 95000); if(tt > now - 7200) break;
-    const p = +(Math.random() < .6 ? rnd(3, 5) : -rnd(3, 5.2)).toFixed(2);
-    cum += p; curve.push([Math.round(tt), +cum.toFixed(2)]);
-    const side = Math.random() < .6 ? 'BUY' : 'SELL', price = +rnd(3600, 3720).toFixed(3), move = p / (100 * .01);
-    const held = p > 0 ? rnd(300, 3000) : rnd(600, 3500), tags = ['Skor', 'Momentum', 'AI', 'Pullback'];
-    hist.push({time: Math.round(tt), side, lots: .01, price, profit: p, openTime: Math.round(tt - held),
-               openPrice: +(side === 'BUY' ? price - move : price + move).toFixed(3), tag: tags[i % 4], reason: p > 0 ? 'TP' : 'SL'});
+    const r0 = rnd(3, 5), side = Math.random() < .6 ? 'BUY' : 'SELL', q = Math.random();
+    let move, p, reason, parts = 1, held;
+    if(q < .4){ move = -r0; p = move * 2; reason = 'SL'; held = rnd(600, 3500); }
+    else if(q < .48){ move = rnd(-.4, .3) * r0; p = move * 2; reason = 'Waktu habis'; held = 3600; }
+    else if(q < .58){ move = .64; p = move * 2; reason = 'Kunci profit'; held = rnd(900, 4000); }
+    else { const run = rnd(.5, 2.6); move = run * r0; p = r0 + move; reason = 'Sebagian + Kunci profit'; parts = 2; held = rnd(1800, 9000); }
+    p = r2(p); cum += p; curve.push([Math.round(tt), r2(cum)]);
+    const price = r3(rnd(3600, 3720));
+    hist.push({time: Math.round(tt), side, lots: .02, price, profit: p, openTime: Math.round(tt - held), openPrice: r3(side === 'BUY' ? price - move : price + move),
+               tag: TAGS[i % 5], reason, parts, running: false});
   }
-  let bal = 1000 + cum;
-  const open = side => { const o = px; return {ticket: 51873402 + ticks, symbol: 'XAUUSDm', side, lots: .01, open: o, sl: side === 'BUY' ? o - 3.6 : o + 3.6, tp: side === 'BUY' ? o + 3.6 : o - 3.6, time: now, tag: 'Skor', bot: true}; };
+  let bal = 2000 + cum;
+  const open = (side, tag) => { const r0 = Math.min(5, Math.max(3, .5 * atr)); return {ticket: 51873402 + ticks, side, lots: .02, open: px, sl: side === 'BUY' ? px - r0 : px + r0, time: now, tag, r0, partial: false, realized: 0, row: null}; };
   const AR = [['Candle 5 menit', 1, false, 6000, 53.6, 54.2, 6000, 412, 57.3], ['Arah 15 menit', 3, false, 6000, 52.4, 51.8, 2000, 230, 54.8],
               ['Arah 1 jam', 12, false, 6000, 51.2, 50.6, 500, 96, 52.1], ['Balapan TP', 12, true, 4100, 52.9, 53.4, 820, 310, 55.2]];
   const arRec = AR.map(() => Array.from({length: 24}, () => Math.random() < .55 ? 1 : 0));
   let hold = '', holdT = 0, arP = [.62, .55, .52, .58], guardCnt = [2, 1, 0], guardLast = 'SKOR BUY: ada ekor atas panjang (3714.880) di jalur TP: penjual menolak harga di situ', guardAt = now - 2460;
-  let pos = open('BUY'); pos.time = now - 1080; pos.open = cs[n - 4][4]; pos.sl = pos.open - 3.6; pos.tp = pos.open + 3.6;
+  let pos = open('BUY', 'Skor'); pos.time = now - 1080; pos.open = px - rnd(.4, 1.6); pos.sl = pos.open - pos.r0;
+  // mesin range Asia: Buy Stop & Sell Stop virtual di luar range, hasilnya dicatat bayangan dulu
+  const RG = {n: 24, win: 13, sum: 1.44, histN: 22, paper: 0, recent: [1, -1, .3, 1, -1, -1, 1, .62, -1, 1, -.4, 1, -1, 1, 1, -1, .15, 1, -1, -1]};
+  let rg = null;
+  const rgArm = () => { const hi = px + rnd(2.5, 4), lo = px - rnd(3, 4.5); rg = {state: 1, dir: 0, hi, lo, up: hi + .1 * atr, dn: lo - .1 * atr, note: '', at: ticks}; };
+  rgArm();
   const gainOf = () => pos ? (pos.side === 'BUY' ? px - pos.open : pos.open - px) : 0;
   return {next(){
     ticks++; now = Math.floor(Date.now() / 1000);
-    const atr = 6.4 + Math.sin(ticks / 40) * .5, spread = +(0.2 + Math.max(0, Math.sin(ticks / 9)) * .06).toFixed(3);
+    atr = 6.4 + Math.sin(ticks / 40) * .5;
+    const spread = +(0.2 + Math.max(0, Math.sin(ticks / 9)) * .06).toFixed(3);
     px += rnd(-.9, .95);
     let last = cs[n - 1];
     last[4] = px; last[2] = Math.max(last[2], px); last[3] = Math.min(last[3], px);
@@ -1200,44 +1408,72 @@ function makeDemo(){
       arP = arP.map(() => Math.min(.7, Math.max(.3, .5 + (Math.random() - .5) * .34)));
     }
     ema();
+    const tDir = cs[n - 1][5] > cs[n - 1][6] ? 1 : -1, tTxt = tDir > 0 ? 'NAIK' : 'TURUN';
     let status = holdT-- > 0 ? hold : 'Tren naik, menunggu pullback ke EMA + candle pantulan';
     if(pos){
-      const g = gainOf(), buy = pos.side === 'BUY';
-      if(g >= .6 * Math.abs(pos.tp - pos.open) && (buy ? pos.sl < pos.open : pos.sl > pos.open)) pos.sl = buy ? pos.open + .6 : pos.open - .6;
-      const hitSL = buy ? px <= pos.sl : px >= pos.sl, hitTP = buy ? px >= pos.tp : px <= pos.tp;
-      if(hitSL || hitTP){
-        const p = +(g * 100 * pos.lots).toFixed(2);
-        cum += p; todayClosed += p; bal += p;
-        curve.push([now, +cum.toFixed(2)]);
-        hist.push({time: now, side: pos.side, lots: pos.lots, price: +px.toFixed(3), profit: p, openTime: pos.time, openPrice: +pos.open.toFixed(3),
-                   tag: pos.tag, reason: hitTP ? 'TP' : p >= 0 ? 'BE' : 'SL'});
+      const g = gainOf(), buy = pos.side === 'BUY', r0 = pos.r0, at = d => buy ? pos.open + d : pos.open - d, better = v => buy ? v > pos.sl : v < pos.sl;
+      if(g >= .6 * r0 && better(at(Math.min(.1 * atr, .3 * r0)))) pos.sl = at(Math.min(.1 * atr, .3 * r0));   // break-even dini
+      if(g >= r0){
+        if(!pos.partial){
+          const p1 = r2(g * 100 * .01);
+          pos.partial = true; pos.lots = .01; pos.realized = p1;
+          cum += p1; todayClosed += p1; bal += p1; curve.push([now, r2(cum)]);
+          pos.row = {time: now, side: pos.side, lots: .01, price: r3(px), profit: p1, openTime: pos.time, openPrice: r3(pos.open), tag: pos.tag,
+                     reason: 'Ambil sebagian (sisa masih berjalan)', parts: 1, running: true};
+          hist.push(pos.row);
+          status = hold = `Runner +1R: 0,01 lot ditutup +${fmt(p1)}, SL dikunci +0,5R, sisanya ikut trailing`; holdT = 6;
+        }
+        if(better(at(.5 * r0))) pos.sl = at(.5 * r0);
+        if(better(at(g - Math.max(r0, atr)))) pos.sl = at(g - Math.max(r0, atr));
+      }
+      if(buy ? px <= pos.sl : px >= pos.sl){
+        const p = r2(g * 100 * pos.lots), why = p >= 0 ? 'Kunci profit' : 'SL';
+        cum += p; todayClosed += p; bal += p; curve.push([now, r2(cum)]);
+        if(pos.row) Object.assign(pos.row, {time: now, price: r3(px), profit: r2(pos.realized + p), lots: .02, parts: 2, running: false, reason: 'Sebagian + ' + why});
+        else hist.push({time: now, side: pos.side, lots: pos.lots, price: r3(px), profit: p, openTime: pos.time, openPrice: r3(pos.open), tag: pos.tag, reason: why, parts: 1, running: false});
+        status = hold = p >= 0 ? 'Posisi ditutup di SL yang sudah dikunci di untung, menunggu setup berikutnya' : 'Stop loss tersentuh (−1R), risiko tetap 0,5% sesuai rencana'; holdT = 8;
         pos = null; wait = 20;
-        status = hold = hitTP ? 'Take profit tercapai, menunggu setup berikutnya' : 'Stop loss tersentuh (sama jauh dengan TP), risiko tetap 0,5% sesuai rencana'; holdT = 8;
-      } else {
-        const be = buy ? pos.sl >= pos.open : pos.sl <= pos.open;
-        status = `Posisi ${pos.side} berjalan, ` + (be ? 'SL sudah di atas titik impas, menunggu TP' : 'break-even aktif saat profit 60% jarak TP');
+      } else if(holdT <= 0){
+        const safe = buy ? pos.sl >= pos.open : pos.sl <= pos.open;
+        status = `Posisi ${pos.side} berjalan ${sgnR(g / r0)}, ` + (pos.partial ? 'sebagian lot sudah diambil, sisanya ikut trailing'
+                 : safe ? 'SL sudah di atas titik impas, menunggu +1R' : 'break-even di +0,6R, ambil sebagian di +1R');
       }
     } else if(--wait <= 0){
-      const sd = cs[n - 1][5] > cs[n - 1][6] ? 'BUY' : 'SELL';
+      const sd = tDir > 0 ? 'BUY' : 'SELL';
       if(entries < 3 && Math.random() < .35){
         guardLast = `SKOR ${sd}: ada ekor ${sd === 'BUY' ? 'atas' : 'bawah'} panjang (${(px + (sd === 'BUY' ? 1.8 : -1.8)).toFixed(3)}) di jalur TP: ${sd === 'BUY' ? 'penjual' : 'pembeli'} menolak harga di situ`;
         guardCnt[0]++; guardAt = now; wait = 10; status = hold = 'Sinyal ' + guardLast.replace(':', ' ditahan penjaga entry:'); holdT = 9;
       }
-      else if(entries < 3){ pos = open(sd); entries++; status = `Entry SKOR ${pos.side} 0,01 lot`; }
+      else if(entries < 8){ pos = open(sd, ['Skor', 'Momentum', 'Pullback'][entries % 3]); entries++; status = `Entry ${pos.tag.toUpperCase()} ${pos.side} 0,02 lot, SL 1R tanpa TP tetap (runner)`; }
       else status = 'Batas jumlah entry harian tercapai, lanjut besok';
     }
-    const prof = pos ? +(gainOf() * 100 * pos.lots).toFixed(2) : 0, eq = bal + prof;
+    // range: breakout searah tren dicatat bayangan; "hari" baru tiap ±6 menit simulasi
+    if(rg.state === 1){
+      const up = tDir > 0 && px + spread >= rg.up, dn = tDir < 0 && px <= rg.dn;
+      if(up || dn){
+        rg.state = 2; rg.dir = up ? 1 : -1; RG.paper = 1; rg.at = ticks;
+        rg.note = `breakout ${up ? 'BUY' : 'SELL'} di ${(up ? rg.up : rg.dn).toFixed(3)}: dicatat bayangan (mesin belum terbukti)`;
+      }
+    } else if(ticks - rg.at > 360){
+      if(RG.paper){ const r = Math.random() < .53 ? 1 : -1; RG.n++; RG.sum += r; if(r > 0) RG.win++; RG.recent.unshift(r); RG.recent.length = 20; RG.paper = 0; }
+      rgArm();
+    }
+    const fl = pos ? r2(gainOf() * 100 * pos.lots) : 0, eq = bal + fl;
     peak = Math.max(peak, eq);
-    const wins = hist.filter(h => h.profit >= 0), gw = wins.reduce((s, h) => s + h.profit, 0), gl = -hist.filter(h => h.profit < 0).reduce((s, h) => s + h.profit, 0);
+    const closed = hist.filter(h => !h.running), wins = closed.filter(h => h.profit >= 0);
+    const gw = wins.reduce((s, h) => s + h.profit, 0), gl = -closed.filter(h => h.profit < 0).reduce((s, h) => s + h.profit, 0);
+    const rMean = RG.sum / RG.n, rT = rMean / Math.sqrt(Math.max(1e-9, (RG.recent.reduce((s, r) => s + r * r, 0) / RG.recent.length - rMean * rMean) / RG.n));
+    const r0Next = Math.min(5, Math.max(3, .5 * atr)), lotsNext = Math.min(.02, Math.max(.01, Math.floor(bal * .005 / (r0Next * 100) / .01) * .01));
     return {
-      v: 1, version: '1.19', time: now, gmtOffset: 0, symbol: 'XAUUSDm', tf: 'M15', trendTf: 'H1', digits: 3, age: 0,
-      account: {login: 0, server: 'Exness-MT5Trial', currency: 'USD', balance: bal, equity: eq, margin: pos ? 18.5 : 0, freeMargin: eq - (pos ? 18.5 : 0), leverage: 200, demo: true},
-      bot: {status, trend: cs[n - 1][5] > cs[n - 1][6] ? 'NAIK' : 'TURUN', news: 'berikutnya USD Core CPI m/m 13:30', newsBlock: false, halted: false, algo: true, signal: 0, session: true, weekend: false,
+      v: 1, version: '1.20', time: now, gmtOffset: 0, symbol: 'XAUUSDm', tf: 'M15', trendTf: 'H1', digits: 3, age: 0,
+      account: {login: 0, server: 'Exness-MT5Trial', currency: 'USD', balance: bal, equity: eq, margin: pos ? 18.5 * pos.lots / .01 : 0, freeMargin: eq - (pos ? 18.5 * pos.lots / .01 : 0), leverage: 200, demo: true},
+      bot: {status, trend: tTxt, news: 'berikutnya USD Core CPI m/m 13:30', newsBlock: false, halted: false, algo: true, signal: 0, session: true, weekend: false,
+            trade24h: false, sessText: 'London + New York (07:00-17:00 GMT = 14:00-24:00 WIB)', trendRule: 'semua mesin wajib searah tren H1', trendDir: tDir,
+            exit: {mode: 'runner', text: 'runner: tutup 50% lot di 1R, SL kunci +0.5R, sisanya trailing 1.0 ATR', partialPct: 50, lockR: .5, trailATR: 1},
             riskPct: .5, maxDailyLossPct: 3, maxDDPct: 20, peak, consecLosses: 0, maxConsecLosses: 3, maxPositions: 1,
-            momentum: true, momTf: 'M5', direction: 'BUY & SELL', maxHoldMin: 60, trade24h: true,
-            score: {value: -5, max: 11, need: 6, entry: 6, idle: 4, idleMin: 30},
-            minLots: .01, maxLots: .02,
-            slEqTp: true,
+            momentum: true, momTf: 'M5', direction: 'BUY & SELL', maxHoldMin: 60,
+            score: {value: -5, max: 11, need: 6, entry: 6, idle: 4, idleMin: 0},
+            minLots: .01, maxLots: .02, slEqTp: true,
             arena: (() => {
               const models = AR.map(([name, h, race, n, acc, acc500, neff, confN, confAcc], i) => {
                 const z = (acc / 100 - .5) / Math.sqrt(.25 / neff);
@@ -1250,16 +1486,24 @@ function makeDemo(){
                       d: Math.min(5, Math.max(3, .5 * atr)), note: `juara ${c.name}: ${side} ${cf}%`, ai: {on: true, minProb: .6, minConfN: 50, note}, models};
             })(),
             guard: {on: true, wickPct: 60, wickATR: .4, runATR: 2.5, edgePct: 70, spikeATR: 3, today: guardCnt.slice(), last: guardLast, lastAt: guardAt},
-            learn: {on: true, days: 60, min: 6, trades: 26, scoreAdj: 0, note: '',
-                    ctx: [['Skor', 11, 8, .06, 1], ['Momentum', 8, 5, -.04, 2], ['Pullback', 7, 5, .03, 1], ['Skor BUY', 7, 5, .04, 1],
-                          ['Sesi London', 9, 7, .09, 1], ['Sesi New York', 8, 5, -.02, 2], ['Sesi malam', 6, 3, -.24, 3], ['Searah tren', 15, 11, .05, 1], ['Lawan tren', 4, 2, -.1, 0]]},
-            radar: {checked: 96, breakouts: 11, signals: 1, rejects: [['lawan arah EMA tren', 4], ['tanpa lonjakan volume', 3], ['badan candle kecil', 2], ['RSI di luar zona', 1]]},
-            ...(() => { const tpDist = Math.min(5, Math.max(3, .5 * atr)), lots = Math.min(.02, Math.max(.01, Math.floor(bal * .005 / (tpDist * 100) / .01) * .01));
-                        return {slDist: tpDist, tpDist, estLots: lots, tpMoney: tpDist * 100 * lots, slMoney: tpDist * 100 * lots}; })()},
+            learn: {on: true, days: 60, min: 6, trades: 48, scoreAdj: 0, note: '', block: true, blockMin: 20, weakR: -.2, unN: 10, unR: .1,
+                    blocked: 'Momentum SELL', paper: 1, unblockLast: '', blockLastAt: now - 5400,
+                    blockLast: 'MOM SELL: Momentum SELL terbukti rugi (rata-rata -0.31R dari 21 trade), diblok: dicatat bayangan dulu',
+                    ctx: [['Skor', 13, 8, .12, 1, 0, null], ['Momentum', 29, 14, -.08, 2, 0, null], ['Momentum SELL', 21, 8, -.31, 4, 4.6, -.12], ['Pullback', 6, 4, .18, 1, 0, null],
+                          ['Momentum BUY', 8, 6, .21, 1, 0, null], ['Sesi London', 22, 13, .1, 1, 0, null], ['Sesi New York', 19, 9, -.04, 2, 0, null],
+                          ['Searah tren', 39, 23, .08, 1, 0, null], ['Lawan tren', 9, 3, -.38, 3, 0, null]]},
+            range: {on: true, mode: 'bayangan sampai terbukti', state: rg.state, note: rg.note, day: now - now % 86400,
+                    hi: r3(rg.hi), lo: r3(rg.lo), up: r3(rg.up), dn: r3(rg.dn), dir: rg.dir, okUp: tDir > 0, okDn: tDir < 0,
+                    whyUp: tDir > 0 ? '' : 'melawan tren H1 (TURUN)', whyDn: tDir < 0 ? '' : 'melawan tren H1 (NAIK)',
+                    n: RG.n, win: RG.win, avg: r2(rMean), t: r2(rT), proven: false, live: false, histN: RG.histN,
+                    fill: 'diuji pada 64 hari histori: 22 hari ada breakout', needN: 30, needR: .1, needT: 2, end: 7, stop: 12, paper: RG.paper, recent: RG.recent.slice()},
+            radar: {checked: 96, breakouts: 11, signals: 1, rejects: [['tidak searah tren besar', 5], ['lawan arah EMA tren', 4], ['tanpa lonjakan volume', 3], ['badan candle kecil', 2]]},
+            slDist: r0Next, tpDist: r0Next, estLots: lotsNext, tpMoney: r0Next * 100 * lotsNext, slMoney: r0Next * 100 * lotsNext},
       market: {bid: px, ask: px + spread, spread, maxSpread: Math.min(.15 * atr, .2 * Math.min(5, Math.max(3, .5 * atr))), atr},
-      today: {closed: todayClosed, floating: prof, entries, maxEntries: 30, dayStartBalance: bal - todayClosed},
-      positions: pos ? [{...pos, price: px, profit: prof}] : [],
-      stats: {trades: hist.length, wins: wins.length, winRate: hist.length ? wins.length / hist.length * 100 : null, pf: gl > 0 ? gw / gl : null, net: cum},
+      today: {closed: todayClosed, floating: fl, entries, maxEntries: 10, dayStartBalance: bal - todayClosed},
+      positions: pos ? [{ticket: pos.ticket, symbol: 'XAUUSDm', side: pos.side, lots: pos.lots, open: pos.open, sl: pos.sl, tp: 0, price: px, profit: fl, time: pos.time, tag: pos.tag,
+                         r0: pos.r0, nowR: r2(gainOf() / pos.r0), slR: r2((pos.side === 'BUY' ? pos.sl - pos.open : pos.open - pos.sl) / pos.r0), partial: pos.partial, bot: true}] : [],
+      stats: {trades: closed.length, wins: wins.length, winRate: closed.length ? wins.length / closed.length * 100 : null, pf: gl > 0 ? gw / gl : null, net: cum},
       curve: curve.slice(-200), history: hist.slice(-20).reverse(), candles: cs.map(c => c.slice())
     };
   }};

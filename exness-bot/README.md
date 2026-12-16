@@ -13,6 +13,26 @@ tidak buruk, dan risikonya selalu dihitung lebih dulu.
 
 ---
 
+## Yang baru di EA 1.20: lebih pilih-pilih, untung dibiarkan berjalan
+
+| Perubahan | Kenapa |
+|---|---|
+| **Jam entry London + New York** (14:00–24:00 WIB, `InpSession`) | Emas paling likuid dan arahnya paling jelas di jam ini. Sesi Asia yang sepi dan rawan breakout palsu dilewati. Posisi yang masih berjalan tetap dikelola di luar jam ini |
+| **Semua mesin wajib searah tren H1** (`InpTrendRule`) | Sebelumnya hanya Pullback yang wajib. Kini Skor, Momentum, AI, dan Range juga tidak boleh melawan tren besar |
+| **Keluar ala runner** (`InpExitMode`) | Rugi tetap maksimal 1R, tetapi untung tidak lagi dipotong di 1R: separuh lot diamankan di +1R, sisanya ikut tren dengan trailing |
+| **Mesin baru: breakout range Asia** (`InpRangeMode`) | Buy Stop dan Sell Stop virtual di atas dan di bawah range sesi Asia. Diuji dulu pada 90 hari histori dan dicatat sebagai trade bayangan; baru entry sungguhan setelah terbukti |
+| **Belajar lebih tegas** (`InpLearnBlock`) | Mesin yang terbukti rugi (≤ −0,20R setelah ≥ 20 trade) diblok. Sinyalnya tetap dicatat sebagai trade bayangan, dan mesin dibuka lagi bila hasil bayangannya membaik |
+| **Maksimal 10 entry per hari, tidak dipaksa** | Ambang skor tidak lagi diturunkan saat lama tanpa entry. Hari yang sepi berarti sedikit entry |
+
+Tetap tanpa grid, hedging, atau martingale. Uji dulu di akun **demo** atau **Standard Cent**
+minimal 2–4 minggu. Entry akan jauh lebih jarang daripada 1.19: itu disengaja.
+
+**Setelah `sgea update`:** input yang namanya baru otomatis memakai nilai default 1.20
+(`InpSession`, `InpMaxEntriesPerDay`, `InpScoreIdleMinutes`, dan semua input baru). Setelan lama
+`InpTrade24h`, `InpUseSession`, `InpMaxEntriesDay`, dan `InpIdleMinutes` tidak dipakai lagi.
+
+---
+
 ## 1. Cara kerja strategi (pullback + momentum)
 
 ```
@@ -25,29 +45,38 @@ M15 : EMA21 > EMA50 (searah tren) dan ADX >= 20 (tren cukup kuat)
       candle ditutup memantul ke arah tren (bullish untuk BUY)
       RSI 50-70 untuk BUY / 30-50 untuk SELL (hindari jenuh beli/jual)
 
-Entry: di awal candle berikutnya
-TP   : 0.5 x ATR, dijepit ke rentang $3–$5 jarak harga (ambil untung cepat)
-SL   : sama jauh dengan TP (1:1, EA 1.19)
-Lalu : break-even saat profit sudah 60% dari jarak TP
+Entry : di awal candle berikutnya
+SL    : 0.5 x ATR, dijepit ke rentang $3–$5 jarak harga. Jarak ini disebut 1R
+Keluar (runner, EA 1.20, tanpa TP tetap):
+        +0.6R -> SL pindah ke titik impas + sedikit untung
+        +1R   -> separuh lot ditutup (bila lot 0.02), SL dikunci di +0.5R
+        sisanya ikut trailing 1 x ATR (minimal 1R) selama harga terus searah
 ```
 
-Contoh dengan ATR 7.5: TP sekitar $3.75 dari harga entry, SL juga $3.75. Untung dan rugi
-per trade sama besar, jadi bot untung bila tingkat menang di atas 50% (sedikit di atas itu
-karena spread). SL yang dekat membuat rugi per trade kecil, tetapi lebih sering tersentuh
-oleh goyangan harga biasa. Itu sebabnya ada penjaga entry (lihat di bawah). Uji dulu di
-akun demo. Untuk kembali ke SL 1 × ATR, set `InpSLEqualTP` = false. Untuk gaya lama (target
-jauh), set juga `InpTakeProfitATR` = 3, `InpTPMinPrice` dan `InpTPMaxPrice` = 0, `InpStopLossATR` = 1.5.
+Contoh dengan ATR 7.5: 1R sekitar $3.75. Rugi per trade tetap paling besar 1R, tetapi
+untungnya tidak lagi dipotong di 1R: di +1R separuh lot diamankan dan sisanya dibiarkan ikut
+tren. Trade yang trennya berlanjut bisa memberi +2R sampai +3R, sehingga bot tidak perlu
+menang lebih dari separuh trade untuk untung. Dengan lot 0.01, lot tidak bisa dibagi: di +1R
+SL dikunci di +0.5R lalu seluruh lot ikut trailing. Riwayat trade menjumlah satu posisi yang
+ditutup bertahap, misalnya "Sebagian + Kunci profit".
+
+SL yang dekat membuat rugi per trade kecil, tetapi lebih sering tersentuh oleh goyangan harga
+biasa. Itu sebabnya ada penjaga entry (lihat di bawah). Untuk gaya 1.19 (TP tetap 1R), set
+`InpExitMode` = TP tetap. Untuk kembali ke SL 1 × ATR, set `InpSLEqualTP` = false. Untuk gaya
+lama (target jauh), set juga `InpTakeProfitATR` = 3, `InpTPMinPrice` dan `InpTPMaxPrice` = 0,
+`InpStopLossATR` = 1.5.
 
 **Mode agresif: momentum scalping M5** (aktif secara default, `InpUseMomentum`)
 
 ```
-Arah  : ikut EMA21 vs EMA50 di M15 (BUY kalau EMA21 di atas, SELL kalau di bawah)
+Arah  : ikut EMA21 vs EMA50 di M15 (BUY kalau EMA21 di atas, SELL kalau di bawah),
+        dan sejak EA 1.20 wajib searah tren H1
 M5    : candle close menembus high/low 6 candle sebelumnya (breakout)
         badan candle >= 0.5 ATR M5, ditutup dekat ujungnya (bukan ekor panjang)
         candle tidak terlalu panjang (> 2.5 ATR M5 = spike berita, dilewati)
         tick volume >= 1.2 x rata-rata 20 candle (ada dorongan nyata)
         RSI M5 55-75 untuk BUY / 25-45 untuk SELL, harga tidak terlalu jauh dari EMA21
-Keluar: TP/SL sama seperti di atas; kalau TP belum kena dalam 60 menit,
+Keluar: sama seperti di atas; kalau dalam 60 menit SL belum di untung,
         posisi ditutup karena momentumnya dianggap habis
 ```
 
@@ -64,13 +93,13 @@ Plus berarti mendukung BUY, minus mendukung SELL:
       lonjakan volume searah candle
 ```
 
-Entry bila skor mencapai 6. Kalau sudah 30 menit tanpa entry, ambangnya turun ke 4 supaya
-bot tetap aktif. Bot tetap tidak masuk bila melawan arah EMA M15, RSI sudah jenuh
-(> 78 / < 22), candle spike, atau harga terlalu jauh dari EMA21.
+Entry bila skor mencapai 6. Sejak EA 1.20 ambang ini tidak lagi diturunkan saat lama tanpa
+entry (`InpScoreIdleMinutes` = 0): hari yang sepi memang sebaiknya sedikit entry. Bot tidak
+masuk bila melawan arah EMA M15 atau tren H1, RSI sudah jenuh (> 78 / < 22), candle spike,
+atau harga terlalu jauh dari EMA21.
 
-Karena jauh lebih sering transaksi, risiko per trade diturunkan ke 0.5% (lot lebih kecil),
-dengan batas rugi harian 3%, jeda 2 jam setelah 3 rugi beruntun, dan maksimal 30 entry
-per hari. Arah bisa dibatasi lewat `InpDirection` (BUY dan SELL, hanya BUY, atau hanya
+Risiko per trade 0.5% (lot kecil), dengan batas rugi harian 3%, jeda 2 jam setelah 3 rugi
+beruntun, dan maksimal 10 entry per hari (EA 1.20, tidak dipaksa). Arah bisa dibatasi lewat `InpDirection` (BUY dan SELL, hanya BUY, atau hanya
 SELL). Membatasi ke hanya BUY saat tren turun biasanya justru merugikan, jadi default-nya
 mengikuti pasar.
 
@@ -137,9 +166,10 @@ dan log EA.
 **Belajar dari hasil sendiri** (EA 1.18, `InpLearn`)
 
 Setiap trade bot yang sudah tutup diukur dalam R, yaitu hasilnya dibagi risiko awal di SL.
-Dengan SL = TP, kena TP kira-kira +1R dan kena SL −1R (trade lama dengan SL 1 × ATR, misalnya
-TP $4,6 dengan SL $14, tercatat +0,33R). Rata-ratanya dihitung per kondisi: mesin entry
-(Skor/Momentum/Pullback/AI), mesin + arah, sesi (Asia,
+Kena SL penuh = −1R; dengan runner, trade yang terus ikut tren bisa lebih dari +1R (trade lama
+dengan SL 1 × ATR, misalnya TP $4,6 dengan SL $14, tercatat +0,33R). Posisi yang ditutup
+bertahap dijumlah dulu menjadi satu hasil. Rata-ratanya dihitung per kondisi: mesin entry
+(Skor/Momentum/Pullback/AI/Range), mesin + arah, sesi (Asia,
 London, New York, malam), dan posisi terhadap tren H1. Supaya bot tidak terlalu percaya pada
 sedikit trade, rata-rata itu ditarik ke nol seolah ada 5 trade netral tambahan.
 
@@ -154,6 +184,41 @@ Setelah sebuah kondisi punya minimal 6 trade:
 Bot tidak pernah menaikkan lot di atas batas Anda. Datanya diambil dari histori akun
 (60 hari terakhir), jadi "ingatan" bot tetap ada walau MT5 atau VPS di-restart.
 
+**Blokir mesin yang terbukti rugi** (EA 1.20, `InpLearnBlock`)
+
+Bila sebuah mesin (misalnya Momentum) atau mesin + arah (misalnya Momentum SELL) sudah punya
+minimal 20 trade (`InpLearnBlockMin`) dan rata-ratanya −0,20R atau lebih buruk, mesin itu
+**diblok**: sinyalnya tidak dieksekusi. Sinyal yang diblok tetap dicatat sebagai **trade
+bayangan** (tanpa uang): bot mencatat apakah harga lebih dulu menyentuh +1R atau −1R. Hasil
+lama makin kecil bobotnya, jadi begitu hasil bayangan terbaru (minimal 10) rata-rata
+≥ +0,10R, mesin itu dibuka lagi dan dinilai dari awal. Kondisi sesi dan tren tidak pernah
+diblok, hanya memengaruhi lot. Hasil bayangan disimpan di Global Variable MT5, jadi tetap ada
+walau MT5 di-restart.
+
+**Mesin breakout range Asia (OCO)** (EA 1.20, `InpRangeMode`)
+
+```
+Range : harga tertinggi & terendah sesi Asia, 00:00-07:00 GMT (07:00-14:00 WIB)
+Syarat: lebar range 1.5-6 x ATR M15 (terlalu sempit = rawan palsu, terlalu lebar = sudah lari)
+Order : Buy Stop virtual 0.1 ATR di atas range, Sell Stop 0.1 ATR di bawahnya (OCO):
+        yang tersentuh duluan jadi sinyal, maksimal sekali per hari,
+        hanya ke arah yang diizinkan aturan tren H1
+Batas : sampai 12:00 GMT (19:00 WIB); tanpa breakout sampai jam itu = hari dilewati
+```
+
+Order-nya virtual (bot memantau harga tiap tick), jadi tidak ada pending order di akun.
+Saat EA mulai, mesin ini diuji dulu pada 90 hari histori (`InpRangeDays`) memakai candle M1:
+tiap breakout dinilai seperti trade dengan SL 1R dan target 1R, atau hasilnya saat batas
+waktu. Bila SL dan target tersentuh di menit yang sama, dihitung kena SL (perkiraan
+hati-hati), dan hari ketika Buy Stop dan Sell Stop tersentuh di menit yang sama dilewati.
+Breakout setelah itu dicatat sebagai trade bayangan.
+
+Dengan mode default (`InpRangeMode` = bayangan dulu), mesin ini baru boleh entry sungguhan
+setelah **terbukti**: minimal 30 hasil, rata-rata ≥ +0,10R, dan bukti statistik t ≥ 2,0.
+Level Buy/Sell Stop, status, dan buktinya tampil di dashboard dan `sgea status`. Entry
+sungguhan dari mesin ini diberi label `Range` dan tetap melewati semua filter risiko,
+penjaga entry, dan blokir belajar.
+
 ## 2. Fitur keamanan
 
 | Fitur | Default | Fungsi |
@@ -164,9 +229,11 @@ Bot tidak pernah menaikkan lot di atas batas Anda. Datanya diambil dari histori 
 | Batas rugi harian | 3% | Berhenti entry sampai besok |
 | Kill-switch drawdown | 20% dari puncak equity | Tutup posisi EA dan berhenti total |
 | Rugi beruntun | 3x → jeda 2 jam | Mencegah "balas dendam" ke pasar |
-| Maks entry per hari | 30 | Mencegah overtrading |
+| Maks entry per hari | 10 | Mencegah overtrading. Tidak dipaksa: hari sepi = sedikit entry |
 | Filter spread | maks 0.15 x ATR dan maks 20% jarak TP | Tidak entry saat spread melebar |
-| Jam trading | 24 jam (`InpTrade24h`) | Entry kapan saja selama pasar buka. Spread melebar saat pergantian hari dan pasar sepi tetap disaring oleh filter spread |
+| Jam entry | London + New York, 14:00–24:00 WIB (`InpSession`) | Di luar jam ini tidak ada entry baru, tetapi posisi yang berjalan tetap dikelola. Bisa diubah ke 24 jam atau jam sendiri |
+| Aturan tren besar | semua mesin searah tren H1 (`InpTrendRule`) | Tidak ada entry yang melawan tren H1, dan tidak entry saat H1 datar |
+| Blokir mesin rugi | ≤ −0,20R setelah 20 trade (`InpLearnBlock`) | Mesin yang terbukti rugi berhenti entry sungguhan sampai hasil bayangannya membaik |
 | Filter berita | 30 menit sebelum/sesudah berita USD high-impact | Pakai kalender ekonomi bawaan MT5 (hanya di live/demo) |
 | Weekend | Jumat 20:00 jam server | Tutup posisi EA sebelum pasar tutup |
 | Magic number | 20261214 | EA **tidak menyentuh** posisi manual Anda |
@@ -190,7 +257,9 @@ Contoh kalau ATR M15 sekitar 6 USD:
 | Balance minimum agar 0.01 lot = risiko 0.5% | ~600 USD |
 
 Dengan setting default, EA **tidak akan entry** di akun Standard 67 USD, dan panel akan
-menulis alasannya. Ini disengaja. Pilihan Anda:
+menulis alasannya. Ini disengaja. Catatan runner: ambil separuh lot di +1R hanya bisa bila
+lotnya minimal 0.02; dengan 0.01 lot, bot hanya mengunci SL di +0.5R lalu trailing.
+Pilihan Anda:
 
 1. **Akun demo** (paling disarankan untuk mulai): bebas risiko, saldo bisa diatur.
 2. **Akun Standard Cent**: ukuran kontraknya jauh lebih kecil, sehingga risiko 1% bisa
@@ -258,24 +327,33 @@ backtest. Setelah itu baru pertimbangkan akun real dengan risiko kecil.
 | `InpGuardSpikeATR` | 3.0 | Lonjakan liar: candle M5 ≥ 3 ATR M5 |
 | `InpLearn` | true | Belajar dari hasil trade sendiri (lot & ambang skor menyesuaikan) |
 | `InpLearnMinTrades` / `InpLearnDays` | 6 / 60 | Minimal trade per kondisi sebelum menyesuaikan, dan berapa hari histori yang dipelajari |
+| `InpLearnBlock` / `InpLearnBlockMin` | true / 20 | Blokir mesin yang rata-ratanya ≤ `InpLearnWeakR` (−0,20R) setelah minimal 20 trade; sinyalnya dicatat bayangan |
+| `InpSession` | London + New York | Jam entry: London + New York (07–17 GMT = 14:00–24:00 WIB), 24 jam, atau jam di bawah |
+| `InpTrendRule` | semua mesin searah | Aturan tren H1: semua mesin wajib searah, dilarang melawan tapi boleh saat datar, atau hanya Pullback (gaya lama) |
+| `InpExitMode` | runner | Runner (ambil sebagian di 1R, sisanya trailing) atau TP tetap di 1R (gaya 1.19) |
+| `InpRunPartialPct` / `InpRunLockR` / `InpRunTrailATR` | 50 / 0.5 / 1.0 | Runner: % lot yang ditutup di +1R, SL dikunci di +X R, jarak trailing sisanya (x ATR, minimal 1R) |
+| `InpRangeMode` | bayangan dulu | Mesin range Asia: bayangan dulu lalu entry setelah terbukti, hanya bayangan, langsung entry, atau mati |
+| `InpRangeEndGMT` / `InpRangeStopGMT` | 7 / 12 | Range Asia dari 00:00 sampai jam ini (GMT), dan breakout dicari sampai jam ini (GMT) |
+| `InpRangeMinATR` / `InpRangeMaxATR` / `InpRangeBufATR` | 1.5 / 6.0 / 0.10 | Lebar range yang dipakai (x ATR M15) dan jarak tembus dari batas range |
+| `InpRangeDays` | 90 | Hari histori untuk menguji mesin range saat EA mulai (0 = hanya hasil live) |
 | `InpMaxDailyLossPct` | 3.0 | Batas rugi harian |
 | `InpMaxDrawdownPct` | 20.0 | Kill-switch |
 | `InpSignalTF` / `InpTrendTF` | M15 / H1 | Timeframe sinyal / tren |
 | `InpSLEqualTP` | true | SL sama jauh dengan TP (1:1) |
 | `InpStopLossATR` | 1.0 | Jarak SL dalam kelipatan ATR, hanya bila `InpSLEqualTP` = false |
-| `InpTakeProfitATR` | 0.5 | Jarak TP dalam kelipatan ATR (0 = tanpa TP) |
+| `InpTakeProfitATR` | 0.5 | Jarak TP dalam kelipatan ATR (0 = tanpa TP). Dengan SL = TP, ini juga jarak 1R di mode runner |
 | `InpTPMinPrice` / `InpTPMaxPrice` | 3.0 / 5.0 | TP dijepit ke rentang ini, dalam jarak harga ($ per ons). 0 = tanpa batas |
 | `InpBE_TriggerTP` | 0.6 | Break-even saat profit sudah 60% dari jarak TP (0 = hanya pakai `InpBE_TriggerATR`) |
-| `InpTrade24h` | true | Trading 24 jam. Set false untuk memakai jam di bawah |
-| `InpTradeStartHour` / `InpTradeEndHour` | 1 / 20 | Jam entry, jam server (cek jam di Market Watch MT5), hanya bila `InpTrade24h` = false |
-| `InpMaxEntriesDay` | 30 | Maks entry per hari (0 = tanpa batas) |
+| `InpUseTrailing` / `InpTrailStartATR` / `InpTrailDistATR` | true / 1.5 / 1.5 | Trailing untuk mode TP tetap saja. Runner selalu trailing memakai `InpRunTrailATR` |
+| `InpTradeStartHour` / `InpTradeEndHour` | 1 / 20 | Jam entry, jam server (cek jam di Market Watch MT5), hanya bila `InpSession` = jam di bawah |
+| `InpMaxEntriesPerDay` | 10 | Maks entry per hari (0 = tanpa batas) |
 | `InpCooldownMinutes` | 120 | Lama jeda setelah 3 rugi beruntun |
 | `InpUseScore` | true | Mode skor candle M5 |
 | `InpScoreEntry` / `InpScoreIdle` | 6 / 4 | Skor minimal entry (maks 11), dan skor minimal setelah lama tanpa entry |
-| `InpIdleMinutes` | 30 | Menit tanpa entry sebelum ambang skor diturunkan |
+| `InpScoreIdleMinutes` | 0 | Menit tanpa entry sebelum ambang skor diturunkan (0 = mati: entry tidak dipaksa) |
 | `InpDirection` | BUY dan SELL | Bisa dibatasi hanya BUY atau hanya SELL |
 | `InpUseMomentum` | true | Mode agresif momentum M5 (false = hanya pullback M15) |
-| `InpMaxHoldMinutes` | 60 | Tutup posisi bila TP belum kena setelah X menit (0 = mati) |
+| `InpMaxHoldMinutes` | 60 | Tutup posisi setelah X menit bila belum aman (runner: SL belum di untung; TP tetap: TP belum kena). 0 = mati |
 | `InpFridayCloseHour` | 20 | Jumat: tutup posisi EA |
 | `InpMagic` | 20261214 | Ganti kalau memasang EA di beberapa chart/simbol sekaligus |
 
@@ -297,6 +375,11 @@ penarikan dana. Withdraw besar bisa memicu kill-switch, jadi reset juga setelah 
 | Order gagal "Invalid stops" | Stops level broker berubah; coba naikkan `InpStopLossATR` |
 | Trade lebih jarang dari harapan | Pastikan EA versi 1.13 ke atas (mode momentum). Baris **Status** di dashboard menulis alasan tiap candle, misalnya "breakout tanpa lonjakan volume" |
 | "Sinyal ... ditahan penjaga entry" | Disengaja: harga entry sedang buruk (ekor panjang di jalur TP, pucuk/dasar, atau lonjakan). Bisa dilonggarkan lewat `InpGuardWickPct` / `InpGuardRunATR`, atau dimatikan dengan `InpGuard` = false |
+| Entry jauh lebih jarang sejak 1.20 | Disengaja: hanya jam London + New York, semua mesin wajib searah tren H1, dan ambang skor tidak diturunkan. Untuk lebih sering: `InpSession` = 24 jam atau `InpTrendRule` = boleh saat datar. Uji di demo dulu |
+| "Di luar jam entry" | Sekarang di luar 14:00–24:00 WIB. Posisi yang berjalan tetap dikelola |
+| "Sinyal ... tidak dieksekusi: ... diblok" | Mesin itu terbukti rugi, jadi sinyalnya hanya dicatat bayangan sampai membaik (lihat kartu **Belajar** di dashboard). Bisa dimatikan dengan `InpLearnBlock` = false |
+| Posisi tidak punya TP | Disengaja di mode runner: keluar lewat SL yang terus naik (trailing). Untuk TP tetap, set `InpExitMode` = TP tetap |
+| "Range Asia: ... dicatat bayangan" | Mesin range belum terbukti, jadi breakout hanya dicatat. Lihat kartu **Breakout range Asia** di dashboard |
 
 ## 9. Menjalankan di VPS Linux (Ubuntu/Debian) + dashboard
 
@@ -339,8 +422,8 @@ Password tidak tampil saat diketik. Perintah ini:
 
 | Perintah | Fungsi |
 |---|---|
-| `sgea status` | Ringkasan: MT5, akun, equity, entry hari ini, 3 trade terakhir, jarak TP/SL, otak AI (4 model + juara), penjaga entry, hasil belajar, status bot, link dashboard |
-| `sgea riwayat` | Jam & harga masuk/tutup, lama posisi, mesin entry, dan alasan tutup (TP/SL/BE/waktu habis) untuk 20 trade terakhir |
+| `sgea status` | Ringkasan: MT5, akun, equity, entry hari ini, jam entry, aturan tren, cara keluar (runner), posisi (R sekarang, SL terkunci), 3 trade terakhir, otak AI (4 model + juara), penjaga entry, mesin range Asia, hasil belajar dan mesin yang diblok, status bot, link dashboard |
+| `sgea riwayat` | Jam & harga masuk/tutup, lama posisi, mesin entry, dan alasan tutup (TP/SL/BE/Kunci profit/Sebagian + .../waktu habis) untuk 20 trade terakhir |
 | `sgea log` | 25 baris terakhir log MT5 dan log EA |
 | `sgea restart` | Jalankan ulang MT5 |
 | `sgea stop` | Hentikan MT5 (juga tidak jalan otomatis lagi) |
@@ -378,14 +461,15 @@ Setiap detik EA menulis `sgea_status.json` ke folder `Common/Files` MT5, lalu se
 menyajikannya ke browser HP. Dashboard menampilkan:
 
 - tampilan gelap neon dengan latar 3D bergerak (diam bila HP diatur "kurangi gerakan")
-- grafik candle live dengan EMA, harga berjalan, serta garis Entry/SL/TP
+- grafik candle live dengan EMA, harga berjalan, garis Entry/SL/TP (atau +1R untuk runner), dan level Buy/Sell Stop range Asia
 - equity, P/L hari ini, status "otak bot", tren, berita, checklist filter
 - otak AI: 4 model, tebakannya, akurasi, skor bukti, dan model juara
 - penjaga entry: berapa sinyal yang ditahan hari ini dan alasan terakhirnya
-- belajar dari hasil sendiri: hasil per kondisi (mesin, arah, sesi, tren)
-- meter batas risiko (rugi harian, drawdown, entry, spread, margin)
-- posisi terbuka dengan jalur SL → harga → TP
-- kurva P/L 30 hari, win rate, profit factor, dan riwayat trade: jam & harga masuk, jam & harga tutup, lama posisi, mesin entry (Skor/Momentum/Pullback/AI), dan alasan tutup (TP/SL/BE/waktu habis). Jam ditampilkan dalam zona waktu HP/PC Anda (WIB di Indonesia barat).
+- belajar dari hasil sendiri: hasil per kondisi (mesin, arah, sesi, tren), mesin yang diblok, dan hasil trade bayangannya
+- breakout range Asia: status hari ini, tangga harga (Buy Stop, range Asia, harga sekarang, Sell Stop), dan bukti sebelum boleh entry sungguhan
+- meter batas risiko (rugi harian, drawdown, entry, spread, margin), plus rencana runner untuk trade berikutnya
+- posisi terbuka dengan jalur SL → harga → TP; untuk runner: jalur −1R → +1R → seterusnya, R sekarang, dan SL yang sudah terkunci
+- kurva P/L 30 hari, win rate, profit factor, dan riwayat trade: jam & harga masuk, jam & harga tutup, lama posisi, mesin entry (Skor/Momentum/Pullback/AI/Range), alasan tutup (TP/SL/BE/Kunci profit/waktu habis), dan posisi yang ditutup bertahap. Jam ditampilkan dalam zona waktu HP/PC Anda (WIB di Indonesia barat).
 
 Dashboard **hanya membaca** dan tidak punya tombol order. Aksesnya dilindungi kunci
 `?key=...`. Tanpa HTTPS (lihat di bawah) koneksinya tidak terenkripsi, jadi jangan bagikan link-nya.

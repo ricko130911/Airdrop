@@ -301,9 +301,19 @@ def show_positions(pos):
         if q.get("tag"):
             who += ", " + q["tag"]
         print(f"   {q.get('side')} {q.get('lots')} lot @ {q.get('open')}  P/L {money(q.get('profit'))}  ({who})")
+        run = (q.get("r0") or 0) > 0 and not q.get("tp")
         if q.get("time"):
-            print(f"      masuk {tstr(q['time'])} {TZ}, berjalan {dur((d.get('time') or q['time']) - q['time'])}"
-                  f"  | SL {q.get('sl') or '-'}  TP {q.get('tp') or '-'}")
+            if run:
+                # EA 1.20 mode runner: tanpa TP, 1R = jarak SL awal
+                slr = q.get("slR")
+                print(f"      masuk {tstr(q['time'])} {TZ}, berjalan {dur((d.get('time') or q['time']) - q['time'])}"
+                      f"  | SL {q.get('sl') or '-'}" + (f" ({'kunci ' if slr >= 0 else ''}{slr:+.2f}R)" if slr is not None else "")
+                      + "  | runner tanpa TP")
+                print(f"      sekarang {(q.get('nowR') or 0):+.2f}R (1R = {q['r0']})"
+                      + (", sebagian lot sudah diambil, sisanya ikut trailing" if q.get("partial") else ""))
+            else:
+                print(f"      masuk {tstr(q['time'])} {TZ}, berjalan {dur((d.get('time') or q['time']) - q['time'])}"
+                      f"  | SL {q.get('sl') or '-'}  TP {q.get('tp') or '-'}")
 
 def show_trades(hist, title):
     if not hist:
@@ -313,6 +323,8 @@ def show_trades(hist, title):
     for h in hist:
         ot, ct = h.get("openTime") or 0, h.get("time") or 0
         tag = f" {h['tag']}" if h.get("tag") else ""
+        if (h.get("parts") or 1) > 1:
+            tag += f", tutup {h['parts']} tahap"
         reason = f"  [{h['reason']}]" if h.get("reason") else ""
         if ot:
             print(f"   {tstr(ot)} -> {tstr(ct, ot)} ({dur(ct - ot)})  {h.get('side')} {h.get('lots')} lot{tag}")
@@ -324,7 +336,7 @@ def show_trades(hist, title):
 st, hist = d.get("stats", {}), d.get("history", [])
 if mode == "riwayat":
     show_positions(d.get("positions", []))
-    show_trades(hist, f"Trade tertutup, {len(hist)} terakhir")
+    show_trades(hist, f"Riwayat trade, {len(hist)} terakhir")
     if st.get("trades"):
         print(f"Total 30 hari   : {st.get('trades')} trade, menang {st.get('wins')}, net {money(st.get('net'))}")
     if TZ != "WIB":
@@ -336,6 +348,14 @@ print(f"Akun            : {a.get('login')} @ {a.get('server')} ({'demo' if a.get
 print(f"Balance/Equity  : {a.get('balance')} / {a.get('equity')} {a.get('currency')}")
 print(f"P/L hari ini    : {round((t.get('closed') or 0) + (t.get('floating') or 0), 2)}")
 print(f"Entry hari ini  : {t.get('entries', 0)} / {t.get('maxEntries') or 'tanpa batas'}")
+if b.get("sessText"):
+    print(f"Jam entry       : {b['sessText']}" + ("" if b.get("session") else "  (sekarang di luar jam entry)"))
+if b.get("trendRule"):
+    td = b.get("trendDir") or 0
+    print(f"Aturan tren     : {b['trendRule']} (sekarang {'NAIK' if td > 0 else 'TURUN' if td < 0 else 'datar'})")
+ex = b.get("exit") or {}
+if ex.get("text"):
+    print(f"Cara keluar     : {ex['text']}")
 show_positions(d.get("positions", []))
 if st.get("trades"):
     wr = st.get("winRate")
@@ -347,7 +367,9 @@ if hist:
         print("   ... lihat semua dengan: sgea riwayat")
 if b.get("maxLots"):
     print(f"Lot per entry   : {b.get('minLots')} - {b.get('maxLots')}")
-if b.get("tpDist"):
+if b.get("tpDist") and ex.get("mode") == "runner":
+    print(f"1R (jarak SL)   : {(b.get('slDist') or 0):.2f} dari harga entry, tanpa TP tetap")
+elif b.get("tpDist"):
     sl = b.get("slDist") or 0
     print(f"Jarak TP / SL   : {b['tpDist']:.2f} / {sl:.2f} dari harga entry"
           + (" (SL = TP, 1:1)" if b.get("slEqTp") else ""))
@@ -404,14 +426,35 @@ if g:
             print(f"   terakhir{when}: {g['last']}")
     else:
         print("Penjaga entry   : mati")
+rg = b.get("range")
+if rg and rg.get("on"):
+    print(f"Range Asia      : {rg.get('mode')} | {rg.get('note') or '-'}")
+    n = rg.get("n") or 0
+    if n:
+        print(f"   {n} breakout tercatat, menang {round((rg.get('win') or 0) * 100 / n)}%, rata-rata {(rg.get('avg') or 0):+.2f}R,"
+              f" bukti t {(rg.get('t') or 0):.1f}"
+              + (" -> TERBUKTI" if rg.get("proven") else
+                 f" (terbukti bila >= {rg.get('needN')} hasil, rata-rata >= {(rg.get('needR') or 0):+.2f}R, t >= {rg.get('needT')})"))
+    if rg.get("fill"):
+        print(f"   {rg['fill']}")
+elif rg:
+    print("Range Asia      : mati")
 ln = b.get("learn")
 if ln and ln.get("on"):
     adj = ln.get("scoreAdj") or 0
     print(f"Belajar         : {ln.get('trades', 0)} trade dipelajari ({ln.get('days')} hari)"
           + (f", ambang skor {adj:+d}" if adj else "")
           + ("" if ln.get("trades", 0) >= (ln.get("min") or 6) else f", menyesuaikan setelah {ln.get('min')} trade per kondisi"))
+    for c in sorted([c for c in ln.get("ctx", []) if c[4] == 4], key=lambda c: c[3])[:4]:
+        pap = f", bayangan {c[5]:.1f} hasil rata-rata {c[6]:+.2f}R" if len(c) > 6 and c[6] is not None else ""
+        print(f"   DIBLOK (hanya bayangan): {c[0]}, rata-rata {c[3]:+.2f}R dari {c[1]} trade{pap}")
     for c in sorted([c for c in ln.get("ctx", []) if c[4] in (2, 3)], key=lambda c: c[3])[:4]:
         print(f"   {'lemah (lot minimum)' if c[4] == 3 else 'hati-hati (lot separuh)'}: {c[0]}, rata-rata {c[3]:+.2f}R dari {c[1]} trade")
+    if ln.get("blockLast"):
+        when = f" {tstr(ln['blockLastAt'], d.get('time'))} {TZ}" if ln.get("blockLastAt") else ""
+        print(f"   terakhir diblok{when}: {ln['blockLast']}")
+    if ln.get("unblockLast"):
+        print(f"   {ln['unblockLast']}")
 print(f"Algo Trading    : {'aktif' if b.get('algo') else 'MATI'}")
 print(f"Status bot      : {b.get('status')}")
 print(f"Data terakhir   : {int(age)} detik lalu" + ("  << MT5/EA mungkin berhenti, cek: sgea log" if age > 30 else ""))
