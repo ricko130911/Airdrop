@@ -13,6 +13,17 @@ tidak buruk, dan risikonya selalu dihitung lebih dulu.
 
 ---
 
+## Yang baru di EA 1.21
+
+| Perubahan | Kenapa |
+|---|---|
+| **Entry per hari tanpa batas** (`InpDailyEntryLimit` = 0) | Atas permintaan: jumlah entry harian tidak dibatasi lagi. Entry tetap hanya terjadi saat sinyal lolos semua filter, jadi jumlahnya mengikuti pasar. Isi angka (mis. 10) bila ingin dibatasi lagi |
+| **EA langsung mengirim status saat mulai** | Versi baru langsung terlihat di `sgea status` dan dashboard. `sgea update` kini menunggu sampai EA baru benar-benar berjalan dan menampilkan baris log bila tidak |
+| **Uji histori mesin range lebih ringan** | Data 90 hari diambil sekali, bukan ratusan permintaan per hari. EA tidak lagi tertahan di tick pertama saat histori MT5 belum lengkap; bila data belum siap, uji diulang semenit kemudian |
+
+Batas lain tetap aktif: batas rugi harian 3%, kill-switch drawdown 20%, maksimal 1 posisi
+terbuka bersamaan, dan jeda 2 jam setelah 3 rugi beruntun.
+
 ## Yang baru di EA 1.20: lebih pilih-pilih, untung dibiarkan berjalan
 
 | Perubahan | Kenapa |
@@ -22,14 +33,15 @@ tidak buruk, dan risikonya selalu dihitung lebih dulu.
 | **Keluar ala runner** (`InpExitMode`) | Rugi tetap maksimal 1R, tetapi untung tidak lagi dipotong di 1R: separuh lot diamankan di +1R, sisanya ikut tren dengan trailing |
 | **Mesin baru: breakout range Asia** (`InpRangeMode`) | Buy Stop dan Sell Stop virtual di atas dan di bawah range sesi Asia. Diuji dulu pada 90 hari histori dan dicatat sebagai trade bayangan; baru entry sungguhan setelah terbukti |
 | **Belajar lebih tegas** (`InpLearnBlock`) | Mesin yang terbukti rugi (≤ −0,20R setelah ≥ 20 trade) diblok. Sinyalnya tetap dicatat sebagai trade bayangan, dan mesin dibuka lagi bila hasil bayangannya membaik |
-| **Maksimal 10 entry per hari, tidak dipaksa** | Ambang skor tidak lagi diturunkan saat lama tanpa entry. Hari yang sepi berarti sedikit entry |
+| **Entry tidak dipaksa** | Ambang skor tidak lagi diturunkan saat lama tanpa entry. Hari yang sepi berarti sedikit entry (batas 10 entry per hari di 1.20 dihapus di 1.21) |
 
 Tetap tanpa grid, hedging, atau martingale. Uji dulu di akun **demo** atau **Standard Cent**
 minimal 2–4 minggu. Entry akan jauh lebih jarang daripada 1.19: itu disengaja.
 
-**Setelah `sgea update`:** input yang namanya baru otomatis memakai nilai default 1.20
-(`InpSession`, `InpMaxEntriesPerDay`, `InpScoreIdleMinutes`, dan semua input baru). Setelan lama
-`InpTrade24h`, `InpUseSession`, `InpMaxEntriesDay`, dan `InpIdleMinutes` tidak dipakai lagi.
+**Setelah `sgea update`:** input yang namanya baru otomatis memakai nilai default terbaru
+(`InpSession`, `InpDailyEntryLimit`, `InpScoreIdleMinutes`, dan semua input baru). Setelan lama
+`InpTrade24h`, `InpUseSession`, `InpMaxEntriesDay`, `InpMaxEntriesPerDay`, dan `InpIdleMinutes`
+tidak dipakai lagi.
 
 ---
 
@@ -99,7 +111,7 @@ masuk bila melawan arah EMA M15 atau tren H1, RSI sudah jenuh (> 78 / < 22), can
 atau harga terlalu jauh dari EMA21.
 
 Risiko per trade 0.5% (lot kecil), dengan batas rugi harian 3%, jeda 2 jam setelah 3 rugi
-beruntun, dan maksimal 10 entry per hari (EA 1.20, tidak dipaksa). Arah bisa dibatasi lewat `InpDirection` (BUY dan SELL, hanya BUY, atau hanya
+beruntun. Jumlah entry per hari tidak dibatasi (EA 1.21, `InpDailyEntryLimit` = 0) dan tidak dipaksa. Arah bisa dibatasi lewat `InpDirection` (BUY dan SELL, hanya BUY, atau hanya
 SELL). Membatasi ke hanya BUY saat tren turun biasanya justru merugikan, jadi default-nya
 mengikuti pasar.
 
@@ -229,7 +241,7 @@ penjaga entry, dan blokir belajar.
 | Batas rugi harian | 3% | Berhenti entry sampai besok |
 | Kill-switch drawdown | 20% dari puncak equity | Tutup posisi EA dan berhenti total |
 | Rugi beruntun | 3x → jeda 2 jam | Mencegah "balas dendam" ke pasar |
-| Maks entry per hari | 10 | Mencegah overtrading. Tidak dipaksa: hari sepi = sedikit entry |
+| Batas entry per hari | tanpa batas (`InpDailyEntryLimit` = 0) | Entry tetap tidak dipaksa: hari sepi = sedikit entry. Isi angka bila ingin membatasi |
 | Filter spread | maks 0.15 x ATR dan maks 20% jarak TP | Tidak entry saat spread melebar |
 | Jam entry | London + New York, 14:00–24:00 WIB (`InpSession`) | Di luar jam ini tidak ada entry baru, tetapi posisi yang berjalan tetap dikelola. Bisa diubah ke 24 jam atau jam sendiri |
 | Aturan tren besar | semua mesin searah tren H1 (`InpTrendRule`) | Tidak ada entry yang melawan tren H1, dan tidak entry saat H1 datar |
@@ -346,7 +358,7 @@ backtest. Setelah itu baru pertimbangkan akun real dengan risiko kecil.
 | `InpBE_TriggerTP` | 0.6 | Break-even saat profit sudah 60% dari jarak TP (0 = hanya pakai `InpBE_TriggerATR`) |
 | `InpUseTrailing` / `InpTrailStartATR` / `InpTrailDistATR` | true / 1.5 / 1.5 | Trailing untuk mode TP tetap saja. Runner selalu trailing memakai `InpRunTrailATR` |
 | `InpTradeStartHour` / `InpTradeEndHour` | 1 / 20 | Jam entry, jam server (cek jam di Market Watch MT5), hanya bila `InpSession` = jam di bawah |
-| `InpMaxEntriesPerDay` | 10 | Maks entry per hari (0 = tanpa batas) |
+| `InpDailyEntryLimit` | 0 | Batas entry per hari (0 = tanpa batas) |
 | `InpCooldownMinutes` | 120 | Lama jeda setelah 3 rugi beruntun |
 | `InpUseScore` | true | Mode skor candle M5 |
 | `InpScoreEntry` / `InpScoreIdle` | 6 / 4 | Skor minimal entry (maks 11), dan skor minimal setelah lama tanpa entry |
@@ -379,6 +391,7 @@ penarikan dana. Withdraw besar bisa memicu kill-switch, jadi reset juga setelah 
 | "Di luar jam entry" | Sekarang di luar 14:00–24:00 WIB. Posisi yang berjalan tetap dikelola |
 | "Sinyal ... tidak dieksekusi: ... diblok" | Mesin itu terbukti rugi, jadi sinyalnya hanya dicatat bayangan sampai membaik (lihat kartu **Belajar** di dashboard). Bisa dimatikan dengan `InpLearnBlock` = false |
 | Posisi tidak punya TP | Disengaja di mode runner: keluar lewat SL yang terus naik (trailing). Untuk TP tetap, set `InpExitMode` = TP tetap |
+| `sgea status` masih menunjukkan versi lama setelah `sgea update` | EA baru belum selesai mulai. Tunggu 1–2 menit lalu cek lagi. Bila "Data terakhir" terus bertambah (lebih dari 1 menit), jalankan `sgea log` dan cari baris error SmartGoldEA |
 | "Range Asia: ... dicatat bayangan" | Mesin range belum terbukti, jadi breakout hanya dicatat. Lihat kartu **Breakout range Asia** di dashboard |
 
 ## 9. Menjalankan di VPS Linux (Ubuntu/Debian) + dashboard
@@ -427,7 +440,7 @@ Password tidak tampil saat diketik. Perintah ini:
 | `sgea log` | 25 baris terakhir log MT5 dan log EA |
 | `sgea restart` | Jalankan ulang MT5 |
 | `sgea stop` | Hentikan MT5 (juga tidak jalan otomatis lagi) |
-| `sgea update` | Ambil versi terbaru EA, dashboard, dan perintah `sgea` |
+| `sgea update` | Ambil versi terbaru EA, dashboard, dan perintah `sgea`, lalu tunggu sampai EA baru benar-benar berjalan (bila tidak, baris log yang terkait ditampilkan) |
 
 MT5 yang baru dipasang belum mengenal server Exness, jadi login pertama biasanya
 "belum terkonfirmasi". Tambahkan server sekali lewat Remote Desktop: jalankan `sgea stop`,

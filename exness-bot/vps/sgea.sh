@@ -172,6 +172,26 @@ wait_terminal_compile() {
   return 1
 }
 
+# Tunggu sampai EA versi baru berjalan: file status berisi versi itu (maksimal 2 menit)
+wait_ea_version() {
+  local want=$1 sf v=""
+  [ -n "$want" ] || return 0
+  info "Menunggu EA $want berjalan dan mengirim data (maksimal 2 menit)..."
+  for _ in $(seq 1 40); do
+    sf=$(status_file)
+    if [ -n "$sf" ] && [ -f "$sf" ]; then
+      v=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8", errors="replace")).get("version", ""))' "$sf" 2>/dev/null || true)
+      if [ "$v" = "$want" ]; then ok "EA $want sudah berjalan dan mengirim data."; return 0; fi
+    fi
+    sleep 3
+  done
+  warn "EA $want belum mengirim data setelah 2 menit (versi di file status: ${v:-tidak ada})."
+  echo "Baris log EA terakhir yang terkait:"
+  log_text "$(latest_log "$MT5_DIR/MQL5/Logs")" | grep -iE "SmartGoldEA|error|critical|removed|divide|out of range|uninit" | tail -n 10 || true
+  echo "Bila status tetap versi lama, kirim hasil: sgea log"
+  return 1
+}
+
 # Tunggu sampai login berhasil/gagal dan EA mengirim data
 wait_login() {
   local login=$1 start=$2 bfile=$3 blines=$4 jdir="$MT5_DIR/logs" f new sf authed=0 noconn=0
@@ -347,7 +367,8 @@ print(f"Versi EA        : {d.get('version')}")
 print(f"Akun            : {a.get('login')} @ {a.get('server')} ({'demo' if a.get('demo') else 'REAL'})")
 print(f"Balance/Equity  : {a.get('balance')} / {a.get('equity')} {a.get('currency')}")
 print(f"P/L hari ini    : {round((t.get('closed') or 0) + (t.get('floating') or 0), 2)}")
-print(f"Entry hari ini  : {t.get('entries', 0)} / {t.get('maxEntries') or 'tanpa batas'}")
+mx = t.get('maxEntries') or 0
+print(f"Entry hari ini  : {t.get('entries', 0)}" + (f" / {mx}" if mx > 0 else " (tanpa batas)"))
 if b.get("sessText"):
     print(f"Jam entry       : {b['sessText']}" + ("" if b.get("session") else "  (sekarang di luar jam entry)"))
 if b.get("trendRule"):
@@ -532,7 +553,9 @@ cmd_update() {
   info "Mengambil versi terbaru dari GitHub (${raw##*/Airdrop/})..."
   as_trader mkdir -p "$EXP_DIR"
   as_trader wget -qO "$EXP_DIR/SmartGoldEA.mq5" "$raw/SmartGoldEA.mq5"
-  info "Versi EA yang diunduh: $(grep -m1 -oE 'EA_VERSION "[^"]+"' "$EXP_DIR/SmartGoldEA.mq5" 2>/dev/null | cut -d'"' -f2 || true)"
+  local newver
+  newver=$(grep -m1 -oE 'EA_VERSION "[^"]+"' "$EXP_DIR/SmartGoldEA.mq5" 2>/dev/null | cut -d'"' -f2 || true)
+  info "Versi EA yang diunduh: $newver"
   if [ -d "$DASH_DIR" ]; then
     wget -qO "$DASH_DIR/server.py" "$raw/dashboard/server.py"
     wget -qO "$DASH_DIR/index.html" "$raw/dashboard/index.html"
@@ -545,9 +568,12 @@ cmd_update() {
     ensure_service
     systemctl restart sgea-mt5
     if [ "$rc" -eq 2 ] && ! wait_terminal_compile; then
+      rc=1
       stop_mt5
       systemctl restart sgea-mt5
     fi
+    # EA baru di-compile: pastikan benar-benar berjalan (EA lama dipulihkan bila compile gagal)
+    if [ "$rc" -ne 1 ]; then wait_ea_version "$newver" || true; fi
   elif [ "$rc" -eq 2 ]; then
     restore_ex5
     warn "MT5 sedang tidak berjalan, jadi EA baru belum bisa di-compile. Jalankan: sgea restart, lalu sgea update."

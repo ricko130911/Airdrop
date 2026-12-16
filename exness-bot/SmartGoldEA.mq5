@@ -7,7 +7,7 @@
 //| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
 //+------------------------------------------------------------------+
 #property copyright   "SmartGoldEA"
-#property version     "1.20"
+#property version     "1.21"
 #property description "Pullback M15 + momentum M5 + skor candle M5 + otak AI + breakout range Asia, semua searah tren H1."
 #property description "Runner: ambil sebagian di 1R, kunci profit, sisanya ikut tren (trailing). SL dekat (= target 1R)."
 #property description "Jam London + New York, belajar dari hasil sendiri (mesin rugi diblok), penjaga entry,"
@@ -16,7 +16,7 @@
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
 
-#define EA_VERSION "1.20"
+#define EA_VERSION "1.21"
 
 // TP kecil gampang termakan spread dan harga yang sudah lari, jadi keduanya dibatasi relatif ke jarak TP
 #define SPREAD_MAX_TP 0.20 // spread maks 20% dari jarak TP
@@ -70,7 +70,7 @@ input double InpMaxLots             = 0.02;   // Lot terbesar per entry (0 = tan
 input double InpMaxDailyLossPct     = 3.0;    // Batas rugi harian (% balance awal hari, 0 = mati)
 input double InpMaxDrawdownPct      = 20.0;   // Kill-switch: berhenti bila equity turun X% dari puncak (0 = mati)
 input int    InpMaxPositions        = 1;      // Maks posisi EA terbuka bersamaan
-input int    InpMaxEntriesPerDay    = 10;     // Maks entry per hari (0 = tanpa batas). Tidak dipaksa: hari sepi = sedikit entry
+input int    InpDailyEntryLimit     = 0;      // Batas entry per hari (0 = tanpa batas). Entry tetap hanya saat sinyal lolos semua filter
 input int    InpMaxConsecLosses     = 3;      // Jeda setelah N kali rugi beruntun (0 = mati)
 input int    InpCooldownMinutes     = 120;    // Lama jeda setelah rugi beruntun (menit)
 
@@ -2476,6 +2476,35 @@ void RangeAddResult(const double r, const datetime t, const bool fromHistory)
       gRgRecentN++;
 }
 
+// High/low range Asia satu hari dari array candle M5 yang urut waktu. k = indeks awal pencarian
+// (ikut maju, supaya uji histori cukup sekali jalan). false bila data kurang
+bool RangeFromBars(const MqlRates &r[], const int n, int &k, const datetime day0, double &hi, double &lo)
+{
+   hi = 0.0;
+   lo = 0.0;
+   datetime last = day0 + InpRangeEndGMT * 3600 - 1;
+   while(k < n && r[k].time < day0)
+      k++;
+   int cnt = 0;
+   for(int i = k; i < n && r[i].time <= last; i++)
+   {
+      if(cnt == 0)
+      {
+         hi = r[i].high;
+         lo = r[i].low;
+      }
+      else
+      {
+         hi = MathMax(hi, r[i].high);
+         lo = MathMin(lo, r[i].low);
+      }
+      cnt++;
+   }
+   if(cnt < InpRangeEndGMT * 6) // minimal separuh candle range harus ada
+      return false;
+   return (hi > lo);
+}
+
 // High/low candle M5 dari 00:00 GMT sampai InpRangeEndGMT. false bila data kurang
 bool RangeCalc(const datetime day0, double &hi, double &lo)
 {
@@ -2483,16 +2512,8 @@ bool RangeCalc(const datetime day0, double &hi, double &lo)
    lo = 0.0;
    MqlRates r[];
    int n = CopyRates(_Symbol, PERIOD_M5, day0, day0 + InpRangeEndGMT * 3600 - 1, r);
-   if(n < InpRangeEndGMT * 6) // minimal separuh candle range harus ada
-      return false;
-   hi = r[0].high;
-   lo = r[0].low;
-   for(int i = 1; i < n; i++)
-   {
-      hi = MathMax(hi, r[i].high);
-      lo = MathMin(lo, r[i].low);
-   }
-   return (hi > lo);
+   int k = 0;
+   return (n > 0 && RangeFromBars(r, n, k, day0, hi, lo));
 }
 
 // ATR TF sinyal dari candle terakhir yang sudah close pada waktu t
@@ -2502,6 +2523,17 @@ double ATRAt(const datetime t)
    if(CopyBuffer(hATR, 0, t - PeriodSeconds(InpSignalTF), 1, a) != 1)
       return 0.0;
    return a[0];
+}
+
+// Sama dengan ATRAt, tapi dari array waktu + nilai ATR yang urut waktu (uji histori). k ikut maju
+double ATRFromBars(const datetime &at[], const double &av[], const int na, int &k, const datetime t)
+{
+   datetime lim = t - PeriodSeconds(InpSignalTF);
+   while(k + 1 < na && at[k + 1] <= lim)
+      k++;
+   if(k >= na || at[k] > lim || av[k] == EMPTY_VALUE)
+      return 0.0;
+   return av[k];
 }
 
 // Arah tren besar pada waktu t dari candle TF tren yang sudah close (aturan sama dengan UpdateTrend)
@@ -2532,14 +2564,16 @@ int TrendAtTime(const MqlRates &tr[], const double &te[], const int nt, const da
    return 0;
 }
 
-// Simulasi satu hari dengan candle M1 (harga bid): breakout pertama yang diizinkan aturan tren,
+// Simulasi satu hari dengan candle M1 (harga bid) m[i0..i1-1]: breakout pertama yang diizinkan aturan tren,
 // lalu target 1R vs SL atau hasil saat waktu habis. EMPTY_VALUE = tidak ada trade hari itu.
-double RangeSimDay(const MqlRates &m[], const int nm, const datetime t2, const double up, const double dn,
+double RangeSimDay(const MqlRates &m[], const int i0, const int i1, const datetime t2, const double up, const double dn,
                    const double r0, const int maxMin, const MqlRates &tr[], const double &te[], const int nt)
 {
    int    fire  = -1, dir = 0;
    double entry = 0.0, sp = 0.0;
-   for(int i = 0; i < nm; i++)
+   if(r0 <= 0.0)
+      return EMPTY_VALUE;
+   for(int i = i0; i < i1; i++)
    {
       if(m[i].time >= t2)
          break;
@@ -2573,7 +2607,7 @@ double RangeSimDay(const MqlRates &m[], const int nm, const datetime t2, const d
    if(fire < 0)
       return EMPTY_VALUE;
    datetime tEnd = m[fire].time + maxMin * 60;
-   for(int i = fire + 1; i < nm; i++)
+   for(int i = fire + 1; i < i1; i++)
    {
       bool tp, sl;
       if(dir > 0)
@@ -2599,7 +2633,9 @@ double RangeSimDay(const MqlRates &m[], const int nm, const datetime t2, const d
    return EMPTY_VALUE; // data setelah breakout belum lengkap
 }
 
-// Uji mesin range pada InpRangeDays hari histori (dijalankan saat EA mulai, diulang bila data belum siap)
+// Uji mesin range pada InpRangeDays hari histori (dijalankan saat EA mulai, diulang bila data belum siap).
+// Data diambil sekali per jenis untuk seluruh periode, bukan per hari: bila histori di MT5 belum
+// lengkap, EA tidak tertahan lama menunggu data hari demi hari, cukup dicoba lagi semenit kemudian.
 void RangeBackfill()
 {
    if(InpRangeDays <= 0)
@@ -2608,6 +2644,7 @@ void RangeBackfill()
       gRgFillNote   = "uji histori dimatikan (InpRangeDays = 0), hanya hasil live";
       return;
    }
+   uint t0 = GetTickCount();
    gRgFillTries++;
    gRgFillAt  = TimeCurrent();
    gRgN       = 0;
@@ -2617,42 +2654,58 @@ void RangeBackfill()
    gRgHistN   = 0;
    gRgRecentN = 0;
 
-   datetime today = GmtDayStart(TimeCurrent());
+   datetime now   = TimeCurrent();
+   datetime today = GmtDayStart(now);
    datetime from  = today - (datetime)((long)InpRangeDays * 86400);
    datetime tfrom = from - 10 * PeriodSeconds(InpTrendTF);
+   datetime afrom = from - 3 * 86400; // ATR hari pertama bisa dari candle sebelum akhir pekan
    MqlRates tr[];
+   MqlRates r5[];
+   MqlRates m[];
    double   te[];
+   double   av[];
+   datetime at[];
    int nt = CopyRates(_Symbol, InpTrendTF, tfrom, today, tr);
    int ne = CopyBuffer(hTrendEMA, 0, tfrom, today, te);
-   if(nt <= 10 || ne != nt)
+   int n5 = CopyRates(_Symbol, PERIOD_M5, from, today, r5);
+   int na = CopyTime(_Symbol, InpSignalTF, afrom, today, at);
+   int nv = CopyBuffer(hATR, 0, afrom, today, av);
+   int nm = CopyRates(_Symbol, PERIOD_M1, from, now, m);
+   if(nt <= 10 || ne != nt || n5 <= 0 || na <= 0 || nv != na || nm <= 0)
    {
-      gRgFillNote   = "histori tren belum siap, dicoba lagi";
       gRgBackfilled = (gRgFillTries >= 5);
+      gRgFillNote   = gRgBackfilled ? "histori candle tidak tersedia, hanya hasil live" : "histori candle belum siap, dicoba lagi";
+      PrintFormat("Range Asia: histori belum lengkap (tren %d/%d, M5 %d, ATR %d/%d, M1 %d), percobaan ke-%d",
+                  nt, ne, n5, na, nv, nm, gRgFillTries);
       return;
    }
    int maxMin = PaperMaxMinutes();
-   int days = 0, okDays = 0;
+   int okDays = 0, k5 = 0, ka = 0, km = 0;
    for(datetime d0 = from; d0 < today; d0 += 86400)
    {
       double hi, lo;
-      if(!RangeCalc(d0, hi, lo))
+      if(!RangeFromBars(r5, n5, k5, d0, hi, lo))
          continue; // akhir pekan, libur, atau data kurang
-      days++;
       datetime t1 = d0 + InpRangeEndGMT * 3600;
       datetime t2 = d0 + InpRangeStopGMT * 3600;
-      double a = ATRAt(t1);
+      double a = ATRFromBars(at, av, na, ka, t1);
       if(a <= 0.0)
          continue;
       double w = hi - lo;
       if(w < InpRangeMinATR * a || w > InpRangeMaxATR * a)
          continue;
-      MqlRates m[];
-      int nm = CopyRates(_Symbol, PERIOD_M1, t1, t2 + maxMin * 60, m);
-      if(nm <= 0)
+      // candle M1 hari ini: dari t1 sampai t2 + waktu tahan maksimal
+      while(km < nm && m[km].time < t1)
+         km++;
+      datetime last = t2 + maxMin * 60;
+      int      iEnd = km;
+      while(iEnd < nm && m[iEnd].time <= last)
+         iEnd++;
+      if(iEnd <= km)
          continue;
       okDays++;
       double buf = InpRangeBufATR * a;
-      double res = RangeSimDay(m, nm, t2, hi + buf, lo - buf, SLDistance(a), maxMin, tr, te, nt);
+      double res = RangeSimDay(m, km, iEnd, t2, hi + buf, lo - buf, SLDistance(a), maxMin, tr, te, nt);
       if(res != EMPTY_VALUE)
          RangeAddResult(res, t1, true);
    }
@@ -2660,7 +2713,8 @@ void RangeBackfill()
    if(okDays > 0)
       gRgFillNote = StringFormat("diuji pada %d hari histori: %d hari ada breakout", okDays, gRgN);
    else
-      gRgFillNote = gRgBackfilled ? "histori candle belum tersedia" : "histori candle belum tersedia, dicoba lagi";
+      gRgFillNote = gRgBackfilled ? "histori candle tidak tersedia, hanya hasil live" : "histori candle belum tersedia, dicoba lagi";
+   PrintFormat("Range Asia: %s (%.1f detik)", gRgFillNote, (GetTickCount() - t0) / 1000.0);
 }
 
 // Dipanggil tiap tick. Mengembalikan arah breakout baru yang lolos aturan tren (+1/-1), atau 0
@@ -2824,7 +2878,7 @@ int CheckGates(const double atr, string &reason)
       reason = "Batas rugi harian tercapai, lanjut besok";
       return GATE_BLOCK;
    }
-   if(InpMaxEntriesPerDay > 0 && entries >= InpMaxEntriesPerDay)
+   if(InpDailyEntryLimit > 0 && entries >= InpDailyEntryLimit)
    {
       reason = "Batas jumlah entry harian tercapai";
       return GATE_BLOCK;
@@ -3344,8 +3398,10 @@ void UpdatePanel(const double atr)
    s += ((InpExitMode == SGEA_EXIT_RUNNER) ? "1R / SL : " : "TP / SL : ")
       + DoubleToString((InpExitMode == SGEA_EXIT_RUNNER) ? SLDistance(atr) : TPDistance(atr), _Digits) + " / "
       + DoubleToString(SLDistance(atr), _Digits) + " (jarak harga dari entry)\n";
-   s += StringFormat("Hari ini: P/L %.2f %s | entry %d/%d | posisi %d/%d\n",
-                     closed + floating, ccy, entries, InpMaxEntriesPerDay, CountMyPositions(), InpMaxPositions);
+   s += StringFormat("Hari ini: P/L %.2f %s | entry %d%s | posisi %d/%d\n",
+                     closed + floating, ccy, entries,
+                     (InpDailyEntryLimit > 0) ? "/" + IntegerToString(InpDailyEntryLimit) : " (tanpa batas)",
+                     CountMyPositions(), InpMaxPositions);
    s += StringFormat("Risiko  : %.2f%% per trade (~%.2f %s)\n", InpRiskPerTradePct, balance * InpRiskPerTradePct / 100.0, ccy);
    s += "Lot min : " + minLotInfo + "\n";
    s += StringFormat("Lot     : %.2f - %.2f per entry\n", LotMin(), LotCap());
@@ -3600,7 +3656,7 @@ string BuildStatusJson()
    j += ",\"atr\":" + JNum(atr, d) + "}";
 
    j += ",\"today\":{\"closed\":" + JNum(closed, 2) + ",\"floating\":" + JNum(floating, 2);
-   j += ",\"entries\":" + IntegerToString(entries) + ",\"maxEntries\":" + IntegerToString(InpMaxEntriesPerDay);
+   j += ",\"entries\":" + IntegerToString(entries) + ",\"maxEntries\":" + IntegerToString(InpDailyEntryLimit);
    j += ",\"dayStartBalance\":" + JNum(balance - closed, 2) + "}";
 
    // Semua posisi di akun (posisi manual ditandai bot=false)
@@ -4011,6 +4067,10 @@ int OnInit()
                InpRiskPerTradePct, InpMaxDailyLossPct, InpMaxDrawdownPct);
    Print("Jam entry: " + SessionText() + " | Tren: " + TrendRuleText() + " | Keluar: " + ExitText()
          + " | Range Asia: " + RangeModeText() + " | Belajar blok mesin rugi: " + ((InpLearn && InpLearnBlock) ? "aktif" : "mati"));
+   // Kirim status sekali sekarang: versi baru langsung terlihat di dashboard dan sgea status,
+   // tanpa menunggu tick pertama (yang bisa agak lama karena uji histori mesin range)
+   if(InpExportDashboard && !IsTester())
+      WriteStatusJson();
    return INIT_SUCCEEDED;
 }
 

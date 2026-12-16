@@ -1317,7 +1317,8 @@ function show(d, mode, msg){
 
   meter('dl', dlPct, `${fmt(Math.max(0, -pnl))} / ${fmt(dayLimit)} ${cur}`);
   meter('dd', num(b.maxDDPct) > 0 ? dd / b.maxDDPct * 100 : 0, `${fmt(dd, 1)}% / ${fmt(b.maxDDPct, 0)}%`);
-  meter('tr', num(td.maxEntries) > 0 ? num(td.entries) / td.maxEntries * 100 : 0, `${num(td.entries)} / ${num(td.maxEntries) || '∞'}`);
+  meter('tr', num(td.maxEntries) > 0 ? num(td.entries) / td.maxEntries * 100 : 0,
+        num(td.maxEntries) > 0 ? `${num(td.entries)} / ${num(td.maxEntries)}` : `${num(td.entries)} (tanpa batas)`);
   meter('sp', num(m.maxSpread) > 0 ? num(m.spread) / m.maxSpread * 100 : 0, `${fmt(m.spread, pd)} / ${fmt(m.maxSpread, pd)}`);
   meter('mg', num(a.equity) > 0 ? num(a.margin) / a.equity * 100 : 0, `${fmt(a.margin)} ${cur}, bebas ${fmt(a.freeMargin)}`);
   const realPct = num(a.balance) > 0 && num(b.slMoney) > 0 ? ` (${fmt(b.slMoney / a.balance * 100, 2)}% balance)` : '';
@@ -1465,7 +1466,7 @@ function makeDemo(){
     const rMean = RG.sum / RG.n, rT = rMean / Math.sqrt(Math.max(1e-9, (RG.recent.reduce((s, r) => s + r * r, 0) / RG.recent.length - rMean * rMean) / RG.n));
     const r0Next = Math.min(5, Math.max(3, .5 * atr)), lotsNext = Math.min(.02, Math.max(.01, Math.floor(bal * .005 / (r0Next * 100) / .01) * .01));
     return {
-      v: 1, version: '1.20', time: now, gmtOffset: 0, symbol: 'XAUUSDm', tf: 'M15', trendTf: 'H1', digits: 3, age: 0,
+      v: 1, version: '1.21', time: now, gmtOffset: 0, symbol: 'XAUUSDm', tf: 'M15', trendTf: 'H1', digits: 3, age: 0,
       account: {login: 0, server: 'Exness-MT5Trial', currency: 'USD', balance: bal, equity: eq, margin: pos ? 18.5 * pos.lots / .01 : 0, freeMargin: eq - (pos ? 18.5 * pos.lots / .01 : 0), leverage: 200, demo: true},
       bot: {status, trend: tTxt, news: 'berikutnya USD Core CPI m/m 13:30', newsBlock: false, halted: false, algo: true, signal: 0, session: true, weekend: false,
             trade24h: false, sessText: 'London + New York (07:00-17:00 GMT = 14:00-24:00 WIB)', trendRule: 'semua mesin wajib searah tren H1', trendDir: tDir,
@@ -1500,7 +1501,7 @@ function makeDemo(){
             radar: {checked: 96, breakouts: 11, signals: 1, rejects: [['tidak searah tren besar', 5], ['lawan arah EMA tren', 4], ['tanpa lonjakan volume', 3], ['badan candle kecil', 2]]},
             slDist: r0Next, tpDist: r0Next, estLots: lotsNext, tpMoney: r0Next * 100 * lotsNext, slMoney: r0Next * 100 * lotsNext},
       market: {bid: px, ask: px + spread, spread, maxSpread: Math.min(.15 * atr, .2 * Math.min(5, Math.max(3, .5 * atr))), atr},
-      today: {closed: todayClosed, floating: fl, entries, maxEntries: 10, dayStartBalance: bal - todayClosed},
+      today: {closed: todayClosed, floating: fl, entries, maxEntries: 0, dayStartBalance: bal - todayClosed},
       positions: pos ? [{ticket: pos.ticket, symbol: 'XAUUSDm', side: pos.side, lots: pos.lots, open: pos.open, sl: pos.sl, tp: 0, price: px, profit: fl, time: pos.time, tag: pos.tag,
                          r0: pos.r0, nowR: r2(gainOf() / pos.r0), slR: r2((pos.side === 'BUY' ? pos.sl - pos.open : pos.open - pos.sl) / pos.r0), partial: pos.partial, bot: true}] : [],
       stats: {trades: closed.length, wins: wins.length, winRate: closed.length ? wins.length / closed.length * 100 : null, pf: gl > 0 ? gw / gl : null, net: cum},
