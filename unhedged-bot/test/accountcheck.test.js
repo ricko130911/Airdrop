@@ -67,7 +67,7 @@ test('checkAccount + formatAccountCheck: hanya GET, perbedaan antar akun ditanda
   assert.doesNotMatch(out, /createdAt: Akun1/); // tanggal dibuat wajar beda, bukan petunjuk
   assert.match(out, /balance\.available=300\.5/);
   assert.match(out, /UNHEDGED_API_KEY kosong/);
-  assert.match(out, /Ada kolom tentang penarikan/);
+  assert.match(out, /Ada kolom izin\/status penarikan/);
   for (const secret of ['rahasia@example.com', 'Nama Asli', 'pemain1', '0x1234567890', 'ABCD1234', 'usr_123abc']) assert.ok(!out.includes(secret), secret);
 });
 
@@ -79,6 +79,25 @@ test('formatAccountCheck: tanpa kolom penarikan → arahkan ke support; error AP
   ];
   const out = formatAccountCheck(rows);
   assert.match(out, /Profil \(\/users\/me\): GAGAL dibaca — GET \/api\/v1\/users\/me -> HTTP 403: forbidden account restricted/);
-  assert.match(out, /API tidak memberi kolom tentang penarikan/);
+  assert.match(out, /API tidak memberi tanda izin\/blokir penarikan/);
   assert.match(out, /hanya bisa dari support/);
+});
+
+test('formatAccountCheck: angka penarikan di saldo bukan tanda blokir; riwayat & yang tertahan diringkas', async () => {
+  const bal = (withdrawn, held) => ({
+    balance: { available: '100', lockedWithdraws: held, totalWithdrawn: withdrawn, total: '100' },
+    withdrawalFee: 2.5,
+    withdrawalMinAmount: 1,
+  });
+  const me = { id: 'x', username: 'u', role: 'USER', emailVerified: true };
+  const rows = [
+    { name: 'Akun1', ...(await checkAccount({ me: async () => me, balance: async () => bal('59.0481910000', '0.0000000000') })) },
+    { name: 'Akun2', ...(await checkAccount({ me: async () => me, balance: async () => bal('41.95', '5') })) },
+  ];
+  const out = formatAccountCheck(rows);
+  assert.match(out, /Akun1 ==[\s\S]*Penarikan: pernah berhasil ditarik \$59\.05 · tidak ada yang tertahan/);
+  assert.match(out, /Akun2 ==[\s\S]*Penarikan: pernah berhasil ditarik \$41\.95 · SEDANG TERTAHAN\/DIPROSES \$5\.00/);
+  assert.match(out, /Kolom status sama di semua akun/);
+  assert.match(out, /API tidak memberi tanda izin\/blokir penarikan/);
+  assert.doesNotMatch(out, /Ada kolom izin/);
 });

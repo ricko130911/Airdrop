@@ -164,7 +164,19 @@ export function formatAccountCheck(rows) {
         lines.push(`    ${f.path}: ${fmtValue(f.value)}`);
         if (WITHDRAW.test(f.path)) anyWithdrawField = true;
       }
-      if ((r.balanceNumbers ?? []).some((f) => WITHDRAW.test(f.path))) anyWithdrawField = true;
+      // Angka jumlah/biaya penarikan BUKAN tanda izin/blokir; hanya ringkas sebagai riwayat
+      const num = (k) => {
+        const f = (r.balanceNumbers ?? []).find((x) => lastKey(x.path) === k);
+        return f ? Number(f.value) : NaN;
+      };
+      const done = num('totalWithdrawn');
+      const held = num('lockedWithdraws');
+      if (Number.isFinite(done) || Number.isFinite(held)) {
+        lines.push(
+          `  Penarikan: ${Number.isFinite(done) ? `pernah berhasil ditarik $${done.toFixed(2)}` : '-'}` +
+            ` · ${Number.isFinite(held) ? (held > 0 ? `SEDANG TERTAHAN/DIPROSES $${held.toFixed(2)}` : 'tidak ada yang tertahan') : '-'}`,
+        );
+      }
     }
   }
 
@@ -185,9 +197,10 @@ export function formatAccountCheck(rows) {
 
   lines.push('');
   if (anyWithdrawField) {
-    lines.push('Ada kolom tentang penarikan di atas — itu status yang dilihat Unhedged; ALASANNYA tetap hanya bisa dari support.');
+    lines.push('Ada kolom izin/status penarikan di atas — itu status yang dilihat Unhedged; ALASANNYA tetap hanya bisa dari support.');
   } else {
-    lines.push('API tidak memberi kolom tentang penarikan. Blokir "Withdrawals are unavailable" diputuskan di sisi Unhedged;');
+    lines.push('API tidak memberi tanda izin/blokir penarikan (hanya angka jumlah & biaya). Blokir "Withdrawals are unavailable"');
+    lines.push('diputuskan di sisi Unhedged;');
     lines.push('alasan & cara membukanya hanya bisa dari support Unhedged (script tidak bisa membuka atau melewatinya).');
   }
   lines.push('Catatan: perintah ini hanya GET /users/me dan GET /balance — tidak menarik dana, tidak mengubah apa pun.');
