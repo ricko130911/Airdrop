@@ -88,8 +88,9 @@ Lalu cek koneksi ke Polymarket (sekitar 30 detik, hanya membaca data publik):
 probbot cek
 ```
 
-Hasilnya harus berakhir dengan kotak hijau **✓ SIAP**. Tanda `!` hanya peringatan:
-riset tetap bisa jalan lewat cadangan. Kalau muncul kotak merah **✗ BELUM SIAP**,
+Hasilnya harus berakhir dengan kotak hijau **✓ SIAP**. Baris riwayat harga yang
+normal berbunyi kira-kira `8/8 pasar ada data; resolusi 60 menit (8 pasar)`. Tanda `!`
+hanya peringatan, riset tetap bisa jalan. Kalau muncul kotak merah **✗ BELUM SIAP**,
 jangan jalankan riset dulu. Kirim tangkapan layarnya ke Claude.
 
 Sudah punya versi lama di VPS? Perbarui dengan:
@@ -303,8 +304,8 @@ ssh polybot 'cd ~/Airdrop/logs && tail -n 30 "$(ls -t run-*.log | head -n 1)"'
 ```
 
 Kode unduh data mengikuti SDK resmi Polymarket (Desember 2026), dengan endpoint
-lama sebagai cadangan. Kode itu belum bisa dites langsung dari tempat Claude
-bekerja, karena itu ada `bot cek`. Setiap `bot jalan` juga menjalankan cek ini dulu
+lama sebagai cadangan. Riwayat harga diambil per jam dari Data API resmi. Kode itu
+belum bisa dites langsung dari tempat Claude bekerja, karena itu ada `bot cek`. Setiap `bot jalan` juga menjalankan cek ini dulu
 dan berhenti sebelum mengunduh kalau ada yang tidak cocok. Kalau ada error, kirim
 lognya ke Claude untuk diperbaiki, lalu jalankan `bot update`.
 

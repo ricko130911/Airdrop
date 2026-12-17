@@ -23,8 +23,12 @@ memakai ¼ Kelly. Sebelum ada uang sungguhan, model harus **lulus backtest**.
 
 1. `fetch`: unduh pasar biner yang sudah resolve beserta riwayat harganya (API publik, read-only).
    Caranya mengikuti SDK resmi Polymarket (`@polymarket/client`, Desember 2026): daftar pasar
-   lewat Gamma `/markets/keyset`, riwayat harga lewat Data API `/v2/prices-history`. Endpoint
-   lama (`/markets` dan CLOB `/prices-history`) dipakai otomatis sebagai cadangan.
+   lewat Gamma `/markets/keyset`, riwayat harga per jam lewat Data API `/v2/prices-history`
+   (`bucket_seconds=3600`; kalau resolusi itu tidak tersedia, server memilih sendiri).
+   Setiap harga diberi waktu di **akhir** jendela pengamatannya, saat harga itu sudah pasti
+   diketahui, jadi snapshot tidak pernah memakai harga yang belum ada. Endpoint lama dipakai
+   otomatis sebagai cadangan: Gamma `/markets`, dan CLOB `/prices-history` (yang sudah
+   dipensiunkan Polymarket, jadi hanya dicoba kalau Data API gagal).
 2. `snapshots`: ambil harga tiap pasar X jam sebelum endDate terjadwal (default 24 jam).
 3. `backtest`: uji secara walk-forward. Model dilatih hanya dengan pasar yang hasilnya sudah
    publik sebelum periode uji, lalu memprediksi periode berikutnya, jadi tidak ada bocoran
@@ -173,6 +177,9 @@ cadangan ini (`default`, `exponent`, `categories`). Perintah `jalan` otomatis me
   per pasar dari Gamma dipakai bila tersedia.
 - Harga dari `prices-history` adalah harga transaksi atau harga tengah, bukan harga ask.
   Spread diwakili oleh `--slippage`.
+- Kalau resolusi per jam tidak tersedia untuk pasar lama, server memberi titik yang lebih
+  jarang. Harga snapshot pasar itu jadi lebih tua (paling lama 12 jam; yang lebih basi
+  dibuang). Log `fetch` mencatat berapa pasar yang resolusinya lebih kasar.
 - Pasar dengan banyak outcome (misalnya "siapa juaranya") diperlakukan sebagai beberapa
   pasar biner terpisah, padahal outcome-nya saling terkait.
 - Lulus backtest belum berarti pasti untung. Langkah berikutnya tetap paper trading.

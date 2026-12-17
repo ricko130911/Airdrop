@@ -203,7 +203,7 @@ def run_pipeline(base: Path, since: str, until: str, horizons=(24.0, 72.0), mode
 
             status.step("cek")
             log("Cek API Polymarket (parameter sama dengan riset)...")
-            checks = run_checks(since=since, until=until, min_volume=min_volume,
+            checks = run_checks(since=since, until=until, min_volume=min_volume, horizons=tuple(horizons),
                                 on_check=lambda c: log(f"  [{c.state}] {c.name}: {c.detail}"))
             if not ready(checks):
                 raise PipelineStop(f"Cek API gagal: {first_problem(checks)}. "

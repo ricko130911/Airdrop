@@ -19,12 +19,12 @@ import pandas as pd
 import requests
 
 from .polymarket import (
-    CLOB_URL, PAGE_SIZE, Client, UnexpectedResponse, clob_history, data_api_history, describe_error,
-    fee_summary, iter_closed_markets, listing_variants, parse_market,
+    CLOB_URL, HISTORY_BUCKET, LOOKBACK_DAYS, PAGE_SIZE, Client, HistoryFetcher, UnexpectedResponse,
+    describe_error, describe_resolutions, fee_summary, iter_closed_markets, listing_variants, parse_market,
 )
 
 PASS, WARN, FAIL = "lulus", "peringatan", "gagal"
-HISTORY_DAYS = 3
+DEFAULT_HORIZONS = (24.0, 72.0)  # the research's default snapshot horizons, in hours
 
 
 @dataclass
@@ -61,15 +61,9 @@ def _float(value, default: float = 0.0) -> float:
         return default
 
 
-def _median_step_minutes(history: list[tuple[int, float]]) -> float | None:
-    if len(history) < 2:
-        return None
-    steps = pd.Series([b[0] - a[0] for a, b in zip(history, history[1:])])
-    return float(steps.median()) / 60
-
-
 def run_checks(client: Client | None = None, since: str = "2025-06-01", until: str | None = None,
                min_volume: float = 10_000, sample: int = 40, history_markets: int = 8,
+               horizons: tuple[float, ...] = DEFAULT_HORIZONS,
                on_check: Callable[[Check], None] | None = None) -> list[Check]:
     client = client or Client(retries=2)
     until = until or (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
@@ -173,49 +167,46 @@ def run_checks(client: Client | None = None, since: str = "2025-06-01", until: s
         add(Check("Fee Gamma = fee order CLOB", PASS if same == len(with_fee) else WARN,
                   f"{same}/{len(with_fee)} sama" + (f"; {notes[0]}" if notes else ""), critical=False))
 
-    # 5. price history from both endpoints, on the window the snapshots use
-    targets = recs[:history_markets]
+    # 5. price history, downloaded exactly as the research does: the same 10-day window,
+    #    hourly buckets (server's own resolution where those are missing), CLOB only as fallback
+    lookback = int(LOOKBACK_DAYS * 86_400)
+    open_long_enough = [r for r in recs if min(r["end_ts"], r["close_ts"]) > r["end_ts"] - lookback]
+    targets = (open_long_enough or recs)[:history_markets]
+    fetcher = HistoryFetcher(client, fidelity=HISTORY_BUCKET // 60)
     histories: dict[str, list[tuple[int, float]]] = {}
     errors: list[str] = []
     for rec in targets:
-        stop = min(rec["end_ts"], rec["close_ts"])
         try:
-            history = data_api_history(client, rec["token_id"], stop - HISTORY_DAYS * 86_400, stop)
+            history = fetcher.fetch(rec["token_id"], rec["end_ts"] - lookback, min(rec["end_ts"], rec["close_ts"]))
         except (requests.RequestException, UnexpectedResponse) as exc:
             errors.append(describe_error(exc))
             continue
         if history:
             histories[rec["market_id"]] = history
-    data_api_count = len(histories)
-    steps = [s for s in (_median_step_minutes(h) for h in histories.values()) if s]
-    clob_ok, clob_notes = 0, []
-    tried = min(3, len(targets))
-    for rec in targets[:tried]:
-        stop = min(rec["end_ts"], rec["close_ts"])
-        try:
-            history, _ = clob_history(client, rec["token_id"], stop - HISTORY_DAYS * 86_400, stop)
-        except (requests.RequestException, UnexpectedResponse) as exc:
-            clob_notes.append(describe_error(exc))
-            continue
-        if history:
-            clob_ok += 1
-            histories.setdefault(rec["market_id"], history)
-    usable = bool(histories)  # one working source is enough for the research
-    detail = f"{data_api_count}/{len(targets)} pasar ada data"
-    if steps:
-        detail += f", tiap ~{pd.Series(steps).median():.0f} menit"
+    got = len(histories)
+    coarse = sum(n for res, n in fetcher.resolutions.items() if res > fetcher.bucket)
+    from_clob = fetcher.sources["clob"] + fetcher.sources["clob-max"]
+    notes = [f"{got}/{len(targets)} pasar ada data"]
+    if fetcher.resolutions:
+        notes.append("resolusi " + describe_resolutions(fetcher.resolutions, fetcher.bucket))
+    if fetcher.sources["kosong"]:
+        notes.append(f"{fetcher.sources['kosong']} kosong (tanpa transaksi {LOOKBACK_DAYS:g} hari sebelum endDate)")
+    if from_clob:
+        notes.append(f"{from_clob} lewat cadangan CLOB")
     if errors:
-        detail += f"; error: {errors[0]}"
-    if not data_api_count and usable:
-        detail += "; riset memakai cadangan CLOB"
-    add(Check("Riwayat harga (Data API, resmi)",
-              PASS if data_api_count == len(targets) else (WARN if data_api_count or usable else FAIL),
-              detail, critical=not usable))
-    add(Check("Riwayat harga (CLOB, cadangan)",
-              PASS if clob_ok == tried else (WARN if clob_ok or usable else FAIL),
-              f"{clob_ok}/{tried} pasar ada data" + (f"; error: {clob_notes[0]}" if clob_notes else ""),
-              critical=not usable))
-    if not usable:  # neither source works: the research cannot run
+        notes.append(f"error: {errors[0]}")
+        if not fetcher.use_clob:
+            notes.append("cadangan CLOB sudah dipensiunkan Polymarket")
+    if coarse:
+        notes.append("harga snapshot bisa lebih tua; yang basi tidak dipakai")
+    if not got:
+        state = FAIL
+    elif coarse or from_clob or got < 0.75 * len(targets):
+        state = WARN
+    else:
+        state = PASS
+    add(Check("Riwayat harga (Data API, resmi)", state, "; ".join(notes), critical=not got))
+    if not got:  # no price history at all: the research cannot run
         return checks
 
     # 6. the first outcome's token is YES: near the close it trades on the winning side
@@ -233,18 +224,23 @@ def run_checks(client: Client | None = None, since: str = "2025-06-01", until: s
         state, why = FAIL, "harga terbalik: token YES kemungkinan tertukar"
     add(Check("Token YES cocok dengan hasil", state, f"{agree}/{n} cocok; {why}"))
 
-    # 7. the pieces fit together into snapshots
+    # 7. the pieces fit together into snapshots, at every horizon the research uses
     from .data import build_snapshots
 
     markets = pd.DataFrame([rec for rec in targets if rec["market_id"] in histories])
     prices = pd.DataFrame([(mid, t, p) for mid, h in histories.items() for t, p in h],
                           columns=["market_id", "t", "p"])
-    snaps, snap_skips = build_snapshots(markets, prices, horizon_hours=24)
-    if len(snaps):
+    counts, parts = [], []
+    for horizon in horizons:
+        snaps, snap_skips = build_snapshots(markets, prices, horizon_hours=horizon)
+        counts.append(len(snaps))
+        why = ", ".join(f"{k} {v}" for k, v in snap_skips.most_common() if v)
+        parts.append(f"{horizon:g} jam: {len(snaps)}/{len(markets)}" + (f" (dilewati: {why})" if why else ""))
+    if all(counts):
         state = PASS
+    elif any(counts) or len(markets) < 3:
+        state = WARN
     else:
-        state = FAIL if len(markets) >= 3 else WARN
-    add(Check("Snapshot 24 jam", state,
-              f"{len(snaps)}/{len(markets)} pasar jadi snapshot"
-              + (f"; dilewati {dict((k, v) for k, v in snap_skips.items() if v)}" if len(snaps) < len(markets) else "")))
+        state = FAIL
+    add(Check("Snapshot " + " & ".join(f"{h:g}" for h in horizons) + " jam", state, "; ".join(parts)))
     return checks

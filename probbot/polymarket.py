@@ -6,10 +6,15 @@ Follows the official TypeScript SDK (github.com/Polymarket/ts-sdk:
 * markets: Gamma ``GET /markets/keyset`` with snake_case filters, paged by
   ``after_cursor`` until ``next_cursor`` is gone. The legacy offset endpoint
   ``GET /markets`` is the fallback.
-* price history: Data API ``GET /v2/prices-history`` with ``token_id`` and
-  ``start``/``end`` in epoch seconds (at most 15 days per request), paged by
-  ``cursor``. The CLOB ``GET /prices-history`` that ``@polymarket/clob-client``
-  still calls is the fallback.
+* price history: Data API ``GET /v2/prices-history`` with ``token_id``,
+  ``start``/``end`` in epoch seconds (at most 15 days per request) and
+  ``bucket_seconds`` (60..86,400), paged by ``cursor``. Without a bucket the
+  server picks a coarse resolution (12 hours on a 3-day window), so hourly
+  buckets are asked for first. Each point covers an observation window of
+  ``resolution_seconds``; it is placed at the end of that window, the first
+  moment its price was certainly known, so a backtest never sees it early.
+  The CLOB ``GET /prices-history`` answers 410 "retired" since 2026 and is only
+  tried if the Data API itself fails.
 * fees: each market's ``feesEnabled`` and ``feeSchedule {rate, exponent}``.
 
 The development machine could not reach polymarket.com, so ``probbot cek`` calls
@@ -40,6 +45,9 @@ GONE = {404, 405, 410}  # the endpoint itself is missing
 PAGE_SIZE = 100
 HISTORY_LIMIT = 10_000  # data API page size (default and maximum)
 HISTORY_WINDOW = 14 * 86_400  # data API allows start..end of at most 15 days
+HISTORY_BUCKET = 3_600  # hourly points; the SDK allows 60..86,400 seconds
+LOOKBACK_DAYS = 10  # price history kept per market: the days before its scheduled end
+DATA_FORMAT = "2"  # prices.csv t = end of the observation window (format 1: raw timestamp)
 UNFINISHED_UMA = {"disputed", "proposed", "requested"}  # UMA states before a final answer
 MARKET_FIELDS = [
     "market_id", "event_id", "question", "category", "yes_label", "token_id",
@@ -91,6 +99,7 @@ STATUS_HINTS = {
     400: "permintaan ditolak",
     403: "akses ditolak server",
     404: "alamat tidak ada",
+    410: "sudah dipensiunkan",
     429: "terlalu banyak permintaan",
 }
 
@@ -100,6 +109,19 @@ def _host(exc: BaseException) -> str:
     return urlparse(url).hostname or "server Polymarket"
 
 
+def _body_message(body: str) -> str:
+    """The message of a JSON error body ({"error": ...}), else the body's start."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return body[:120]
+    if isinstance(data, dict):
+        for key in ("error", "message", "detail"):
+            if isinstance(data.get(key), str) and data[key].strip():
+                return data[key].strip()[:120]
+    return body[:120]
+
+
 def describe_error(exc: BaseException) -> str:
     """Short Indonesian description of a failed request that keeps the technical cause."""
     status = http_status(exc)
@@ -107,7 +129,7 @@ def describe_error(exc: BaseException) -> str:
         hint = STATUS_HINTS.get(status) or ("server sedang bermasalah" if status >= 500 else "")
         body = (getattr(exc.response, "text", "") or "").strip()
         text = f"HTTP {status}" + (f" ({hint})" if hint else "")
-        return text + (f": {body[:120]}" if body and not body.startswith("<") else "")  # skip HTML pages
+        return text + (f": {_body_message(body)}" if body and not body.startswith("<") else "")  # no HTML
     host = _host(exc)
     found = re.search(r"Caused by (\w+)", str(exc))
     cause = found.group(1) if found else type(exc).__name__
@@ -222,11 +244,12 @@ def parse_market(raw: dict) -> tuple[dict | None, str]:
     }, "ok"
 
 
-def parse_price_history(payload) -> list[tuple[int, float]]:
-    """(epoch seconds, price) pairs from either price-history shape.
+def parse_price_points(payload) -> list[tuple[int, float, int | None]]:
+    """(epoch seconds, price, resolution seconds) from either price-history shape.
 
     Data API: ``{"data": [{"timestamp", "price", "resolution_seconds"}], "pagination"}``
-    with the price as a decimal string; legacy CLOB: ``{"history": [{"t", "p"}]}``.
+    with the price as a decimal string; legacy CLOB: ``{"history": [{"t", "p"}]}``,
+    which has no resolution (None).
     """
     if isinstance(payload, dict):
         rows = payload.get("history")
@@ -242,8 +265,16 @@ def parse_price_history(payload) -> list[tuple[int, float]]:
         if t is None or p is None or not 0.0 <= p <= 1.0:
             continue
         t = int(t // 1000) if t > 100_000_000_000 else int(t)  # milliseconds, just in case
-        out.append((t, p))
-    return sorted(out)
+        res = _number(item.get("resolution_seconds"))
+        out.append((t, p, int(res) if res is not None and res >= 0 else None))
+    return sorted(out, key=lambda point: point[:2])
+
+
+def parse_price_history(payload) -> list[tuple[int, float]]:
+    """(moment the price was known, price): each point moved to the end of its
+    observation window, so nothing is used before it existed."""
+    known = {t + (res or 0): p for t, p, res in parse_price_points(payload)}
+    return sorted(known.items())
 
 
 # --- market listing ----------------------------------------------------------------
@@ -339,39 +370,74 @@ def _chain(first: list, rest: Iterator[list]) -> Iterator[list]:
 # --- price history -------------------------------------------------------------------
 
 
-def data_api_history(client: Client, token_id: str, start_ts: int, end_ts: int) -> list[tuple[int, float]]:
-    """Official Data API price history, in windows of at most 14 days."""
-    points: dict[int, float] = {}
+def _data_api_window(client: Client, token_id: str, lo: int, hi: int,
+                     bucket: int | None) -> list[tuple[int, float, int | None]]:
+    """Every point of one window (at most 15 days), following the cursor."""
+    points: list[tuple[int, float, int | None]] = []
+    cursor, used = None, set()
+    for _ in range(100):  # 100 pages x 10,000 points is far beyond a 14-day window
+        params = {"token_id": token_id, "start": lo, "end": hi, "limit": HISTORY_LIMIT}
+        if bucket:
+            params["bucket_seconds"] = bucket
+        if cursor:
+            params["cursor"] = cursor
+        payload = client.get_json(f"{DATA_URL}/v2/prices-history", params)
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            raise UnexpectedResponse("data-api /v2/prices-history: jawaban tanpa daftar 'data'")
+        points += parse_price_points(payload)
+        page = payload.get("pagination") or {}
+        cursor = page.get("next_cursor")
+        if not page.get("has_more") or not cursor or cursor in used:
+            break
+        used.add(cursor)
+    return points
+
+
+def data_api_history(client: Client, token_id: str, start_ts: int, end_ts: int,
+                     bucket_seconds: int | None = HISTORY_BUCKET) -> tuple[list[tuple[int, float]], int | None]:
+    """Official Data API price history, in windows of at most 14 days.
+
+    Asks for ``bucket_seconds`` points first. Where the server has no such
+    resolution for a window (empty series) or refuses the bucket (HTTP 400), it
+    asks again and lets the server choose. Points are placed at the end of their
+    observation window. Returns (history, coarsest resolution in seconds), the
+    resolution being None when there are no points.
+    """
+    known: dict[int, float] = {}
+    coarsest = 0
     lo = max(1, int(start_ts))
     while lo <= end_ts:
         hi = min(int(end_ts), lo + HISTORY_WINDOW)
-        cursor, used = None, set()
-        for _ in range(100):  # 100 pages x 10,000 points is far beyond a 14-day window
-            params = {"token_id": token_id, "start": lo, "end": hi, "limit": HISTORY_LIMIT}
-            if cursor:
-                params["cursor"] = cursor
-            payload = client.get_json(f"{DATA_URL}/v2/prices-history", params)
-            if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
-                raise UnexpectedResponse("data-api /v2/prices-history: jawaban tanpa daftar 'data'")
-            points.update(parse_price_history(payload))
-            page = payload.get("pagination") or {}
-            cursor = page.get("next_cursor")
-            if not page.get("has_more") or not cursor or cursor in used:
-                break
-            used.add(cursor)
+        window, bucket = [], bucket_seconds
+        if bucket:
+            try:
+                window = _data_api_window(client, token_id, lo, hi, bucket)
+            except requests.HTTPError as exc:
+                if http_status(exc) != 400:
+                    raise
+        if not window:
+            window, bucket = _data_api_window(client, token_id, lo, hi, None), None
+        for t, p, res in window:
+            if start_ts <= t <= end_ts:
+                width = res if res is not None else (bucket or 0)
+                known[t + width] = p
+                coarsest = max(coarsest, width)
         lo = hi + 1
-    return sorted((t, p) for t, p in points.items() if start_ts <= t <= end_ts)
+    return sorted(known.items()), (coarsest if known else None)
 
 
 def clob_history(client: Client, token_id: str, start_ts: int, end_ts: int,
                  fidelity: int = 60) -> tuple[list[tuple[int, float]], str]:
-    """Legacy CLOB price history: the window first, then the full series filtered."""
+    """Legacy CLOB price history: the window first, then the full series filtered.
+    Polymarket retired this endpoint in 2026 (HTTP 410); kept only as a fallback."""
     try:
         payload = client.get_json(f"{CLOB_URL}/prices-history", {
             "market": token_id, "startTs": start_ts, "endTs": end_ts, "fidelity": fidelity,
         })
         history = parse_price_history(payload)
-    except requests.HTTPError:
+    except requests.HTTPError as exc:
+        if http_status(exc) in GONE:  # retired: asking for the full series would only fail again
+            raise
         history = []
     if history:
         return history, "clob"
@@ -382,44 +448,76 @@ def clob_history(client: Client, token_id: str, start_ts: int, end_ts: int,
 
 
 class HistoryFetcher:
-    """Price history from the Data API, with the CLOB endpoint as fallback.
+    """Price history from the official Data API, the way the research downloads it.
 
-    Stops calling the Data API for the rest of a run once it is clearly not
-    working (endpoint missing, or five failures before any success), and counts
-    which source delivered each market's history.
+    An empty answer from the Data API is final: the token had no trades in that
+    window. The legacy CLOB endpoint is tried only when the Data API itself fails,
+    and is dropped for the run as soon as it answers that it is gone (Polymarket
+    retired it). The Data API is dropped only while it has not answered once in
+    the run: after two "gone" answers (404/405/410) or five failures of any
+    kind. Counts which source delivered each market and, for the Data API, at what
+    resolution.
     """
 
     def __init__(self, client: Client, fidelity: int = 60, log: Log | None = None):
         self.client, self.fidelity = client, fidelity
+        self.bucket = min(86_400, max(60, int(fidelity) * 60))
         self.log = log or (lambda msg: None)
         self.use_data_api = True
+        self.use_clob = True
+        self.data_api_answered = False  # any valid answer, empty or not, proves the endpoint works
         self.data_api_failures = 0
         self.sources: Counter = Counter()
+        self.resolutions: Counter = Counter()  # resolution in seconds -> markets
 
     def _stop_data_api(self, why: str) -> None:
         self.use_data_api = False
-        self.log(f"  data-api tidak dipakai lagi ({why}); lanjut lewat CLOB /prices-history")
+        self.log(f"  data-api tidak dipakai lagi ({why}); coba cadangan CLOB /prices-history")
+
+    def _stop_clob(self, why: str) -> None:
+        self.use_clob = False
+        self.log(f"  cadangan CLOB tidak dipakai lagi ({why})")
 
     def fetch(self, token_id: str, start_ts: int, end_ts: int) -> list[tuple[int, float]]:
         if start_ts >= end_ts:  # closed before the window began: nothing to ask for
             self.sources["jendela_kosong"] += 1
             return []
+        error: BaseException | None = None
         if self.use_data_api:
             try:
-                history = data_api_history(self.client, token_id, start_ts, end_ts)
+                history, resolution = data_api_history(self.client, token_id, start_ts, end_ts, self.bucket)
             except (requests.RequestException, UnexpectedResponse) as exc:
+                error = exc
                 self.data_api_failures += 1
-                if http_status(exc) in GONE:
-                    self._stop_data_api(describe_error(exc))
-                elif self.data_api_failures >= 5 and not self.sources["data-api"]:
-                    self._stop_data_api(f"5x gagal, terakhir {describe_error(exc)}")
+                # Once it has answered in this run, a 404 is about one token, not the endpoint.
+                if not self.data_api_answered and (
+                        (http_status(exc) in GONE and self.data_api_failures >= 2) or self.data_api_failures >= 5):
+                    self._stop_data_api(f"{self.data_api_failures}x gagal, terakhir {describe_error(exc)}")
             else:
+                self.data_api_answered = True
+                self.sources["data-api" if history else "kosong"] += 1
                 if history:
-                    self.sources["data-api"] += 1
-                    return history
-        history, source = clob_history(self.client, token_id, start_ts, end_ts, self.fidelity)
+                    self.resolutions[resolution] += 1
+                return history
+        if not self.use_clob:
+            raise error or UnexpectedResponse("tidak ada sumber riwayat harga yang masih bisa dipakai")
+        try:
+            history, source = clob_history(self.client, token_id, start_ts, end_ts, self.fidelity)
+        except (requests.RequestException, UnexpectedResponse) as exc:
+            if http_status(exc) in GONE:
+                self._stop_clob(describe_error(exc))
+            raise (error or exc) from None
         self.sources[source if history else "kosong"] += 1
         return history
+
+
+def describe_resolutions(resolutions: Counter, wanted: int = HISTORY_BUCKET) -> str:
+    """'60 menit (7 pasar), 720 menit (1 pasar); 1 lebih kasar dari 60 menit'."""
+    parts = [f"{res // 60 if res >= 60 else res} {'menit' if res >= 60 else 'detik'} ({n} pasar)"
+             for res, n in sorted(resolutions.items())]
+    coarse = sum(n for res, n in resolutions.items() if res > wanted)
+    note = f"; {coarse} lebih kasar dari {wanted // 60} menit" if coarse else ""
+    return ", ".join(parts) + note
 
 
 def fetch_price_history(client: Client, token_id: str, start_ts: int, end_ts: int,
@@ -444,15 +542,17 @@ def fee_summary(markets: list[dict]) -> Counter:
 
 
 def run_fetch(out_dir: str | Path, since: str, until: str, min_volume: float = 10_000,
-              max_markets: int = 3000, min_duration_hours: float = 48, lookback_days: float = 10,
+              max_markets: int = 3000, min_duration_hours: float = 48, lookback_days: float = LOOKBACK_DAYS,
               fidelity: int = 60, client: Client | None = None,
               log: Log = print,
               progress: Callable[[str, int, int | None], None] | None = None) -> dict:
     """Download resolved binary markets and their price history into ``out_dir``.
 
-    Writes markets.csv, prices.csv (market_id, t, p) and fetched.txt. Re-running the
-    same command resumes the price downloads where it stopped. ``progress`` is called
-    as progress(phase, done, total) with phase "markets" or "prices".
+    Writes markets.csv, prices.csv (market_id, t, p; t = the moment p was known),
+    fetched.txt and format.txt. Re-running the same command resumes the price
+    downloads where it stopped; files from an older data format are moved aside and
+    downloaded again. ``progress`` is called as progress(phase, done, total) with
+    phase "markets" or "prices".
     """
     progress = progress or (lambda phase, done, total: None)
     out = Path(out_dir)
@@ -490,7 +590,15 @@ def run_fetch(out_dir: str | Path, since: str, until: str, min_volume: float = 1
     log(f"  jadwal fee: resmi {fees['resmi']}, fee nonaktif {fees['fee_nonaktif']}, "
         f"tanpa info {fees['tanpa_info']} (dua terakhir pakai fee cadangan)")
 
-    prices_path, done_path = out / "prices.csv", out / "fetched.txt"
+    prices_path, done_path, format_path = out / "prices.csv", out / "fetched.txt", out / "format.txt"
+    data_format = format_path.read_text().strip() if format_path.exists() else None
+    if data_format != DATA_FORMAT and (prices_path.exists() or done_path.exists()):
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        for path in (prices_path, done_path):
+            if path.exists():
+                path.rename(path.with_name(f"{path.stem}.lama-{stamp}{path.suffix}"))
+        log("Riwayat harga dari versi lama dipindah ke *.lama-*: formatnya beda, jadi diunduh ulang.")
+    format_path.write_text(DATA_FORMAT + "\n")
     done = set(done_path.read_text().split()) if done_path.exists() else set()
     new_file = not prices_path.exists()
     fetched = failed = empty = 0
@@ -525,6 +633,8 @@ def run_fetch(out_dir: str | Path, since: str, until: str, min_volume: float = 1
         "Jalankan ulang untuk melanjutkan yang gagal.")
     if fetcher.sources:
         log(f"  sumber riwayat harga: {dict(fetcher.sources)}")
+    if fetcher.resolutions:
+        log("  resolusi riwayat harga: " + describe_resolutions(fetcher.resolutions, fetcher.bucket))
     return {"markets": len(markets), "fetched": fetched, "empty": empty, "failed": failed,
             "skips": dict(skips), "sources": dict(fetcher.sources), "fees": dict(fees),
-            "versions": dict(versions)}
+            "versions": dict(versions), "resolutions": dict(fetcher.resolutions)}
