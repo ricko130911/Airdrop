@@ -1,0 +1,231 @@
+# Panduan: probbot di VPS, dikendalikan dari Termux
+
+probbot berjalan di VPS (Ubuntu 24.04) dan kamu mengendalikannya dari HP lewat
+Termux + SSH. Proses riset tetap jalan di VPS walaupun Termux ditutup atau sinyal
+putus. Total waktu pemasangan sekitar 15 menit.
+
+> Ganti `IP_VPS_KAMU` di semua perintah dengan IP VPS kamu (lihat panel Vultr).
+> Semua blok perintah bisa disalin-tempel utuh.
+
+## 0. Keamanan dulu
+
+- Jangan pernah membagikan password root, termasuk lewat screenshot. Kalau sudah
+  terlanjur terlihat orang lain, **ganti segera** (langkah 3).
+- Setelah semuanya jalan, pasang kunci SSH dan matikan login password (langkah 6).
+- probbot tidak pernah meminta private key wallet. Jangan simpan private key di VPS ini.
+
+## 1. Siapkan Termux (di HP)
+
+Pasang Termux dari F-Droid (disarankan) atau dari GitHub resmi `termux/termux-app`.
+Buka Termux, lalu:
+
+```bash
+pkg update && pkg upgrade -y
+pkg install -y openssh
+```
+
+## 2. Simpan alamat VPS
+
+```bash
+mkdir -p ~/.ssh
+cat >> ~/.ssh/config <<'EOF'
+Host polybot
+    HostName IP_VPS_KAMU
+    User root
+    ServerAliveInterval 30
+    ServerAliveCountMax 4
+EOF
+chmod 600 ~/.ssh/config
+```
+
+Mulai sekarang cukup ketik `ssh polybot`, tanpa mengetik IP.
+
+## 3. Login pertama + ganti password
+
+```bash
+ssh polybot
+```
+
+- Kalau ditanya `Are you sure you want to continue connecting`, ketik `yes`.
+- Masukkan password root dari panel Vultr. Untuk menempel: tekan lama layar Termux,
+  lalu **Paste**. Saat password diketik, layar memang tidak menampilkan apa-apa.
+
+Setelah masuk (prompt berubah menjadi `root@...`), **langsung ganti password**:
+
+```bash
+passwd
+```
+
+Simpan password baru di pengelola password.
+
+## 4. Pasang probbot (di VPS)
+
+Masih di sesi SSH yang sama:
+
+```bash
+command -v git >/dev/null || (apt-get update && apt-get install -y git)
+git clone -b claude/hopeful-goldberg-eb0c0y https://github.com/ricko130911/Airdrop.git
+bash Airdrop/scripts/setup_vps.sh
+```
+
+Skrip ini memasang Python, membuat swap 2 GB (RAM VPS hanya 1 GB), memasang
+dependensi, menjalankan tes, lalu membuat perintah `probbot`. Kalau muncul
+`✓ Semua tes lolos` dan kotak hijau `probbot siap dipakai!`, berarti berhasil.
+Coba ketik `probbot`, lalu pilih `0` untuk keluar.
+
+## 5. Perintah `bot` di Termux
+
+Keluar dari VPS dulu (`exit`). Lalu, di Termux:
+
+```bash
+cat > $PREFIX/bin/bot <<'EOF'
+#!/data/data/com.termux/files/usr/bin/bash
+exec ssh -t polybot COLORTERM=truecolor probbot "$@"
+EOF
+chmod +x $PREFIX/bin/bot
+```
+
+Sekarang semuanya bisa dijalankan langsung dari Termux:
+
+| Ketik di Termux | Fungsi |
+|---|---|
+| `bot` | buka menu |
+| `bot demo` | uji mesin dengan data sintetis |
+| `bot jalan --pantau` | mulai riset (unduh data + backtest), lalu pantau |
+| `bot pantau` | dashboard live |
+| `bot status` | status singkat |
+| `bot hasil` | daftar hasil backtest |
+| `bot hasil recalib_24h` | detail satu hasil |
+| `bot stop` | hentikan proses |
+| `bot update` | ambil versi terbaru dari GitHub |
+
+`COLORTERM=truecolor` membuat warna gradasi tampil penuh. Termux mendukung warna
+24-bit, tapi SSH tidak meneruskan informasi itu ke VPS.
+
+## 6. Kunci SSH + matikan login password (sangat disarankan)
+
+Di Termux, buat kunci:
+
+```bash
+ssh-keygen -t ed25519 -C termux
+```
+
+Tekan Enter untuk lokasi default. Passphrase boleh dikosongkan supaya praktis.
+Kalau diisi, lebih aman, tapi ditanya setiap kali login.
+
+Kirim kunci publik ke VPS (diminta password root sekali lagi):
+
+```bash
+ssh-copy-id polybot
+```
+
+Kalau `ssh-copy-id` tidak ada:
+
+```bash
+cat ~/.ssh/id_ed25519.pub | ssh polybot 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys'
+```
+
+Tes dengan `ssh polybot`. Harus langsung masuk **tanpa** ditanya password. Kalau
+sudah, jalankan di VPS:
+
+```bash
+bash ~/Airdrop/scripts/harden_ssh.sh
+```
+
+Skrip ini mematikan login password dan menyalakan firewall (hanya port SSH yang
+dibuka). **Jangan tutup sesi itu dulu.** Buka sesi Termux baru (geser dari kiri
+layar, lalu NEW SESSION) dan pastikan `ssh polybot` masih bisa masuk.
+
+Kalau terkunci di luar: buka panel Vultr, pilih server, klik **View Console**,
+login dengan password root, lalu jalankan:
+
+```bash
+rm /etc/ssh/sshd_config.d/00-probbot-hardening.conf && systemctl restart ssh
+```
+
+## 7. Biar makin keren (opsional)
+
+- **Termux:Styling**: ganti tema warna dan font (tekan lama layar, lalu
+  More → Style). Pasang dari sumber yang sama dengan Termux-mu (F-Droid dengan
+  F-Droid). Tema gelap seperti Dracula atau Nord dengan font Fira Code atau Hack
+  cocok untuk tampilan probbot.
+- **Lebar layar**: tampilan dirancang untuk HP tegak, minimal sekitar 40 kolom.
+  Kalau kotak terpotong, cubit layar untuk mengecilkan huruf.
+- **Termux:Widget**: tombol probbot di layar utama HP.
+
+  ```bash
+  mkdir -p ~/.shortcuts
+  cat > ~/.shortcuts/probbot <<'EOF'
+  #!/data/data/com.termux/files/usr/bin/bash
+  exec ssh -t polybot COLORTERM=truecolor probbot
+  EOF
+  chmod +x ~/.shortcuts/probbot
+  ```
+
+  Lalu tambahkan widget Termux:Widget di layar utama.
+- **Ctrl+C di Termux**: tahan tombol **Volume Bawah**, lalu tekan C. Bisa juga
+  memakai tombol CTRL di baris tombol ekstra.
+
+## Alur pemakaian
+
+1. `bot`, lalu menu **1** (Demo) untuk memastikan mesin jalan. Ingat, ini data
+   sintetis, bukan bukti strategi.
+2. Uji coba singkat dulu dengan 300 pasar (beberapa menit):
+
+   ```bash
+   bot jalan --max-markets 300 --pantau
+   ```
+
+   Hasil uji coba ini belum berarti apa-apa karena datanya terlalu sedikit. Tujuannya
+   hanya memastikan unduhan data berjalan.
+
+   Kalau lancar, jalankan riset penuh dari menu **2** (default 3000 pasar, sekitar
+   15–30 menit). Prosesnya mengunduh pasar Polymarket yang sudah resolve beserta
+   riwayat harganya, lalu menguji model `recalib` dan `binned` pada horizon 24 jam
+   dan 72 jam. Semua berjalan di VPS, jadi Termux boleh ditutup.
+3. Menu **3** (Pantau) bisa dibuka kapan saja. Ctrl+C hanya menutup pantauan,
+   prosesnya tetap jalan.
+4. Menu **4** (Lihat hasil) menampilkan verdict tiap model: **LULUS** atau
+   **BELUM TERBUKTI**.
+
+Data, hasil, dan log ada di VPS: `~/Airdrop/data`, `~/Airdrop/results`,
+`~/Airdrop/logs`.
+
+**Mengambil laporan ke HP** (misalnya untuk dikirim ke Claude):
+
+```bash
+termux-setup-storage
+scp polybot:Airdrop/results/recalib_24h/laporan.txt ~/storage/downloads/
+```
+
+`termux-setup-storage` cukup sekali (izinkan akses penyimpanan).
+
+## Kalau ada masalah
+
+| Gejala | Solusi |
+|---|---|
+| `Connection timed out` | Cek IP di `~/.ssh/config` dan pastikan VPS menyala di panel Vultr. |
+| `Permission denied` | Password salah, atau login password sudah dimatikan sebelum kunci terpasang (lihat langkah 6). |
+| `REMOTE HOST IDENTIFICATION HAS CHANGED` | VPS diinstal ulang. Jalankan `ssh-keygen -R IP_VPS_KAMU`, lalu login lagi. |
+| `Could not get lock /var/lib/dpkg/...` | Ubuntu sedang update otomatis. Tunggu 5 menit, lalu ulangi. |
+| Garis kotak atau simbol berantakan | Kecilkan huruf (cubit layar) atau ganti font lewat Termux:Styling. |
+| Warna pucat | Pakai perintah `bot`, karena perintah itu mengirim `COLORTERM=truecolor`. |
+| Riset gagal (merah di dashboard) | Kirim 30 baris terakhir log ke Claude (perintah di bawah). |
+
+Melihat log terakhir dari Termux:
+
+```bash
+ssh polybot 'cd ~/Airdrop/logs && tail -n 30 "$(ls -t run-*.log | head -n 1)"'
+```
+
+Perintah unduh data ditulis berdasarkan format API publik Polymarket, tapi belum
+pernah dites langsung. Kalau ada error saat mengunduh, kirim lognya ke Claude
+untuk diperbaiki, lalu jalankan `bot update`.
+
+## Catatan
+
+- probbot hanya membaca data publik dan menyimulasikan trade. Tidak ada fitur kirim
+  order.
+- Polymarket diblokir Komdigi di Indonesia, dan ToS-nya melarang menyamarkan lokasi.
+  Trading lewat VPS luar negeri termasuk menyamarkan lokasi. Pakai probbot untuk
+  riset.

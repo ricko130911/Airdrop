@@ -180,4 +180,14 @@ def run_backtest(snaps: pd.DataFrame, model, cfg: BacktestConfig | None = None) 
     trades, equity = simulate(evaluated, cfg)
     summary = summarize(evaluated, trades, equity, cfg)
     summary["model"] = model.name
+    if "horizon_hours" in snaps.columns and snaps["horizon_hours"].nunique() == 1:
+        summary["horizon_hours"] = float(snaps["horizon_hours"].iloc[0])
+    summary["config"] = {
+        "slippage": cfg.costs.slippage, "safety_margin": cfg.costs.safety_margin,
+        "kelly_fraction": cfg.kelly_fraction, "max_position": cfg.max_position,
+        "max_exposure": cfg.max_exposure, "bankroll": cfg.bankroll,
+        "fee_default": cfg.fees.default, "fee_categories": dict(cfg.fees.categories),
+        "fold_days": cfg.fold_days, "warmup_days": cfg.warmup_days,
+        "resolution_lag_hours": cfg.resolution_lag_hours, "min_trades": cfg.min_trades,
+    }
     return BacktestResult(preds, trades, equity, summary)

@@ -59,7 +59,13 @@ kalau bisa mengalahkannya.
 
 CI dihitung dengan bootstrap per event, karena outcome dalam satu event saling terkait.
 
-### Instalasi
+### Jalankan di VPS, kendalikan dari HP (Termux)
+
+Panduan langkah demi langkah ada di [PANDUAN_VPS_TERMUX.md](PANDUAN_VPS_TERMUX.md):
+memasang di VPS Ubuntu, mengganti password, kunci SSH, dan membuat perintah `bot` di
+Termux. Tampilan terminalnya dirancang untuk layar HP tegak.
+
+### Instalasi lokal
 
 Butuh Python 3.10+.
 
@@ -67,12 +73,36 @@ Butuh Python 3.10+.
 pip install -r requirements.txt
 ```
 
+Di VPS Ubuntu, cukup jalankan `bash scripts/setup_vps.sh`. Skrip itu memasang semuanya
+dan membuat perintah `probbot`.
+
 ### Pemakaian
 
-```bash
-# 0. (opsional) cek mesin backtest dengan data SINTETIS, bukan bukti strategi
-python -m probbot demo
+Cara termudah adalah lewat menu interaktif:
 
+```bash
+python -m probbot        # di VPS setelah setup: cukup ketik probbot
+```
+
+| Perintah | Fungsi |
+|---|---|
+| `menu` | menu interaktif (default kalau tanpa perintah) |
+| `demo` | uji mesin dengan data SINTETIS, 3 skenario (`--lengkap` untuk laporan penuh) |
+| `jalan` | unduh data + backtest semua model di latar belakang (`--pantau` untuk langsung memantau) |
+| `pantau` | dashboard live |
+| `status` | ringkasan status proses |
+| `hasil [nama]` | daftar hasil, atau detail satu hasil |
+| `stop` | hentikan proses latar belakang |
+| `update` | ambil versi terbaru dari GitHub |
+
+`jalan` berjalan di latar belakang dengan log di `logs/`, jadi tetap jalan walaupun
+koneksi SSH putus. Default-nya: pasar yang berakhir sejak 2025-06-01 sampai kemarin,
+maksimal 3000 pasar dengan volume minimal $10.000, horizon 24 dan 72 jam, model `recalib`
+dan `binned`. Hasilnya tersimpan di `results/<model>_<horizon>h/`.
+
+**Langkah manual**, kalau mau mengatur sendiri:
+
+```bash
 # 1. unduh data (butuh akses ke gamma-api.polymarket.com dan clob.polymarket.com)
 python -m probbot fetch --since 2025-06-01 --until 2026-11-30 --out data
 
@@ -83,9 +113,10 @@ python -m probbot snapshots --data data --horizon-hours 24
 python -m probbot backtest --snapshots data/snapshots_24h.csv --model recalib --out results/recalib_24h
 ```
 
-Coba juga horizon lain (`--horizon-hours 72` atau `168`) dan model `binned`. Hasilnya
-tersimpan di folder `--out`: `laporan.txt`, `trades.csv`, `predictions.csv`, `equity.csv`,
-dan `ringkasan.json`. Semua opsi bisa dilihat dengan `python -m probbot <perintah> --help`.
+Coba juga horizon lain (`--horizon-hours 72` atau `168`) dan model `binned`. Setiap hasil
+tersimpan di foldernya sendiri: `laporan.txt`, `trades.csv`, `predictions.csv`,
+`equity.csv`, dan `ringkasan.json`. Semua opsi bisa dilihat dengan
+`python -m probbot <perintah> --help`.
 
 ### Membaca laporan
 
@@ -113,8 +144,9 @@ kosong berarti tidak trade.
 ### Fee
 
 Default-nya sengaja konservatif: 0,05 untuk semua kategori, geopolitik 0. Salin
-`fees.example.json`, sesuaikan dengan docs resmi, lalu pakai dengan `--fees fees.json`.
-Backtest menerapkan jadwal fee **sekarang** ke data lama (dulu fee lebih rendah atau nol).
+`fees.example.json` menjadi `fees.json`, sesuaikan dengan docs resmi, lalu pakai dengan
+`--fees fees.json`. Perintah `jalan` otomatis memakai `fees.json` di folder repo kalau file
+itu ada. Backtest menerapkan jadwal fee **sekarang** ke data lama (dulu fee lebih rendah atau nol).
 Ini disengaja, karena trading ke depan akan kena fee yang sekarang.
 
 ### Keterbatasan

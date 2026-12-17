@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Jalankan probbot dari mana saja di VPS. Tanpa argumen: buka menu.
+REPO_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+PY="$REPO_DIR/.venv/bin/python"
+if [ ! -x "$PY" ]; then
+  echo "probbot belum terpasang. Jalankan dulu: bash $REPO_DIR/scripts/setup_vps.sh" >&2
+  exit 1
+fi
+export PYTHONIOENCODING=utf-8
+cd "$REPO_DIR" && exec "$PY" -m probbot "$@"

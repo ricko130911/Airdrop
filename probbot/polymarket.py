@@ -171,12 +171,15 @@ def fetch_price_history(client: Client, token_id: str, start_ts: int, end_ts: in
 def run_fetch(out_dir: str | Path, since: str, until: str, min_volume: float = 10_000,
               max_markets: int = 3000, min_duration_hours: float = 48, lookback_days: float = 10,
               fidelity: int = 60, client: Client | None = None,
-              log: Callable[[str], None] = print) -> dict:
+              log: Callable[[str], None] = print,
+              progress: Callable[[str, int, int | None], None] | None = None) -> dict:
     """Download resolved binary markets and their price history into ``out_dir``.
 
     Writes markets.csv, prices.csv (market_id, t, p) and fetched.txt. Re-running the
-    same command resumes the price downloads where it stopped.
+    same command resumes the price downloads where it stopped. ``progress`` is called
+    as progress(phase, done, total) with phase "markets" or "prices".
     """
+    progress = progress or (lambda phase, done, total: None)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     client = client or Client()
@@ -199,6 +202,7 @@ def run_fetch(out_dir: str | Path, since: str, until: str, min_volume: float = 1
             skips["durasi_terlalu_pendek"] += 1
         else:
             markets.append(rec)
+            progress("markets", len(markets), max_markets)
             if len(markets) >= max_markets:
                 break
     pd.DataFrame(markets, columns=MARKET_FIELDS).to_csv(out / "markets.csv", index=False)
@@ -216,6 +220,7 @@ def run_fetch(out_dir: str | Path, since: str, until: str, min_volume: float = 1
             writer.writerow(["market_id", "t", "p"])
         todo = [m for m in markets if m["market_id"] not in done]
         log(f"Mengunduh riwayat harga untuk {len(todo)} pasar...")
+        progress("prices", 0, len(todo))
         for i, rec in enumerate(todo, 1):
             start = rec["end_ts"] - int(lookback_days * 86_400)
             stop = min(rec["end_ts"], rec["close_ts"])
@@ -224,7 +229,9 @@ def run_fetch(out_dir: str | Path, since: str, until: str, min_volume: float = 1
             except requests.RequestException as exc:
                 failed += 1
                 log(f"  gagal {rec['market_id']}: {exc}")
+                progress("prices", i, len(todo))
                 continue
+            progress("prices", i, len(todo))
             writer.writerows((rec["market_id"], t, p) for t, p in history)
             done_fh.write(rec["market_id"] + "\n")
             fetched += 1
