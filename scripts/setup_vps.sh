@@ -17,12 +17,22 @@ die()  { printf '%s✗ %s%s\n' "$red" "$*" "$off" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "Jalankan sebagai root (login dengan: ssh root@IP-VPS)."
 command -v apt-get >/dev/null || die "Skrip ini untuk Ubuntu/Debian (butuh apt-get)."
 
-# A fresh Ubuntu VPS runs automatic updates in its first minutes: wait instead of failing on the apt lock.
+# A fresh Ubuntu VPS installs automatic updates in its first minutes. Wait only while
+# another process really has an apt/dpkg lock file open. Process names can't tell:
+# Ubuntu's always-running unattended-upgrade-shutdown helper shows up with the same
+# short name ("unattended-upgr") as a real upgrade.
+APT_LOCKS="/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock"
 wait_for_apt() {
   local waited=0
-  while pgrep -x 'apt|apt-get|dpkg|unattended-upgr' >/dev/null; do
-    if [ "$waited" -eq 0 ]; then printf '  Ubuntu sedang update otomatis, menunggu selesai...\n'; fi
-    if [ "$waited" -ge 600 ]; then break; fi
+  command -v fuser >/dev/null || return 0
+  # shellcheck disable=SC2086  # one argument per lock file
+  while fuser $APT_LOCKS >/dev/null 2>&1; do
+    if [ "$waited" -eq 0 ]; then
+      printf '  Ubuntu sedang memasang update otomatis (di VPS baru biasanya 2-15 menit).\n'
+    elif [ $((waited % 30)) -eq 0 ]; then
+      printf '  ...masih menunggu (%d:%02d)\n' $((waited / 60)) $((waited % 60))
+    fi
+    if [ "$waited" -ge 1800 ]; then break; fi
     sleep 5
     waited=$((waited + 5))
   done
@@ -33,8 +43,11 @@ if [ "${SKIP_APT:-0}" != 1 ]; then
   # needrestart on Ubuntu 22.04+ would otherwise stop at a full-screen prompt
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
   wait_for_apt
-  apt-get -o DPkg::Lock::Timeout=300 update -qq
-  apt-get -o DPkg::Lock::Timeout=300 install -y -qq python3 python3-venv python3-pip git ca-certificates >/dev/null
+  apt-get -o DPkg::Lock::Timeout=300 update -qq \
+    || die "apt sedang dipakai proses lain. Tunggu beberapa menit, lalu ulangi: bash $REPO_DIR/scripts/setup_vps.sh"
+  # the venv brings its own pip, so no python3-pip (its recommends pull in a whole compiler)
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends \
+    python3 python3-venv git ca-certificates >/dev/null
   ok "Paket sistem siap."
 fi
 
