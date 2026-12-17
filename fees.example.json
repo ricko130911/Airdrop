@@ -1,0 +1,16 @@
+{
+  "_catatan": "Koefisien feeRate per kategori BELUM terverifikasi dari docs resmi Polymarket. Angka di bawah berasal dari satu laporan pihak ketiga tentang perubahan 20 Nov 2026. Cek docs.polymarket.com, sesuaikan, lalu pakai dengan --fees.",
+  "default": 0.05,
+  "categories": {
+    "geopolitics": 0.0,
+    "crypto": 0.01,
+    "economics": 0.01,
+    "culture": 0.01,
+    "weather": 0.01,
+    "sports": 0.05,
+    "politics": 0.05,
+    "elections": 0.05,
+    "finance": 0.05,
+    "tech": 0.05
+  }
+}
