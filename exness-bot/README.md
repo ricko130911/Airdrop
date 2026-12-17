@@ -13,6 +13,35 @@ tidak buruk, dan risikonya selalu dihitung lebih dulu.
 
 ---
 
+## Yang baru di EA 1.22: uji dulu di data histori, baru ubah pengaturan
+
+Hasil 30 hari pertama EA 1.20/1.21 di akun demo: 28 trade, menang 53,6%, profit factor 0,90.
+Artinya bot **belum punya keunggulan**: hasilnya mirip entry acak dikurangi spread. Penyebab utamanya:
+
+- **SL terlalu dekat.** SL $3–5, padahal gerak normal satu candle M15 sekitar $6–7 (ATR).
+  Posisi sering kena SL oleh gerakan biasa, bukan karena arahnya salah.
+- **Spread mahal dibanding target.** Spread sekitar $0,20 adalah sekitar 6% dari 1R ($3,3).
+  Tanpa keunggulan, rata-rata tiap trade rugi sekitar 0,06R, dan kira-kira itulah yang terjadi.
+- **Untung kecil, rugi penuh.** Break-even di +0,6R membuat banyak posisi tutup di +0,2R
+  ("Kunci profit"), sementara posisi yang kalah tetap rugi −1R.
+- **Mesin Skor cenderung mengejar harga.** Skor SELL rata-rata −0,24R dari 15 trade, dan jam
+  New York hanya menang 33%.
+
+28 trade masih terlalu sedikit untuk memastikan pengaturan mana yang lebih baik. Mengubah setelan
+berdasarkan hasil beberapa hari sama saja dengan menebak. Karena itu 1.22 **tidak mengubah cara
+trading**, tetapi menambah alat ukurnya:
+
+| Perubahan | Kenapa |
+|---|---|
+| **`sgea backtest`**: uji pengaturan sekarang dan 6 variasinya di 90 hari histori, langsung dari VPS, di latar belakang | Pengaturan dibandingkan dengan ratusan trade, bukan 28. Bot live tetap trading selama backtest berjalan |
+| **EA menulis ringkasan backtest** (`Common\Files\sgea_bt_<preset>.json`, input baru `InpBtTag`) | Hasil dihitung per posisi (bukan per deal) dan dalam R: per mesin, per cara keluar, per arah, per paruh periode, dan per hari. Hanya berjalan di Strategy Tester |
+| **`sgea backtest hasil`** menilai hasil dengan jujur | "UNTUNG TERBUKTI" hanya bila hasilnya jauh di atas nol secara statistik (t ≥ 2) **dan** untung di kedua paruh periode. Selain itu: "belum terbukti", "tidak ada keunggulan", atau "RUGI" |
+
+Pengaturan bawaan baru akan diubah di versi berikutnya **hanya bila backtest membuktikannya**
+(lihat [Backtest langsung dari VPS](#backtest-langsung-dari-vps-sgea-backtest)).
+Tidak ada bot yang bisa menjamin untung setiap hari, termasuk bot ini: hari rugi tetap akan ada.
+Yang bisa dikejar adalah keunggulan kecil yang terbukti, dengan rugi yang selalu dibatasi.
+
 ## Yang baru di EA 1.21
 
 | Perubahan | Kenapa |
@@ -324,6 +353,53 @@ bawaan MT5 (berbayar).
 Setelah backtest bagus, jalankan di **demo 2–4 minggu** dan bandingkan hasilnya dengan
 backtest. Setelah itu baru pertimbangkan akun real dengan risiko kecil.
 
+### Backtest langsung dari VPS: `sgea backtest`
+
+Tidak perlu Remote Desktop; cukup dari Termux/SSH:
+
+```bash
+sgea update            # sekali saja, supaya EA 1.22 terpasang
+sgea backtest          # uji semua preset di 90 hari terakhir, di latar belakang
+sgea backtest hasil    # lihat hasil dan perbandingannya (juga saat masih berjalan)
+```
+
+- Backtest berjalan di **salinan MT5 terpisah** (`C:\sgea\tester`), jadi MT5 live dan bot tidak
+  terganggu. Login diambil dari `sgea login`. Password tidak pernah ditampilkan, dan file config
+  tester (yang berisi login) dihapus setelah dipakai.
+- Perkiraan waktunya 5–15 menit per preset (7 preset: sekitar 1–2 jam). Preset pertama lebih lama
+  karena MT5 mengunduh histori. Koneksi SSH boleh ditutup.
+- Bawaannya memakai model **1 menit OHLC** (cepat). `sgea backtest 90 akurat` memakai tick asli:
+  lebih teliti untuk SL/TP yang dekat, tetapi beberapa kali lebih lama.
+- Periode lain: `sgea backtest 180` (14–365 hari). Preset tertentu saja: `sgea backtest 90 sl_lebar`
+  (preset `sekarang` selalu ikut sebagai pembanding). Daftar preset: `sgea backtest bantuan`.
+- `sgea update`, `sgea restart`, dan `sgea stop` ikut menghentikan backtest yang sedang berjalan.
+  Hentikan sendiri dengan `sgea backtest stop`.
+
+| Preset | Yang diubah dari pengaturan sekarang |
+|---|---|
+| `sekarang` | Tidak ada (pembanding, selalu ikut) |
+| `sl_lebar` | SL = TP = 1× ATR M15 ($5–12), posisi boleh ditahan 2 jam |
+| `tanpa_be` | Tanpa break-even di +0,6R |
+| `tp_tetap` | TP tetap di 1R, tanpa runner |
+| `tanpa_skor` | Mesin Skor dimatikan |
+| `pullback` | Hanya mesin Pullback M15 (Skor, Momentum, AI, dan Range mati) |
+| `london` | Entry hanya 07–12 GMT (14:00–19:00 WIB) |
+
+Cara membaca `sgea backtest hasil`:
+
+| Kolom / penilaian | Arti |
+|---|---|
+| R/trade | Hasil rata-rata per trade dibanding risikonya (1R = jarak SL awal). Inilah ukuran keunggulan; tidak tergantung besar lot |
+| Hari+ | Jumlah hari untung dibanding jumlah hari bursa di periode uji |
+| UNTUNG TERBUKTI | Minimal 30 trade, t ≥ 2 (kecil kemungkinan kebetulan), dan untung di kedua paruh periode (masing-masing minimal 10 trade) |
+| untung, tapi BELUM terbukti | Positif, tetapi bisa saja kebetulan. Uji periode yang lebih panjang |
+| tidak ada keunggulan / RUGI | Jangan dipakai |
+| data kurang | Kurang dari 30 trade. Perpanjang periodenya, misalnya `sgea backtest 180` |
+
+Di bawah tabel juga ada hasil per mesin dan per cara keluar, untuk pengaturan sekarang dan preset
+terbaik. Kirim hasil `sgea backtest hasil` di chat: preset yang terbukti dijadikan pengaturan bawaan
+di versi berikutnya, lalu diuji lagi di demo 2–4 minggu sebelum dipercaya.
+
 ## 6. Parameter penting
 
 | Parameter | Default | Keterangan |
@@ -393,6 +469,10 @@ penarikan dana. Withdraw besar bisa memicu kill-switch, jadi reset juga setelah 
 | Posisi tidak punya TP | Disengaja di mode runner: keluar lewat SL yang terus naik (trailing). Untuk TP tetap, set `InpExitMode` = TP tetap |
 | `sgea status` masih menunjukkan versi lama setelah `sgea update` | EA baru belum selesai mulai. Tunggu 1–2 menit lalu cek lagi. Bila "Data terakhir" terus bertambah (lebih dari 1 menit), jalankan `sgea log` dan cari baris error SmartGoldEA |
 | "Range Asia: ... dicatat bayangan" | Mesin range belum terbukti, jadi breakout hanya dicatat. Lihat kartu **Breakout range Asia** di dashboard |
+| `sgea backtest hasil`: "Strategy Tester tidak mulai dalam 15 menit" atau "melewati batas waktu" | MT5 backtest tidak berjalan atau macet, misalnya histori belum terunduh atau koneksi ke server Exness gagal. Baris log yang terkait tampil di bawahnya. Jalankan `sgea backtest` sekali lagi, dan kirim baris log itu di chat bila tetap gagal |
+| "Memori VPS yang tersedia tinggal ... MB" | Backtest butuh sekitar 600 MB RAM bebas. Jalankan `sgea stop`, lalu `sgea backtest`, dan setelah selesai `sgea restart`. Selama itu bot tidak trading |
+| "PERINGATAN: preset tidak terpakai penuh" | EA di VPS lebih lama dari perintah `sgea`. Jalankan `sgea update`, lalu `sgea backtest` lagi |
+| Backtest "dihentikan" atau "tidak berjalan lagi" | Ada `sgea update`, `sgea restart`, `sgea stop`, atau VPS restart saat backtest berjalan. Jalankan `sgea backtest` lagi |
 
 ## 9. Menjalankan di VPS Linux (Ubuntu/Debian) + dashboard
 
@@ -441,6 +521,9 @@ Password tidak tampil saat diketik. Perintah ini:
 | `sgea restart` | Jalankan ulang MT5 |
 | `sgea stop` | Hentikan MT5 (juga tidak jalan otomatis lagi) |
 | `sgea update` | Ambil versi terbaru EA, dashboard, dan perintah `sgea`, lalu tunggu sampai EA baru benar-benar berjalan (bila tidak, baris log yang terkait ditampilkan) |
+| `sgea backtest` | Uji pengaturan sekarang dan 6 variasinya di 90 hari histori, di latar belakang, tanpa mengganggu bot live (`sgea backtest bantuan` untuk pilihan lain) |
+| `sgea backtest hasil` | Tabel perbandingan preset dan penilaian jujur: terbukti untung, belum terbukti, atau rugi |
+| `sgea backtest stop` | Hentikan backtest yang sedang berjalan |
 
 MT5 yang baru dipasang belum mengenal server Exness, jadi login pertama biasanya
 "belum terkonfirmasi". Tambahkan server sekali lewat Remote Desktop: jalankan `sgea stop`,

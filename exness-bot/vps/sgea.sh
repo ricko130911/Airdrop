@@ -11,6 +11,7 @@
 #   sgea restart  jalankan ulang MT5
 #   sgea stop     hentikan MT5 (misalnya untuk membukanya lewat Remote Desktop)
 #   sgea update   ambil versi terbaru EA, dashboard, dan perintah ini
+#   sgea backtest uji pengaturan bot di data histori (Strategy Tester MT5, latar belakang)
 # =====================================================================
 set -euo pipefail
 
@@ -29,7 +30,23 @@ RUNNER="$HOME_T/run-mt5-headless.sh"
 UNIT=/etc/systemd/system/sgea-mt5.service
 ENV_FILE=/etc/sgea-dashboard.env
 DASH_DIR=/opt/sgea-dashboard
-STATUS_FILE="$PREFIX/drive_c/users/$TRADER/AppData/Roaming/MetaQuotes/Terminal/Common/Files/sgea_status.json"
+COMMON_DIR="$PREFIX/drive_c/users/$TRADER/AppData/Roaming/MetaQuotes/Terminal/Common/Files"
+STATUS_FILE="$COMMON_DIR/sgea_status.json"
+# Backtest: salinan MT5 terpisah (C:\sgea\tester) supaya MT5 live tetap berjalan
+BT_DIR="$INI_DIR/tester"
+BT_JOB="$BT_DIR/sgea_job"
+BT_RUNNER="$HOME_T/run-mt5-backtest.sh"
+BT_UNIT=/etc/systemd/system/sgea-backtest.service
+# Preset backtest: nama|keterangan|input yang diubah dari pengaturan EA sekarang
+# ("$5-12" di keterangan memang teks biasa, bukan variabel)
+# shellcheck disable=SC2016
+BT_PRESETS='sekarang|pengaturan EA sekarang (pembanding)|
+sl_lebar|SL = TP 1x ATR M15 ($5-12), posisi boleh ditahan 2 jam|InpTakeProfitATR=1.0 InpTPMinPrice=5 InpTPMaxPrice=12 InpMaxHoldMinutes=120
+tanpa_be|tanpa break-even di 0.6R|InpUseBreakEven=false
+tp_tetap|TP tetap di 1R, tanpa runner|InpExitMode=1
+tanpa_skor|mesin Skor dimatikan|InpUseScore=false
+pullback|hanya mesin Pullback M15|InpUseScore=false InpUseMomentum=false InpUseAI=false InpRangeMode=3
+london|entry hanya jam London 07-12 GMT (14-19 WIB)|InpSession=2 InpTradeStartHour=7 InpTradeEndHour=12'
 
 ok()   { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
 info() { printf '\033[1;35m==>\033[0m %s\n' "$*"; }
@@ -94,6 +111,10 @@ EOF
 }
 
 stop_mt5() {
+  if systemctl is-active --quiet sgea-backtest 2>/dev/null; then
+    systemctl stop sgea-backtest 2>/dev/null || true
+    warn "Backtest yang sedang berjalan ikut dihentikan (jalankan lagi nanti: sgea backtest)."
+  fi
   systemctl stop sgea-mt5 2>/dev/null || true
   as_trader wineserver -k >/dev/null 2>&1 || true # juga MT5 yang dibuka lewat Remote Desktop
   sleep 2
@@ -486,6 +507,9 @@ cmd_status() {
   local sf ip tok port
   echo "MT5 tanpa layar : $(systemctl is-active sgea-mt5 2>/dev/null || true)"
   echo "Dashboard       : $(systemctl is-active sgea-dashboard 2>/dev/null || true)"
+  if systemctl is-active --quiet sgea-backtest 2>/dev/null; then
+    echo "Backtest        : sedang berjalan (lihat: sgea backtest hasil)"
+  fi
   sf=$(status_file)
   if [ -n "$sf" ]; then
     report "$sf" status || warn "Data status belum bisa dibaca."
@@ -581,6 +605,464 @@ cmd_update() {
   ok "Update selesai. Cek versi EA dengan: sgea status"
 }
 
+# =====================================================================
+# BACKTEST: uji pengaturan bot di data histori Exness dengan Strategy
+# Tester MT5. Berjalan di salinan MT5 terpisah (C:\sgea\tester) sebagai
+# service sgea-backtest, jadi MT5 live dan bot tetap trading seperti biasa.
+# =====================================================================
+common_dir() {
+  local sf
+  sf=$(status_file)
+  if [ -n "$sf" ]; then dirname "$sf"; else printf '%s' "$COMMON_DIR"; fi
+}
+
+bt_preset_known() { printf '%s\n' "$BT_PRESETS" | cut -d'|' -f1 | grep -qx -- "$1"; }
+
+bt_help() {
+  cat <<'EOF'
+Pemakaian: sgea backtest [HARI] [PRESET...] [akurat]
+
+  sgea backtest                  uji semua preset di 90 hari terakhir (di latar belakang)
+  sgea backtest 180              uji 180 hari terakhir (14-365 hari)
+  sgea backtest 90 sl_lebar      hanya preset tertentu (preset 'sekarang' selalu ikut sebagai pembanding)
+  sgea backtest 90 akurat        pakai tick asli: lebih teliti, tetapi jauh lebih lama
+  sgea backtest hasil            lihat hasil dan perbandingannya (juga saat masih berjalan)
+  sgea backtest stop             hentikan backtest
+
+Preset:
+EOF
+  printf '%s\n' "$BT_PRESETS" | while IFS='|' read -r n d _; do printf '  %-11s %s\n' "$n" "$d"; done
+}
+
+# Salinan MT5 khusus backtest: tanpa histori, log, data tester, chart (yang memuat EA live), dan akun tersimpan
+bt_prepare() {
+  info "Menyiapkan salinan MT5 khusus backtest (MT5 live tidak disentuh)..."
+  as_trader mkdir -p "$BT_DIR"
+  ( cd "$MT5_DIR" && tar --exclude=./bases --exclude=./Bases --exclude=./logs --exclude=./Logs \
+      --exclude=./Tester --exclude=./tester --exclude=./MQL5/Logs --exclude=./MQL5/Files \
+      --exclude=./MQL5/Profiles/Charts --exclude=./config/accounts.dat --exclude=./Config/accounts.dat \
+      --exclude='./MQL5/Experts/*.bak' -cf - . 2>/dev/null ) | as_trader tar -C "$BT_DIR" -xf - 2>/dev/null || true
+  [ -f "$BT_DIR/terminal64.exe" ] && [ -f "$BT_DIR/MQL5/Experts/SmartGoldEA.ex5" ] \
+    || die "Salinan MT5 untuk backtest gagal dibuat. Cek ruang disk dengan: df -h"
+  as_trader mkdir -p "$BT_DIR/MQL5/Profiles/Tester" "$BT_JOB"
+  chmod 700 "$BT_JOB"
+}
+
+# File config Strategy Tester per preset (login diambil dari login.ini, tidak ditampilkan)
+bt_make_job() {
+  local days=$1 model=$2
+  shift 2
+  python3 - "$EXP_DIR/SmartGoldEA.mq5" "$INI" "$BT_JOB" "$BT_DIR/MQL5/Profiles/Tester" "$days" "$model" \
+    "$(common_dir)" "$BT_PRESETS" "$@" <<'PY'
+import json, os, re, sys, time
+mq5, login_ini, job, setdir, days, model, common, table = sys.argv[1:9]
+want = sys.argv[9:]
+days, model = int(days), int(model)
+src = open(mq5, encoding="utf-8", errors="replace").read()
+enums = {}
+for body in re.findall(r"\benum\s+\w+\s*\{(.*?)\}", src, re.S):
+    for k, v in re.findall(r"\b(\w+)\s*=\s*(-?\d+)", body):
+        enums[k] = v
+types, defaults = {}, {}
+for t, k, v in re.findall(r"^input\s+(\w+)\s+(\w+)\s*=\s*([^;]+);", src, re.M):
+    types[k] = t
+    defaults[k] = enums.get(v.strip(), v.strip())
+presets = []
+for line in table.strip().splitlines():
+    name, desc, sets = (line.split("|") + ["", ""])[:3]
+    presets.append((name, desc, dict(x.split("=", 1) for x in sets.split())))
+keys = sorted({k for _, _, ov in presets for k in ov})
+missing = [k for k in keys + ["InpBtTag"] if k not in types]
+if missing:
+    sys.exit("EA di VPS belum mendukung backtest (input tidak ada: " + ", ".join(missing) + "). Jalankan dulu: sgea update")
+sel = [p for p in presets if p[0] == "sekarang" or p[0] in want] if want else presets
+
+# Login dari login.ini (byte apa adanya; tidak pernah dicetak)
+cred, startup, sec = {}, {}, b""
+for raw in open(login_ini, "rb").read().replace(b"\r", b"").split(b"\n"):
+    s = raw.strip()
+    if s.startswith(b"[") and s.endswith(b"]"):
+        sec = s[1:-1].lower()
+        continue
+    k = s.split(b"=", 1)[0]
+    if sec == b"common" and k in (b"Login", b"Password", b"Server"):
+        cred[k] = s
+    if sec == b"startup" and k in (b"Symbol", b"Period"):
+        startup[k] = s.split(b"=", 1)[1].decode("ascii", "replace")
+if len(cred) < 3:
+    sys.exit("login.ini tidak lengkap. Jalankan dulu: sgea login")
+sym, tf = startup.get(b"Symbol", "XAUUSDm"), startup.get(b"Period", "M15")
+
+def val_line(k, v):
+    t = types[k]
+    v = enums.get(v, v)
+    if t == "string":
+        return f"{k}={v}"
+    if t == "bool":
+        return f"{k}={v.lower()}||false||0||true||N"
+    if t in ("double", "float"):
+        f = float(v)
+        return f"{k}={f:g}||{f:g}||0.1||{f:g}||N"
+    return f"{k}={v}||{v}||1||{v}||N"
+
+now = time.time()
+frm = time.strftime("%Y.%m.%d", time.gmtime(now - days * 86400))
+to = time.strftime("%Y.%m.%d", time.gmtime(now))
+for i, (name, desc, ov) in enumerate(sel, 1):
+    inputs = [f"InpBtTag={name}"] + [val_line(k, ov.get(k, defaults[k])) for k in keys]
+    body = ([b"[Common]"] + [cred[k] for k in (b"Login", b"Password", b"Server")] +
+            [b"KeepPrivate=1", b"NewsEnable=0", b"",
+             b"[Experts]", b"AllowLiveTrading=0", b"AllowDllImport=0", b"Enabled=0", b"Account=0", b"Profile=0", b"",
+             b"[Tester]"] +
+            [x.encode() for x in (
+                "Expert=SmartGoldEA", f"ExpertParameters=sgea_{name}.set", f"Symbol={sym}", f"Period={tf}",
+                f"Model={model}", "ExecutionMode=0", "Optimization=0", f"FromDate={frm}", f"ToDate={to}",
+                "ForwardMode=0", "Deposit=10000", "Currency=USD", "Leverage=1:200", "UseLocal=1", "UseRemote=0",
+                "UseCloud=0", "Visual=0", f"Report=\\sgea_job\\laporan_{name}", "ReplaceReport=1",
+                "ShutdownTerminal=1", "", "[TesterInputs]")] +
+            [x.encode() for x in inputs])
+    fd = os.open(os.path.join(job, "%02d_%s.ini" % (i, name)), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(b"\r\n".join(body) + b"\r\n")
+    with open(os.path.join(setdir, f"sgea_{name}.set"), "wb") as fh:
+        fh.write(b"\xff\xfe" + ("\r\n".join(inputs) + "\r\n").encode("utf-16-le"))
+meta = {"start": int(now), "days": days, "from": frm, "to": to, "model": model, "sym": sym, "tf": tf,
+        "deposit": 10000, "presets": [{"tag": n, "desc": d, "set": ov} for n, d, ov in sel]}
+with open(os.path.join(job, "job.json"), "w") as fh:
+    json.dump(meta, fh)
+with open(os.path.join(job, "common"), "w") as fh:
+    fh.write(common)
+with open(os.path.join(job, "timeout"), "w") as fh:
+    fh.write(str(int((20 + days / 3) * 60 * (3 if model == 4 else 1))))
+print(" ".join(n for n, _, _ in sel))
+PY
+}
+
+bt_ensure_unit() {
+  cat > "$BT_RUNNER" <<'EOF'
+#!/bin/bash
+# Dijalankan oleh sgea-backtest.service: Strategy Tester MT5 tanpa layar di salinan MT5 terpisah
+# (C:\sgea\tester), satu preset per jalan. MT5 live tidak disentuh.
+export WINEPREFIX="$HOME/.mt5" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml="
+BT="$WINEPREFIX/drive_c/sgea/tester"
+JOB="$BT/sgea_job"
+PROG="$JOB/progress.txt"
+COMMON=$(cat "$JOB/common" 2>/dev/null)
+TMO=$(cat "$JOB/timeout" 2>/dev/null || echo 3600)
+WATCH=900 # dalam 15 menit harus ada tanda tester bekerja: log tester atau histori yang diunduh
+PAT='sgea.tester.(terminal64|metatester64|sgea_job)'
+cleanup() { rm -f "${JOB:?}"/*.ini; pkill -u "$(id -u)" -f "$PAT" 2>/dev/null || true; }
+trap 'cleanup; echo "BATAL $(date +%s) dihentikan" >> "$PROG"; exit 143' TERM INT
+trap cleanup EXIT
+cd "$BT" || exit 1
+for ini in "$JOB"/[0-9][0-9]_*.ini; do
+  [ -e "$ini" ] || continue
+  name=$(basename "$ini" .ini)
+  tag=${name#*_}
+  t0=$(date +%s)
+  touch "$JOB/.t0"
+  echo "mulai $tag $t0" >> "$PROG"
+  timeout --kill-after=30 "$TMO" xvfb-run -a -s "-screen 0 1024x768x24" \
+    wine terminal64.exe /portable "/config:C:\\sgea\\tester\\sgea_job\\$name.ini" > "$JOB/$tag.out" 2>&1 &
+  pid=$!
+  started=0
+  why=""
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 10
+    if [ "$started" -eq 0 ] && [ -n "$(find "$BT/Tester" "$BT/bases" "$BT/Bases" -type f -newer "$JOB/.t0" -print -quit 2>/dev/null)" ]; then
+      started=1
+    fi
+    if [ "$started" -eq 0 ] && [ $(( $(date +%s) - t0 )) -ge "$WATCH" ]; then
+      why="tidak-mulai"
+      kill -TERM "$pid" 2>/dev/null
+      break
+    fi
+  done
+  rc=0
+  wait "$pid" || rc=$?
+  rm -f "${ini:?}"
+  pkill -u "$(id -u)" -f "$PAT" 2>/dev/null || true
+  if [ -z "$why" ]; then
+    if [ -n "$COMMON" ] && [ "$COMMON/sgea_bt_$tag.json" -nt "$JOB/.t0" ]; then why="ok"
+    elif [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then why="waktu-habis"
+    else why="tanpa-hasil"; fi
+  fi
+  echo "selesai $tag $(date +%s) $rc $why" >> "$PROG"
+  if [ "$why" = "ok" ]; then
+    touch "$JOB/.ada_hasil"
+  elif [ ! -f "$JOB/.ada_hasil" ]; then
+    # Masalah di preset pertama biasanya berulang di semua preset: berhenti supaya tidak buang waktu
+    echo "BATAL $(date +%s) $why" >> "$PROG"
+    exit 1
+  fi
+done
+echo "SELESAI $(date +%s)" >> "$PROG"
+EOF
+  chmod 755 "$BT_RUNNER"
+  chown "$TRADER:$TRADER" "$BT_RUNNER"
+  cat > "$BT_UNIT" <<EOF
+[Unit]
+Description=Backtest SmartGoldEA di Strategy Tester MT5 (salinan terpisah, tanpa layar)
+After=network-online.target
+
+[Service]
+Type=simple
+User=$TRADER
+Environment=HOME=$HOME_T
+ExecStart=$BT_RUNNER
+Restart=no
+Nice=10
+OOMScoreAdjust=800
+TimeoutStopSec=40
+EOF
+  systemctl daemon-reload
+}
+
+bt_start() {
+  need_root
+  need_mt5
+  [ -f "$INI" ] || die "Belum login. Jalankan dulu: sgea login"
+  [ -f "$EXP_DIR/SmartGoldEA.ex5" ] && [ -f "$EXP_DIR/SmartGoldEA.mq5" ] || die "EA belum ter-compile. Jalankan dulu: sgea update"
+  if systemctl is-active --quiet sgea-backtest 2>/dev/null; then
+    die "Backtest masih berjalan. Lihat hasil sementara: sgea backtest hasil (hentikan: sgea backtest stop)"
+  fi
+  local days=90 model=1 a mem disk list cdir
+  local tags=()
+  for a in "$@"; do
+    case "$a" in
+      '' | *[!0-9]*) ;;
+      *) days=$a; continue ;;
+    esac
+    case "$a" in
+      akurat) model=4 ;;
+      semua) ;;
+      *) bt_preset_known "$a" || die "Preset tidak dikenal: $a. Daftar preset: sgea backtest bantuan"; tags+=("$a") ;;
+    esac
+  done
+  [ "$days" -ge 14 ] && [ "$days" -le 365 ] || die "Jumlah hari harus 14 sampai 365."
+  mem=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo 2>/dev/null || true)
+  if [ "${mem:-0}" -lt 600 ]; then
+    die "Memori VPS yang tersedia tinggal ${mem:-?} MB, backtest butuh sekitar 600 MB.
+Supaya bot live tidak terganggu: sgea stop, lalu sgea backtest, dan setelah selesai: sgea restart"
+  fi
+  disk=$(df -Pk "$PREFIX" 2>/dev/null | awk 'NR == 2 {print int($4 / 1024)}')
+  [ "${disk:-0}" -ge 1500 ] || die "Ruang disk tinggal ${disk:-?} MB, backtest butuh sekitar 1.5 GB."
+
+  bt_prepare
+  rm -f "${BT_JOB:?}"/* "${BT_JOB:?}"/.t0 "${BT_JOB:?}"/.ada_hasil 2>/dev/null || true
+  list=$(bt_make_job "$days" "$model" "${tags[@]}") || die "Backtest tidak bisa disiapkan."
+  cdir=$(common_dir)
+  rm -f "${cdir:?}"/sgea_bt_*.json "${cdir:?}"/sgea_bt_*.tmp 2>/dev/null || true
+  rm -rf "${BT_DIR:?}/Tester/cache" 2>/dev/null || true # hasil lama di cache bisa membuat uji dilewati
+  chown -R "$TRADER:$TRADER" "$BT_JOB" "$BT_DIR/MQL5/Profiles/Tester"
+  bt_ensure_unit
+  systemctl start sgea-backtest
+  ok "Backtest dimulai di latar belakang: $(wc -w <<<"$list") preset x $days hari$( [ "$model" -eq 4 ] && echo ", tick asli" )."
+  echo "Preset : $list"
+  echo "Bot live tetap trading seperti biasa. Perkiraan 5-15 menit per preset; preset pertama"
+  echo "lebih lama karena MT5 mengunduh histori. Koneksi SSH boleh ditutup."
+  echo "Lihat hasil (juga hasil sementara): sgea backtest hasil"
+}
+
+bt_stop() {
+  need_root
+  if systemctl is-active --quiet sgea-backtest 2>/dev/null; then
+    systemctl stop sgea-backtest 2>/dev/null || true
+    ok "Backtest dihentikan."
+  else
+    info "Tidak ada backtest yang sedang berjalan."
+  fi
+  rm -f "${BT_JOB:?}"/*.ini 2>/dev/null || true
+}
+
+# Baris log yang terkait bila backtest gagal (log MT5 bisa UTF-16 atau UTF-8: plain_text membaca keduanya)
+bt_diag() {
+  local f ad
+  echo
+  echo "--- Log backtest yang terkait (kirim bagian ini bila backtest gagal) ---"
+  f=$(latest_log "$BT_DIR/logs")
+  if [ -n "$f" ]; then
+    echo "[MT5 backtest]"
+    plain_text "$f" | grep -iE "tester|authoriz|login|error|fail|cannot|not found|history|synchroniz|expert|SmartGoldEA" | tail -n 8 || true
+  fi
+  f=$(latest_log "$BT_DIR/Tester/logs")
+  if [ -n "$f" ]; then
+    echo "[Strategy Tester]"
+    plain_text "$f" | tail -n 8 || true
+  fi
+  for ad in "$BT_DIR"/Tester/Agent-*/logs; do
+    f=$(latest_log "$ad")
+    if [ -n "$f" ]; then
+      echo "[agent $(basename "$(dirname "$ad")")]"
+      plain_text "$f" | grep -iE "SmartGoldEA|Backtest|error|critical|fail|cannot|removed|divide|out of range" | tail -n 8 || true
+    fi
+  done
+}
+
+bt_hasil() {
+  need_root
+  local rc=0
+  python3 - "$BT_JOB" "$(common_dir)" "$(systemctl is-active sgea-backtest 2>/dev/null || true)" <<'PY' || rc=$?
+import json, os, signal, sys, time
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # boleh dipotong dengan | head tanpa pesan error
+job, common, active = sys.argv[1], sys.argv[2], sys.argv[3] == "active"
+jf = os.path.join(job, "job.json")
+if not os.path.exists(jf):
+    print("Belum ada backtest. Mulai dengan: sgea backtest   (daftar preset: sgea backtest bantuan)")
+    sys.exit(0)
+meta = json.load(open(jf))
+prog = []
+if os.path.exists(os.path.join(job, "progress.txt")):
+    prog = [l.split() for l in open(os.path.join(job, "progress.txt"), encoding="utf-8", errors="replace") if l.strip()]
+started = {p[1]: int(p[2]) for p in prog if p[0] == "mulai" and len(p) >= 3}
+done = {p[1]: p for p in prog if p[0] == "selesai" and len(p) >= 5}
+end = next((p for p in prog if p[0] in ("SELESAI", "BATAL")), None)
+WHY = {"tidak-mulai": "Strategy Tester tidak mulai dalam 15 menit", "waktu-habis": "melewati batas waktu",
+       "tanpa-hasil": "MT5 selesai tanpa file hasil", "dihentikan": "dihentikan (sgea backtest stop, update, atau restart)"}
+
+def dmy(s):
+    y, m, d = s.split(".")
+    return f"{d}-{m}-{y}"
+
+def wib(ts):
+    return time.strftime("%d-%m %H:%M", time.gmtime(ts + 7 * 3600))
+
+presets = meta["presets"]
+res = {}
+for p in presets:
+    f = os.path.join(common, f"sgea_bt_{p['tag']}.json")
+    if os.path.exists(f) and os.path.getmtime(f) >= meta["start"]:
+        try:
+            res[p["tag"]] = json.load(open(f, encoding="utf-8", errors="replace"))
+        except ValueError:
+            pass
+model = "tick asli" if meta.get("model") == 4 else "1 menit OHLC"
+print(f"Backtest {meta['days']} hari: {dmy(meta['from'])} s/d {dmy(meta['to'])} ({meta['sym']} {meta['tf']}, {model}, deposit {meta['deposit']})")
+failed = False
+if active:
+    cur = [t for t in started if t not in done]
+    s = f"sedang berjalan, {len(done)} dari {len(presets)} preset selesai"
+    if cur:
+        s += f"; sekarang menguji: {cur[-1]} ({max(0, int((time.time() - started[cur[-1]]) / 60))} menit)"
+elif end and end[0] == "SELESAI":
+    s = f"selesai, {len(res)} dari {len(presets)} preset punya hasil (mulai {wib(meta['start'])} WIB, {int((int(end[1]) - meta['start']) / 60)} menit)"
+elif end and end[0] == "BATAL":
+    s = "berhenti: " + WHY.get(end[2] if len(end) > 2 else "", "gagal")
+    failed = end[2] != "dihentikan" if len(end) > 2 else True
+else:
+    s = "tidak berjalan lagi (terhenti di tengah jalan, misalnya karena sgea update atau VPS restart)"
+print("Status  : " + s)
+bad = [t for t, p in done.items() if p[4] != "ok"]
+for t in bad:
+    print(f"   {t}: {WHY.get(done[t][4], done[t][4])}")
+    failed = True
+stray = os.path.join(common, "sgea_bt_manual.json")
+if os.path.exists(stray) and os.path.getmtime(stray) >= meta["start"]:
+    print("PERINGATAN: Strategy Tester memakai input bawaan, bukan input preset (hasil tidak bisa dibandingkan).")
+    failed = True
+if not res:
+    sys.exit(3 if failed else 0)
+
+def applied(p, d):
+    got, wrong = d.get("in") or {}, []
+    for k, v in p["set"].items():
+        if k not in got:
+            continue
+        g = got[k]
+        if isinstance(g, bool):
+            same = str(v).lower() == ("true" if g else "false")
+        else:
+            try:
+                same = abs(float(v) - float(g)) < 1e-6
+            except ValueError:
+                same = False
+        if not same:
+            wrong.append(f"{k}={str(g).lower() if isinstance(g, bool) else g} (seharusnya {v})")
+    return wrong
+
+def num(v, fmt, none="-"):
+    return format(v, fmt) if isinstance(v, (int, float)) else none
+
+def verdict(d):
+    a, t, h = d["all"], d.get("t"), d.get("half") or []
+    r = a.get("r") or 0.0
+    halves = "; ".join(f"paruh {i + 1}: {num(x.get('r'), '+.2f')}R" for i, x in enumerate(h))
+    info = f"(t {num(t, '+.1f')}; {halves})"
+    if a["n"] < 30:
+        return "data kurang (kurang dari 30 trade) " + info, False
+    if isinstance(t, (int, float)) and t >= 2 and len(h) == 2 and all((x.get("r") or 0) > 0 and x["n"] >= 10 for x in h):
+        return "UNTUNG TERBUKTI di kedua paruh periode " + info, True
+    if r > 0:
+        return "untung, tapi BELUM terbukti (bisa kebetulan) " + info, False
+    if isinstance(t, (int, float)) and t <= -2:
+        return "RUGI (terbukti) " + info, False
+    return "tidak ada keunggulan (rugi/impas) " + info, False
+
+print()
+print(f"{'Preset':<11}{'Trade':>6}{'Win':>6}{'PF':>6}{'Net $':>9}{'R/trade':>8}{'Hari+':>8}{'DD%':>6}")
+for p in presets:
+    d = res.get(p["tag"])
+    if not d:
+        continue
+    a, dy = d["all"], d.get("days") or {}
+    win = 100.0 * a["win"] / a["n"] if a["n"] else 0.0
+    print(f"{p['tag']:<11}{a['n']:>6}{win:>5.0f}%{num(a.get('pf'), '.2f'):>6}{a['net']:>+9.1f}"
+          f"{num(a.get('r'), '+.2f'):>8}{str(dy.get('win', 0)) + '/' + str(dy.get('week', 0)):>8}{num(d.get('dd'), '.1f'):>6}")
+print("(R/trade = hasil rata-rata per trade dibanding risikonya; Hari+ = hari untung / hari bursa)")
+print()
+print("Penilaian:")
+proven = []
+for p in presets:
+    d = res.get(p["tag"])
+    if not d:
+        continue
+    v, ok = verdict(d)
+    print(f" {p['tag']:<11}{v}")
+    wrong = applied(p, d)
+    if wrong:
+        print("   PERINGATAN: preset tidak terpakai penuh, hasil tidak valid: " + ", ".join(wrong))
+    elif ok:
+        proven.append(p["tag"])
+
+def line(items, unit):
+    return " | ".join(f"{x['name']} {x['n']}{unit} {num(x.get('r'), '+.2f')}R" for x in items if x["n"] > 0) or "-"
+
+usable = [t for t, d in res.items() if d["all"]["n"] >= 30 and not applied(next(p for p in presets if p["tag"] == t), d)]
+best = max(usable, key=lambda t: res[t]["all"].get("r") or -9.0) if usable else None
+show = ["sekarang"] + ([best] if best and best != "sekarang" else [])
+print()
+for t in show:
+    d = res.get(t)
+    if d:
+        print(f"Per mesin ({t})   : " + line(d.get("eng") or [], " trade"))
+        print(f"Cara keluar ({t}) : " + line(d.get("exit") or [], "x"))
+print()
+if proven:
+    print(f"Kesimpulan: {', '.join(proven)} untung dan terbukti di kedua paruh periode. Uji lagi di periode lain")
+    print(f"(misalnya: sgea backtest 180 {proven[0]}) lalu kirim hasilnya di chat untuk dijadikan pengaturan bawaan.")
+elif best and (res[best]["all"].get("r") or 0) > 0:
+    print(f"Kesimpulan: {best} paling baik, tetapi belum terbukti. Uji periode yang lebih panjang:")
+    print(f"sgea backtest 180 {best}")
+else:
+    print("Kesimpulan: belum ada pengaturan yang terbukti untung. Jangan menaikkan lot; kirim hasil ini")
+    print("di chat supaya strategi diperbaiki berdasarkan data ini.")
+print("Catatan: hasil masa lalu tidak menjamin hasil ke depan. Mode 1 menit OHLC sedikit lebih optimis")
+print("dari trading sungguhan (spread dan slippage nyata bisa lebih besar).")
+sys.exit(3 if failed else 0)
+PY
+  if [ "$rc" -eq 3 ]; then bt_diag; fi
+  return 0
+}
+
+cmd_backtest() {
+  case "${1:-}" in
+    hasil | status) bt_hasil ;;
+    stop | berhenti) bt_stop ;;
+    bantuan | preset | help | -h | --help) bt_help ;;
+    *) bt_start "$@" ;;
+  esac
+}
+
 usage() {
   cat <<'EOF'
 Pemakaian: sgea <perintah>
@@ -592,6 +1074,7 @@ Pemakaian: sgea <perintah>
   restart  jalankan ulang MT5
   stop     hentikan MT5 (misalnya untuk dibuka lewat Remote Desktop)
   update   ambil versi terbaru EA, dashboard, dan perintah ini
+  backtest uji pengaturan bot di data histori (sgea backtest bantuan)
 EOF
 }
 
@@ -604,6 +1087,7 @@ main() {
     restart)  cmd_restart ;;
     stop)     cmd_stop ;;
     update)   cmd_update ;;
+    backtest|bt) shift; cmd_backtest "$@" ;;
     *)        usage ;;
   esac
 }

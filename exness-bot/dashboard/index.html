@@ -1466,7 +1466,7 @@ function makeDemo(){
     const rMean = RG.sum / RG.n, rT = rMean / Math.sqrt(Math.max(1e-9, (RG.recent.reduce((s, r) => s + r * r, 0) / RG.recent.length - rMean * rMean) / RG.n));
     const r0Next = Math.min(5, Math.max(3, .5 * atr)), lotsNext = Math.min(.02, Math.max(.01, Math.floor(bal * .005 / (r0Next * 100) / .01) * .01));
     return {
-      v: 1, version: '1.21', time: now, gmtOffset: 0, symbol: 'XAUUSDm', tf: 'M15', trendTf: 'H1', digits: 3, age: 0,
+      v: 1, version: '1.22', time: now, gmtOffset: 0, symbol: 'XAUUSDm', tf: 'M15', trendTf: 'H1', digits: 3, age: 0,
       account: {login: 0, server: 'Exness-MT5Trial', currency: 'USD', balance: bal, equity: eq, margin: pos ? 18.5 * pos.lots / .01 : 0, freeMargin: eq - (pos ? 18.5 * pos.lots / .01 : 0), leverage: 200, demo: true},
       bot: {status, trend: tTxt, news: 'berikutnya USD Core CPI m/m 13:30', newsBlock: false, halted: false, algo: true, signal: 0, session: true, weekend: false,
             trade24h: false, sessText: 'London + New York (07:00-17:00 GMT = 14:00-24:00 WIB)', trendRule: 'semua mesin wajib searah tren H1', trendDir: tDir,

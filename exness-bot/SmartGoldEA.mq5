@@ -7,7 +7,7 @@
 //| Strategy Tester dan akun DEMO sebelum memakai uang sungguhan.    |
 //+------------------------------------------------------------------+
 #property copyright   "SmartGoldEA"
-#property version     "1.21"
+#property version     "1.22"
 #property description "Pullback M15 + momentum M5 + skor candle M5 + otak AI + breakout range Asia, semua searah tren H1."
 #property description "Runner: ambil sebagian di 1R, kunci profit, sisanya ikut tren (trailing). SL dekat (= target 1R)."
 #property description "Jam London + New York, belajar dari hasil sendiri (mesin rugi diblok), penjaga entry,"
@@ -16,7 +16,7 @@
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
 
-#define EA_VERSION "1.21"
+#define EA_VERSION "1.22"
 
 // TP kecil gampang termakan spread dan harga yang sudah lari, jadi keduanya dibatasi relatif ke jarak TP
 #define SPREAD_MAX_TP 0.20 // spread maks 20% dari jarak TP
@@ -187,6 +187,7 @@ input ulong  InpMagic               = 20261214; // Magic number (pembeda posisi 
 input int    InpSlippagePoints      = 50;     // Slippage maks (point)
 input bool   InpShowPanel           = true;   // Tampilkan panel info di chart
 input bool   InpExportDashboard     = true;   // Kirim data ke dashboard web tiap detik (sgea_status.json)
+input string InpBtTag               = "";     // Nama hasil backtest (diisi otomatis oleh: sgea backtest). Hanya dipakai di Strategy Tester
 
 //==================================================================
 // STATE
@@ -3891,6 +3892,310 @@ void WriteStatusJson()
 }
 
 //==================================================================
+// RINGKASAN BACKTEST
+// Di akhir uji Strategy Tester (OnTester) hasil dihitung per posisi
+// (runner bisa menutup satu posisi dalam beberapa deal), lalu ditulis
+// ke Common\Files\sgea_bt_<InpBtTag>.json untuk: sgea backtest hasil.
+// Tidak berjalan saat trading live.
+//==================================================================
+#define BT_FIELDS 6  // per kelompok: jumlah, menang, net, jumlah R, untung kotor, rugi kotor
+#define BT_ALL    0  // kelompok: semua trade
+#define BT_HALF   1  // paruh pertama dan kedua periode uji (2 kelompok)
+#define BT_ENG    3  // per mesin (LEARN_ENG = 5 kelompok)
+#define BT_DIR    8  // BUY, SELL
+#define BT_EXIT   10 // per cara keluar (BT_EXITS kelompok)
+#define BT_EXITS  10
+#define BT_GROUPS 20
+
+string BtExitName(const int i)
+{
+   switch(i)
+   {
+      case 0: return "SL";
+      case 1: return "Kunci profit";
+      case 2: return "BE";
+      case 3: return "TP";
+      case 4: return "Waktu habis";
+      case 5: return "Tutup weekend";
+      case 6: return "Ditutup bot";
+      case 7: return "Stop out";
+      case 8: return "Manual";
+   }
+   return "Lainnya";
+}
+
+int BtExitIdx(const string reason)
+{
+   for(int i = 0; i < BT_EXITS - 1; i++)
+      if(BtExitName(i) == reason)
+         return i;
+   return BT_EXITS - 1;
+}
+
+// Nama file hasil: hanya huruf, angka, _ dan -
+string BtSafeTag(const string s)
+{
+   string r = "";
+   int    n = StringLen(s);
+   for(int i = 0; i < n && StringLen(r) < 40; i++)
+   {
+      ushort c = StringGetCharacter(s, i);
+      if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
+         r += ShortToString(c);
+   }
+   return (r == "") ? "manual" : r;
+}
+
+void BtAdd(double &acc[], const int g, const double net, const double r)
+{
+   int k = g * BT_FIELDS;
+   acc[k]     += 1.0;
+   acc[k + 2] += net;
+   acc[k + 3] += r;
+   if(net > 0.0)
+   {
+      acc[k + 1] += 1.0;
+      acc[k + 4] += net;
+   }
+   else
+      acc[k + 5] -= net;
+}
+
+string BtGroup(const double &acc[], const int g, const string name)
+{
+   int    k = g * BT_FIELDS;
+   double n = acc[k];
+   string j = "{";
+   if(name != "")
+      j += "\"name\":" + JStr(name) + ",";
+   j += "\"n\":" + IntegerToString((long)n) + ",\"win\":" + IntegerToString((long)acc[k + 1]) + ",\"net\":" + JNum(acc[k + 2], 2);
+   j += ",\"r\":" + ((n > 0.0) ? JNum(acc[k + 3] / n, 3) : "null");
+   j += ",\"pf\":" + ((acc[k + 5] > 0.0) ? JNum(acc[k + 4] / acc[k + 5], 2) : "null") + "}";
+   return j;
+}
+
+// Hari bursa (Senin-Jumat) di periode uji
+int BtWeekdays(const datetime from, const datetime to)
+{
+   int n = 0;
+   if(from <= 0 || to < from)
+      return 0;
+   for(datetime d = DayStart(from); d <= to; d += 86400)
+   {
+      MqlDateTime dt;
+      TimeToStruct(d, dt);
+      if(dt.day_of_week >= 1 && dt.day_of_week <= 5)
+         n++;
+   }
+   return n;
+}
+
+// Pengaturan utama yang dipakai uji ini: sgea memeriksa preset benar-benar terpakai
+string BtInputsJson()
+{
+   string j = ",\"in\":{\"InpTakeProfitATR\":" + JNum(InpTakeProfitATR, 2) + ",\"InpTPMinPrice\":" + JNum(InpTPMinPrice, 2);
+   j += ",\"InpTPMaxPrice\":" + JNum(InpTPMaxPrice, 2) + ",\"InpSLEqualTP\":" + JBool(InpSLEqualTP);
+   j += ",\"InpStopLossATR\":" + JNum(InpStopLossATR, 2) + ",\"InpExitMode\":" + IntegerToString((int)InpExitMode);
+   j += ",\"InpUseBreakEven\":" + JBool(InpUseBreakEven) + ",\"InpMaxHoldMinutes\":" + IntegerToString(InpMaxHoldMinutes);
+   j += ",\"InpUseScore\":" + JBool(InpUseScore) + ",\"InpUseMomentum\":" + JBool(InpUseMomentum);
+   j += ",\"InpUseAI\":" + JBool(InpUseAI) + ",\"InpPredict\":" + JBool(InpPredict) + ",\"InpRangeMode\":" + IntegerToString((int)InpRangeMode);
+   j += ",\"InpSession\":" + IntegerToString((int)InpSession) + ",\"InpTrendRule\":" + IntegerToString((int)InpTrendRule);
+   j += ",\"InpLearn\":" + JBool(InpLearn) + ",\"InpGuard\":" + JBool(InpGuard) + ",\"InpMaxLots\":" + JNum(InpMaxLots, 2) + "}";
+   return j;
+}
+
+string BtJson(const string tag, const datetime from0, const datetime to)
+{
+   double dep = TesterStatistics(STAT_INITIAL_DEPOSIT);
+   if(dep <= 0.0)
+      dep = AccountInfoDouble(ACCOUNT_BALANCE);
+   HistorySelect(0, to + 86400);
+   int total = HistoryDealsTotal();
+
+   // Satu baris per posisi: deal masuk, lalu semua deal keluarnya dijumlah
+   long     pId[];
+   datetime pIn[], pOut[];
+   double   pVol[], pOutVol[], pNet[], pRisk[];
+   int      pDir[], pEng[], pExit[];
+   int      np = 0;
+   for(int i = 0; i < total; i++)
+   {
+      ulong t = HistoryDealGetTicket(i);
+      if(t == 0 || !IsMyDeal(t))
+         continue;
+      ENUM_DEAL_ENTRY e = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(t, DEAL_ENTRY);
+      if(e == DEAL_ENTRY_IN)
+      {
+         ArrayResize(pId, np + 1, 256);
+         ArrayResize(pIn, np + 1, 256);
+         ArrayResize(pOut, np + 1, 256);
+         ArrayResize(pVol, np + 1, 256);
+         ArrayResize(pOutVol, np + 1, 256);
+         ArrayResize(pNet, np + 1, 256);
+         ArrayResize(pRisk, np + 1, 256);
+         ArrayResize(pDir, np + 1, 256);
+         ArrayResize(pEng, np + 1, 256);
+         ArrayResize(pExit, np + 1, 256);
+         int    dir  = (HistoryDealGetInteger(t, DEAL_TYPE) == DEAL_TYPE_BUY) ? 1 : -1;
+         double vol  = HistoryDealGetDouble(t, DEAL_VOLUME);
+         double px   = HistoryDealGetDouble(t, DEAL_PRICE);
+         ulong  ord  = (ulong)HistoryDealGetInteger(t, DEAL_ORDER);
+         double sl   = (ord > 0) ? HistoryOrderGetDouble(ord, ORDER_SL) : 0.0;
+         double risk = 0.0;
+         if(sl > 0.0)
+         {
+            double pnl = 0.0;
+            ENUM_ORDER_TYPE ot = (dir > 0) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+            if(OrderCalcProfit(ot, _Symbol, vol, px, sl, pnl) && pnl < 0.0)
+               risk = -pnl;
+         }
+         if(risk <= 0.0)
+            risk = dep * InpRiskPerTradePct / 100.0;
+         pId[np]     = HistoryDealGetInteger(t, DEAL_POSITION_ID);
+         pIn[np]     = (datetime)HistoryDealGetInteger(t, DEAL_TIME);
+         pOut[np]    = 0;
+         pVol[np]    = vol;
+         pOutVol[np] = 0.0;
+         pNet[np]    = 0.0;
+         pRisk[np]   = MathMax(risk, 0.01);
+         pDir[np]    = dir;
+         pEng[np]    = EngineIdx(TagFromComment(HistoryDealGetString(t, DEAL_COMMENT)));
+         pExit[np]   = BT_EXITS - 1;
+         np++;
+         continue;
+      }
+      if(e != DEAL_ENTRY_OUT && e != DEAL_ENTRY_OUT_BY && e != DEAL_ENTRY_INOUT)
+         continue;
+      long pid = HistoryDealGetInteger(t, DEAL_POSITION_ID);
+      int  ix  = -1;
+      for(int q = np - 1; q >= 0; q--)
+      {
+         if(pId[q] == pid)
+         {
+            ix = q;
+            break;
+         }
+      }
+      if(ix < 0 || pOut[ix] > 0)
+         continue;
+      pNet[ix]    += DealNet(t);
+      pOutVol[ix] += HistoryDealGetDouble(t, DEAL_VOLUME);
+      if(pOutVol[ix] < pVol[ix] - 1e-8)
+         continue; // runner: sisa posisi masih berjalan
+      pOut[ix]  = (datetime)HistoryDealGetInteger(t, DEAL_TIME);
+      pExit[ix] = BtExitIdx(CloseReason(t, pNet[ix], (long)pOut[ix] - (long)pIn[ix]));
+   }
+
+   datetime from = (from0 > 0) ? from0 : ((np > 0) ? pIn[0] : to);
+   datetime mid  = (datetime)((long)from + ((long)to - (long)from) / 2);
+   double   acc[];
+   ArrayResize(acc, BT_GROUPS * BT_FIELDS);
+   ArrayInitialize(acc, 0.0);
+   double   sumR2 = 0.0;
+   int      open  = 0;
+   datetime dayT[];
+   double   dayNet[];
+   int      nd = 0;
+   for(int i = 0; i < np; i++)
+   {
+      if(pOut[i] <= 0)
+      {
+         open++;
+         continue;
+      }
+      double net = pNet[i];
+      double r   = net / pRisk[i];
+      sumR2 += r * r;
+      BtAdd(acc, BT_ALL, net, r);
+      BtAdd(acc, (pOut[i] < mid) ? BT_HALF : BT_HALF + 1, net, r);
+      if(pEng[i] >= 0 && pEng[i] < LEARN_ENG)
+         BtAdd(acc, BT_ENG + pEng[i], net, r);
+      BtAdd(acc, (pDir[i] > 0) ? BT_DIR : BT_DIR + 1, net, r);
+      BtAdd(acc, BT_EXIT + pExit[i], net, r);
+      datetime d = DayStart(pOut[i]);
+      int      k = nd - 1;
+      while(k >= 0 && dayT[k] != d)
+         k--;
+      if(k < 0)
+      {
+         ArrayResize(dayT, nd + 1, 64);
+         ArrayResize(dayNet, nd + 1, 64);
+         dayT[nd]   = d;
+         dayNet[nd] = 0.0;
+         k          = nd;
+         nd++;
+      }
+      dayNet[k] += net;
+   }
+   int    dWin = 0;
+   double best = 0.0, worst = 0.0;
+   for(int k = 0; k < nd; k++)
+   {
+      if(dayNet[k] > 0.0)
+         dWin++;
+      if(k == 0 || dayNet[k] > best)
+         best = dayNet[k];
+      if(k == 0 || dayNet[k] < worst)
+         worst = dayNet[k];
+   }
+
+   int    k0   = BT_ALL * BT_FIELDS;
+   double n    = acc[k0];
+   double wins = acc[k0 + 1];
+   double mean = (n > 0.0) ? acc[k0 + 3] / n : 0.0;
+   double sd   = (n >= 2.0) ? MathSqrt(MathMax(0.0, (sumR2 - n * mean * mean) / (n - 1.0))) : 0.0;
+
+   string j = "{\"ver\":" + JStr(EA_VERSION) + ",\"tag\":" + JStr(tag) + ",\"sym\":" + JStr(_Symbol);
+   j += ",\"tf\":" + JStr(TfName(Period())) + ",\"from\":" + IntegerToString((long)from) + ",\"to\":" + IntegerToString((long)to);
+   j += ",\"mid\":" + IntegerToString((long)mid) + ",\"dep\":" + JNum(dep, 2) + ",\"profit\":" + JNum(TesterStatistics(STAT_PROFIT), 2);
+   j += ",\"dd\":" + JNum(TesterStatistics(STAT_EQUITY_DDREL_PERCENT), 2) + ",\"bdd\":" + JNum(TesterStatistics(STAT_BALANCE_DDREL_PERCENT), 2);
+   j += ",\"open\":" + IntegerToString(open) + ",\"all\":" + BtGroup(acc, BT_ALL, "");
+   j += ",\"avgW\":" + ((wins > 0.0) ? JNum(acc[k0 + 4] / wins, 2) : "null");
+   j += ",\"avgL\":" + ((n - wins > 0.0) ? JNum(acc[k0 + 5] / (n - wins), 2) : "null");
+   j += ",\"sd\":" + ((n >= 2.0) ? JNum(sd, 3) : "null");
+   j += ",\"t\":" + ((sd > 1e-9) ? JNum(mean / (sd / MathSqrt(n)), 2) : "null");
+   j += ",\"days\":{\"trade\":" + IntegerToString(nd) + ",\"win\":" + IntegerToString(dWin) + ",\"week\":" + IntegerToString(BtWeekdays(from, to));
+   j += ",\"best\":" + ((nd > 0) ? JNum(best, 2) : "null") + ",\"worst\":" + ((nd > 0) ? JNum(worst, 2) : "null") + "}";
+   j += ",\"half\":[" + BtGroup(acc, BT_HALF, "") + "," + BtGroup(acc, BT_HALF + 1, "") + "],\"eng\":[";
+   for(int e = 0; e < LEARN_ENG; e++)
+      j += ((e > 0) ? "," : "") + BtGroup(acc, BT_ENG + e, gLCName[e]);
+   j += "],\"dir\":[" + BtGroup(acc, BT_DIR, "BUY") + "," + BtGroup(acc, BT_DIR + 1, "SELL") + "],\"exit\":[";
+   bool first = true;
+   for(int x = 0; x < BT_EXITS; x++)
+   {
+      if(acc[(BT_EXIT + x) * BT_FIELDS] <= 0.0)
+         continue;
+      j += (first ? "" : ",") + BtGroup(acc, BT_EXIT + x, BtExitName(x));
+      first = false;
+   }
+   j += "]" + BtInputsJson() + "}";
+   return j;
+}
+
+// Tulis ringkasan uji ke Common\Files\sgea_bt_<tag>.json (lewat file sementara, seperti status dashboard)
+void BtExport()
+{
+   if(!IsTester() || MQLInfoInteger(MQL_OPTIMIZATION))
+      return;
+   string tag  = BtSafeTag(InpBtTag);
+   string name = "sgea_bt_" + tag;
+   string js   = BtJson(tag, gStartTime, TimeCurrent());
+   int    h    = FileOpen(name + ".tmp", FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON, 0, CP_UTF8);
+   if(h == INVALID_HANDLE)
+   {
+      PrintFormat("Backtest %s: hasil tidak bisa ditulis ke Common\\Files (error %d)", tag, GetLastError());
+      return;
+   }
+   FileWriteString(h, js);
+   FileClose(h);
+   if(!FileMove(name + ".tmp", FILE_COMMON, name + ".json", FILE_REWRITE | FILE_COMMON))
+      PrintFormat("Backtest %s: %s.json tidak bisa disimpan (error %d)", tag, name, GetLastError());
+   else
+      PrintFormat("Backtest %s selesai: %.0f trade, net %.2f, PF %.2f. Hasil: Common\\Files\\%s.json", tag,
+                  TesterStatistics(STAT_TRADES), TesterStatistics(STAT_PROFIT), TesterStatistics(STAT_PROFIT_FACTOR), name);
+}
+
+//==================================================================
 // KUNCI INSTANCE
 // Mencegah EA yang sama berjalan dua kali di satu simbol, misalnya saat
 // MT5 dibuka ulang dan chart lama + chart startup sama-sama memuat EA.
@@ -4344,9 +4649,10 @@ void OnTimer()
       WriteStatusJson();
 }
 
-// Skor untuk optimasi di Strategy Tester (pilih "Custom max")
+// Akhir uji Strategy Tester: simpan ringkasan, lalu skor untuk optimasi (pilih "Custom max")
 double OnTester()
 {
+   BtExport(); // ringkasan untuk: sgea backtest hasil
    double trades = TesterStatistics(STAT_TRADES);
    if(trades < 30)
       return 0.0; // terlalu sedikit trade = hasil tidak bisa dipercaya
