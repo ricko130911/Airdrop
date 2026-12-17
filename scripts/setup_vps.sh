@@ -39,7 +39,7 @@ wait_for_apt() {
 }
 
 if [ "${SKIP_APT:-0}" != 1 ]; then
-  step "Memasang paket sistem (python3-venv, git)..."
+  step "Memasang paket sistem (python3-venv, git, cron)..."
   # needrestart on Ubuntu 22.04+ would otherwise stop at a full-screen prompt
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
   wait_for_apt
@@ -47,7 +47,7 @@ if [ "${SKIP_APT:-0}" != 1 ]; then
     || die "apt sedang dipakai proses lain. Tunggu beberapa menit, lalu ulangi: bash $REPO_DIR/scripts/setup_vps.sh"
   # the venv brings its own pip, so no python3-pip (its recommends pull in a whole compiler)
   apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends \
-    python3 python3-venv git ca-certificates >/dev/null
+    python3 python3-venv git ca-certificates cron >/dev/null
   ok "Paket sistem siap."
 fi
 
@@ -82,11 +82,12 @@ printf '\n%s╔═════════════════════�
 printf '║   probbot siap dipakai!          ║\n'
 printf '╚══════════════════════════════════╝%s\n' "$off"
 cat <<EOF
-  probbot          buka menu
-  probbot demo     cek mesin (data sintetis)
-  probbot jalan    unduh data + backtest di latar belakang
-  probbot pantau   dashboard live
-  probbot hasil    lihat hasil backtest
-Dari Termux: buat perintah 'bot' (PANDUAN_VPS_TERMUX.md, langkah 5).
+  probbot             buka menu
+  probbot cek         cek API Polymarket dulu (wajib sekali)
+  probbot jalan       unduh data + backtest di latar belakang
+  probbot pantau      dashboard live
+  probbot hasil       lihat hasil backtest
+  probbot jadwal on   riset otomatis tiap hari 03:00 WIB
+Dari Termux: buat perintah 'bot' dan 'botlive' (PANDUAN_VPS_TERMUX.md).
 ${yellow}Belum ganti password root? Ketik: passwd${off}
 EOF

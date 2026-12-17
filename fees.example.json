@@ -1,6 +1,7 @@
 {
-  "_catatan": "Koefisien feeRate per kategori BELUM terverifikasi dari docs resmi Polymarket. Angka di bawah berasal dari satu laporan pihak ketiga tentang perubahan 20 Nov 2026. Cek docs.polymarket.com, sesuaikan, lalu pakai dengan --fees.",
+  "_catatan": "Fee CADANGAN, hanya untuk pasar yang di Gamma tidak punya jadwal fee resmi (feesEnabled + feeSchedule). Pasar dengan jadwal resmi selalu memakai jadwalnya sendiri. Rumus: rate x (p x (1 - p))^exponent per share. Angka kategori di bawah berasal dari satu laporan pihak ketiga tentang perubahan 20 Nov 2026 dan BELUM terverifikasi. Salin jadi fees.json untuk dipakai.",
   "default": 0.05,
+  "exponent": 1,
   "categories": {
     "geopolitics": 0.0,
     "crypto": 0.01,

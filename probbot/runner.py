@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 PIPELINE_STEPS = (
+    ("cek", "Cek API Polymarket"),
     ("markets", "Unduh daftar pasar"),
     ("prices", "Unduh riwayat harga"),
     ("snapshots", "Buat snapshot"),
@@ -26,6 +27,10 @@ SYNTHETIC_STEPS = (
     ("snapshots", "Siapkan data sintetis"),
     ("backtest", "Backtest model"),
 )
+
+
+class PipelineStop(RuntimeError):
+    """A planned stop whose message is meant for the user as it is."""
 
 
 def home() -> Path:
@@ -182,7 +187,8 @@ def run_pipeline(base: Path, since: str, until: str, horizons=(24.0, 72.0), mode
     try:
         fee_file = Path(fees) if fees else base / "fees.json"
         schedule = FeeSchedule.from_json(fee_file) if fee_file.exists() else FeeSchedule()
-        log(f"Jadwal fee: default {schedule.default:g}, kategori {schedule.categories}")
+        log(f"Fee: jadwal resmi tiap pasar bila ada; cadangan rate {schedule.default:g}, "
+            f"eksponen {schedule.exponent:g}, kategori {schedule.categories}")
         cfg = BacktestConfig(fees=schedule)
         data_dir = base / "data"
         snapshots: dict[float, pd.DataFrame] = {}
@@ -193,6 +199,15 @@ def run_pipeline(base: Path, since: str, until: str, horizons=(24.0, 72.0), mode
                 snapshots[h] = make_synthetic(n=4000, seed=int(h), horizon_hours=h).assign(horizon_hours=h)
                 status.progress(i, len(horizons))
         else:
+            from .check import first_problem, ready, run_checks
+
+            status.step("cek")
+            log("Cek API Polymarket (parameter sama dengan riset)...")
+            checks = run_checks(since=since, until=until, min_volume=min_volume,
+                                on_check=lambda c: log(f"  [{c.state}] {c.name}: {c.detail}"))
+            if not ready(checks):
+                raise PipelineStop(f"Cek API gagal: {first_problem(checks)}. "
+                                   "Riset tidak dimulai; detail: probbot cek")
             status.step("markets", total=max_markets)
 
             def on_progress(phase: str, done: int, total: int | None) -> None:
@@ -229,5 +244,5 @@ def run_pipeline(base: Path, since: str, until: str, horizons=(24.0, 72.0), mode
         log("Selesai.")
         return runs
     except BaseException as exc:
-        status.fail(f"{type(exc).__name__}: {exc}")
+        status.fail(str(exc) if isinstance(exc, PipelineStop) else f"{type(exc).__name__}: {exc}")
         raise

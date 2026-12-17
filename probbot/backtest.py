@@ -12,14 +12,14 @@ import numpy as np
 import pandas as pd
 
 from .edge import CostModel, evaluate
-from .fees import FeeSchedule
+from .fees import FeeSchedule, fee_terms
 from .kelly import stake_size
 from .metrics import bootstrap_ratio_ci, brier, calibration_compare, log_loss
 
 DAY = 86_400
 TRADE_COLUMNS = [
     "open_ts", "settle_ts", "market_id", "event_id", "question", "category", "side",
-    "p_market", "p_model", "buy_price", "fee_per_share", "edge", "stake", "shares",
+    "p_market", "p_model", "buy_price", "fee_per_share", "fee_source", "edge", "stake", "shares",
     "win", "payout", "profit", "equity_before",
 ]
 
@@ -72,6 +72,18 @@ def walk_forward(snaps: pd.DataFrame, model, cfg: BacktestConfig) -> pd.DataFram
     return pd.concat(parts, ignore_index=True)
 
 
+def row_fees(rows: pd.DataFrame, fees: FeeSchedule) -> list[tuple[float, float, bool]]:
+    """(rate, exponent, is_official) per row: the market's own schedule when Gamma
+    listed one with fees enabled, otherwise the fallback schedule."""
+    n = len(rows)
+
+    def col(name):
+        return rows[name].tolist() if name in rows.columns else [None] * n
+
+    return [fee_terms(fees, cat, enabled, rate, exponent) for cat, enabled, rate, exponent
+            in zip(col("category"), col("fees_enabled"), col("fee_rate"), col("fee_exponent"), strict=True)]
+
+
 def simulate(preds: pd.DataFrame, cfg: BacktestConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Replay signals in time order with a shared bankroll.
 
@@ -93,9 +105,10 @@ def simulate(preds: pd.DataFrame, cfg: BacktestConfig) -> tuple[pd.DataFrame, pd
             exposure -= trades[i]["stake"]
             equity.append((settle_ts, cash + exposure))
 
-    for row in preds.itertuples(index=False):
+    rows = zip(preds.itertuples(index=False), row_fees(preds, cfg.fees), strict=True)
+    for row, (fee_rate, fee_exponent, official) in rows:
         settle_until(row.snapshot_ts)
-        signal = evaluate(row.p_model, row.p_market, cfg.fees.rate_for(row.category), cfg.costs)
+        signal = evaluate(row.p_model, row.p_market, fee_rate, cfg.costs, fee_exponent)
         if signal is None:
             continue
         total = cash + exposure
@@ -116,7 +129,8 @@ def simulate(preds: pd.DataFrame, cfg: BacktestConfig) -> tuple[pd.DataFrame, pd
             "open_ts": int(row.snapshot_ts), "settle_ts": settle_ts, "market_id": row.market_id,
             "event_id": row.event_id, "question": row.question, "category": row.category,
             "side": signal.side, "p_market": row.p_market, "p_model": row.p_model,
-            "buy_price": signal.buy_price, "fee_per_share": signal.fee_per_share, "edge": signal.edge,
+            "buy_price": signal.buy_price, "fee_per_share": signal.fee_per_share,
+            "fee_source": "resmi" if official else "default", "edge": signal.edge,
             "stake": stake, "shares": shares, "win": bool(win), "payout": payout,
             "profit": payout - stake, "equity_before": total,
         })
@@ -129,6 +143,8 @@ def simulate(preds: pd.DataFrame, cfg: BacktestConfig) -> tuple[pd.DataFrame, pd
 def summarize(evaluated: pd.DataFrame, trades: pd.DataFrame, equity: pd.DataFrame,
               cfg: BacktestConfig) -> dict:
     s: dict = {"n_eval": len(evaluated), "n_trades": len(trades), "bankroll": cfg.bankroll}
+    official = sum(1 for _, _, is_official in row_fees(evaluated, cfg.fees) if is_official)
+    s["fee_official_rows"], s["fee_default_rows"] = official, len(evaluated) - official
     nan_ci = (float("nan"), float("nan"))
     s["brier_diff_ci"], s["roi_ci"] = nan_ci, nan_ci
     if len(evaluated):
@@ -187,6 +203,7 @@ def run_backtest(snaps: pd.DataFrame, model, cfg: BacktestConfig | None = None) 
         "kelly_fraction": cfg.kelly_fraction, "max_position": cfg.max_position,
         "max_exposure": cfg.max_exposure, "bankroll": cfg.bankroll,
         "fee_default": cfg.fees.default, "fee_categories": dict(cfg.fees.categories),
+        "fee_exponent": cfg.fees.exponent,
         "fold_days": cfg.fold_days, "warmup_days": cfg.warmup_days,
         "resolution_lag_hours": cfg.resolution_lag_hours, "min_trades": cfg.min_trades,
     }

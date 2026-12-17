@@ -15,6 +15,8 @@ SNAPSHOT_COLUMNS = [
     "market_id", "event_id", "question", "category", "snapshot_ts",
     "end_ts", "close_ts", "p_market", "outcome", "volume",
 ]
+# Each market's official taker-fee schedule from Gamma, when it was listed.
+FEE_COLUMNS = ["fees_enabled", "fee_rate", "fee_exponent"]
 REQUIRED_COLUMNS = ["market_id", "snapshot_ts", "close_ts", "p_market", "outcome"]
 ID_DTYPES = {"market_id": str, "event_id": str, "token_id": str}
 
@@ -40,7 +42,7 @@ def clean_snapshots(df: pd.DataFrame) -> pd.DataFrame:
         df[col] = df[col].fillna("").astype(str)
     if "volume" not in df.columns:
         df["volume"] = np.nan
-    for col in ("snapshot_ts", "end_ts", "close_ts", "p_market", "outcome", "volume"):
+    for col in ("snapshot_ts", "end_ts", "close_ts", "p_market", "outcome", "volume", *FEE_COLUMNS):
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
     df["end_ts"] = df["end_ts"].fillna(df["close_ts"]) if "end_ts" in df.columns else df["close_ts"]
@@ -88,6 +90,6 @@ def build_snapshots(markets: pd.DataFrame, prices: pd.DataFrame, horizon_hours: 
     skips["harga_basi"] = int(stale.sum())
 
     out = merged[~no_price & ~stale].rename(columns={"p": "p_market"})
-    out = out[[c for c in SNAPSHOT_COLUMNS if c in out.columns]].copy()
+    out = out[[c for c in SNAPSHOT_COLUMNS + FEE_COLUMNS if c in out.columns]].copy()
     out["horizon_hours"] = horizon_hours
     return clean_snapshots(out), skips

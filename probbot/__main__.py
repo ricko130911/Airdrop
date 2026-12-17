@@ -1,7 +1,7 @@
 """Command line. Without a command it opens the interactive menu.
 
     python -m probbot                 # menu
-    python -m probbot jalan|pantau|hasil|status|stop|update|demo
+    python -m probbot cek|jalan|pantau|hasil|status|stop|update|demo|jadwal
     python -m probbot fetch|snapshots|backtest ...
 """
 from __future__ import annotations
@@ -93,15 +93,27 @@ def cmd_jalan(args, console, base) -> int:
 
 
 def cmd_pipeline(args, console, base) -> int:
-    runner.run_pipeline(base, args.since, args.until or app.yesterday(), horizons=args.horizons,
-                        models=args.models, max_markets=args.max_markets, min_volume=args.min_volume,
-                        fees=args.fees, synthetic=args.synthetic, log_path=args.log_path)
+    try:
+        runner.run_pipeline(base, args.since, args.until or app.yesterday(), horizons=args.horizons,
+                            models=args.models, max_markets=args.max_markets, min_volume=args.min_volume,
+                            fees=args.fees, synthetic=args.synthetic, log_path=args.log_path)
+    except runner.PipelineStop as exc:
+        print(exc)
+        return 2
     return 0
 
 
 def cmd_pantau(args, console, base) -> int:
-    app.watch(console, base)
+    app.watch(console, base, forever=args.terus)
     return 0
+
+
+def cmd_cek(args, console, base) -> int:
+    return 0 if app.check(console, args.since, args.until, args.min_volume) else 1
+
+
+def cmd_jadwal(args, console, base) -> int:
+    return 0 if app.show_schedule(console, base, args.aksi, args.jam) else 1
 
 
 def cmd_status(args, console, base) -> int:
@@ -149,7 +161,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pantau", action="store_true", help="langsung buka pantauan live")
     p.set_defaults(func=cmd_jalan)
 
-    sub.add_parser("pantau", help="pantau progres secara live").set_defaults(func=cmd_pantau)
+    p = sub.add_parser("pantau", help="pantau progres secara live")
+    p.add_argument("--terus", action="store_true",
+                   help="jangan pernah keluar: tunggu dan tampilkan riset berikutnya (untuk layar 24 jam)")
+    p.set_defaults(func=cmd_pantau)
+
+    p = sub.add_parser("cek", help="cek API Polymarket sungguhan sebelum riset (hanya membaca)")
+    p.add_argument("--since", default=app.DEFAULT_SINCE, help=f"sama seperti 'jalan' (default: {app.DEFAULT_SINCE})")
+    p.add_argument("--until", default=None, help="sama seperti 'jalan' (default: kemarin)")
+    p.add_argument("--min-volume", type=float, default=10_000, help="sama seperti 'jalan' (default: 10000)")
+    p.set_defaults(func=cmd_cek)
+
+    p = sub.add_parser("jadwal", help="riset otomatis tiap hari di VPS (cron): on, off, status")
+    p.add_argument("aksi", nargs="?", choices=["on", "off", "status"], default="status")
+    p.add_argument("--jam", default=None, help="jam WIB untuk 'on', format JJ:MM (default: 03:00)")
+    p.set_defaults(func=cmd_jadwal)
     sub.add_parser("status", help="ringkasan status proses").set_defaults(func=cmd_status)
 
     p = sub.add_parser("hasil", help="daftar hasil backtest, atau detail satu hasil")

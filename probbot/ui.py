@@ -32,13 +32,16 @@ OK, BAD, WARN, ACCENT = "green", "red", "yellow", "magenta"
 
 MENU = (
     ("1", "◈", "Demo mesin (data sintetis)"),
-    ("2", "▶", "Jalankan riset"),
-    ("3", "◉", "Pantau progres"),
-    ("4", "▦", "Lihat hasil"),
-    ("5", "■", "Hentikan proses"),
-    ("6", "↻", "Update dari GitHub"),
+    ("2", "✓", "Cek API Polymarket"),
+    ("3", "▶", "Jalankan riset"),
+    ("4", "◉", "Pantau progres"),
+    ("5", "▦", "Lihat hasil"),
+    ("6", "◷", "Jadwal harian (24 jam)"),
+    ("7", "■", "Hentikan proses"),
+    ("8", "↻", "Update dari GitHub"),
     ("0", "✕", "Keluar"),
 )
+CHECK_LOOK = {"lulus": ("✓", OK), "peringatan": ("!", WARN), "gagal": ("✗", BAD)}
 STATE_LOOK = {
     "berjalan": ("● BERJALAN", OK),
     "selesai": ("✓ SELESAI", OK),
@@ -232,6 +235,9 @@ def render_report(summary: dict, equity: pd.DataFrame | None = None,
     rules = Text(f"{cfg.get('kelly_fraction', 0.25):g}×Kelly · maks {cfg.get('max_position', 0.05):.0%}/posisi · "
                  f"slip {cfg.get('slippage', 0.01) * 100:g}¢ · margin {cfg.get('safety_margin', 0.02) * 100:g}¢",
                  style="dim")
+    if s.get("fee_official_rows") or s.get("fee_default_rows"):
+        rules.append(f"\nfee: resmi pasar {_ribuan(s.get('fee_official_rows', 0))} · "
+                     f"cadangan {_ribuan(s.get('fee_default_rows', 0))}", style="dim")
     if not s.get("n_trades"):
         body = Group(Text("Tidak ada peluang yang lolos syarat edge\n(fee + slippage + margin).", style=WARN), rules)
     else:
@@ -302,11 +308,15 @@ def render_results(runs: list[dict], numbered: bool = True) -> Panel:
 # --- live dashboard ------------------------------------------------------------
 
 def render_dashboard(status: dict | None, alive: bool, log_lines: list[str],
-                     now: float | None = None, width: int = 48) -> Group:
+                     now: float | None = None, width: int = 48, footer: str | None = None) -> Group:
+    """Pipeline state; ``footer`` (non-stop mode) replaces the closing hint."""
     now = now or time.time()
     if not status:
-        return Group(_panel(Text("Belum pernah dijalankan.\nPilih menu 2, atau ketik: probbot jalan", style="dim"),
-                            "◉ Pipeline", "cyan"))
+        parts = [_panel(Text("Belum pernah dijalankan.\nPilih menu 3, atau ketik: probbot jalan", style="dim"),
+                        "◉ Pipeline", "cyan")]
+        if footer:
+            parts.append(Text(footer, style="dim italic"))
+        return Group(*parts)
     state = status.get("state", "?")
     if state == "berjalan" and not alive:
         state = "terputus"
@@ -351,6 +361,33 @@ def render_dashboard(status: dict | None, alive: bool, log_lines: list[str],
         parts.append(_panel(log_text, "≡ Log terbaru", "grey50"))
     if status.get("runs"):
         parts.append(render_results(status["runs"], numbered=False))
-    if state == "berjalan":
+    if footer:
+        parts.append(Text(footer, style="dim italic"))
+    elif state == "berjalan":
         parts.append(Text("Ctrl+C = keluar (proses tetap jalan)", style="dim italic"))
     return Group(*parts)
+
+
+# --- API check -------------------------------------------------------------------
+
+def render_check(check) -> Table:
+    """One check result: icon, name, and the detail wrapped under the name."""
+    icon, color = CHECK_LOOK.get(check.state, ("?", "white"))
+    grid = Table.grid(padding=(0, 1))
+    grid.add_column(width=1, no_wrap=True)
+    grid.add_column()
+    grid.add_row(Text(icon, style=f"bold {color}"),
+                 Text.assemble((check.name, "bold"), ("\n" + check.detail, "dim")))
+    return grid
+
+
+def render_check_verdict(ok: bool, problem: str = "", warnings: int = 0) -> Panel:
+    if ok:
+        note = (f"\n{warnings} peringatan (!) tidak menghalangi riset." if warnings else "")
+        body = Text.assemble(("✓ SIAP", f"bold {OK}"),
+                             ("\nAPI Polymarket menjawab dan datanya cocok.", ""), (note, WARN),
+                             ("\nLanjut: ", ""), ("probbot jalan --pantau", "bold cyan"))
+    else:
+        body = Text.assemble(("✗ BELUM SIAP", f"bold {BAD}"), (f"\n{problem}", ""),
+                             ("\nJangan jalankan riset dulu. Kirim tangkapan layar ini ke Claude.", "dim"))
+    return Panel(body, border_style=OK if ok else BAD, box=box.DOUBLE, padding=(0, 1))

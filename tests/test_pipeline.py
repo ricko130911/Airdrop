@@ -1,14 +1,18 @@
 import json
 
-import numpy as np
 import pandas as pd
 import pytest
+import requests
 
 from probbot.__main__ import main
 from probbot.backtest import BacktestConfig, run_backtest, walk_forward
 from probbot.data import build_snapshots, load_snapshots
+from probbot.fees import FeeSchedule
 from probbot.models import MarketModel, RecalibrationModel
-from probbot.polymarket import parse_market, parse_price_history, run_fetch
+from probbot.polymarket import (
+    HistoryFetcher, data_api_history, describe_error, iter_closed_markets, parse_market, parse_price_history,
+    run_fetch,
+)
 from probbot.synthetic import make_synthetic
 
 H = 3600
@@ -107,7 +111,7 @@ def test_bankroll_accounting_and_caps():
     assert (trades["stake"] >= cfg.min_stake).all()
 
 
-# --- polymarket parsing (fixtures shaped like the public Gamma/CLOB APIs) ------
+# --- polymarket (fixtures shaped like the official SDK's wire schemas) -----------
 
 RAW = {
     "id": "12345",
@@ -115,13 +119,18 @@ RAW = {
     "conditionId": "0xabc",
     "startDate": "2025-05-01T00:00:00Z",
     "endDate": "2025-05-10T12:00:00Z",
-    "closedTime": "2025-05-10 13:05:00+00",
+    "closedTime": "2025-05-10 13:05:00+00",  # Postgres text, as Gamma sends it
     "outcomes": "[\"Yes\", \"No\"]",
     "outcomePrices": "[\"1\", \"0\"]",
     "clobTokenIds": "[\"111\", \"222\"]",
     "volumeNum": 25000.5,
     "category": "Weather",
     "events": [{"id": 999, "title": "Jakarta weather"}],
+    "version": "v1",
+    "umaResolutionStatus": "resolved",
+    "feesEnabled": True,
+    "feeType": "taker",
+    "feeSchedule": {"exponent": 1, "rate": "0.03", "takerOnly": True, "rebateRate": "0.2"},
 }
 
 
@@ -132,9 +141,29 @@ def test_parse_resolved_market():
     assert rec["event_id"] == "999" and rec["category"] == "weather"
     assert rec["end_ts"] == int(pd.Timestamp("2025-05-10T12:00:00Z").timestamp())
     assert rec["close_ts"] == int(pd.Timestamp("2025-05-10T13:05:00Z").timestamp())
+    assert (rec["version"], rec["fees_enabled"], rec["fee_rate"], rec["fee_exponent"]) == ("v1", 1, 0.03, 1.0)
 
     rec_no, _ = parse_market({**RAW, "outcomePrices": ["0", "1"]})  # list instead of JSON text
     assert rec_no["outcome"] == 0
+    rec_str, _ = parse_market({**RAW, "volumeNum": "1234.5"})  # decimal string
+    assert rec_str["volume"] == 1234.5
+
+
+def test_parse_v2_market_uses_position_ids():
+    v2 = {**RAW, "version": "v2", "clobTokenIds": None, "positionIds": "[\"9001\", \"9002\"]",
+          "umaResolutionStatus": None, "resolutionStatus": "resolved"}
+    rec, reason = parse_market(v2)
+    assert reason == "ok" and rec["token_id"] == "9001" and rec["version"] == "v2"
+
+
+def test_parse_fee_variants():
+    legacy, _ = parse_market({**RAW, "feeSchedule": None, "feeRate": "0.25", "feeExponent": 2})
+    assert (legacy["fee_rate"], legacy["fee_exponent"]) == (0.25, 2.0)
+    off, _ = parse_market({**RAW, "feesEnabled": False})
+    assert off["fees_enabled"] == 0
+    bare = {k: v for k, v in RAW.items() if not k.startswith("fee")}
+    none, _ = parse_market(bare)
+    assert none["fees_enabled"] is None and none["fee_rate"] is None
 
 
 def test_parse_skips_unusable_markets():
@@ -142,40 +171,176 @@ def test_parse_skips_unusable_markets():
     three = {**RAW, "outcomes": "[\"A\", \"B\", \"C\"]"}
     assert parse_market(three) == (None, "bukan_biner")
     assert parse_market({**RAW, "endDate": None}) == (None, "tanpa_end_date")
+    assert parse_market({**RAW, "clobTokenIds": None}) == (None, "tanpa_token")
+    assert parse_market({**RAW, "umaResolutionStatus": "proposed"}) == (None, "resolusi_belum_final")
+    assert parse_market({**RAW, "resolutionStatus": "active"}) == (None, "resolusi_belum_final")
     rec, _ = parse_market({**RAW, "closedTime": None})
     assert rec["close_ts"] == rec["end_ts"]
 
 
-def test_parse_price_history():
-    payload = {"history": [{"t": 2, "p": "0.5"}, {"t": 1, "p": 0.4}, {"bad": 1}]}
-    assert parse_price_history(payload) == [(1, 0.4), (2, 0.5)]
-    assert parse_price_history({}) == []
+def test_parse_price_history_both_shapes():
+    legacy = {"history": [{"t": 2, "p": "0.5"}, {"t": 1, "p": 0.4}, {"bad": 1}]}
+    assert parse_price_history(legacy) == [(1, 0.4), (2, 0.5)]
+    data_api = {"data": [{"timestamp": 1_700_000_000, "price": "0.61", "resolution_seconds": 3600},
+                         {"timestamp": 1_699_990_000_000, "price": 0.6, "resolution_seconds": 0},
+                         {"timestamp": 1_700_000_100, "price": "7", "resolution_seconds": 0}],
+                "pagination": {"limit": 10000, "offset": 0, "has_more": False, "next_cursor": None}}
+    assert parse_price_history(data_api) == [(1_699_990_000, 0.6), (1_700_000_000, 0.61)]
+    assert parse_price_history({}) == [] == parse_price_history(None)
+
+
+def http_error(url, status):
+    resp = requests.Response()
+    resp.status_code, resp.url, resp._content = status, url, b'{"error": "nope"}'
+    return requests.HTTPError(f"{status} for {url}", response=resp)
+
+
+def test_describe_error_is_short_and_names_the_host():
+    url = "https://gamma-api.polymarket.com/markets/keyset?closed=true"
+    req = requests.Request("GET", url).prepare()
+    dns = requests.exceptions.ConnectionError(
+        "HTTPSConnectionPool(host='gamma-api.polymarket.com', port=443): Max retries exceeded "
+        "(Caused by NameResolutionError(\"Failed to resolve\"))", request=req)
+    assert describe_error(dns) == ("tidak bisa terhubung ke gamma-api.polymarket.com (NameResolutionError); "
+                                   "cek internet/DNS VPS")
+    slow = requests.exceptions.ConnectTimeout("timed out", request=req)  # also a ConnectionError
+    assert describe_error(slow).startswith("gamma-api.polymarket.com tidak menjawab tepat waktu")
+    ssl = requests.exceptions.SSLError("certificate verify failed", request=req)
+    assert "SSL" in describe_error(ssl) and "date" in describe_error(ssl)
+    assert describe_error(requests.exceptions.ConnectionError("boom")).startswith(
+        "tidak bisa terhubung ke server Polymarket (ConnectionError)")
+
+    page = http_error(url, 403)
+    page.response._content = b"<!DOCTYPE html><html>blocked</html>"
+    assert describe_error(page) == "HTTP 403 (akses ditolak server)"  # no HTML soup on the screen
+    assert describe_error(http_error(url, 503)) == 'HTTP 503 (server sedang bermasalah): {"error": "nope"}'
+    assert describe_error(http_error(url, 418)) == 'HTTP 418: {"error": "nope"}'
+    assert describe_error(ValueError("x")) == "ValueError: x"
 
 
 class FakeClient:
-    """Answers like the public APIs; counts price-history calls."""
+    """Answers like the official endpoints and records every call.
 
-    def __init__(self, markets):
-        self.markets, self.history_calls = markets, 0
+    ``gone`` lists paths that answer 404; ``reject(path, params)`` returning True
+    makes a call answer 400; ``points(start, end)`` gives the price points of one
+    token; ``history_page`` splits Data API answers into pages.
+    """
+
+    def __init__(self, markets, page_size=2, gone=(), reject=None, points=None, history_page=10_000):
+        self.markets, self.page_size, self.gone = markets, page_size, set(gone)
+        self.reject = reject or (lambda path, params: False)
+        self.points = points or (lambda lo, hi: [(hi - 30 * H, 0.6), (hi - 25 * H, 0.65)])
+        self.history_page, self.calls = history_page, []
+
+    def paths(self, path):
+        return [params for p, params in self.calls if p == path]
 
     def get_json(self, url, params=None):
-        if url.endswith("/markets"):
-            return self.markets if params["offset"] == 0 else []
-        self.history_calls += 1
-        end = params["endTs"]
-        return {"history": [{"t": end - 30 * H, "p": 0.6}, {"t": end - 25 * H, "p": 0.65}]}
+        params = dict(params or {})
+        path = url.split(".polymarket.com", 1)[1]
+        self.calls.append((path, params))
+        if path in self.gone:
+            raise http_error(url, 404)
+        if self.reject(path, params):
+            raise http_error(url, 400)
+        if path == "/markets/keyset":
+            start = int(params.get("after_cursor") or 0)
+            stop = start + self.page_size
+            more = {"next_cursor": str(stop)} if stop < len(self.markets) else {}
+            return {"markets": self.markets[start:stop], **more}
+        if path == "/markets":
+            return self.markets[params["offset"]:params["offset"] + self.page_size]
+        if path == "/v2/prices-history":
+            pts = [(t, p) for t, p in self.points(params["start"], params["end"])
+                   if params["start"] <= t <= params["end"]]
+            offset = int(params.get("cursor") or 0)
+            page = pts[offset:offset + self.history_page]
+            more = offset + self.history_page < len(pts)
+            return {"data": [{"timestamp": t, "price": str(p), "resolution_seconds": 3600} for t, p in page],
+                    "pagination": {"limit": params["limit"], "offset": offset, "has_more": more,
+                                   "next_cursor": str(offset + self.history_page) if more else None}}
+        if path == "/prices-history":
+            hi = params.get("endTs", 10 ** 10)
+            return {"history": [{"t": t, "p": p} for t, p in self.points(params.get("startTs", 0), hi)]}
+        if path.startswith("/clob-markets/"):
+            return {"fd": {"r": 0.03, "e": 1}, "mts": 0.01, "t": [{"t": "111", "o": "Yes"}, {"t": "222", "o": "No"}]}
+        raise AssertionError(f"unexpected call {path}")
+
+
+def markets_named(*ids):
+    return [{**RAW, "id": i, "clobTokenIds": f"[\"t{i}\", \"n{i}\"]"} for i in ids]
+
+
+def test_keyset_listing_follows_cursor_with_official_params():
+    client = FakeClient(markets_named("1", "2", "3", "4", "5"), page_size=2)
+    got = [m["id"] for m in iter_closed_markets(client, "2025-05-01", "2025-05-31", 10_000)]
+    assert got == ["1", "2", "3", "4", "5"]
+    calls = client.paths("/markets/keyset")
+    assert len(calls) == 3 and not client.paths("/markets")
+    first = calls[0]
+    assert first["closed"] == "true" and first["version"] == ["v1", "v2"]
+    assert first["end_date_min"] == "2025-05-01T00:00:00Z" and first["end_date_max"] == "2025-05-31T23:59:59Z"
+    assert first["volume_num_min"] == 10_000 and first["order"] == "volumeNum" and first["ascending"] == "false"
+    assert "after_cursor" not in first and [c["after_cursor"] for c in calls[1:]] == ["2", "4"]
+
+
+def test_listing_falls_back_step_by_step():
+    no_version = FakeClient(markets_named("1"), reject=lambda path, params: "version" in params)
+    assert [m["id"] for m in iter_closed_markets(no_version, "2025-05-01", "2025-05-31", 1)] == ["1"]
+    assert "version" not in no_version.paths("/markets/keyset")[-1]
+
+    no_order = FakeClient(markets_named("1"), reject=lambda path, params: "order" in params)
+    assert [m["id"] for m in iter_closed_markets(no_order, "2025-05-01", "2025-05-31", 1)] == ["1"]
+
+    legacy = FakeClient(markets_named("1", "2", "3"), gone={"/markets/keyset"})
+    assert [m["id"] for m in iter_closed_markets(legacy, "2025-05-01", "2025-05-31", 1)] == ["1", "2", "3"]
+    assert [c["offset"] for c in legacy.paths("/markets")] == [0, 2, 3]
+
+    broken = FakeClient(markets_named("1"), gone={"/markets/keyset", "/markets"})
+    with pytest.raises(requests.HTTPError):
+        list(iter_closed_markets(broken, "2025-05-01", "2025-05-31", 1))
+
+
+def test_data_api_history_splits_windows_and_follows_pages():
+    end = 1_750_000_000
+    start = end - 30 * 86_400
+    hourly = lambda lo, hi: [(t, 0.5) for t in range(start, end + 1, 3600)]  # noqa: E731
+    client = FakeClient([], points=hourly, history_page=100)
+    history = data_api_history(client, "t1", start, end)
+    assert [t for t, _ in history] == list(range(start, end + 1, 3600))
+    calls = client.paths("/v2/prices-history")
+    windows = sorted({(c["start"], c["end"]) for c in calls})
+    assert len(windows) == 3 and all(hi - lo <= 15 * 86_400 for lo, hi in windows)
+    assert windows[0][0] == start and windows[-1][1] == end
+    assert all(b[0] == a[1] + 1 for a, b in zip(windows, windows[1:]))  # no gaps, no overlap
+    assert any("cursor" in c for c in calls) and all(c["token_id"] == "t1" for c in calls)
+
+
+def test_history_falls_back_to_clob_and_stops_asking_data_api():
+    logs = []
+    client = FakeClient([], gone={"/v2/prices-history"})
+    fetcher = HistoryFetcher(client, log=logs.append)
+    end = 1_750_000_000
+    assert fetcher.fetch("t1", end - 86_400 * 3, end) == [(end - 30 * H, 0.6), (end - 25 * H, 0.65)]
+    assert fetcher.fetch("t2", end - 86_400 * 3, end)
+    assert len(client.paths("/v2/prices-history")) == 1  # never asked again after the 404
+    assert fetcher.sources == {"clob": 2} and any("data-api" in line for line in logs)
+    assert fetcher.fetch("t3", end, end - 10) == [] and fetcher.sources["jendela_kosong"] == 1
 
 
 def test_fetch_then_snapshots_end_to_end(tmp_path):
-    second = {**RAW, "id": "777", "outcomePrices": "[\"0\", \"1\"]", "clobTokenIds": "[\"333\", \"444\"]"}
+    second = {**RAW, "id": "777", "outcomePrices": "[\"0\", \"1\"]", "clobTokenIds": "[\"333\", \"444\"]",
+              "feesEnabled": False}
     short = {**RAW, "id": "888", "startDate": "2025-05-10T00:00:00Z"}  # 12h market: filtered out
     client = FakeClient([RAW, second, short])
     summary = run_fetch(tmp_path, "2025-05-01", "2025-05-31", client=client, log=lambda *_: None)
     assert summary["markets"] == 2 and summary["skips"] == {"durasi_terlalu_pendek": 1}
-    assert client.history_calls == 2
+    assert summary["sources"] == {"data-api": 2}
+    assert summary["fees"] == {"resmi": 1, "fee_nonaktif": 1}
+    assert len(client.paths("/v2/prices-history")) == 2 and not client.paths("/prices-history")
 
     run_fetch(tmp_path, "2025-05-01", "2025-05-31", client=client, log=lambda *_: None)
-    assert client.history_calls == 2  # resumed: nothing fetched twice
+    assert len(client.paths("/v2/prices-history")) == 2  # resumed: nothing fetched twice
 
     with pytest.raises(ValueError):
         run_fetch(tmp_path, "2025-31-01", "2025-05-31", client=client, log=lambda *_: None)
@@ -186,6 +351,111 @@ def test_fetch_then_snapshots_end_to_end(tmp_path):
     snaps, _ = build_snapshots(markets, prices, horizon_hours=24)
     assert sorted(snaps["market_id"]) == ["12345", "777"]
     assert set(snaps["p_market"]) == {0.65}
+    fees = snaps.set_index("market_id")
+    assert fees.loc["12345", "fee_rate"] == 0.03 and fees.loc["12345", "fees_enabled"] == 1
+    assert fees.loc["777", "fees_enabled"] == 0
+
+
+def test_backtest_uses_official_fee_columns():
+    snaps = make_synthetic(n=4000, bias=0.6, seed=7)
+    cfg = BacktestConfig(n_boot=100, fees=FeeSchedule(default=0.9, categories={}))
+    fallback = run_backtest(snaps, RecalibrationModel(), cfg)
+    official = run_backtest(snaps.assign(fees_enabled=1, fee_rate=0.0, fee_exponent=1.0),
+                            RecalibrationModel(), cfg)
+    assert official.summary["fee_official_rows"] == official.summary["n_eval"] > 0
+    assert fallback.summary["fee_official_rows"] == 0
+    assert (official.trades["fee_per_share"] == 0).all() and (official.trades["fee_source"] == "resmi").all()
+    assert official.summary["n_trades"] > fallback.summary["n_trades"]
+
+
+# --- probbot cek (live API check) ------------------------------------------------
+
+def check_markets(n=10):
+    return [{**RAW, "id": str(i), "clobTokenIds": f"[\"y{i}\", \"n{i}\"]", "volumeNum": 90_000 - i,
+             "conditionId": f"0x{i:064x}"} for i in range(n)]
+
+
+def run_check(client):
+    from probbot.check import run_checks
+
+    return {c.name: c for c in run_checks(client, since="2025-05-01", until="2025-05-31")}
+
+
+def test_check_passes_when_everything_matches():
+    from probbot.check import PASS, ready
+
+    checks = run_check(FakeClient(check_markets(), page_size=100))
+    assert {name: c.state for name, c in checks.items()} == {
+        "Daftar pasar (Gamma)": PASS, "Baca data pasar": PASS, "Jadwal fee per pasar": PASS,
+        "Fee Gamma = fee order CLOB": PASS, "Riwayat harga (Data API, resmi)": PASS,
+        "Riwayat harga (CLOB, cadangan)": PASS, "Token YES cocok dengan hasil": PASS, "Snapshot 24 jam": PASS,
+    }
+    assert ready(list(checks.values()))
+    assert "keyset v1+v2" in checks["Daftar pasar (Gamma)"].detail
+    assert "0.03^1" in checks["Jadwal fee per pasar"].detail
+
+
+def test_check_catches_inverted_yes_token():
+    from probbot.check import FAIL, first_problem, ready
+
+    checks = run_check(FakeClient(check_markets(), page_size=100,
+                                  points=lambda lo, hi: [(hi - 30 * H, 0.2), (hi - 25 * H, 0.1)]))
+    assert checks["Token YES cocok dengan hasil"].state == FAIL
+    assert not ready(list(checks.values()))
+    assert first_problem(list(checks.values())).startswith("Token YES")
+
+
+def test_check_uses_fallbacks_without_failing():
+    from probbot.check import PASS, WARN, ready
+
+    client = FakeClient(check_markets(), page_size=100, gone={"/v2/prices-history"},
+                        reject=lambda path, params: "version" in params)
+    checks = run_check(client)
+    assert checks["Daftar pasar (Gamma)"].state == WARN and "cadangan" in checks["Daftar pasar (Gamma)"].detail
+    assert checks["Riwayat harga (Data API, resmi)"].state == WARN  # CLOB still delivers
+    assert "cadangan CLOB" in checks["Riwayat harga (Data API, resmi)"].detail
+    assert checks["Riwayat harga (CLOB, cadangan)"].state == PASS
+    assert ready(list(checks.values()))
+
+
+def test_check_rejects_bad_dates_without_calling_the_api():
+    from probbot.check import run_checks
+
+    client = FakeClient(check_markets())
+    checks = run_checks(client, since="2025-13-01", until="2025-05-31")
+    assert [c.name for c in checks] == ["Tanggal"] and not client.calls
+    assert main(["cek", "--since", "2025-06-01", "--until", "2025-01-01"]) == 1
+
+
+def test_repeated_cursors_do_not_loop():
+    class StuckClient(FakeClient):
+        def get_json(self, url, params=None):
+            self.calls.append((url.split(".polymarket.com", 1)[1], dict(params or {})))
+            if url.endswith("/markets/keyset"):
+                return {"markets": [{**RAW, "id": str(len(self.calls))}], "next_cursor": "same"}
+            return {"data": [{"timestamp": 1_700_000_000, "price": "0.5", "resolution_seconds": 0}],
+                    "pagination": {"limit": 10, "offset": 0, "has_more": True, "next_cursor": "same"}}
+
+    client = StuckClient([])
+    assert len(list(iter_closed_markets(client, "2025-05-01", "2025-05-31", 1))) == 2
+    assert data_api_history(client, "t", 1_699_999_000, 1_700_001_000) == [(1_700_000_000, 0.5)]
+    assert len(client.calls) == 4  # two keyset pages, two history pages, then stop
+
+
+def test_check_fails_clearly_when_polymarket_is_unreachable():
+    from probbot.check import ready
+
+    checks = run_check(FakeClient(check_markets(), gone={"/markets/keyset", "/markets"}))
+    assert list(checks) == ["Daftar pasar (Gamma)"]
+    assert "HTTP 404" in checks["Daftar pasar (Gamma)"].detail
+    assert not ready(list(checks.values()))
+
+    both_down = FakeClient(check_markets(), page_size=100, gone={"/v2/prices-history", "/prices-history"})
+    checks = run_check(both_down)
+    assert not ready(list(checks.values()))
+    assert checks["Riwayat harga (Data API, resmi)"].critical
+    assert checks["Riwayat harga (Data API, resmi)"].state == "gagal"
+    assert "Token YES cocok dengan hasil" not in checks
 
 
 # --- CLI -----------------------------------------------------------------------

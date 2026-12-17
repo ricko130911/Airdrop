@@ -22,6 +22,9 @@ memakai ¼ Kelly. Sebelum ada uang sungguhan, model harus **lulus backtest**.
 ### Cara kerja
 
 1. `fetch`: unduh pasar biner yang sudah resolve beserta riwayat harganya (API publik, read-only).
+   Caranya mengikuti SDK resmi Polymarket (`@polymarket/client`, Desember 2026): daftar pasar
+   lewat Gamma `/markets/keyset`, riwayat harga lewat Data API `/v2/prices-history`. Endpoint
+   lama (`/markets` dan CLOB `/prices-history`) dipakai otomatis sebagai cadangan.
 2. `snapshots`: ambil harga tiap pasar X jam sebelum endDate terjadwal (default 24 jam).
 3. `backtest`: uji secara walk-forward. Model dilatih hanya dengan pasar yang hasilnya sudah
    publik sebelum periode uji, lalu memprediksi periode berikutnya, jadi tidak ada bocoran
@@ -33,7 +36,9 @@ memakai ¼ Kelly. Sebelum ada uang sungguhan, model harus **lulus backtest**.
 - Beli NO: edge = (1 − P_model) − (harga NO + slippage + fee)
 
 Bot masuk hanya kalau edge terbaik lebih besar dari margin (default 2¢). Fee taker per share
-= feeRate × p × (1 − p): paling mahal di harga 50¢, hampir nol di dekat 1¢/99¢.
+= rate × (p × (1 − p))^eksponen, rumus yang sama dengan klien resmi Polymarket: paling mahal
+di harga 50¢, hampir nol di dekat 1¢/99¢. `rate` dan `eksponen` diambil dari jadwal fee
+tiap pasar (lihat bagian Fee).
 
 **Ukuran posisi (¼ Kelly).** Untuk kontrak seharga c (termasuk fee) yang membayar $1 dengan
 peluang p, Kelly penuh adalah f* = (p − c) / (1 − c). probbot memakai ¼ × f*, dengan batas
@@ -88,22 +93,26 @@ python -m probbot        # di VPS setelah setup: cukup ketik probbot
 |---|---|
 | `menu` | menu interaktif (default kalau tanpa perintah) |
 | `demo` | uji mesin dengan data SINTETIS, 3 skenario (`--lengkap` untuk laporan penuh) |
+| `cek` | panggil API Polymarket sungguhan dengan parameter yang sama seperti riset, lalu tampilkan ✓/!/✗ per bagian |
 | `jalan` | unduh data + backtest semua model di latar belakang (`--pantau` untuk langsung memantau) |
-| `pantau` | dashboard live |
+| `pantau` | dashboard live (`--terus` = tidak pernah keluar, ikut menampilkan riset berikutnya) |
+| `jadwal on\|off` | riset otomatis tiap hari lewat cron di VPS (`--jam 03:00`, waktu WIB) |
 | `status` | ringkasan status proses |
 | `hasil [nama]` | daftar hasil, atau detail satu hasil |
 | `stop` | hentikan proses latar belakang |
 | `update` | ambil versi terbaru dari GitHub |
 
 `jalan` berjalan di latar belakang dengan log di `logs/`, jadi tetap jalan walaupun
-koneksi SSH putus. Default-nya: pasar yang berakhir sejak 2025-06-01 sampai kemarin,
-maksimal 3000 pasar dengan volume minimal $10.000, horizon 24 dan 72 jam, model `recalib`
-dan `binned`. Hasilnya tersimpan di `results/<model>_<horizon>h/`.
+koneksi SSH putus. Langkah pertamanya adalah `cek`: kalau API tidak menjawab atau datanya
+tidak cocok (misalnya token YES tertukar), riset dihentikan sebelum mengunduh.
+Default-nya: pasar yang berakhir sejak 2025-06-01 sampai kemarin, maksimal 3000 pasar
+dengan volume minimal $10.000, horizon 24 dan 72 jam, model `recalib` dan `binned`.
+Hasilnya tersimpan di `results/<model>_<horizon>h/`.
 
 **Langkah manual**, kalau mau mengatur sendiri:
 
 ```bash
-# 1. unduh data (butuh akses ke gamma-api.polymarket.com dan clob.polymarket.com)
+# 1. unduh data (butuh akses ke gamma-api, data-api, dan clob.polymarket.com)
 python -m probbot fetch --since 2025-06-01 --until 2026-11-30 --out data
 
 # 2. snapshot 24 jam sebelum endDate
@@ -143,18 +152,25 @@ kosong berarti tidak trade.
 
 ### Fee
 
-Default-nya sengaja konservatif: 0,05 untuk semua kategori, geopolitik 0. Salin
-`fees.example.json` menjadi `fees.json`, sesuaikan dengan docs resmi, lalu pakai dengan
-`--fees fees.json`. Perintah `jalan` otomatis memakai `fees.json` di folder repo kalau file
-itu ada. Backtest menerapkan jadwal fee **sekarang** ke data lama (dulu fee lebih rendah atau nol).
-Ini disengaja, karena trading ke depan akan kena fee yang sekarang.
+Setiap pasar di Gamma membawa `feesEnabled` dan `feeSchedule = {rate, exponent, takerOnly,
+rebateRate}`. Backtest memakai jadwal resmi itu untuk pasar yang fee-nya aktif, dengan rumus
+resmi di atas. Laporan menulis berapa snapshot yang memakai fee resmi dan berapa yang memakai
+cadangan.
+
+Pasar yang fee-nya nonaktif atau tidak punya info fee diberi **fee cadangan** yang sengaja
+konservatif: rate 0,05 dengan eksponen 1 untuk semua kategori, geopolitik 0. Alasannya, pasar
+lama dulu bebas fee, sedangkan pasar baru sejenis bisa kena fee, dan trading ke depan akan kena
+fee yang berlaku sekarang. Salin `fees.example.json` menjadi `fees.json` untuk mengubah
+cadangan ini (`default`, `exponent`, `categories`). Perintah `jalan` otomatis memakai
+`fees.json` di folder repo kalau file itu ada.
 
 ### Keterbatasan
 
-- Perintah `fetch` ditulis berdasarkan format API publik Polymarket per pertengahan 2025 dan
-  **belum dites live**, karena environment pengembangan memblokir host Polymarket. Periksa
-  ringkasan "dilewati" yang dicetak saat `fetch` dan `snapshots`.
-- Koefisien fee per kategori belum terverifikasi dari docs resmi.
+- Kode unduh data dicocokkan dengan sumber SDK resmi Polymarket, tapi **belum dites live**
+  karena environment pengembangan memblokir host Polymarket. Karena itu jalankan `cek` dulu
+  di VPS, dan periksa ringkasan "dilewati" yang dicetak saat `fetch` dan `snapshots`.
+- Koefisien fee cadangan per kategori belum terverifikasi dari docs resmi. Jadwal fee resmi
+  per pasar dari Gamma dipakai bila tersedia.
 - Harga dari `prices-history` adalah harga transaksi atau harga tengah, bukan harga ask.
   Spread diwakili oleh `--slippage`.
 - Pasar dengan banyak outcome (misalnya "siapa juaranya") diperlakukan sebagai beberapa

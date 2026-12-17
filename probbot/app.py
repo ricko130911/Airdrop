@@ -115,26 +115,107 @@ def start(console: Console, base: Path, since: str, until: str, max_markets: int
     return True
 
 
-def watch(console: Console, base: Path, refresh: float = 1.0) -> None:
+class _ScheduleNote:
+    """The daily-schedule line for the non-stop dashboard, re-read once a minute."""
+
+    def __init__(self):
+        self.text, self.read_at = "", 0.0
+
+    def __call__(self) -> str:
+        from . import schedule
+
+        if time.time() - self.read_at > 60:
+            try:
+                self.text = schedule.describe(schedule.current())
+            except schedule.ScheduleError as exc:
+                self.text = str(exc)
+            self.read_at = time.time()
+        return f"◷ {self.text}\nCtrl+C = keluar · bot tetap jalan di VPS"
+
+
+def watch(console: Console, base: Path, refresh: float = 1.0, forever: bool = False,
+          idle_refresh: float = 5.0) -> None:
+    """Live dashboard. Returns when the run ends, or only on Ctrl+C with ``forever``,
+    picking up each new run (such as the daily scheduled one) by itself."""
+    note = _ScheduleNote() if forever else None
+
     def frame():
         status = runner.read_status(base)
         alive = runner.running_pid(base) is not None
-        return ui.render_dashboard(status, alive, tail_log(status), width=console.width), alive
+        return ui.render_dashboard(status, alive, tail_log(status), width=console.width,
+                                   footer=note() if note else None), alive
 
     renderable, alive = frame()
-    if not alive:
+    if not alive and not forever:
         console.print(renderable)
         return
     try:
         with Live(renderable, console=console, refresh_per_second=4, screen=True, transient=True) as live:
-            while alive:
-                time.sleep(refresh)
+            while alive or forever:
+                time.sleep(refresh if alive else idle_refresh)
                 renderable, alive = frame()
                 live.update(renderable)
     except KeyboardInterrupt:
         console.print(Text("Keluar dari pantauan. Proses tetap berjalan di VPS.", style="dim"))
         return
     console.print(frame()[0])
+
+
+def check(console: Console, since: str = DEFAULT_SINCE, until: str | None = None,
+          min_volume: float = 10_000) -> bool:
+    """Run the live API check with the same parameters as the research."""
+    from .check import first_problem, ready, run_checks
+
+    console.print(ui._panel(Text("Memanggil API Polymarket sungguhan dengan parameter yang sama "
+                                 "seperti riset. Hanya membaca data publik, ±30 detik.", style="dim"),
+                            "✓ Cek API Polymarket", "cyan"))
+    with console.status("[cyan]Mengecek...", spinner="dots"):
+        checks = run_checks(since=since, until=until or yesterday(), min_volume=min_volume,
+                            on_check=lambda c: console.print(ui.render_check(c)))
+    ok = ready(checks)
+    warnings = sum(c.state != "lulus" for c in checks)
+    console.print(ui.render_check_verdict(ok, first_problem(checks), warnings))
+    return ok
+
+
+def show_schedule(console: Console, base: Path, action: str = "status", at: str | None = None) -> bool:
+    from . import schedule
+
+    try:
+        if action == "on":
+            entry = schedule.enable(base, at or schedule.DEFAULT_TIME)
+            console.print(Text(f"✓ {schedule.describe(entry)}", style="bold green"))
+            console.print(Text(f"Log jadwal: {base / 'logs' / 'jadwal.log'}", style="dim"))
+        elif action == "off":
+            removed = schedule.disable()
+            console.print(Text("■ Riset otomatis harian dimatikan." if removed else "Jadwal memang sudah mati.",
+                               style="yellow" if removed else "dim"))
+        else:
+            console.print(Text(f"◷ {schedule.describe(schedule.current())}"))
+    except (schedule.ScheduleError, ValueError) as exc:
+        console.print(Text(str(exc), style="red"))
+        return False
+    return True
+
+
+def schedule_menu(console: Console, base: Path) -> None:
+    from . import schedule
+
+    try:
+        entry = schedule.current()
+    except schedule.ScheduleError as exc:
+        console.print(Text(str(exc), style="red"))
+        return
+    console.print(Text(f"◷ {schedule.describe(entry)}", style="bold"))
+    console.print(Text("VPS menjalankan riset sendiri tiap hari, HP boleh mati. Lihat kapan saja: "
+                       "probbot pantau --terus", style="dim"))
+    if entry is None:
+        if Confirm.ask("Nyalakan riset otomatis harian?", default=True):
+            at = Prompt.ask("Jam berapa (WIB)?", default=schedule.DEFAULT_TIME)
+            show_schedule(console, base, "on", at)
+    elif Confirm.ask("Ubah jam atau matikan?", default=False):
+        at = Prompt.ask("Jam baru (WIB), atau ketik 'mati'", default=entry["wib"])
+        show_schedule(console, base, "off" if at.strip().lower() in ("mati", "off") else "on", at)
 
 
 def show_status(console: Console, base: Path) -> None:
@@ -153,7 +234,7 @@ def show_results(console: Console, base: Path, name: str | None = None, interact
             console.print(ui.render_report(match[1], match[2], title=match[0].upper(), width=console.width))
         return
     if not results:
-        console.print(Panel(Text("Belum ada hasil. Jalankan riset dulu (menu 2 atau: probbot jalan).", style="dim"),
+        console.print(Panel(Text("Belum ada hasil. Jalankan riset dulu (menu 3 atau: probbot jalan).", style="dim"),
                             border_style="cyan"))
         return
     console.print(ui.render_results([brief(n, s) for n, s, _ in results]))
@@ -190,8 +271,13 @@ def update(console: Console, base: Path, restart: bool = False) -> None:
         console.print(Text("✓ Sudah versi terbaru.", style="green"))
         return
     with console.status("[cyan]Memasang dependensi...", spinner="dots"):
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", str(repo / "requirements.txt")],
-                       capture_output=True, text=True)
+        deps = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", str(repo / "requirements.txt")],
+                              capture_output=True, text=True)
+    if deps.returncode != 0:
+        tail = "\n".join((deps.stderr.strip() or deps.stdout.strip()).splitlines()[-5:])
+        console.print(Text(f"Kode baru sudah diambil, tapi pemasangan dependensi gagal:\n{tail}\n"
+                           f"Ulangi lewat: cd {repo} && bash scripts/setup_vps.sh", style="red"))
+        return
     console.print(Text("✓ Update selesai.", style="bold green"))
     if restart:
         console.print(Text("Membuka ulang menu...", style="dim"))
@@ -219,6 +305,8 @@ def menu(console: Console, base: Path) -> int:
         if choice == "1":
             show_demo(console)
         elif choice == "2":
+            check(console)
+        elif choice == "3":
             if alive:
                 console.print(Text("Masih ada proses berjalan, membuka pantauan...", style="yellow"))
                 time.sleep(1.0)
@@ -230,15 +318,17 @@ def menu(console: Console, base: Path) -> int:
                 max_markets = IntPrompt.ask("Maksimal jumlah pasar", default=3000)
                 if Confirm.ask("Mulai sekarang?", default=True):
                     start(console, base, since, until, max_markets=max_markets, watch_after=True)
-        elif choice == "3":
-            watch(console, base)
         elif choice == "4":
-            show_results(console, base, interactive=True)
+            watch(console, base)
         elif choice == "5":
+            show_results(console, base, interactive=True)
+        elif choice == "6":
+            schedule_menu(console, base)
+        elif choice == "7":
             if alive and Confirm.ask("Yakin hentikan proses?", default=False):
                 stop(console, base)
             elif not alive:
                 stop(console, base)
-        elif choice == "6":
+        elif choice == "8":
             update(console, base, restart=True)
         Prompt.ask("\n[dim]Enter untuk kembali ke menu[/]", default="", show_default=False)

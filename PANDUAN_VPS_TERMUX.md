@@ -24,7 +24,11 @@ pkg update && pkg upgrade -y
 pkg install -y openssh
 ```
 
-## 2. Simpan alamat VPS
+## 2. Simpan alamat VPS (di Termux, bukan di VPS)
+
+Jalankan blok ini di **Termux**, saat prompt masih `~ $`. Jangan di VPS (prompt
+`root@...`). Kalau terlanjur dijalankan di VPS, tidak apa-apa dan tidak berbahaya.
+Cukup ulangi di Termux.
 
 ```bash
 mkdir -p ~/.ssh
@@ -32,13 +36,15 @@ cat >> ~/.ssh/config <<'EOF'
 Host polybot
     HostName IP_VPS_KAMU
     User root
-    ServerAliveInterval 30
+    ServerAliveInterval 15
     ServerAliveCountMax 4
 EOF
 chmod 600 ~/.ssh/config
 ```
 
-Mulai sekarang cukup ketik `ssh polybot`, tanpa mengetik IP.
+Mulai sekarang cukup ketik `ssh polybot`, tanpa mengetik IP. Dua baris
+`ServerAlive...` membuat koneksi yang mati terdeteksi dalam sekitar 1 menit, supaya
+`botlive` (langkah 8) bisa langsung menyambung ulang.
 
 ## 3. Login pertama + ganti password
 
@@ -68,10 +74,29 @@ git clone -b claude/hopeful-goldberg-eb0c0y https://github.com/ricko130911/Airdr
 bash Airdrop/scripts/setup_vps.sh
 ```
 
-Skrip ini memasang Python, membuat swap 2 GB (RAM VPS hanya 1 GB), memasang
+Skrip ini memasang Python dan cron, membuat swap 2 GB (RAM VPS hanya 1 GB), memasang
 dependensi, menjalankan tes, lalu membuat perintah `probbot`. Kalau muncul
 `✓ Semua tes lolos` dan kotak hijau `probbot siap dipakai!`, berarti berhasil.
-Coba ketik `probbot`, lalu pilih `0` untuk keluar.
+
+Di VPS baru, Ubuntu biasanya sedang memasang update otomatis. Skrip akan menulis
+`Ubuntu sedang memasang update otomatis` lalu menunggu sendiri (biasanya 2–15 menit).
+Biarkan saja sampai selesai.
+
+Lalu cek koneksi ke Polymarket (sekitar 30 detik, hanya membaca data publik):
+
+```bash
+probbot cek
+```
+
+Hasilnya harus berakhir dengan kotak hijau **✓ SIAP**. Tanda `!` hanya peringatan:
+riset tetap bisa jalan lewat cadangan. Kalau muncul kotak merah **✗ BELUM SIAP**,
+jangan jalankan riset dulu. Kirim tangkapan layarnya ke Claude.
+
+Sudah punya versi lama di VPS? Perbarui dengan:
+
+```bash
+cd ~/Airdrop && git pull && bash scripts/setup_vps.sh
+```
 
 ## 5. Perintah `bot` di Termux
 
@@ -91,11 +116,13 @@ Sekarang semuanya bisa dijalankan langsung dari Termux:
 |---|---|
 | `bot` | buka menu |
 | `bot demo` | uji mesin dengan data sintetis |
+| `bot cek` | cek API Polymarket sungguhan (lakukan sebelum riset pertama) |
 | `bot jalan --pantau` | mulai riset (unduh data + backtest), lalu pantau |
 | `bot pantau` | dashboard live |
 | `bot status` | status singkat |
 | `bot hasil` | daftar hasil backtest |
 | `bot hasil recalib_24h` | detail satu hasil |
+| `bot jadwal on` | riset otomatis tiap hari jam 03:00 WIB (langkah 8) |
 | `bot stop` | hentikan proses |
 | `bot update` | ambil versi terbaru dari GitHub |
 
@@ -166,11 +193,59 @@ rm /etc/ssh/sshd_config.d/00-probbot-hardening.conf && systemctl restart ssh
 - **Ctrl+C di Termux**: tahan tombol **Volume Bawah**, lalu tekan C. Bisa juga
   memakai tombol CTRL di baris tombol ekstra.
 
+## 8. Jalan 24 jam nonstop + layar live
+
+Yang bekerja 24 jam adalah **VPS**, bukan HP. Riset tetap jalan walaupun Termux
+ditutup, HP mati, atau sinyal hilang. Termux hanya layar untuk melihatnya.
+
+**a. Riset otomatis tiap hari** (cukup sekali):
+
+```bash
+bot jadwal on
+```
+
+Setiap hari jam 03:00 WIB, VPS mengunduh pasar yang baru resolve, lalu menguji ulang
+semua model. Pasar yang sudah pernah diunduh tidak diunduh lagi. Ganti jam dengan
+`bot jadwal on --jam 05:30`, lihat jadwal dengan `bot jadwal`, matikan dengan
+`bot jadwal off`. Log-nya ada di `~/Airdrop/logs/jadwal.log`.
+
+**b. Layar live yang tidak pernah keluar.** Buat perintah `botlive` di Termux:
+
+```bash
+cat > $PREFIX/bin/botlive <<'EOF'
+#!/data/data/com.termux/files/usr/bin/bash
+# Layar live probbot: tidak pernah keluar, sambung ulang sendiri kalau koneksi putus.
+termux-wake-lock 2>/dev/null
+trap 'termux-wake-unlock 2>/dev/null' EXIT
+while true; do
+  ssh -t polybot COLORTERM=truecolor probbot pantau --terus
+  code=$?
+  if [ "$code" -eq 0 ] || [ "$code" -eq 130 ]; then break; fi
+  echo "Koneksi putus (kode $code). Sambung ulang 10 detik lagi... (Ctrl+C = berhenti)"
+  sleep 10
+done
+EOF
+chmod +x $PREFIX/bin/botlive
+```
+
+Ketik `botlive`. Dashboard menampilkan riset yang sedang jalan, hasil terakhir, dan
+jadwal riset berikutnya. Saat riset harian mulai, layar ikut berganti sendiri. Kalau
+sinyal putus, `botlive` menyambung ulang otomatis. Ctrl+C = keluar.
+
+**c. Supaya Android tidak mematikan Termux:**
+
+- `botlive` sudah memasang *wake lock* (tulisannya muncul di notifikasi Termux).
+- Pengaturan HP → Aplikasi → Termux → Baterai → pilih **Tidak dibatasi**
+  (nama menunya beda-beda per merek HP).
+- Supaya layar tetap menyala: tekan lama layar Termux → More → **Keep screen on**,
+  lalu colokkan charger.
+
 ## Alur pemakaian
 
 1. `bot`, lalu menu **1** (Demo) untuk memastikan mesin jalan. Ingat, ini data
    sintetis, bukan bukti strategi.
-2. Uji coba singkat dulu dengan 300 pasar (beberapa menit):
+2. Menu **2** (`bot cek`) untuk memastikan API Polymarket menjawab dan datanya cocok.
+3. Uji coba singkat dulu dengan 300 pasar (beberapa menit):
 
    ```bash
    bot jalan --max-markets 300 --pantau
@@ -179,14 +254,20 @@ rm /etc/ssh/sshd_config.d/00-probbot-hardening.conf && systemctl restart ssh
    Hasil uji coba ini belum berarti apa-apa karena datanya terlalu sedikit. Tujuannya
    hanya memastikan unduhan data berjalan.
 
-   Kalau lancar, jalankan riset penuh dari menu **2** (default 3000 pasar, sekitar
+   Kalau lancar, jalankan riset penuh dari menu **3** (default 3000 pasar, sekitar
    15–30 menit). Prosesnya mengunduh pasar Polymarket yang sudah resolve beserta
    riwayat harganya, lalu menguji model `recalib` dan `binned` pada horizon 24 jam
    dan 72 jam. Semua berjalan di VPS, jadi Termux boleh ditutup.
-3. Menu **3** (Pantau) bisa dibuka kapan saja. Ctrl+C hanya menutup pantauan,
+4. Menu **4** (Pantau) bisa dibuka kapan saja. Ctrl+C hanya menutup pantauan,
    prosesnya tetap jalan.
-4. Menu **4** (Lihat hasil) menampilkan verdict tiap model: **LULUS** atau
+5. Menu **5** (Lihat hasil) menampilkan verdict tiap model: **LULUS** atau
    **BELUM TERBUKTI**.
+6. Menu **6** (Jadwal harian) untuk riset otomatis tiap hari, lalu `botlive`
+   untuk layar 24 jam (langkah 8).
+
+Kalau suatu model **LULUS**, langkah berikutnya adalah paper trading (mencatat
+keputusan bot tanpa uang sungguhan) selama beberapa minggu. Fitur itu belum ada
+di probbot.
 
 Data, hasil, dan log ada di VPS: `~/Airdrop/data`, `~/Airdrop/results`,
 `~/Airdrop/logs`.
@@ -211,6 +292,9 @@ scp polybot:Airdrop/results/recalib_24h/laporan.txt ~/storage/downloads/
 | Garis kotak atau simbol berantakan | Kecilkan huruf (cubit layar) atau ganti font lewat Termux:Styling. |
 | Warna pucat | Pakai perintah `bot`, karena perintah itu mengirim `COLORTERM=truecolor`. |
 | Riset gagal (merah di dashboard) | Kirim 30 baris terakhir log ke Claude (perintah di bawah). |
+| `bot cek` berakhir **✗ BELUM SIAP** | Jangan jalankan riset. Kirim tangkapan layarnya ke Claude. |
+| `botlive` terus menyambung ulang | Cek sinyal HP dan pastikan VPS menyala di panel Vultr. |
+| Riset harian tidak jalan | Ketik `bot jadwal`, lalu lihat `~/Airdrop/logs/jadwal.log`. |
 
 Melihat log terakhir dari Termux:
 
@@ -218,9 +302,11 @@ Melihat log terakhir dari Termux:
 ssh polybot 'cd ~/Airdrop/logs && tail -n 30 "$(ls -t run-*.log | head -n 1)"'
 ```
 
-Perintah unduh data ditulis berdasarkan format API publik Polymarket, tapi belum
-pernah dites langsung. Kalau ada error saat mengunduh, kirim lognya ke Claude
-untuk diperbaiki, lalu jalankan `bot update`.
+Kode unduh data mengikuti SDK resmi Polymarket (Desember 2026), dengan endpoint
+lama sebagai cadangan. Kode itu belum bisa dites langsung dari tempat Claude
+bekerja, karena itu ada `bot cek`. Setiap `bot jalan` juga menjalankan cek ini dulu
+dan berhenti sebelum mengunduh kalau ada yang tidak cocok. Kalau ada error, kirim
+lognya ke Claude untuk diperbaiki, lalu jalankan `bot update`.
 
 ## Catatan
 

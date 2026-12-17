@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from probbot.edge import CostModel, evaluate
-from probbot.fees import FeeSchedule, taker_fee_per_share
+from probbot.fees import FeeSchedule, fee_terms, official_schedule, taker_fee_per_share
 from probbot.kelly import kelly_fraction, stake_size
 from probbot.metrics import bootstrap_ratio_ci, brier, calibration_table, log_loss
 from probbot.models import BinnedModel, ColumnModel, MarketModel, RecalibrationModel, make_model
@@ -33,6 +33,35 @@ def test_fee_schedule_lookup(tmp_path):
     custom = FeeSchedule.from_json(path)
     assert custom.rate_for("crypto") == 0.01
     assert custom.rate_for("weather") == 0.04
+    assert custom.exponent == 1.0
+    path.write_text('{"default": 0.04, "exponent": 2}')
+    assert FeeSchedule.from_json(path).exponent == 2.0
+
+
+def test_fee_matches_official_client_formula():
+    # @polymarket/client adjustBuyAmountForFees: rate * (p * (1 - p)) ** exponent per share
+    assert taker_fee_per_share(0.5, 0.25, 2) == pytest.approx(0.25 * 0.0625)
+    assert taker_fee_per_share(0.2, 0.03, 1) == pytest.approx(0.03 * 0.16)
+    assert taker_fee_per_share(0.2, 0.03, 0) == pytest.approx(0.03)
+
+
+def test_official_schedule_validation():
+    assert official_schedule("0.03", 1) == (0.03, 1.0)  # decimal strings, as Gamma sends them
+    assert official_schedule(0.25, None) == (0.25, 1.0)
+    assert official_schedule(None, 1) is None
+    assert official_schedule("abc", 1) is None
+    assert official_schedule(5, 1) is None  # not a plausible coefficient
+    assert official_schedule(float("nan"), 1) is None
+
+
+def test_fee_terms_prefers_enabled_official_schedule():
+    fallback = FeeSchedule(default=0.05, categories={"geopolitics": 0.0}, exponent=1.0)
+    assert fee_terms(fallback, "sports", True, "0.02", 2) == (0.02, 2.0, True)
+    assert fee_terms(fallback, "sports", 1.0, 0.02, 2.0) == (0.02, 2.0, True)  # as read back from CSV
+    assert fee_terms(fallback, "sports", False, 0.02, 2) == (0.05, 1.0, False)  # fee-free then: be conservative
+    assert fee_terms(fallback, "geopolitics", None, None, None) == (0.0, 1.0, False)
+    assert fee_terms(fallback, "", float("nan"), float("nan"), float("nan")) == (0.05, 1.0, False)
+    assert fee_terms(fallback, "", True, None, None) == (0.05, 1.0, False)  # enabled but no schedule
 
 
 # --- kelly ------------------------------------------------------------------
@@ -64,6 +93,11 @@ def test_yes_signal_accounts_for_slippage_and_fee():
     assert sig.buy_price == pytest.approx(0.51)
     assert sig.fee_per_share == pytest.approx(0.05 * 0.51 * 0.49)
     assert sig.edge == pytest.approx(0.60 - 0.51 - 0.05 * 0.51 * 0.49)
+
+
+def test_signal_uses_market_fee_exponent():
+    sig = evaluate(0.60, 0.50, 0.25, COSTS, fee_exponent=2)
+    assert sig.fee_per_share == pytest.approx(0.25 * (0.51 * 0.49) ** 2)
 
 
 def test_no_signal_when_yes_overpriced():

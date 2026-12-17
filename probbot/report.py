@@ -69,7 +69,10 @@ def format_report(summary: dict, title: str = "HASIL BACKTEST") -> str:
         "-- Simulasi trading --",
         f"Aturan: {cfg.get('kelly_fraction', 0):g} x Kelly, maks {cfg.get('max_position', 0):.0%} modal per posisi, "
         f"maks {cfg.get('max_exposure', 0):.0%} terkunci, slippage {cfg.get('slippage', 0) * 100:.1f}c, "
-        f"margin {cfg.get('safety_margin', 0) * 100:.1f}c, fee default {cfg.get('fee_default', 0):g}",
+        f"margin {cfg.get('safety_margin', 0) * 100:.1f}c",
+        f"Fee taker (rumus resmi rate x (p(1-p))^eksponen): jadwal resmi pasar di "
+        f"{s.get('fee_official_rows', 0)} snapshot, cadangan (rate {cfg.get('fee_default', 0):g}, "
+        f"eksponen {cfg.get('fee_exponent', 1):g}) di {s.get('fee_default_rows', 0)} snapshot",
     ]
     if not s["n_trades"]:
         out.append("Tidak ada peluang yang lolos syarat edge (fee + slippage + margin).")
