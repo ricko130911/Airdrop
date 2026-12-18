@@ -20,6 +20,16 @@ def fmt_pct(x: float | None, signed: bool = False, digits: int = 1) -> str:
     return f"{x * 100:+.{digits}f}%" if signed else f"{x * 100:.{digits}f}%"
 
 
+def fmt_money(x: float | None, signed: bool = False) -> str:
+    """Dollars the Indonesian way: $1.023,45, with +/- in front when ``signed``."""
+    if x is None or (isinstance(x, float) and math.isnan(x)):
+        return "-"
+    cents_total = round(abs(x) * 100)
+    sign = "-" if x < 0 and cents_total else ("+" if signed else "")
+    whole, cents = divmod(cents_total, 100)
+    return f"{sign}${whole:,}".replace(",", ".") + f",{cents:02d}"
+
+
 def fmt_signed(x: float | None, digits: int = 4) -> str:
     if x is None or (isinstance(x, float) and math.isnan(x)):
         return "-"

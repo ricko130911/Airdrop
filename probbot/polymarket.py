@@ -16,6 +16,10 @@ Follows the official TypeScript SDK (github.com/Polymarket/ts-sdk:
   The CLOB ``GET /prices-history`` answers 410 "retired" since 2026 and is only
   tried if the Data API itself fails.
 * fees: each market's ``feesEnabled`` and ``feeSchedule {rate, exponent}``.
+* live simulation: open markets from the same keyset list with ``closed=false``,
+  live order books from CLOB ``GET /book?token_id=`` (levels as decimal strings),
+  and results from the keyset list with ``id`` filters and ``closed=any``, or
+  ``GET /markets/{id}``.
 
 The development machine could not reach polymarket.com, so ``probbot cek`` calls
 every endpoint for real on the server and says which ones answer.
@@ -179,6 +183,14 @@ def _flag(value) -> int | None:
     return None
 
 
+def _fee_schedule(raw: dict) -> tuple[float, float] | None:
+    """A market's official taker-fee schedule (rate, exponent), or None."""
+    schedule_raw = raw.get("feeSchedule")
+    if isinstance(schedule_raw, dict):
+        return official_schedule(schedule_raw.get("rate"), schedule_raw.get("exponent"))
+    return official_schedule(raw.get("feeRate"), raw.get("feeExponent"))  # legacy, superseded by feeSchedule
+
+
 def parse_market(raw: dict) -> tuple[dict | None, str]:
     """Normalise one Gamma market. Returns (record, "ok") or (None, skip_reason).
 
@@ -219,11 +231,7 @@ def parse_market(raw: dict) -> tuple[dict | None, str]:
     volume = _number(raw.get("volumeNum"))
     if volume is None:
         volume = _number(raw.get("volume")) or 0.0
-    schedule_raw = raw.get("feeSchedule")
-    if isinstance(schedule_raw, dict):
-        schedule = official_schedule(schedule_raw.get("rate"), schedule_raw.get("exponent"))
-    else:  # legacy raw fields, superseded by feeSchedule
-        schedule = official_schedule(raw.get("feeRate"), raw.get("feeExponent"))
+    schedule = _fee_schedule(raw)
     return {
         "market_id": market_id,
         "event_id": str(event.get("id") or market_id),
@@ -329,13 +337,50 @@ def iter_closed_markets(client: Client, since: str, until: str, min_volume: floa
     """Closed markets whose scheduled end falls in [since, until], biggest volume first.
 
     Tries the official keyset endpoint for both protocol versions, then simpler
-    variants, then the legacy offset endpoint. A variant that errors or comes back
-    empty on its first page hands over to the next; once one has delivered a page
-    it is used to the end, so sources are never mixed. Raises the last error when
-    every variant was refused.
+    variants, then the legacy offset endpoint (see ``iter_variants``).
+    """
+    yield from iter_variants(client, listing_variants(since, until, min_volume, page_size), max_pages, log)
+
+
+def _iso(ts: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(ts)))
+
+
+def open_listing_variants(end_min_ts: float, end_max_ts: float, min_volume: float,
+                          page_size: int = PAGE_SIZE):
+    """Ways to list open markets that end in [end_min_ts, end_max_ts]: (label, kind, params)."""
+    base = {
+        "closed": "false", "limit": page_size,
+        "end_date_min": _iso(end_min_ts), "end_date_max": _iso(end_max_ts),
+        "volume_num_min": min_volume,
+    }
+    return [
+        ("keyset v1+v2", "keyset", {**base, "version": ["v1", "v2"]}),
+        ("keyset", "keyset", base),
+        ("/markets lama", "offset", base),
+    ]
+
+
+def iter_open_markets(client: Client, end_min_ts: float, end_max_ts: float, min_volume: float,
+                      page_size: int = PAGE_SIZE, max_pages: int = 10,
+                      log: Log | None = None) -> Iterator[dict]:
+    """Open markets whose scheduled end falls in [end_min_ts, end_max_ts] (epoch seconds).
+
+    The SDK's market list defaults to open markets; ``closed=false`` says so
+    explicitly. A quiet window is often empty, so every variant may be asked.
+    """
+    variants = open_listing_variants(end_min_ts, end_max_ts, min_volume, page_size)
+    yield from iter_variants(client, variants, max_pages, log)
+
+
+def iter_variants(client: Client, variants, max_pages: int, log: Log | None = None) -> Iterator[dict]:
+    """Markets from the first listing variant that delivers.
+
+    A variant that errors or comes back empty on its first page hands over to the
+    next; once one has delivered a page it is used to the end, so sources are never
+    mixed. Raises the last error when every variant was refused.
     """
     log = log or (lambda msg: None)
-    variants = listing_variants(since, until, min_volume, page_size)
     errors: list[Exception] = []
     for label, kind, params in variants:
         pages = (_keyset_pages if kind == "keyset" else _offset_pages)(client, params, max_pages)
@@ -524,6 +569,163 @@ def fetch_price_history(client: Client, token_id: str, start_ts: int, end_ts: in
                         fidelity: int = 60) -> list[tuple[int, float]]:
     """Price points of one outcome token between start_ts and end_ts."""
     return HistoryFetcher(client, fidelity).fetch(token_id, start_ts, end_ts)
+
+
+# --- live markets (simulation) ------------------------------------------------------
+
+FINAL_UMA = {"resolved", "settled"}
+
+
+def parse_open_market(raw: dict) -> tuple[dict | None, str]:
+    """Normalise one open Gamma market for the live simulation: (record, "ok") or
+    (None, skip_reason). As in ``parse_market``, the first outcome plays "YES"."""
+    outcomes = _as_list(raw.get("outcomes"))
+    if len(outcomes) != 2:
+        return None, "bukan_biner"
+    tokens = _as_list(raw.get("clobTokenIds"))
+    if len(tokens) != 2:
+        tokens = _as_list(raw.get("positionIds"))
+    if len(tokens) != 2 or not all(str(t).strip() for t in tokens):
+        return None, "tanpa_token"
+    if _flag(raw.get("closed")) == 1:
+        return None, "sudah_tutup"
+    if _flag(raw.get("acceptingOrders")) == 0:
+        return None, "tidak_menerima_order"
+    if _flag(raw.get("enableOrderBook")) == 0:
+        return None, "tanpa_order_book"
+    end_ts = _ts(raw.get("endDate") or raw.get("endDateIso"))
+    if end_ts is None:
+        return None, "tanpa_end_date"
+    market_id = str(raw.get("id") or "")
+    if not market_id:
+        return None, "tanpa_id"
+    events = raw.get("events") or []
+    event = events[0] if events and isinstance(events[0], dict) else {}
+    volume = _number(raw.get("volumeNum"))
+    if volume is None:
+        volume = _number(raw.get("volume")) or 0.0
+    schedule = _fee_schedule(raw)
+    return {
+        "market_id": market_id,
+        "event_id": str(event.get("id") or market_id),
+        "question": str(raw.get("question") or ""),
+        "category": str(raw.get("category") or event.get("category") or "").strip().lower(),
+        "yes_label": str(outcomes[0]),
+        "no_label": str(outcomes[1]),
+        "yes_token": str(tokens[0]).strip(),
+        "no_token": str(tokens[1]).strip(),
+        "start_ts": _ts(raw.get("startDate")),
+        "end_ts": end_ts,
+        "volume": volume,
+        "last_trade_price": _number(raw.get("lastTradePrice")),
+        "fees_enabled": _flag(raw.get("feesEnabled")),
+        "fee_rate": schedule[0] if schedule else None,
+        "fee_exponent": schedule[1] if schedule else None,
+    }, "ok"
+
+
+def parse_book(payload) -> dict:
+    """CLOB order book with the best level first: asks from the cheapest up, bids from
+    the highest down. The SDK lists asks highest first and bids lowest first; the
+    levels are sorted here so the order on the wire does not matter."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("bids"), list) \
+            or not isinstance(payload.get("asks"), list):
+        raise UnexpectedResponse("CLOB /book: jawaban tanpa daftar 'bids' dan 'asks'")
+
+    def levels(rows) -> list[tuple[float, float]]:
+        out = []
+        for row in rows:
+            if isinstance(row, dict):
+                price, size = _number(row.get("price")), _number(row.get("size"))
+                if price is not None and size is not None and 0.0 < price < 1.0 and size > 0:
+                    out.append((price, size))
+        return out
+
+    last = _number(payload.get("last_trade_price"))
+    return {
+        "bids": sorted(levels(payload["bids"]), key=lambda level: -level[0]),
+        "asks": sorted(levels(payload["asks"]), key=lambda level: level[0]),
+        "min_order_size": _number(payload.get("min_order_size")) or 0.0,
+        "tick_size": _number(payload.get("tick_size")),
+        "last_trade_price": last if last is not None and 0.0 < last < 1.0 else None,
+    }
+
+
+def fetch_book(client: Client, token_id: str) -> dict:
+    """The live order book of one outcome token (official ``GET /book?token_id=``)."""
+    return parse_book(client.get_json(f"{CLOB_URL}/book", {"token_id": token_id}))
+
+
+def parse_resolution(raw: dict) -> tuple[float | None, str]:
+    """(payout per first-outcome share, state) of a Gamma market: 1.0 or 0.0 once it
+    resolved, 0.5 for a 50-50 resolution, None while there is no final answer.
+
+    Stricter than ``parse_market``: the market must be closed, and its prices count
+    as final only when the oracle says so (UMA resolved or settled, v2 resolved),
+    or, without any oracle state, when they sit exactly on 0 and 1.
+    """
+    if _flag(raw.get("closed")) != 1:
+        return None, "belum_tutup"
+    uma = str(raw.get("umaResolutionStatus") or "").strip().lower()
+    v2_status = str(raw.get("resolutionStatus") or "").strip().lower()
+    if uma in UNFINISHED_UMA or (v2_status and v2_status != "resolved"):
+        return None, "resolusi_belum_final"
+    prices = _as_list(raw.get("outcomePrices"))
+    try:
+        final = [float(x) for x in prices]
+    except (TypeError, ValueError):
+        return None, "harga_akhir_tidak_valid"
+    if len(final) != 2:
+        return None, "harga_akhir_tidak_valid"
+    oracle_final = uma in FINAL_UMA or v2_status == "resolved"
+    tolerance = 0.01 if oracle_final else 1e-6
+    if final[0] >= 1 - tolerance and final[1] <= tolerance:
+        return 1.0, "ok"
+    if final[1] >= 1 - tolerance and final[0] <= tolerance:
+        return 0.0, "ok"
+    if oracle_final and abs(final[0] - 0.5) <= 0.01 and abs(final[1] - 0.5) <= 0.01:
+        return 0.5, "50_50"
+    return None, "belum_resolve"
+
+
+def fetch_markets_by_id(client: Client, ids: list[str], chunk: int = 50) -> dict[str, dict]:
+    """Current Gamma records of these markets, open or closed: {market id: raw}.
+
+    Asks the keyset list with repeated ``id`` filters and ``closed=any`` (the SDK
+    allows that only together with an id filter), first for both protocol
+    versions, then without ``version``. Any market the list did not return (the
+    filter refused, or a closed market left out) is read from ``GET /markets/{id}``.
+    Ids Gamma does not know are left out.
+    """
+    out: dict[str, dict] = {}
+    wanted = [str(i).strip() for i in dict.fromkeys(ids) if str(i).strip()]
+    for start in range(0, len(wanted), chunk):
+        part = wanted[start:start + chunk]
+        base = {"id": part, "closed": "any", "limit": len(part)}
+        found: list = []
+        for params in ({**base, "version": ["v1", "v2"]}, base):
+            try:
+                found = [m for page in _keyset_pages(client, params, 5) for m in page]
+                break
+            except requests.HTTPError as exc:
+                if http_status(exc) not in (400, 404, 422):
+                    raise
+            except UnexpectedResponse:
+                continue
+        got = {str(m.get("id")): m for m in found if isinstance(m, dict) and str(m.get("id")) in part}
+        for market_id in part:
+            if market_id in got:
+                continue
+            try:
+                raw = client.get_json(f"{GAMMA_URL}/markets/{market_id}")
+            except requests.HTTPError as exc:
+                if http_status(exc) == 404:
+                    continue
+                raise
+            if isinstance(raw, dict) and str(raw.get("id") or market_id) == market_id:
+                got[market_id] = raw
+        out.update(got)
+    return out
 
 
 # --- download ------------------------------------------------------------------------
