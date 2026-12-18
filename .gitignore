@@ -6,3 +6,6 @@ data/
 results/
 logs/
 fees.json
+polybid/
+polybid.lama-*/
+paper/

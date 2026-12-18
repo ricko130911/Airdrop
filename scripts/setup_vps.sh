@@ -78,6 +78,11 @@ chmod +x "$REPO_DIR/scripts/probbot" "$REPO_DIR"/scripts/*.sh
 ln -sf "$REPO_DIR/scripts/probbot" "$BIN_DIR/probbot"
 ok "Perintah tersedia: probbot"
 
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet probbot-polybid 2>/dev/null; then
+  step "Menyalakan ulang Polybid dengan kode baru..."
+  systemctl restart probbot-polybid && ok "Polybid jalan lagi."
+fi
+
 printf '\n%s╔══════════════════════════════════╗\n' "$green"
 printf '║   probbot siap dipakai!          ║\n'
 printf '╚══════════════════════════════════╝%s\n' "$off"
@@ -88,6 +93,9 @@ cat <<EOF
   probbot pantau      dashboard live
   probbot hasil       lihat hasil backtest
   probbot jadwal on   riset otomatis tiap hari 03:00 WIB
+  probbot polybid cek simulasi 99c: cek sumber data dulu
+  probbot polybid on  simulasi 99c 24 jam (uang virtual)
+  probbot polybid     dashboard simulasi 99c
 Dari Termux: buat perintah 'bot' dan 'botlive' (PANDUAN_VPS_TERMUX.md).
 ${yellow}Belum ganti password root? Ketik: passwd${off}
 EOF

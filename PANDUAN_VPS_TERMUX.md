@@ -241,6 +241,68 @@ sinyal putus, `botlive` menyambung ulang otomatis. Ctrl+C = keluar.
 - Supaya layar tetap menyala: tekan lama layar Termux → More → **Keep screen on**,
   lalu colokkan charger.
 
+## 9. Polybid 99¢: simulasi live (uang virtual)
+
+Polybid mensimulasikan bid 99¢ di pasar BTC 5 menit Polymarket dengan uang virtual.
+Datanya asli (pasar, order book, transaksi, dan hasil resmi), tapi **order tidak pernah
+dikirim**. Order dianggap terisi hanya kalau transaksi nyata di Polymarket mencapai harga
+dan antrean kita. Penjelasan lengkapnya ada di README.
+
+**a. Perbarui dan cek dulu (di VPS):**
+
+```bash
+probbot update
+probbot polybid cek
+```
+
+Kalau `probbot update` gagal, jalankan `cd ~/Airdrop && git pull && bash scripts/setup_vps.sh`.
+`cek` memanggil semua sumber data sungguhan selama ±40 detik. Kirim tangkapan layar
+hasilnya ke Claude sebelum menyalakan.
+
+**b. Nyalakan 24 jam:**
+
+```bash
+probbot polybid on
+```
+
+Polybid berjalan sebagai layanan systemd. Kalau crash atau VPS reboot, Polybid hidup lagi
+sendiri. Modal virtual awalnya $500, dengan order 500 share. Pengaturan lain hanya bisa
+dipilih sebelum menyala pertama kali, misalnya
+`probbot polybid on --modal 1000`. Kalau sudah pernah menyala, jalankan
+`probbot polybid reset` dulu.
+
+**c. Layar live di Termux.** Buat perintah `botpoly`:
+
+```bash
+cat > $PREFIX/bin/botpoly <<'EOF'
+#!/data/data/com.termux/files/usr/bin/bash
+# Dashboard Polybid: sambung ulang sendiri kalau koneksi putus.
+termux-wake-lock 2>/dev/null
+trap 'termux-wake-unlock 2>/dev/null' EXIT
+while true; do
+  ssh -t polybot COLORTERM=truecolor probbot polybid
+  code=$?
+  if [ "$code" -eq 0 ] || [ "$code" -eq 130 ]; then break; fi
+  echo "Koneksi putus (kode $code). Sambung ulang 10 detik lagi... (Ctrl+C = berhenti)"
+  sleep 10
+done
+EOF
+chmod +x $PREFIX/bin/botpoly
+```
+
+Ketik `botpoly`. Ctrl+C hanya menutup layar; mesinnya tetap jalan di VPS. Perintah lain
+dari Termux: `bot polybid log`, `bot polybid off`, atau menu **9** di `bot`.
+
+**d. Cara membaca layar:**
+
+- **MARKET:** pasar yang sedang berjalan, sisa waktu, dan status order kita.
+- **KEPUTUSAN:** TUNGGU, BID TERPASANG, MEMBATALKAN, BATAL AMAN, atau TERISI, beserta alasannya.
+- **MODEL:** patokan (resmi = dari Polymarket), harga sekarang, margin, z, dan peluang balik.
+- **ORDER BOOK:** bid dan ask UP/DOWN, tembok di 99¢, dan antrean di depan order kita.
+- **STATISTIK:** saldo virtual, PnL, dan jumlah Menang / Balik / Tanpa Fill. "Impas butuh
+  menang > 99%" artinya satu kali balik menghapus untung 99 kali menang.
+- **FEED:** ● = sumber data hidup, ○ = mati atau tidak dipakai.
+
 ## Alur pemakaian
 
 1. `bot`, lalu menu **1** (Demo) untuk memastikan mesin jalan. Ingat, ini data

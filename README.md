@@ -74,6 +74,49 @@ Panduan langkah demi langkah ada di [PANDUAN_VPS_TERMUX.md](PANDUAN_VPS_TERMUX.m
 memasang di VPS Ubuntu, mengganti password, kunci SSH, dan membuat perintah `bot` di
 Termux. Tampilan terminalnya dirancang untuk layar HP tegak.
 
+### Polybid 99¢: simulasi live dengan uang virtual
+
+Simulasi strategi "pasang bid 99¢ di sisi yang unggul menjelang akhir pasar BTC 5 menit".
+Semua datanya asli dari Polymarket, uangnya virtual, dan **tidak ada order yang dikirim**:
+
+- **Pasar:** tiap pasar `btc-updown-5m-<waktu mulai>` dibaca dari Gamma: token Up/Down,
+  jam mulai dan selesai, aturan resolusi, dan patokan resmi (`priceToBeat`) kalau
+  Polymarket sudah mencantumkannya.
+- **Order book dan transaksi:** didengarkan dari websocket pasar CLOB. Kalau websocket
+  putus, `GET /book` dan Data API `/trades` jadi cadangan.
+- **Harga BTC:** dari stream Chainlink Polymarket kalau tersedia. Kalau tidak, dari
+  websocket Coinbase atau median REST Coinbase, Kraken, dan Bitstamp. Selisihnya
+  terhadap patokan resmi dikalibrasi dari pasar-pasar sebelumnya.
+- **Model:** peluang balik dihitung dari margin terhadap patokan, volatilitas, dan sisa
+  waktu, memakai ekor tebal (Student-t). Untuk pasar TWAP, rata-rata harga juga dihitung.
+- **Pasang dan batal:** bid hanya dipasang di 90 detik terakhir, kalau z ≥ 3, peluang
+  balik ≤ 0,5%, tidak ada momentum lawan, dan order tidak memotong ask (post-only).
+  Order dibatalkan kalau syaratnya memburuk. Pasang dan batal makan waktu 0,3 detik,
+  seperti order sungguhan, jadi fill saat pembatalan masih di jalan tetap dihitung.
+- **Fill:** order hanya terisi oleh transaksi nyata di Polymarket. Transaksinya harus
+  menjual di harga 99¢ atau lebih rendah, dan share yang sudah antre di 99¢ sebelum
+  order kita (antrean harga-waktu) terisi lebih dulu. Transaksi di token lawan dihitung
+  sebagai cermin (beli DOWN 1¢ = jual UP 99¢), dan satu transaksi tidak pernah dihitung
+  dua kali.
+- **Hasil:** pakai hasil resmi Polymarket (Gamma), bukan tebakan bot. Maker tidak kena fee.
+
+```bash
+probbot polybid cek    # tes semua sumber data sungguhan dulu (±40 detik)
+probbot polybid on     # nyalakan 24 jam (systemd: hidup lagi setelah crash/reboot)
+probbot polybid        # dashboard live; Ctrl+C keluar, mesin tetap jalan
+probbot polybid log    # 30 baris log terakhir
+probbot polybid off    # matikan
+probbot polybid reset  # mulai baru; data lama disimpan di polybid.lama-*
+```
+
+Pengaturan bisa diubah sebelum menyala pertama kali, misalnya
+`probbot polybid on --modal 1000 --share 500 --harga 99`.
+
+Satu order 500 share × 99¢ mengunci $495. Menang memberi +$5, satu kali balik memberi
+−$495, jadi impasnya butuh tingkat menang di atas 99%. Dashboard menunjukkan batas bawah
+CI 95% tingkat menang. Strategi ini baru terbukti kalau batas bawah itu melewati 99%,
+dan itu butuh ratusan fill tanpa satu pun balik.
+
 ### Instalasi lokal
 
 Butuh Python 3.10+.

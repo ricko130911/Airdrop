@@ -2,6 +2,7 @@
 
     python -m probbot                 # menu
     python -m probbot cek|jalan|pantau|hasil|status|stop|update|demo|jadwal
+    python -m probbot polybid [pantau|on|off|status|cek|log|reset]
     python -m probbot fetch|snapshots|backtest ...
 """
 from __future__ import annotations
@@ -14,7 +15,7 @@ import pandas as pd
 from rich.console import Console
 from rich.text import Text
 
-from . import app, runner, ui
+from . import app, polybid_cli, runner, ui
 from .backtest import BacktestConfig, run_backtest
 from .data import ID_DTYPES, build_snapshots, load_snapshots
 from .edge import CostModel
@@ -181,6 +182,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("hasil", help="daftar hasil backtest, atau detail satu hasil")
     p.add_argument("nama", nargs="?", help="nama folder hasil, mis. recalib_24h")
     p.set_defaults(func=cmd_hasil)
+
+    polybid_cli.add_parser(sub)
 
     sub.add_parser("stop", help="hentikan proses latar belakang").set_defaults(func=cmd_stop)
     sub.add_parser("update", help="ambil versi terbaru dari GitHub").set_defaults(func=cmd_update)

@@ -279,6 +279,13 @@ def update(console: Console, base: Path, restart: bool = False) -> None:
                            f"Ulangi lewat: cd {repo} && bash scripts/setup_vps.sh", style="red"))
         return
     console.print(Text("✓ Update selesai.", style="bold green"))
+    try:
+        from . import service
+
+        if service.restart_if_active(service.POLYBID, base):
+            console.print(Text("↻ Polybid dinyalakan ulang dengan kode baru.", style="green"))
+    except (OSError, RuntimeError) as exc:
+        console.print(Text(f"Polybid belum dinyalakan ulang: {exc}", style="yellow"))
     if restart:
         console.print(Text("Membuka ulang menu...", style="dim"))
         time.sleep(1.0)
@@ -286,6 +293,16 @@ def update(console: Console, base: Path, restart: bool = False) -> None:
 
 
 # --- menu ----------------------------------------------------------------------
+
+def _polybid_line(base: Path) -> Text:
+    try:
+        from .polybid_live import load_view
+        from .polybid_ui import brief
+
+        return brief(load_view(base))
+    except Exception as exc:  # noqa: BLE001 - the menu must open whatever is in the Polybid files
+        return Text(f"◎ Polybid: {type(exc).__name__}", style="dim")
+
 
 def menu(console: Console, base: Path) -> int:
     while True:
@@ -295,6 +312,7 @@ def menu(console: Console, base: Path) -> int:
         runs = [brief(n, s) for n, s, _ in list_results(base)]
         console.print(ui.banner())
         console.print(ui.render_home(status, alive, runs))
+        console.print(_polybid_line(base))
         console.print(ui.render_menu())
         choice = Prompt.ask("\n[bold cyan]Pilih[/]", choices=[key for key, _, _ in ui.MENU],
                             show_choices=False, default="0", show_default=False)
@@ -331,4 +349,9 @@ def menu(console: Console, base: Path) -> int:
                 stop(console, base)
         elif choice == "8":
             update(console, base, restart=True)
+        elif choice == "9":
+            from .polybid_cli import menu_page
+
+            menu_page(console, base)
+            continue
         Prompt.ask("\n[dim]Enter untuk kembali ke menu[/]", default="", show_default=False)
