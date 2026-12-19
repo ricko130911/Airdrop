@@ -39,7 +39,8 @@ MENU = (
     ("6", "◷", "Jadwal harian (24 jam)"),
     ("7", "■", "Hentikan proses"),
     ("8", "↻", "Update dari GitHub"),
-    ("9", "◎", "Polybid 99¢ (simulasi live)"),
+    ("9", "⚔", "Kejar-Balik + web neon (simulasi)"),
+    ("10", "◎", "Polybid 99¢ (simulasi lama)"),
     ("0", "✕", "Keluar"),
 )
 CHECK_LOOK = {"lulus": ("✓", OK), "peringatan": ("!", WARN), "gagal": ("✗", BAD)}

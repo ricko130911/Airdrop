@@ -282,10 +282,14 @@ def update(console: Console, base: Path, restart: bool = False) -> None:
     try:
         from . import service
 
-        if service.restart_if_active(service.POLYBID, base):
-            console.print(Text("↻ Polybid dinyalakan ulang dengan kode baru.", style="green"))
-    except (OSError, RuntimeError) as exc:
-        console.print(Text(f"Polybid belum dinyalakan ulang: {exc}", style="yellow"))
+        for svc, name in ((service.KEJAR, "Kejar-Balik"), (service.POLYBID, "Polybid")):
+            try:
+                if service.restart_if_active(svc, base):
+                    console.print(Text(f"↻ {name} dinyalakan ulang dengan kode baru.", style="green"))
+            except (OSError, RuntimeError) as exc:
+                console.print(Text(f"{name} belum dinyalakan ulang: {exc}", style="yellow"))
+    except ImportError as exc:
+        console.print(Text(f"Layanan belum dinyalakan ulang: {exc}", style="yellow"))
     if restart:
         console.print(Text("Membuka ulang menu...", style="dim"))
         time.sleep(1.0)
@@ -294,7 +298,20 @@ def update(console: Console, base: Path, restart: bool = False) -> None:
 
 # --- menu ----------------------------------------------------------------------
 
-def _polybid_line(base: Path) -> Text:
+def _kejar_line(base: Path) -> Text:
+    try:
+        from .kejar_live import load_view
+        from .kejar_ui import brief
+
+        return brief(load_view(base))
+    except Exception as exc:  # noqa: BLE001 - the menu must open whatever is in the Kejar files
+        return Text(f"⚔ Kejar-Balik: {type(exc).__name__}", style="dim")
+
+
+def _polybid_line(base: Path) -> Text | None:
+    """Polybid's line, only once it has been used (Kejar-Balik is the main engine now)."""
+    if not (Path(base) / "polybid").exists():
+        return None
     try:
         from .polybid_live import load_view
         from .polybid_ui import brief
@@ -312,7 +329,10 @@ def menu(console: Console, base: Path) -> int:
         runs = [brief(n, s) for n, s, _ in list_results(base)]
         console.print(ui.banner())
         console.print(ui.render_home(status, alive, runs))
-        console.print(_polybid_line(base))
+        console.print(_kejar_line(base))
+        polybid_line = _polybid_line(base)
+        if polybid_line is not None:
+            console.print(polybid_line)
         console.print(ui.render_menu())
         choice = Prompt.ask("\n[bold cyan]Pilih[/]", choices=[key for key, _, _ in ui.MENU],
                             show_choices=False, default="0", show_default=False)
@@ -350,6 +370,11 @@ def menu(console: Console, base: Path) -> int:
         elif choice == "8":
             update(console, base, restart=True)
         elif choice == "9":
+            from .kejar_cli import menu_page
+
+            menu_page(console, base)
+            continue
+        elif choice == "10":
             from .polybid_cli import menu_page
 
             menu_page(console, base)

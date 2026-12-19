@@ -16,6 +16,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from .files import process_args
+
 PIPELINE_STEPS = (
     ("cek", "Cek API Polymarket"),
     ("markets", "Unduh daftar pasar"),
@@ -114,11 +116,10 @@ def pid_alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
-    cmdline = Path(f"/proc/{pid}/cmdline")
-    try:
-        return b"probbot" in cmdline.read_bytes()  # guard against a recycled PID
-    except OSError:
-        return True
+    args = process_args(pid)
+    if args is None:
+        return False
+    return not args or any(b"probbot" in arg for arg in args)  # guard against a recycled PID
 
 
 def running_pid(base: Path) -> int | None:

@@ -35,7 +35,7 @@ from .files import AlreadyRunning, Log, RunLock, append_row, read_json, write_js
 from .polybid import Polybid, PolybidConfig, PolybidError, level_queue, resolution_mode, wib
 from .polybid_ui import short_title
 from .polymarket import (
-    DATA_URL, GAMMA_URL, Client, UnexpectedResponse, _as_list, _flag, _number, _ts, describe_error,
+    DATA_URL, GAMMA_URL, Client, UnexpectedResponse, _as_list, _fee_schedule, _flag, _number, _ts, describe_error,
     fetch_book, fetch_markets_by_id, http_status, iter_open_markets, parse_resolution,
 )
 
@@ -122,6 +122,10 @@ def parse_updown(raw: dict, event: dict | None, minutes: int) -> tuple[dict | No
     if not market_id:
         return None, "tanpa_id"
     description = str(raw.get("description") or event.get("description") or "")
+    fee = _fee_schedule(raw)
+    delay_ms = _number(raw.get("takerDelayMs"))
+    if delay_ms is None and _number(raw.get("secondsDelay")) is not None:
+        delay_ms = _number(raw.get("secondsDelay")) * 1000
     return {
         "market_id": market_id, "condition_id": raw.get("conditionId"),
         "slug": raw.get("slug") or event.get("slug"), "title": str(event.get("title") or raw.get("question") or ""),
@@ -133,6 +137,8 @@ def parse_updown(raw: dict, event: dict | None, minutes: int) -> tuple[dict | No
         "ref": price_to_beat(raw, event),
         "closed": _flag(raw.get("closed")), "accepting": _flag(raw.get("acceptingOrders")),
         "fees_enabled": _flag(raw.get("feesEnabled")),
+        "fee_rate": fee[0] if fee else None, "fee_exp": fee[1] if fee else None,
+        "taker_delay_s": max(0.0, min(delay_ms or 0.0, 10_000.0)) / 1000,
     }, "ok"
 
 
@@ -246,22 +252,45 @@ def apply_clob_event(bot: Polybid, event: dict, now: float, hints: dict | None =
     return kind
 
 
-def chainlink_value(message, symbol: str) -> tuple[float, float] | None:
-    """(timestamp seconds, price) from a Polymarket live-data Chainlink message."""
-    events = clob_events(message)
-    for data in events:
+def chainlink_subscription(symbol: str) -> str:
+    """The live-data subscribe message. The filter goes as compact JSON, exactly as
+    Polymarket's own example writes it ({"symbol":"btc/usd"})."""
+    return json.dumps({"action": "subscribe", "subscriptions": [
+        {"topic": "crypto_prices_chainlink", "type": "*",
+         "filters": json.dumps({"symbol": symbol}, separators=(",", ":"))}]})
+
+
+def chainlink_value(message, symbol: str) -> tuple[float | None, float] | None:
+    """(timestamp in seconds or None, price) of the NEWEST point for ``symbol`` in a
+    Polymarket live-data Chainlink message. A snapshot can list many old points, in
+    any order: the one with the latest timestamp wins, never simply the last one."""
+    best: tuple[float | None, float] | None = None
+    for data in clob_events(message):
         if data.get("topic") != "crypto_prices_chainlink":
             continue
         payload = data.get("payload") or {}
-        if str(payload.get("symbol") or symbol).lower() != symbol:
+        if not isinstance(payload, dict) or str(payload.get("symbol") or symbol).lower() != symbol:
             continue
         points = payload.get("data") if isinstance(payload.get("data"), list) else [payload]
-        for point in reversed(points):
-            if isinstance(point, dict):
-                value, stamp = _number(point.get("value")), _number(point.get("timestamp"))
-                if value and value > 0:
-                    return (stamp / 1000 if stamp and stamp > 1e11 else (stamp or time.time())), value
-    return None
+        for point in points:
+            if not isinstance(point, dict) or str(point.get("symbol") or symbol).lower() != symbol:
+                continue
+            value, stamp = _number(point.get("value")), _number(point.get("timestamp"))
+            if not value or value <= 0:
+                continue
+            ts = (stamp / 1000 if stamp > 1e11 else stamp) if stamp else None
+            if best is None or (ts is not None and (best[0] is None or ts >= best[0])):
+                best = (ts, value)
+    return best
+
+
+def chainlink_fresh(point: tuple[float | None, float] | None, now: float, max_age: float) -> bool:
+    """A Chainlink point counts as live only when it is recent: an old point from a
+    snapshot must not pass for the price of now."""
+    if point is None:
+        return False
+    ts = point[0]
+    return ts is None or now - ts <= max_age
 
 
 def coinbase_value(message) -> float | None:
@@ -656,8 +685,7 @@ class LiveRunner:
         symbol = ASSETS[self.cfg.asset]["chainlink"]
 
         async def session(ws):
-            await ws.send(json.dumps({"action": "subscribe", "subscriptions": [
-                {"topic": "crypto_prices_chainlink", "type": "*", "filters": json.dumps({"symbol": symbol})}]}))
+            await ws.send(chainlink_subscription(symbol))
             feed = self.feeds["chainlink"]
             opened = last_ping = self.clock()
             while not self.stopping:
@@ -667,7 +695,7 @@ class LiveRunner:
                     await ws.send("PING")
                     last_ping = now
                 point = chainlink_value(message, symbol) if message is not None else None
-                if point:
+                if chainlink_fresh(point, now, max(15.0, self.cfg.stale_s * 3)):
                     feed.seen(now, point[1])
                 elif now - max(feed.last, opened) > 20:
                     feed.fail("tanpa data")
@@ -981,15 +1009,13 @@ def check_live(cfg: PolybidConfig, client: Client | None = None, urls: dict | No
 
     def on_chainlink(message) -> bool:
         value = chainlink_value(message, ASSETS[cfg.asset]["chainlink"])
-        if value:
+        if chainlink_fresh(value, clock(), 30.0):
             point.append(value[1])
         return bool(point)
 
     try:
-        asyncio.run(_collect(urls["rtds"], json.dumps({"action": "subscribe", "subscriptions": [
-            {"topic": "crypto_prices_chainlink", "type": "*",
-             "filters": json.dumps({"symbol": ASSETS[cfg.asset]["chainlink"]})}]}), chainlink_wait, on_chainlink,
-            ping="PING"))
+        asyncio.run(_collect(urls["rtds"], chainlink_subscription(ASSETS[cfg.asset]["chainlink"]), chainlink_wait,
+                             on_chainlink, ping="PING"))
         add(Check("Stream Chainlink Polymarket", PASS if point else WARN,
                   f"{point[-1]:,.2f} (sumber resolusi)" if point
                   else "tanpa data; bot memakai harga bursa + kalibrasi", critical=False))

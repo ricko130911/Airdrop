@@ -126,6 +126,9 @@ Sekarang semuanya bisa dijalankan langsung dari Termux:
 | `bot jadwal on` | riset otomatis tiap hari jam 03:00 WIB (langkah 8) |
 | `bot stop` | hentikan proses |
 | `bot update` | ambil versi terbaru dari GitHub |
+| `bot kejar on` | nyalakan Kejar-Balik 24 jam + dashboard web (langkah 9) |
+| `bot kejar web` | alamat dashboard web untuk browser HP |
+| `bot kejar` | dashboard Kejar-Balik di Termux |
 
 `COLORTERM=truecolor` membuat warna gradasi tampil penuh. Termux mendukung warna
 24-bit, tapi SSH tidak meneruskan informasi itu ke VPS.
@@ -241,7 +244,97 @@ sinyal putus, `botlive` menyambung ulang otomatis. Ctrl+C = keluar.
 - Supaya layar tetap menyala: tekan lama layar Termux → More → **Keep screen on**,
   lalu colokkan charger.
 
-## 9. Polybid 99¢: simulasi live (uang virtual)
+## 9. Kejar-Balik + dashboard web neon (uang virtual)
+
+Kejar-Balik adalah strategi dari skrip flip-sim, ditulis ulang di probbot dengan
+bug-bugnya diperbaiki. Dua akun virtual ($200 per akun) berjalan di pasar BTC 5 menit
+Polymarket. Datanya asli, tapi **order tidak pernah dikirim** dan tidak ada private key.
+Penjelasan lengkap strateginya ada di README.
+
+**a. Perbarui dan cek dulu (di VPS):**
+
+```bash
+probbot update
+probbot kejar cek
+```
+
+Kalau `probbot update` gagal, jalankan `cd ~/Airdrop && git pull && bash scripts/setup_vps.sh`.
+`cek` memanggil semua sumber data sungguhan selama ±1 menit, termasuk fee resmi pasar dan
+port dashboard. Kirim tangkapan layar hasilnya ke Claude kalau ada **✗**.
+
+**b. Nyalakan 24 jam:**
+
+```bash
+probbot kejar on
+```
+
+Kejar-Balik berjalan sebagai layanan systemd. Kalau crash atau VPS reboot, layanan hidup
+lagi sendiri. Polybid dimatikan otomatis supaya RAM cukup. Untuk modal lain, misalnya
+$500 per akun, jalankan `probbot kejar reset` lalu `probbot kejar on --modal 500`.
+
+**c. Buka dashboard web di browser HP:**
+
+```bash
+probbot kejar web
+```
+
+Perintah ini mencetak satu baris alamat seperti `http://IP_VPS_KAMU:8080/?k=...`, sudah
+dengan IP VPS dan kunci yang benar. Salin seluruh baris itu ke Chrome di HP. Setelah
+terbuka, kunci disimpan di browser dan hilang dari alamat. Berikutnya cukup buka
+`http://IP_VPS_KAMU:8080` (tambahkan ke layar utama supaya seperti aplikasi).
+
+Kalau halaman tidak terbuka:
+
+1. Pastikan mesin menyala: `probbot kejar status`.
+2. Di panel Vultr: **Settings → Firewall**. Kalau VPS memakai firewall group, tambahkan
+   aturan **TCP, port 8080, sumber Anywhere**. ufw di VPS sudah dibuka otomatis oleh
+   `kejar on`.
+3. Ketik `http://`, bukan `https://`.
+
+Jaga alamat lengkapnya (yang ada `?k=`). Siapa pun yang memegangnya bisa **melihat**
+dashboard, walaupun tidak bisa mengubah apa pun. Kalau terlanjur dibagikan, jalankan
+`probbot kejar web --token-baru`.
+
+**d. Layar live di Termux.** Buat perintah `botkejar`:
+
+```bash
+cat > $PREFIX/bin/botkejar <<'EOF'
+#!/data/data/com.termux/files/usr/bin/bash
+# Dashboard Kejar-Balik: sambung ulang sendiri kalau koneksi putus.
+termux-wake-lock 2>/dev/null
+trap 'termux-wake-unlock 2>/dev/null' EXIT
+while true; do
+  ssh -t polybot COLORTERM=truecolor probbot kejar
+  code=$?
+  if [ "$code" -eq 0 ] || [ "$code" -eq 130 ]; then break; fi
+  echo "Koneksi putus (kode $code). Sambung ulang 10 detik lagi... (Ctrl+C = berhenti)"
+  sleep 10
+done
+EOF
+chmod +x $PREFIX/bin/botkejar
+```
+
+Ketik `botkejar`. Ctrl+C hanya menutup layar; mesinnya tetap jalan di VPS. Perintah lain
+dari Termux: `bot kejar laporan`, `bot kejar log`, `bot kejar off`, atau menu **9** di `bot`.
+
+**e. Cara membaca layar (Termux dan web sama):**
+
+- **Harga & patokan:** harga BTC live, patokan ronde (**RESMI** dari Polymarket atau
+  **ESTIMASI**), selisihnya, dan sisi yang unggul.
+- **Sisa ronde:** hitung mundur 5 menit. Kuning = 60 detik terakhir, merah = 10 detik
+  terakhir (tidak ada beli baru).
+- **Kartu akun:** saldo (equity), untung/rugi, kas, uang terkunci di ronde berjalan,
+  tangga ukuran (5, 7, 9, …), beli terakhir, dan statistik. **PEGANG UP/DOWN** = sudah
+  membeli sisi itu; **SINYAL** = sinyal ada, belum beli.
+- **Order book:** ask dan bid UP/DOWN dari Polymarket.
+- **Riwayat ronde:** hasil resmi tiap ronde dan untung/rugi tiap akun.
+- **Feed:** sumber harga yang hidup, kapan terakhir mengirim data, dan selisihnya.
+
+Ukuran yang naik setiap kali sisi unggul berganti mirip martingale. Di ronde yang
+bolak-balik, modal bisa cepat terkuras. Nilai strateginya dari hasil berminggu-minggu,
+bukan dari beberapa ronde.
+
+## 10. Polybid 99¢: simulasi live lama (uang virtual)
 
 Polybid mensimulasikan bid 99¢ di pasar BTC 5 menit Polymarket dengan uang virtual.
 Datanya asli (pasar, order book, transaksi, dan hasil resmi), tapi **order tidak pernah
@@ -291,7 +384,7 @@ chmod +x $PREFIX/bin/botpoly
 ```
 
 Ketik `botpoly`. Ctrl+C hanya menutup layar; mesinnya tetap jalan di VPS. Perintah lain
-dari Termux: `bot polybid log`, `bot polybid off`, atau menu **9** di `bot`.
+dari Termux: `bot polybid log`, `bot polybid off`, atau menu **10** di `bot`.
 
 **d. Cara membaca layar:**
 
@@ -358,6 +451,8 @@ scp polybot:Airdrop/results/recalib_24h/laporan.txt ~/storage/downloads/
 | `bot cek` berakhir **✗ BELUM SIAP** | Jangan jalankan riset. Kirim tangkapan layarnya ke Claude. |
 | `botlive` terus menyambung ulang | Cek sinyal HP dan pastikan VPS menyala di panel Vultr. |
 | Riset harian tidak jalan | Ketik `bot jadwal`, lalu lihat `~/Airdrop/logs/jadwal.log`. |
+| Web Kejar-Balik tidak terbuka | Lihat langkah 9c: mesin menyala, firewall Vultr TCP 8080, pakai `http://`. |
+| Web menampilkan "Butuh kunci akses" | Buka lagi alamat lengkap dari `bot kejar web`. |
 
 Melihat log terakhir dari Termux:
 

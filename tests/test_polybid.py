@@ -428,6 +428,15 @@ def test_price_parsers():
                                                                       "value": 86_123.45}})
     assert live.chainlink_value(msg, "btc/usd") == (1_766_000_000.0, 86_123.45)
     assert live.chainlink_value(msg, "eth/usd") is None
+    # a snapshot listed newest first: the newest point wins, not the last one in the list
+    snap = json.dumps({"topic": "crypto_prices_chainlink", "payload": {"symbol": "btc/usd", "data": [
+        {"timestamp": 1_766_000_060_000, "value": 86_200.0}, {"timestamp": 1_766_000_000_000, "value": 85_000.0}]}})
+    assert live.chainlink_value(snap, "btc/usd") == (1_766_000_060.0, 86_200.0)
+    assert live.chainlink_fresh((1_766_000_060.0, 1.0), 1_766_000_070.0, 15) is True
+    assert live.chainlink_fresh((1_766_000_000.0, 1.0), 1_766_000_070.0, 15) is False  # an old point is not live
+    assert live.chainlink_fresh(None, 0.0, 15) is False
+    sub = json.loads(live.chainlink_subscription("btc/usd"))
+    assert sub["subscriptions"][0]["filters"] == '{"symbol":"btc/usd"}'
     assert live.coinbase_value(json.dumps({"type": "ticker", "price": "86000.1"})) == 86_000.1
     assert live.coinbase_value(json.dumps({"type": "subscriptions"})) is None
     assert live.parse_rest_price("kraken", {"result": {"XXBTZUSD": {"c": ["86001.0", "0.1"]}}}) == 86_001.0

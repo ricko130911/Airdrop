@@ -7,6 +7,7 @@ import fcntl
 import json
 import math
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
@@ -130,8 +131,29 @@ def pid_matches(pid, *words: str) -> bool:
         return False
     except PermissionError:
         return True
-    try:
-        args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except OSError:
-        return True
-    return all(word.encode() in args for word in words)
+    args = process_args(pid)
+    if args is None:
+        return False
+    return not args or all(word.encode() in args for word in words)
+
+
+def process_args(pid: int, settle: float = 1.0) -> list[bytes] | None:
+    """Arguments of process ``pid``: None when it is gone or a zombie, [] when
+    they cannot be read. Right after a start Linux shows no arguments for a
+    moment while the new program loads (long enough to notice on a 1-CPU VPS),
+    so an empty list is read again for up to ``settle`` seconds."""
+    proc = Path(f"/proc/{pid}")
+    deadline = time.monotonic() + settle
+    while True:
+        try:
+            state = (proc / "stat").read_text().rsplit(")", 1)[1].split()[0]
+            raw = (proc / "cmdline").read_bytes()
+        except FileNotFoundError:
+            return None if Path("/proc/self").exists() else []
+        except (OSError, IndexError):
+            return []
+        if state in ("Z", "X"):
+            return None
+        if raw or time.monotonic() >= deadline:
+            return raw.split(b"\0")  # still empty: a kernel thread, so not ours
+        time.sleep(0.02)

@@ -74,7 +74,71 @@ Panduan langkah demi langkah ada di [PANDUAN_VPS_TERMUX.md](PANDUAN_VPS_TERMUX.m
 memasang di VPS Ubuntu, mengganti password, kunci SSH, dan membuat perintah `bot` di
 Termux. Tampilan terminalnya dirancang untuk layar HP tegak.
 
-### Polybid 99¢: simulasi live dengan uang virtual
+### Kejar-Balik: simulasi 2 akun + dashboard web neon
+
+Mesin utama sekarang. Strategi "kejar-balik" dari skrip flip-sim, ditulis ulang dengan
+bug-bugnya diperbaiki. Pasarnya BTC naik/turun 5 menit di Polymarket. Datanya asli,
+uangnya virtual, dan **tidak ada order yang dikirim**. Kode ini tidak memakai private key.
+
+Dua akun berjalan berdampingan, masing-masing dengan modal virtual $200:
+
+- **AKUN 1 · DASAR:** setiap kali harga BTC menyeberangi patokan sejauh $0,50, akun ini
+  membeli sisi yang unggul. Ukurannya naik setiap kali sisi unggul berganti dalam satu
+  ronde: 5, 7, 9, … sampai 33 share. Tidak membeli di 10 detik terakhir. Di pasar TWAP,
+  60 detik terakhir memakai rata-rata berjalan, bukan harga sesaat.
+- **AKUN 2 · PROYEKSI:** baru mulai saat sisa waktu ≤ 3 menit, dan beli pertamanya
+  paling mahal 60¢. Di 60 detik terakhir, akun ini hanya membeli kalau proyeksi peluang
+  menang ≥ 80%. Batasnya turun ke 65% untuk sisi yang ask-nya tiba-tiba melonjak. Kalau
+  kedua sisi melonjak bersamaan, itu dianggap gangguan.
+
+Agar hasilnya sedekat mungkin dengan Polymarket:
+
+- **Fee taker** memakai rumus klien resmi Polymarket: rate × (p × (1 − p))^eksponen per
+  share. Rate dan eksponennya dibaca dari `feeSchedule` tiap pasar. Pasar tanpa fee
+  tidak dikenai fee.
+- **Jeda:** order baru masuk book 0,3 detik setelah sinyal, ditambah jeda taker resmi
+  pasar itu (`takerDelayMs`).
+- **Fill:** beli menyapu ask di order book asli (websocket CLOB) pada saat order masuk.
+  Kedalaman yang sudah diambil tidak bisa dipakai lagi selama 3 detik, oleh kedua akun.
+  Ukuran di bawah minimum order pasar ditolak.
+- **Harga BTC:** stream Chainlink Polymarket dulu. Kalau Chainlink tertinggal, dipakai
+  gerak bursa tercepat (Coinbase, Kraken, Bitstamp) dengan selisih yang dipelajari.
+  Kalau semua stream mati, dipakai median REST. Harga yang melenceng, beku, atau basi
+  dibuang.
+- **Patokan:** `priceToBeat` resmi kalau sudah ada. Kalau belum, dipakai estimasi yang
+  dikalibrasi dari 12 ronde terakhir.
+- **Hasil:** hanya dari hasil resmi Polymarket (Gamma). Kalau dalam 24 jam belum ada
+  hasil, uangnya dikembalikan.
+
+```bash
+probbot kejar cek        # tes semua sumber data sungguhan dulu (±1 menit)
+probbot kejar on         # nyalakan 24 jam + dashboard web (systemd)
+probbot kejar web        # alamat dashboard web untuk dibuka di browser HP
+probbot kejar            # dashboard Termux; Ctrl+C keluar, mesin tetap jalan
+probbot kejar laporan    # ringkasan per akun
+probbot kejar log        # 30 baris log terakhir
+probbot kejar off        # matikan
+probbot kejar reset      # mulai baru; data lama disimpan di kejar.lama-*
+```
+
+`probbot kejar on --modal 500` mengganti modal per akun (dari awal, lewat `reset`
+dulu). `probbot kejar on --port 8090` hanya mengganti port web. `kejar on` mematikan
+Polybid supaya RAM 1 GB cukup.
+
+**Dashboard web.** Alamatnya `http://IP_VPS_KAMU:8080/?k=KUNCI`. Perintah
+`probbot kejar web` mencetak alamat lengkap itu dengan IP dan kunci yang benar. Isinya:
+harga live, patokan, hitung mundur, grafik 5 menit, dua kartu akun, order book, riwayat
+ronde, dan status feed. Semuanya diperbarui tiap detik. Web ini hanya bisa melihat,
+tidak bisa mengubah apa pun. Tanpa kunci, halaman terkunci (401). Kalau alamatnya bocor,
+`probbot kejar web --token-baru` membuat kunci baru. Port dibuka di ufw otomatis kalau
+ufw aktif. Di panel Vultr, firewall-nya perlu mengizinkan TCP 8080.
+
+**Risiko strategi.** Ukuran yang terus naik setiap kali sisi unggul berganti mirip
+martingale. Di ronde yang bolak-balik berkali-kali, banyak beli kalah dan modal cepat
+terkuras. Di demo sintetis, AKUN 1 turun sekitar 15%. Lihat hasilnya selama
+berminggu-minggu sebelum menyimpulkan apa pun.
+
+### Polybid 99¢: simulasi live dengan uang virtual (lama)
 
 Simulasi strategi "pasang bid 99¢ di sisi yang unggul menjelang akhir pasar BTC 5 menit".
 Semua datanya asli dari Polymarket, uangnya virtual, dan **tidak ada order yang dikirim**:
@@ -148,6 +212,8 @@ python -m probbot        # di VPS setelah setup: cukup ketik probbot
 | `hasil [nama]` | daftar hasil, atau detail satu hasil |
 | `stop` | hentikan proses latar belakang |
 | `update` | ambil versi terbaru dari GitHub |
+| `kejar …` | simulasi Kejar-Balik + dashboard web neon (lihat di atas) |
+| `polybid …` | simulasi Polybid 99¢ (lama) |
 
 `jalan` berjalan di latar belakang dengan log di `logs/`, jadi tetap jalan walaupun
 koneksi SSH putus. Langkah pertamanya adalah `cek`: kalau API tidak menjawab atau datanya

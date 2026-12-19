@@ -78,6 +78,10 @@ chmod +x "$REPO_DIR/scripts/probbot" "$REPO_DIR"/scripts/*.sh
 ln -sf "$REPO_DIR/scripts/probbot" "$BIN_DIR/probbot"
 ok "Perintah tersedia: probbot"
 
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet probbot-kejar 2>/dev/null; then
+  step "Menyalakan ulang Kejar-Balik dengan kode baru..."
+  systemctl restart probbot-kejar && ok "Kejar-Balik jalan lagi."
+fi
 if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet probbot-polybid 2>/dev/null; then
   step "Menyalakan ulang Polybid dengan kode baru..."
   systemctl restart probbot-polybid && ok "Polybid jalan lagi."
@@ -93,9 +97,10 @@ cat <<EOF
   probbot pantau      dashboard live
   probbot hasil       lihat hasil backtest
   probbot jadwal on   riset otomatis tiap hari 03:00 WIB
-  probbot polybid cek simulasi 99c: cek sumber data dulu
-  probbot polybid on  simulasi 99c 24 jam (uang virtual)
-  probbot polybid     dashboard simulasi 99c
+  probbot kejar cek   Kejar-Balik: cek sumber data dulu
+  probbot kejar on    Kejar-Balik 24 jam + web neon (virtual)
+  probbot kejar web   alamat dashboard web untuk HP
+  probbot kejar       dashboard Termux Kejar-Balik
 Dari Termux: buat perintah 'bot' dan 'botlive' (PANDUAN_VPS_TERMUX.md).
 ${yellow}Belum ganti password root? Ketik: passwd${off}
 EOF

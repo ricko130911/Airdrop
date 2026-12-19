@@ -37,6 +37,9 @@ class Service:
 POLYBID = Service("probbot-polybid", ("polybid", "jalan"),
                   "probbot Polybid 99c paper trading (uang virtual, hanya membaca)", "polybid",
                   ("probbot", "polybid", "jalan"))
+KEJAR = Service("probbot-kejar", ("kejar", "jalan"),
+                "probbot Kejar-Balik paper trading + dashboard web (uang virtual, hanya membaca)", "kejar",
+                ("probbot", "kejar", "jalan"))
 
 
 def systemd_available() -> bool:

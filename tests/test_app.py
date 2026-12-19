@@ -7,7 +7,7 @@ import time
 import pytest
 from rich.console import Console
 
-from probbot import app, runner, ui
+from probbot import app, files, runner, ui
 from probbot.__main__ import main
 from probbot.backtest import BacktestConfig, run_backtest
 from probbot.models import RecalibrationModel
@@ -116,6 +116,24 @@ def test_running_pid_ignores_dead_or_foreign_processes(base):
         assert runner.running_pid(base) is None  # alive, but not a probbot process
     finally:
         proc.kill()
+
+
+def test_process_args_waits_for_new_program_and_spots_zombies():
+    proc = subprocess.Popen(["sleep", "30"])
+    try:  # read at once: the new program may still be loading, with no arguments shown yet
+        assert files.process_args(proc.pid)[0].endswith(b"sleep")
+    finally:
+        proc.kill()
+        proc.wait()
+    zombie = subprocess.Popen([sys.executable, "-c", "pass"])
+    stat = f"/proc/{zombie.pid}/stat"
+    deadline = time.time() + 10
+    while open(stat).read().rsplit(")", 1)[1].split()[0] != "Z" and time.time() < deadline:
+        time.sleep(0.02)
+    assert files.process_args(zombie.pid) is None  # exited, not yet reaped
+    assert not files.pid_matches(zombie.pid, "python")
+    zombie.wait()
+    assert files.process_args(zombie.pid) is None
 
 
 # --- saved results ----------------------------------------------------------------
