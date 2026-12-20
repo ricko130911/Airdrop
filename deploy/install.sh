@@ -290,6 +290,31 @@ else
 fi
 
 say "[5/7] Memasang layanan systemd ($SERVICE)..."
+# Port dashboard lokal: bawaan 8080 (atau BOT_PORT di env). Bila dipakai program lain di VPS yang sama
+# (mis. bot lain), bot gagal hidup terus-menerus ("Address already in use") -> pilih port kosong lain.
+saved_port="$(grep -E '^BOT_PORT=[0-9]+$' "$ENV_FILE" | tail -1 | cut -d= -f2)"
+PORT="${saved_port:-$PORT}"
+systemctl stop "$SERVICE" >/dev/null 2>&1 || true
+# Salinan bot ini yang berjalan di luar systemd (dijalankan manual) ikut dihentikan: dua bot = order dobel.
+if pkill -f 'btc5m_bot web' >/dev/null 2>&1; then
+  echo "Salinan bot lain (di luar systemd) dihentikan agar tidak ada order dobel."
+  sleep 2
+fi
+port_busy() {
+  timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" >/dev/null 2>&1 && return 0
+  [ -n "$(ss -Hltn "sport = :$1" 2>/dev/null)" ]
+}
+if port_busy "$PORT"; then
+  used_by="$(ss -Hltnp "sport = :$PORT" 2>/dev/null | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2)"
+  old_port="$PORT"
+  for p in $(seq 8090 8199); do
+    if ! port_busy "$p"; then PORT="$p"; break; fi
+  done
+  [ "$PORT" != "$old_port" ] || die "Port $old_port dipakai program lain dan tidak ada port kosong 8090-8199."
+  echo "Port $old_port sudah dipakai program lain (${used_by:-tidak diketahui}) -> bot memakai port $PORT."
+fi
+sed -i '/^BOT_PORT=/d' "$ENV_FILE"
+echo "BOT_PORT=$PORT" >> "$ENV_FILE"
 EXTRA=""
 if grep -q '^TELEGRAM_BOT_TOKEN=.\+' "$ENV_FILE" && grep -q '^TELEGRAM_CHAT_ID=.\+' "$ENV_FILE"; then
   EXTRA="--telegram"
@@ -365,6 +390,11 @@ if [ -z "${DOMAIN:-}" ]; then
   PUBLIC_IP="$(curl -4 -fsS --max-time 10 https://api.ipify.org || hostname -I | awk '{print $1}')"
   [ -n "$PUBLIC_IP" ] || die "Tidak bisa menentukan IP publik. Jalankan ulang dengan DOMAIN=nama.domain"
   DOMAIN="$(echo "$PUBLIC_IP" | tr '.' '-').sslip.io"
+fi
+# Caddyfile milik program lain (bukan buatan installer ini) disimpan dulu, tidak hilang begitu saja.
+if [ -s /etc/caddy/Caddyfile ] && ! head -1 /etc/caddy/Caddyfile | grep -q 'installer BTC 5M Sniper'; then
+  cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.sebelum-btc5m.$(date +%Y%m%d%H%M%S)"
+  echo "Caddyfile lama (bukan dari bot ini) disalin ke /etc/caddy/Caddyfile.sebelum-btc5m.*"
 fi
 cat > /etc/caddy/Caddyfile <<CADDY
 # Dibuat oleh installer BTC 5M Sniper

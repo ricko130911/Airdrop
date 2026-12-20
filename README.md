@@ -56,6 +56,11 @@ saat update password tidak dicetak lagi, jadi output update aman untuk dibagikan
    `https://IP-DENGAN-STRIP.sslip.io/healthz`, kata kunci `ok`, interval 5 menit, lalu hubungkan ke
    aplikasi/e-mail/Telegram di menu *Alert Contacts*. `/healthz` tidak butuh password dan tidak
    membocorkan data.
+5. **Log berisi `Address already in use`:** port dashboard lokal (bawaan 8080) dipakai program lain di VPS
+   yang sama, sehingga bot gagal hidup dan dicoba ulang tiap 5 detik tanpa henti (20 Des: ±2,5 hari, restart
+   ke-36.063). Jalankan ulang perintah instal: installer kini memilih port kosong (8090–8199), menyimpannya
+   sebagai `BOT_PORT` di env, dan memperbarui Caddy, `btc5m-live` & `btc5m-cek`. Cek pemakai port:
+   `ss -ltnp | grep 8080`.
 
 **Keamanan:** setelah instal, segera ganti password root VPS dengan `passwd`, apalagi jika password
 lama pernah terlihat di screenshot. Lebih aman lagi pakai SSH key.
