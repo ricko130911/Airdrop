@@ -1,12 +1,12 @@
-"""Kejar-Balik live: real data in, virtual money only.
+"""The live engine (Dua-Sisi or Kejar-Balik): real data in, virtual money only.
 
 Everything it reads is public and needs no key or wallet:
 
 * Gamma ``GET /events/slug/btc-updown-5m-{start}``: each market (tokens, times,
   rules, fee schedule, taker delay), its official reference price once Polymarket
   publishes it (``eventMetadata.priceToBeat``), and later its result;
-* the CLOB market websocket: the live order book (``GET /book`` stands in while it
-  is down);
+* the CLOB market websocket: the live order book and every trade (``GET /book`` and
+  the Data API ``/trades`` stand in while it is down);
 * BTC's price: Polymarket's Chainlink stream (the settlement source), Coinbase,
   Kraken and Bitstamp over websockets, and the same three over REST.
 
@@ -26,7 +26,7 @@ from typing import Callable
 import requests
 
 from .files import AlreadyRunning, Log, RunLock, append_row, pid_matches, read_json, write_json
-from .kejar import SIDE, STATE_VERSION, Engine, KejarConfig, KejarError, PriceHub
+from .kejar import EPS, SET_TITLE, SIDE, STATE_VERSION, Engine, KejarConfig, KejarError, PriceHub
 from .polybid import wib
 from .polybid_live import (
     ASSETS, CLOB_WS, COINBASE_WS, RTDS_WS, Feed, _connect, _levels, chainlink_fresh, chainlink_subscription,
@@ -34,7 +34,8 @@ from .polybid_live import (
     rest_price_url, slug_for, window_start,
 )
 from .polymarket import (
-    GAMMA_URL, Client, UnexpectedResponse, _number, describe_error, fetch_book, fetch_markets_by_id, http_status,
+    DATA_URL, GAMMA_URL, Client, UnexpectedResponse, _number, describe_error, fetch_book, fetch_markets_by_id,
+    http_status,
 )
 
 KRAKEN_WS = "wss://ws.kraken.com/v2"
@@ -42,6 +43,9 @@ BITSTAMP_WS = "wss://ws.bitstamp.net"
 KRAKEN_SYMBOL = {"btc": "BTC/USD", "eth": "ETH/USD"}
 HISTORY_COLUMNS = ["mulai_wib", "selesai_wib", "market_id", "pemenang", "sumber_hasil", "menyeberang", "beli",
                    "saham_up", "saham_down", "biaya", "fee", "terima", "pnl", "saldo", "patokan", "sumber_patokan"]
+PAIR_HISTORY_COLUMNS = ["mulai_wib", "selesai_wib", "market_id", "pemenang", "sumber_hasil", "beli", "saham_up",
+                        "saham_down", "pasangan", "tanpa_pasangan", "biaya_up", "biaya_down", "biaya", "fee",
+                        "biaya_per_pasang", "terima", "pnl", "saldo"]
 CHART_S = 300
 
 
@@ -99,13 +103,15 @@ def bitstamp_value(message) -> float | None:
 
 
 def apply_book_event(engine: Engine, event: dict, now: float) -> str:
-    """Apply one CLOB market event to the books. Returns its type."""
+    """Apply one CLOB market event to the books (and a trade to the resting bids).
+    Returns its type."""
     kind = event.get("event_type") or ""
     if kind == "book":
         token = str(event.get("asset_id") or "")
         bids, asks = event.get("bids", event.get("buys")), event.get("asks", event.get("sells"))
         if token and isinstance(bids, list) and isinstance(asks, list):
             engine.book(token).replace(_levels(bids), _levels(asks), now, "ws")
+            engine.on_book_change(token)
     elif kind == "price_change":
         changes = event.get("price_changes")
         if changes is None and event.get("changes") is not None:  # the older shape: one asset per event
@@ -120,13 +126,26 @@ def apply_book_event(engine: Engine, event: dict, now: float) -> str:
                 book = engine.book(token)
                 book.set_level(side, price, size, now)
                 book.source = "ws"
+                engine.on_book_change(token)
+    elif kind == "last_trade_price":
+        price, size = _number(event.get("price")), _number(event.get("size"))
+        side = str(event.get("side") or "").upper()
+        stamp = _number(event.get("timestamp"))
+        if price is not None and 0 < price < 1 and size and side in ("BUY", "SELL"):
+            engine.on_trade(str(event.get("asset_id") or ""), price, size, side, now,
+                            key=event.get("transaction_hash") or None,
+                            trade_ts=stamp / 1000 if stamp and stamp > 1e11 else stamp)
+    elif kind == "tick_size_change":
+        w = engine.window
+        if w and str(event.get("asset_id")) in (w["up_token"], w["down_token"]):
+            w["tick"] = _number(event.get("new_tick_size")) or w["tick"]
     return kind
 
 
 # --- the runner ------------------------------------------------------------------------------------
 
 class KejarRunner:
-    """Runs the Kejar-Balik accounts on live data until ``stop`` is set."""
+    """Runs the accounts (Dua-Sisi or Kejar-Balik) on live data until ``stop`` is set."""
 
     def __init__(self, base: Path, cfg: KejarConfig | None = None, clock: Callable[[], float] = time.time,
                  echo: Callable[[str], None] | None = None, chainlink: bool = True, urls: dict | None = None,
@@ -214,10 +233,10 @@ class KejarRunner:
     async def run(self, stop: asyncio.Event) -> None:
         self.stop = stop
         tags = ", ".join(f"{a.cfg.tag} {a.cfg.strategy}" for a in self.engine.accounts)
-        self.log(f"[info] kejar-balik jalan (PID {os.getpid()}) · {self.cfg.asset.upper()} {self.cfg.minutes}m · "
-                 f"{tags} · uang virtual")
+        self.log(f"[info] {self.cfg.set_name} jalan (PID {os.getpid()}) · {self.cfg.asset.upper()} "
+                 f"{self.cfg.minutes}m · {tags} · uang virtual")
         loops = [self.loop_markets, self.loop_strategy, self.loop_settle, self.loop_rest_prices, self.loop_coinbase_ws,
-                 self.loop_clob, self.loop_book_rest, self.loop_write]
+                 self.loop_clob, self.loop_book_rest, self.loop_trades_rest, self.loop_write]
         if self.use_exchange_ws:
             loops += [self.loop_kraken_ws, self.loop_bitstamp_ws]
         if self.use_chainlink:
@@ -228,7 +247,7 @@ class KejarRunner:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self.save()
-        self.log("[info] kejar-balik berhenti")
+        self.log(f"[info] {self.cfg.set_name} berhenti")
 
     async def supervise(self, loop: Callable) -> None:
         """Keep one loop alive: if it ever ends with an error, log it and start it again."""
@@ -343,6 +362,8 @@ class KejarRunner:
 
     def record(self, tag: str, r: dict) -> None:
         """One settled round, appended to that account's CSV."""
+        if "cost_up" in r:
+            return self.record_pair(tag, r)
         try:
             append_row(self.paths.history(tag), HISTORY_COLUMNS, {
                 "mulai_wib": wib(r["start"], "%Y-%m-%d %H:%M"), "selesai_wib": wib(r["end"], "%H:%M"),
@@ -351,6 +372,23 @@ class KejarRunner:
                 "saham_down": round(r["dn_sh"], 4), "biaya": round(r["spent"], 4), "fee": round(r["fees"], 4),
                 "terima": round(r["payout"], 4), "pnl": round(r["pnl"], 4), "saldo": round(r["cash_after"], 4),
                 "patokan": r.get("ptb"), "sumber_patokan": r.get("ptb_src") or "",
+            })
+        except OSError as exc:
+            self.note_error("riwayat", exc)
+
+    def record_pair(self, tag: str, r: dict) -> None:
+        pairs = min(r["up_sh"], r["dn_sh"])
+        balanced = abs(r["up_sh"] - r["dn_sh"]) <= EPS
+        try:
+            append_row(self.paths.history(tag), PAIR_HISTORY_COLUMNS, {
+                "mulai_wib": wib(r["start"], "%Y-%m-%d %H:%M"), "selesai_wib": wib(r["end"], "%H:%M"),
+                "market_id": r["market_id"], "pemenang": r.get("winner") or "", "sumber_hasil": r.get("win_src") or "",
+                "beli": len(r["buys"]), "saham_up": round(r["up_sh"], 4), "saham_down": round(r["dn_sh"], 4),
+                "pasangan": round(pairs, 4), "tanpa_pasangan": round(abs(r["up_sh"] - r["dn_sh"]), 4),
+                "biaya_up": round(r["cost_up"], 4), "biaya_down": round(r["cost_dn"], 4),
+                "biaya": round(r["spent"], 4), "fee": round(r["fees"], 4),
+                "biaya_per_pasang": round(r["spent"] / pairs, 4) if balanced and pairs > EPS else "",
+                "terima": round(r["payout"], 4), "pnl": round(r["pnl"], 4), "saldo": round(r["cash_after"], 4),
             })
         except OSError as exc:
             self.note_error("riwayat", exc)
@@ -494,7 +532,31 @@ class KejarRunner:
                 if not book.updated or (not ws_ok and now - book.updated > 3):
                     parsed = await asyncio.to_thread(fetch_book, client, token)
                     book.replace(parsed["bids"], parsed["asks"], self.clock(), "rest")
+                    self.engine.on_book_change(token)
         await self.guarded("order book REST", step, 1.0)
+
+    async def loop_trades_rest(self) -> None:
+        """While the CLOB websocket is down and a bid rests: the market's trades from the
+        Data API (each trade is counted once, whichever way it came)."""
+        client = Client(pause=0.0, retries=0, timeout=5.0)
+
+        async def step():
+            w = self.engine.window
+            now = self.clock()
+            if not w or not w.get("condition_id") or not self.engine.resting() or self.feeds["clob"].fresh(now):
+                return
+            rows = await asyncio.to_thread(client.get_json, f"{DATA_URL}/trades",
+                                           {"market": w["condition_id"], "limit": 200, "takerOnly": "true"})
+            for row in reversed(rows if isinstance(rows, list) else []):
+                if not isinstance(row, dict):
+                    continue
+                price, size, stamp = _number(row.get("price")), _number(row.get("size")), _number(row.get("timestamp"))
+                side = str(row.get("side") or "").upper()
+                if price is not None and 0 < price < 1 and size and side in ("BUY", "SELL") and stamp:
+                    self.engine.on_trade(str(row.get("asset") or ""), price, size, side, self.clock(),
+                                         key=row.get("transactionHash") or None,
+                                         trade_ts=stamp / 1000 if stamp > 1e11 else stamp)
+        await self.guarded("transaksi REST", step, 2.0)
 
     async def loop_write(self) -> None:
         await self.guarded("simpan", self.save, 1.0)
@@ -543,9 +605,23 @@ class KejarRunner:
         for name, info in self.hub.view(now).items():
             if name in feeds:
                 feeds[name]["off"] = info["off"]
+        pair_quote = None
+        if w and "up" in books and "down" in books:
+            up, dn = books["up"], books["down"]
+            ask_sum = up["ask"] + dn["ask"] if up["ask"] is not None and dn["ask"] is not None else None
+            bid_sum = up["bid"] + dn["bid"] if up["bid"] is not None and dn["bid"] is not None else None
+            fee = None
+            if ask_sum is not None:
+                from .fees import taker_fee_per_share
+
+                fee = taker_fee_per_share(up["ask"], rate, exp) + taker_fee_per_share(dn["ask"], rate, exp)
+            pair_quote = {"ask_sum": ask_sum, "bid_sum": bid_sum, "fee": fee,
+                          "total": ask_sum + fee if ask_sum is not None else None}
         return {
             "version": 1, "pid": os.getpid(), "heartbeat": now, "started_at": self.started_at,
             "asset": self.cfg.asset, "minutes": self.cfg.minutes, "web_port": self.cfg.web_port,
+            "strategy_set": self.cfg.strategy_set, "title": SET_TITLE.get(self.cfg.strategy_set, ""),
+            "pair_quote": pair_quote,
             "price": {"value": price + b["basis"] if price is not None else None, "raw": price, "source": source,
                       "fresh": fresh},
             "basis": b, "market": market, "signal": signal_view, "books": books,
@@ -572,7 +648,7 @@ def serve(base: Path, chainlink: bool = True, echo: Callable[[str], None] | None
     log = Log(p.log, echo)
     server = None
     try:
-        with RunLock(p.lock, "Kejar-Balik sudah berjalan di proses lain. Lihat: probbot kejar"):
+        with RunLock(p.lock, "Mesin sudah berjalan di proses lain. Lihat: probbot kejar"):
             runner = KejarRunner(base, echo=echo, chainlink=chainlink)
             p.problem.unlink(missing_ok=True)
             if runner.cfg.web if web is None else web:
@@ -619,7 +695,7 @@ def reset(base: Path, stamp: str | None = None) -> Path | None:
     p = Paths(base)
     if not p.dir.exists():
         return None
-    with RunLock(p.lock, "Kejar-Balik masih berjalan. Matikan dulu: probbot kejar off"):
+    with RunLock(p.lock, "Mesin masih berjalan. Matikan dulu: probbot kejar off"):
         pass
     target = p.dir.with_name(f"kejar.lama-{stamp or time.strftime('%Y%m%d-%H%M%S')}")
     os.replace(p.dir, target)

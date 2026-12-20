@@ -126,9 +126,9 @@ Sekarang semuanya bisa dijalankan langsung dari Termux:
 | `bot jadwal on` | riset otomatis tiap hari jam 03:00 WIB (langkah 8) |
 | `bot stop` | hentikan proses |
 | `bot update` | ambil versi terbaru dari GitHub |
-| `bot kejar on` | nyalakan Kejar-Balik 24 jam + dashboard web (langkah 9) |
+| `bot kejar on` | nyalakan Dua-Sisi 24 jam + dashboard web (langkah 9) |
 | `bot kejar web` | alamat dashboard web untuk browser HP |
-| `bot kejar` | dashboard Kejar-Balik di Termux |
+| `bot kejar` | dashboard Dua-Sisi di Termux |
 
 `COLORTERM=truecolor` membuat warna gradasi tampil penuh. Termux mendukung warna
 24-bit, tapi SSH tidak meneruskan informasi itu ke VPS.
@@ -244,12 +244,18 @@ sinyal putus, `botlive` menyambung ulang otomatis. Ctrl+C = keluar.
 - Supaya layar tetap menyala: tekan lama layar Termux → More → **Keep screen on**,
   lalu colokkan charger.
 
-## 9. Kejar-Balik + dashboard web neon (uang virtual)
+## 9. Dua-Sisi + dashboard web neon (uang virtual)
 
-Kejar-Balik adalah strategi dari skrip flip-sim, ditulis ulang di probbot dengan
-bug-bugnya diperbaiki. Dua akun virtual ($200 per akun) berjalan di pasar BTC 5 menit
-Polymarket. Datanya asli, tapi **order tidak pernah dikirim** dan tidak ada private key.
-Penjelasan lengkap strateginya ada di README.
+Dua-Sisi membeli UP dan DOWN dari pasar yang sama. Satu pasang selalu dibayar $1, jadi
+pasangan yang dibeli di bawah $1 (termasuk fee) untungnya pasti. Dua akun virtual ($200
+per akun) berjalan di pasar BTC 5 menit Polymarket:
+
+- **AKUN 1 · TAKER** beli kedua sisi sekaligus, hanya kalau ask UP + ask DOWN + fee ≤ 99¢.
+- **AKUN 2 · MAKER** pasang bid di kedua sisi, totalnya 97¢, dan menunggu transaksi nyata.
+
+Datanya asli, tapi **order tidak pernah dikirim** dan tidak ada private key. Penjelasan
+lengkap, termasuk risikonya, ada di README. Strategi lama (Kejar-Balik) masih bisa dipilih
+di langkah 9g.
 
 **a. Perbarui dan cek dulu (di VPS):**
 
@@ -268,7 +274,7 @@ port dashboard. Kirim tangkapan layar hasilnya ke Claude kalau ada **✗**.
 probbot kejar on
 ```
 
-Kejar-Balik berjalan sebagai layanan systemd. Kalau crash atau VPS reboot, layanan hidup
+Mesin berjalan sebagai layanan systemd. Kalau crash atau VPS reboot, layanan hidup
 lagi sendiri. Polybid dimatikan otomatis supaya RAM cukup. Untuk modal lain, misalnya
 $500 per akun, jalankan `probbot kejar reset` lalu `probbot kejar on --modal 500`.
 
@@ -300,7 +306,7 @@ dashboard, walaupun tidak bisa mengubah apa pun. Kalau terlanjur dibagikan, jala
 ```bash
 cat > $PREFIX/bin/botkejar <<'EOF'
 #!/data/data/com.termux/files/usr/bin/bash
-# Dashboard Kejar-Balik: sambung ulang sendiri kalau koneksi putus.
+# Dashboard Dua-Sisi: sambung ulang sendiri kalau koneksi putus.
 termux-wake-lock 2>/dev/null
 trap 'termux-wake-unlock 2>/dev/null' EXIT
 while true; do
@@ -323,20 +329,31 @@ dari Termux: `bot kejar laporan`, `bot kejar log`, `bot kejar off`, atau menu **
   **ESTIMASI**), selisihnya, dan sisi yang unggul.
 - **Sisa ronde:** hitung mundur 5 menit. Kuning = 60 detik terakhir, merah = 10 detik
   terakhir (tidak ada beli baru).
-- **Kartu akun:** saldo (equity), untung/rugi, kas, uang terkunci di ronde berjalan,
-  tangga ukuran (5, 7, 9, …), beli terakhir, dan statistik. **PEGANG UP/DOWN** = sudah
-  membeli sisi itu; **SINYAL** = sinyal ada, belum beli.
-- **Order book:** ask dan bid UP/DOWN dari Polymarket.
+- **Kartu AKUN 1 · TAKER:** baris **Ask UP+DOWN+fee** adalah harga satu pasang sekarang,
+  dibanding batas 99¢. **CARI PELUANG** = masih terlalu mahal; **KIRIM ORDER** = kedua
+  order sedang menuju Polymarket; **PASANGAN AMAN** = UP dan DOWN sudah sama banyak.
+- **Kartu AKUN 2 · MAKER:** bid UP dan DOWN yang terpasang, berapa saham yang antre di
+  depannya, dan **BID TERPASANG** selama menunggu. **TIMPANG** = baru satu sisi yang
+  terisi; bot mencari sisi lawannya di harga yang masih untung.
+- **Saham UP / DOWN, Pasangan, Tanpa pasangan:** isi ronde ini. **Hasil terjamin** = hasil
+  paling buruk ronde ini apa pun pemenangnya. Kalau semua berpasangan, angka ini sama
+  dengan untung pastinya.
+- **PnL pasangan · sisa:** untung dari pasangan, dan untung-rugi dari saham tanpa
+  pasangan, dipisah supaya kelihatan dari mana hasilnya.
+- **Order book:** ask dan bid UP/DOWN dari Polymarket, plus total ask UP + DOWN + fee dan
+  total bid.
 - **Riwayat ronde:** hasil resmi tiap ronde dan untung/rugi tiap akun.
 - **Feed:** sumber harga yang hidup, kapan terakhir mengirim data, dan selisihnya.
 
-Ukuran yang naik setiap kali sisi unggul berganti mirip martingale. Di ronde yang
-bolak-balik, modal bisa cepat terkuras. Nilai strateginya dari hasil berminggu-minggu,
-bukan dari beberapa ronde.
+Ask UP + DOWN di bawah 99¢ termasuk fee itu jarang, jadi wajar kalau AKUN 1 berjam-jam
+tidak membeli. Lihat `probbot kejar laporan`: baris **Ask+fee** menunjukkan rata-rata dan
+harga termurah yang pernah terlihat. AKUN 2 lebih sering terisi, tapi kalau hanya satu sisi
+yang terisi, saham itu bisa kalah. Nilai strateginya dari hasil berminggu-minggu, bukan
+dari beberapa ronde.
 
 **f. (Opsional) Cek key Chainlink Data Streams:**
 
-Kejar-Balik **tidak butuh** key ini. Harga Chainlink sudah dibaca dari stream milik
+Mesin ini **tidak butuh** key ini. Harga Chainlink sudah dibaca dari stream milik
 Polymarket, tanpa key. Cek ini hanya untuk memastikan key Data Streams kamu aktif, dan
 membandingkan harganya dengan stream Polymarket di detik yang sama.
 
@@ -356,6 +373,17 @@ Dari Termux juga bisa: `bot kejar chainlink`.
 
 Jangan tulis key di file repo (repo ini publik), di chat, atau di grup. Kalau key pernah
 tersebar, cabut di portal Chainlink lalu buat yang baru.
+
+**g. Ganti strategi (Dua-Sisi ↔ Kejar-Balik):**
+
+```bash
+probbot kejar on --strategi kejar-balik   # ke Kejar-Balik (akun A1 DASAR, A2 PROYEKSI)
+probbot kejar on --strategi dua-sisi      # kembali ke Dua-Sisi (akun D1, D2)
+```
+
+Atau dari menu: `bot` → **9** → **9**. Tidak perlu reset. Statistik tiap strategi
+disimpan terpisah dan lanjut lagi saat diganti balik. Penjelasan Kejar-Balik ada di
+README.
 
 ## 10. Polybid 99¢: simulasi live lama (uang virtual)
 
@@ -474,7 +502,8 @@ scp polybot:Airdrop/results/recalib_24h/laporan.txt ~/storage/downloads/
 | `bot cek` berakhir **✗ BELUM SIAP** | Jangan jalankan riset. Kirim tangkapan layarnya ke Claude. |
 | `botlive` terus menyambung ulang | Cek sinyal HP dan pastikan VPS menyala di panel Vultr. |
 | Riset harian tidak jalan | Ketik `bot jadwal`, lalu lihat `~/Airdrop/logs/jadwal.log`. |
-| Web Kejar-Balik tidak terbuka | Lihat langkah 9c: mesin menyala, firewall Vultr TCP 8080, pakai `http://`. |
+| Web dashboard tidak terbuka | Lihat langkah 9c: mesin menyala, firewall Vultr TCP 8080, pakai `http://`. |
+| AKUN 1 · TAKER lama tidak membeli | Normal: ask UP + DOWN + fee jarang di bawah 99¢. Lihat baris **Ask+fee** di `bot kejar laporan`. |
 | Web menampilkan "Butuh kunci akses" | Buka lagi alamat lengkap dari `bot kejar web`. |
 
 Melihat log terakhir dari Termux:

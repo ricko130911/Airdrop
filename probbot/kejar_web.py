@@ -1,5 +1,6 @@
-"""The Kejar-Balik web dashboard: one neon page and one JSON endpoint, served by
-Python's own HTTP server inside the engine process (no extra package, a few MB).
+"""The web dashboard of the paper engine (Dua-Sisi or Kejar-Balik): one neon page and
+one JSON endpoint, served by Python's own HTTP server inside the engine process (no
+extra package, a few MB).
 
 It only reads: the page shows what the engine writes to ``live.json`` every second,
 and nothing on it can start, stop or change anything. Access needs the key in
@@ -217,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 LOCKED_PAGE = """<!doctype html><html lang="id"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Kejar-Balik · terkunci</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Dua-Sisi · terkunci</title>
 <body style="background:#05030f;color:#d8f9ff;font-family:system-ui,sans-serif;display:grid;place-items:center;
 min-height:100vh;margin:0;text-align:center"><div style="padding:24px;border:1px solid #ff2bd6;border-radius:16px;
 box-shadow:0 0 30px #ff2bd655;max-width:420px"><h1 style="color:#00f0ff;text-shadow:0 0 12px #00f0ff">

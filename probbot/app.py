@@ -282,7 +282,7 @@ def update(console: Console, base: Path, restart: bool = False) -> None:
     try:
         from . import service
 
-        for svc, name in ((service.KEJAR, "Kejar-Balik"), (service.POLYBID, "Polybid")):
+        for svc, name in ((service.KEJAR, "Mesin Dua-Sisi/Kejar-Balik"), (service.POLYBID, "Polybid")):
             try:
                 if service.restart_if_active(svc, base):
                     console.print(Text(f"↻ {name} dinyalakan ulang dengan kode baru.", style="green"))
@@ -305,11 +305,11 @@ def _kejar_line(base: Path) -> Text:
 
         return brief(load_view(base))
     except Exception as exc:  # noqa: BLE001 - the menu must open whatever is in the Kejar files
-        return Text(f"⚔ Kejar-Balik: {type(exc).__name__}", style="dim")
+        return Text(f"⚔ Dua-Sisi: {type(exc).__name__}", style="dim")
 
 
 def _polybid_line(base: Path) -> Text | None:
-    """Polybid's line, only once it has been used (Kejar-Balik is the main engine now)."""
+    """Polybid's line, only once it has been used (Dua-Sisi is the main engine now)."""
     if not (Path(base) / "polybid").exists():
         return None
     try:

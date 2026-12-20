@@ -1,6 +1,7 @@
 """Kejar-Balik (paper): the strategy rules, Polymarket's fee, the shared order book,
 settlement, restarts, the live runner against local websocket servers, the web
-dashboard, the Termux screen and the commands. No test touches the network."""
+dashboard, the Termux screen and the commands. No test touches the network.
+(Dua-Sisi, the default set of strategies now, has its own tests in test_duasisi.)"""
 from __future__ import annotations
 
 import asyncio
@@ -22,7 +23,7 @@ import pytest
 import requests
 from rich.console import Console
 
-from probbot import kejar_cli, kejar_ui, kejar_web, service
+from probbot import kejar_ui, kejar_web, service
 from probbot import kejar_live as klive
 from probbot.files import RunLock, read_json
 from probbot.kejar import (
@@ -34,6 +35,11 @@ START = 1_766_000_100  # a multiple of 300
 END = START + 300
 UPT, DNT = "tok-up", "tok-down"
 REPO = Path(__file__).resolve().parents[1]
+
+
+def KB(**kw) -> KejarConfig:
+    """Settings with Kejar-Balik's two accounts (A1 dasar, A2 proyeksi)."""
+    return KejarConfig(strategy_set="kejar-balik", **kw)
 
 
 def market(start=START, ref=None, mode="titik", market_id="m1", fee_rate=0.07, fee_exp=1.0, fees_enabled=1,
@@ -52,7 +58,7 @@ def books(engine, now, up_asks=((0.55, 100),), down_asks=((0.47, 100),), source=
 
 def ready_engine(cfg=None, ref=100_000.0, boot=START - 30, mode="titik", **mk):
     """An engine that booted before the market, with the market open and its official reference."""
-    cfg = cfg or KejarConfig()
+    cfg = cfg or KB()
     e = Engine(cfg, now=boot)
     e.ws_ok = True
     e.set_market(market(ref=ref, mode=mode, **mk), boot)
@@ -469,7 +475,13 @@ def test_config_validation():
     with pytest.raises(KejarError):
         AccountConfig(sizes=[]).validate()
     cfg = KejarConfig.from_dict({"web_port": "8090", "unknown": 1}).validate()
-    assert cfg.web_port == 8090 and [a["tag"] for a in cfg.accounts] == ["A1", "A2"]
+    assert cfg.web_port == 8090 and [a["tag"] for a in cfg.accounts] == ["D1", "D2"]  # Dua-Sisi: the default
+    kb = KejarConfig.from_dict({"strategy_set": "kejar-balik"}).validate()
+    assert [(a["tag"], a["strategy"]) for a in kb.accounts] == [("A1", "dasar"), ("A2", "proyeksi")]
+    with pytest.raises(KejarError, match="bukan strategi"):
+        KejarConfig(strategy_set="dua-sisi", accounts=[asdict(AccountConfig())]).validate()
+    with pytest.raises(KejarError):
+        KejarConfig(strategy_set="acak").validate()
 
 
 def test_an_hour_of_rounds_keeps_the_books_straight():
@@ -482,7 +494,7 @@ def test_an_hour_of_rounds_keeps_the_books_straight():
     for k in range(t0 - 1200, t0 + 3600 + 400):
         p += random.gauss(0, 2.0)
         path[k] = p
-    e = Engine(KejarConfig(), now=t0 - 900)
+    e = Engine(KB(), now=t0 - 900)
     refs = {}
     t = float(t0 - 900)
     while t < t0 + 3600 + 120:
@@ -660,7 +672,7 @@ def test_live_runner_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(klive, "Client", FakeGamma)
     monkeypatch.setattr(klive, "fetch_book", lambda client, token: {"bids": [], "asks": []})
     monkeypatch.setattr(klive.requests, "Session", NoNetwork)
-    runner = klive.KejarRunner(tmp_path, KejarConfig(), clock=clock, urls=servers.urls)
+    runner = klive.KejarRunner(tmp_path, KB(), clock=clock, urls=servers.urls)
 
     async def go():
         stop = asyncio.Event()
@@ -783,7 +795,7 @@ def test_web_needs_the_key_and_keeps_it_in_a_cookie(web):
     cookie = headers["Set-Cookie"].split(";")[0]
     assert "HttpOnly" in headers["Set-Cookie"] and "SameSite=Strict" in headers["Set-Cookie"]
     status, headers, page = http_get(port, "/", cookie=cookie)
-    assert status == 200 and b"KEJAR" in page and headers["X-Frame-Options"] == "DENY"
+    assert status == 200 and "DUA·SISI".encode() in page and headers["X-Frame-Options"] == "DENY"
     assert "default-src 'none'" in headers["Content-Security-Policy"] and headers["Cache-Control"] == "no-store"
     status, _, body = http_get(port, "/api/status", cookie=cookie)
     data = json.loads(body)  # NaN and infinity arrive as null: valid JSON for the browser
@@ -849,7 +861,7 @@ def test_page_script_is_safe_and_valid(tmp_path):
 # --- the Termux screen and the commands --------------------------------------------------------
 
 def sample_view():
-    e = played_engine(KejarConfig())
+    e = played_engine(KB())
     e.settle("m1", 0.0, END + 30)
     e.set_market(market(start=END, market_id="m2", up="u2", down="d2", ref=100_020.0), END + 31)
     e.ws_ok = True
@@ -858,7 +870,7 @@ def sample_view():
     e.tick(END + 40, 100_030.0, "chainlink", True)
     accounts = [a.view(END + 40) for a in e.accounts]
     live_view = {"pid": 1, "heartbeat": END + 40, "asset": "btc", "minutes": 5, "web_port": 8080,
-                 "price": {"value": 100_030.0, "raw": 100_030.0, "source": "chainlink", "fresh": True},
+                 "strategy_set": "kejar-balik", "title": "KEJAR·BALIK", "price": {"value": 100_030.0, "raw": 100_030.0, "source": "chainlink", "fresh": True},
                  "basis": e.basis_now, "market": {k: e.window.get(k) for k in (
                      "market_id", "slug", "title", "start_ts", "end_ts", "min_size", "mode", "taker_delay_s", "ref",
                      "ref_source", "est", "est_method")},
@@ -918,19 +930,6 @@ def run_cli(argv, base):
     return code, out.getvalue()
 
 
-@pytest.fixture
-def no_services(monkeypatch):
-    """Nothing here may start, stop or open anything on the machine running the tests."""
-    calls = {"start": [], "stop": [], "firewall": []}
-    monkeypatch.setattr(service, "start", lambda svc, base: calls["start"].append(svc.name) or "systemd")
-    monkeypatch.setattr(service, "stop", lambda svc, base, wait=15.0: calls["stop"].append(svc.name) or True)
-    monkeypatch.setattr(service, "active", lambda svc, base: False)
-    monkeypatch.setattr(service, "restart_if_active", lambda svc, base: False)
-    monkeypatch.setattr(kejar_cli, "open_firewall", lambda port: calls["firewall"].append(port) or "tes")
-    monkeypatch.setattr(kejar_cli, "local_ip", lambda: "203.0.113.9")
-    return calls
-
-
 def test_cli_status_log_report_before_first_start(tmp_path, no_services):
     code, out = run_cli(["kejar", "status"], tmp_path)
     assert code == 0 and "Belum pernah dijalankan" in out
@@ -981,7 +980,7 @@ def test_menu_lists_kejar_and_polybid():
     from probbot import ui
 
     keys = {k: label for k, _, label in ui.MENU}
-    assert "Kejar" in keys["9"] and "Polybid" in keys["10"]
+    assert "Dua-Sisi" in keys["9"] and "Polybid" in keys["10"]
 
 
 def test_unit_file_and_background_engine_with_web(tmp_path, monkeypatch):
@@ -1013,7 +1012,7 @@ def test_unit_file_and_background_engine_with_web(tmp_path, monkeypatch):
     finally:
         assert service.stop(service.KEJAR, tmp_path, wait=20)
     assert not service.active(service.KEJAR, tmp_path)
-    assert "kejar-balik berhenti" in (tmp_path / "kejar" / "kejar.log").read_text()
+    assert "Dua-Sisi berhenti" in (tmp_path / "kejar" / "kejar.log").read_text()
 
 
 def test_no_order_sending_code():

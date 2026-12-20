@@ -74,13 +74,44 @@ Panduan langkah demi langkah ada di [PANDUAN_VPS_TERMUX.md](PANDUAN_VPS_TERMUX.m
 memasang di VPS Ubuntu, mengganti password, kunci SSH, dan membuat perintah `bot` di
 Termux. Tampilan terminalnya dirancang untuk layar HP tegak.
 
-### Kejar-Balik: simulasi 2 akun + dashboard web neon
+### Dua-Sisi: beli UP + DOWN sekaligus (mesin utama, simulasi)
 
-Mesin utama sekarang. Strategi "kejar-balik" dari skrip flip-sim, ditulis ulang dengan
-bug-bugnya diperbaiki. Pasarnya BTC naik/turun 5 menit di Polymarket. Datanya asli,
-uangnya virtual, dan **tidak ada order yang dikirim**. Kode ini tidak memakai private key.
+Satu pasang saham (1 UP + 1 DOWN dari pasar yang sama) **selalu dibayar $1**: $1 + $0
+kalau salah satu menang, $0,50 + $0,50 kalau hasilnya 50-50. Jadi pasangan yang dibeli di
+bawah $1, **termasuk fee**, untungnya pasti apa pun hasilnya. Pasarnya BTC naik/turun 5
+menit di Polymarket. Datanya asli, uangnya virtual, dan **tidak ada order yang dikirim**.
+Kode ini tidak memakai private key.
 
 Dua akun berjalan berdampingan, masing-masing dengan modal virtual $200:
+
+- **AKUN 1 · TAKER:** membeli UP dan DOWN sekaligus di harga ask, hanya kalau ask UP +
+  ask DOWN + fee kedua sisi ≤ **99¢** (untung minimal 1¢ per pasang). Paling banyak 20
+  pasang per beli dan 100 per ronde. Kedua order sampai di book setelah jeda yang sama
+  dengan order sungguhan, dan terisi dari book saat itu. Kalau satu sisi kurang terisi,
+  sisi itu dilengkapi hanya selama pasangannya masih ≤ $1,00.
+- **AKUN 2 · MAKER:** memasang bid di kedua sisi, totalnya **97¢** (misalnya UP 48¢ + DOWN
+  49¢), tanpa fee karena maker. Bid hanya terisi dari transaksi nyata Polymarket yang
+  mencapai harganya, setelah antrean di depannya habis (model yang sama dengan Polybid).
+  Kalau baru satu sisi yang terisi, bid sisi itu dicabut, dan bid sisi lawannya dipasang
+  di harga yang tetap membuat pasangan ≤ 97¢. Begitu ask sisi lawan + fee sudah membuat
+  pasangan ≤ 97¢, sisi itu langsung dibeli. Di 60 detik terakhir semua bid dicabut, dan
+  sisi yang kurang hanya dibeli kalau pasangannya ≤ $1,00. Kalau tidak, saham tanpa
+  pasangan dibiarkan sampai hasil ronde keluar.
+
+Jujurnya: **ask UP + ask DOWN di bawah $1 itu jarang**. Mesin pencocok Polymarket sendiri
+memasangkan order yang bersilangan di kedua sisi, jadi celah seperti itu biasanya cepat
+hilang. Wajar kalau AKUN 1 lama tidak membeli. Dashboard menampilkan seberapa jauh total
+ask + fee dari batas 99¢, dan laporan mencatat rata-rata serta harga termurahnya. AKUN 2
+lebih sering terisi, tapi punya risiko sendiri: kalau hanya satu sisi yang terisi
+(biasanya sisi yang sedang kalah), saham tanpa pasangan itu ikut untung-rugi seperti
+taruhan biasa. Laporan memisahkan PnL dari pasangan dan PnL dari saham tanpa pasangan.
+
+### Kejar-Balik: strategi lama yang masih bisa dipilih
+
+Pilih dengan `probbot kejar on --strategi kejar-balik` (kembali: `--strategi dua-sisi`,
+atau menu **9 → 9**). Statistik kedua strategi disimpan terpisah dan lanjut lagi saat
+diganti balik. Kejar-Balik adalah strategi dari skrip flip-sim, ditulis ulang dengan
+bug-bugnya diperbaiki, juga dengan dua akun ($200 per akun):
 
 - **AKUN 1 · DASAR:** setiap kali harga BTC menyeberangi patokan sejauh $0,50, akun ini
   membeli sisi yang unggul. Ukurannya naik setiap kali sisi unggul berganti dalam satu
@@ -91,7 +122,7 @@ Dua akun berjalan berdampingan, masing-masing dengan modal virtual $200:
   menang ≥ 80%. Batasnya turun ke 65% untuk sisi yang ask-nya tiba-tiba melonjak. Kalau
   kedua sisi melonjak bersamaan, itu dianggap gangguan.
 
-Agar hasilnya sedekat mungkin dengan Polymarket:
+Agar hasilnya sedekat mungkin dengan Polymarket (berlaku untuk kedua strategi):
 
 - **Fee taker** memakai rumus klien resmi Polymarket: rate × (p × (1 − p))^eksponen per
   share. Rate dan eksponennya dibaca dari `feeSchedule` tiap pasar. Pasar tanpa fee
@@ -112,7 +143,8 @@ Agar hasilnya sedekat mungkin dengan Polymarket:
 
 ```bash
 probbot kejar cek        # tes semua sumber data sungguhan dulu (±1 menit)
-probbot kejar on         # nyalakan 24 jam + dashboard web (systemd)
+probbot kejar on         # nyalakan 24 jam + dashboard web (systemd); default Dua-Sisi
+probbot kejar on --strategi kejar-balik   # ganti strategi (statistik tetap disimpan)
 probbot kejar web        # alamat dashboard web untuk dibuka di browser HP
 probbot kejar            # dashboard Termux; Ctrl+C keluar, mesin tetap jalan
 probbot kejar laporan    # ringkasan per akun
@@ -126,7 +158,7 @@ probbot kejar chainlink  # (opsional) cek key Chainlink Data Streams; tidak disi
 SDK resmi, mengambil harga BTC/USD terbaru, lalu membandingkannya di detik yang sama dengan
 stream Chainlink Polymarket. Key diambil dari `CHAINLINK_API_KEY` dan
 `CHAINLINK_USER_SECRET`, atau diketik tersembunyi. Key tidak pernah ditulis ke file.
-Kejar-Balik sendiri tidak butuh key ini.
+Mesinnya sendiri tidak butuh key ini.
 
 `probbot kejar on --modal 500` mengganti modal per akun (dari awal, lewat `reset`
 dulu). `probbot kejar on --port 8090` hanya mengganti port web. `kejar on` mematikan
@@ -134,13 +166,14 @@ Polybid supaya RAM 1 GB cukup.
 
 **Dashboard web.** Alamatnya `http://IP_VPS_KAMU:8080/?k=KUNCI`. Perintah
 `probbot kejar web` mencetak alamat lengkap itu dengan IP dan kunci yang benar. Isinya:
-harga live, patokan, hitung mundur, grafik 5 menit, dua kartu akun, order book, riwayat
-ronde, dan status feed. Semuanya diperbarui tiap detik. Web ini hanya bisa melihat,
+harga live, patokan, hitung mundur, grafik 5 menit, dua kartu akun (untuk Dua-Sisi: total
+ask + fee terhadap batas, saham UP/DOWN, hasil terjamin, dan bid yang terpasang), order
+book, riwayat ronde, dan status feed. Semuanya diperbarui tiap detik. Web ini hanya bisa melihat,
 tidak bisa mengubah apa pun. Tanpa kunci, halaman terkunci (401). Kalau alamatnya bocor,
 `probbot kejar web --token-baru` membuat kunci baru. Port dibuka di ufw otomatis kalau
 ufw aktif. Di panel Vultr, firewall-nya perlu mengizinkan TCP 8080.
 
-**Risiko strategi.** Ukuran yang terus naik setiap kali sisi unggul berganti mirip
+**Risiko Kejar-Balik.** Ukuran yang terus naik setiap kali sisi unggul berganti mirip
 martingale. Di ronde yang bolak-balik berkali-kali, banyak beli kalah dan modal cepat
 terkuras. Di demo sintetis, AKUN 1 turun sekitar 15%. Lihat hasilnya selama
 berminggu-minggu sebelum menyimpulkan apa pun.
@@ -219,7 +252,7 @@ python -m probbot        # di VPS setelah setup: cukup ketik probbot
 | `hasil [nama]` | daftar hasil, atau detail satu hasil |
 | `stop` | hentikan proses latar belakang |
 | `update` | ambil versi terbaru dari GitHub |
-| `kejar …` | simulasi Kejar-Balik + dashboard web neon (lihat di atas) |
+| `kejar …` | simulasi Dua-Sisi (atau Kejar-Balik) + dashboard web neon (lihat di atas) |
 | `polybid …` | simulasi Polybid 99¢ (lama) |
 
 `jalan` berjalan di latar belakang dengan log di `logs/`, jadi tetap jalan walaupun

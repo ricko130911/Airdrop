@@ -239,7 +239,10 @@ def test_key_active_and_same_as_polymarket(api):
     assert result.active and result.network == "mainnet" and result.feed_id == FEED
     assert all(c.state == "lulus" for c in result.checks), [(c.name, c.state, c.detail) for c in result.checks]
     latest = by_name(result, "Laporan harga terbaru")
-    assert f"${result.price:,.2f}" in latest.detail and "bid $" in latest.detail and "umur 1." in latest.detail
+    assert f"${result.price:,.2f}" in latest.detail and "bid $" in latest.detail
+    # the fake report's second is int(now - 1), so its age is 1-2 s plus however long the check took
+    age = float(re.search(r"umur (\d+\.\d) dtk", latest.detail).group(1))
+    assert 1.0 <= age < 3.0, latest.detail
     assert by_name(result, "Feed").detail.startswith("BTC/USD-RefPrice-DS-Premium-Global-003")
     assert "SAMA PERSIS" in by_name(result, "Banding stream Polymarket").detail
     paths = [r["path"] for r in api["mainnet"].requests]

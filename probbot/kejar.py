@@ -1,7 +1,13 @@
-"""Kejar-Balik (paper): the "chase and flip" strategy of flip-sim, on Polymarket's
-5-minute BTC Up/Down markets, simulated with virtual money.
+"""The paper engine of Polymarket's 5-minute BTC Up/Down markets, with virtual money,
+and its two sets of strategies (``KejarConfig.strategy_set``):
 
-The rules, as flip-sim plays them (two accounts side by side):
+* "dua-sisi" (the default): buy UP and DOWN of the same market, so that the pair,
+  which always pays $1, costs less than $1. Account D1 takes the asks when both
+  together, fees included, cost at most 99 cents; account D2 rests bids on both
+  sides that together cost at most 97 cents. See ``duasisi``.
+* "kejar-balik": the "chase and flip" strategy of flip-sim, below.
+
+The Kejar-Balik rules, as flip-sim plays them (two accounts side by side):
 
 * when the market opens, buy the side the live BTC price is on, as a taker that
   sweeps the asks, once the price is at least ``band_usd`` away from the market's
@@ -36,7 +42,7 @@ import math
 import statistics
 import time
 from collections import deque
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 
 from .fees import taker_fee_per_share
 from .polybid import Book, PriceTape, wib, wib_date
@@ -90,10 +96,20 @@ class AccountConfig:
     surge_hold_s: float = 5.0
     below_min: str = "tolak"  # a size under the market minimum: tolak (skip) | naikkan (buy the minimum)
     stop_when_broke: bool = True
+    # Dua-Sisi (strategy "taker" or "maker")
+    pair_max: float = 0.99  # TAKER: buy a pair only when ask UP + ask DOWN + both fees is at most this
+    pair_shares: float = 20.0  # TAKER: pairs per buy at most
+    round_max_shares: float = 100.0  # shares of each side in one round at most
+    bid_sum: float = 0.97  # MAKER: bid UP + bid DOWN together
+    maker_shares: float = 10.0  # MAKER: shares per bid
+    maker_stop_left_s: float = 60.0  # MAKER: no bids in the last seconds (only completing the pair)
+    requote_s: float = 3.0  # MAKER: move a bid at most this often...
+    requote_ticks: float = 1.0  # ...and only when its price is this many ticks off
+    repair_max: float = 1.00  # buy the missing side only when the pair then costs at most this
 
     def validate(self) -> "AccountConfig":
-        if self.strategy not in ("dasar", "proyeksi"):
-            raise KejarError(f"Strategi {self.tag} harus dasar atau proyeksi")
+        if self.strategy not in ALL_STRATEGIES:
+            raise KejarError(f"Strategi {self.tag} harus salah satu dari: {', '.join(ALL_STRATEGIES)}")
         if not self.bankroll > 0:
             raise KejarError("Modal harus lebih dari 0")
         self.sizes = [float(x) for x in self.sizes]
@@ -109,6 +125,12 @@ class AccountConfig:
             raise KejarError("Ambang dan waktu tidak boleh negatif")
         if not (0.5 <= self.p_min < 1 and 0.5 <= self.p_min_surge < 1):
             raise KejarError("Peluang minimal harus 0,5 sampai di bawah 1")
+        if not (0.5 <= self.pair_max <= 1.0 and 0.5 <= self.bid_sum < 1.0 and 0.5 <= self.repair_max <= 1.10):
+            raise KejarError("Batas pasangan: total taker 0,5-1,00, total bid 0,5-0,99, perbaikan 0,5-1,10")
+        if not (self.pair_shares >= 1 and self.maker_shares >= 1 and self.round_max_shares >= 1):
+            raise KejarError("Jumlah saham Dua-Sisi minimal 1")
+        if self.maker_stop_left_s < 0 or self.requote_s < 0 or self.requote_ticks < 1:
+            raise KejarError("Waktu Dua-Sisi tidak boleh negatif, geser bid minimal 1 tick")
         return self
 
     @classmethod
@@ -117,10 +139,24 @@ class AccountConfig:
         return cls(**{k: v for k, v in (raw or {}).items() if k in known})
 
 
-def default_accounts() -> list[dict]:
-    return [asdict(AccountConfig()),
-            asdict(AccountConfig(tag="A2", name="AKUN 2 · PROYEKSI", strategy="proyeksi", start_left_s=180.0,
-                                 first_max_price=0.60))]
+STRATEGY_SETS = {"dua-sisi": ("taker", "maker"), "kejar-balik": ("dasar", "proyeksi")}
+ALL_STRATEGIES = tuple(x for v in STRATEGY_SETS.values() for x in v)
+SET_NAME = {"dua-sisi": "Dua-Sisi", "kejar-balik": "Kejar-Balik"}
+SET_TITLE = {"dua-sisi": "DUA·SISI", "kejar-balik": "KEJAR·BALIK"}
+
+
+def default_accounts(strategy_set: str = "dua-sisi", bankroll: float | None = None) -> list[dict]:
+    if strategy_set == "kejar-balik":
+        accounts = [AccountConfig(),
+                    AccountConfig(tag="A2", name="AKUN 2 · PROYEKSI", strategy="proyeksi", start_left_s=180.0,
+                                  first_max_price=0.60)]
+    else:
+        accounts = [AccountConfig(tag="D1", name="AKUN 1 · TAKER", strategy="taker"),
+                    AccountConfig(tag="D2", name="AKUN 2 · MAKER", strategy="maker")]
+    for a in accounts:
+        if bankroll:
+            a.bankroll = float(bankroll)
+    return [asdict(a) for a in accounts]
 
 
 @dataclass
@@ -135,7 +171,12 @@ class KejarConfig:
     vol_window_s: int = 900
     web: bool = True
     web_port: int = 8080
-    accounts: list = field(default_factory=default_accounts)
+    strategy_set: str = ""  # "dua-sisi" | "kejar-balik"; empty: that of the accounts given, else dua-sisi
+    accounts: list = field(default_factory=list)  # empty: the two accounts of the set
+
+    @property
+    def set_name(self) -> str:
+        return SET_NAME.get(self.strategy_set, self.strategy_set)
 
     def account_configs(self) -> list[AccountConfig]:
         return [AccountConfig.from_dict(a).validate() for a in self.accounts]
@@ -150,17 +191,47 @@ class KejarConfig:
         if not 1024 <= int(self.web_port) <= 65535:
             raise KejarError("Port web harus 1024 sampai 65535")
         self.web_port = int(self.web_port)
+        if not self.strategy_set:
+            given = {(a or {}).get("strategy", "dasar") for a in self.accounts}
+            self.strategy_set = "kejar-balik" if given and given <= set(STRATEGY_SETS["kejar-balik"]) else "dua-sisi"
+        if self.strategy_set not in STRATEGY_SETS:
+            raise KejarError(f"Strategi harus {' atau '.join(STRATEGY_SETS)}")
+        if not self.accounts:
+            self.accounts = default_accounts(self.strategy_set)
         accounts = self.account_configs()
         tags = [a.tag for a in accounts]
-        if not accounts or len(set(tags)) != len(tags):
+        if len(set(tags)) != len(tags):
             raise KejarError("Minimal satu akun, dengan tag berbeda")
+        wrong = [a.tag for a in accounts if a.strategy not in STRATEGY_SETS[self.strategy_set]]
+        if wrong:
+            raise KejarError(f"Akun {', '.join(wrong)} bukan strategi {self.set_name} "
+                             f"({' / '.join(STRATEGY_SETS[self.strategy_set])})")
         self.accounts = [asdict(a) for a in accounts]
         return self
 
+    def switched(self, strategy_set: str) -> "KejarConfig":
+        """The same settings with the other set of strategies (its two default accounts,
+        with this bankroll)."""
+        if strategy_set not in STRATEGY_SETS:
+            raise KejarError(f"Strategi harus {' atau '.join(STRATEGY_SETS)}")
+        self.validate()
+        if strategy_set == self.strategy_set:
+            return self
+        bankroll = next((float(a["bankroll"]) for a in self.accounts if a.get("bankroll")), None)
+        return replace(self, strategy_set=strategy_set, accounts=default_accounts(strategy_set, bankroll))
+
     @classmethod
     def from_dict(cls, raw: dict | None) -> "KejarConfig":
+        raw = dict(raw or {})
+        if "strategy_set" not in raw:
+            # settings from before Dua-Sisi: Kejar-Balik's two accounts become Dua-Sisi's,
+            # with the same bankroll (Dua-Sisi is the main strategy now)
+            old = [a for a in raw.get("accounts") or [] if isinstance(a, dict)]
+            if all(a.get("strategy", "dasar") in STRATEGY_SETS["kejar-balik"] for a in old):
+                bankroll = next((a["bankroll"] for a in old if a.get("bankroll")), None)
+                raw["strategy_set"], raw["accounts"] = "dua-sisi", default_accounts("dua-sisi", bankroll)
         known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in (raw or {}).items() if k in known})
+        return cls(**{k: v for k, v in raw.items() if k in known})
 
 
 # --- small pure helpers ---------------------------------------------------------------------
@@ -416,7 +487,8 @@ def new_round(w: dict) -> dict:
 
 def slim_round(r: dict) -> dict:
     keep = ("start", "end", "market_id", "ptb", "ptb_src", "ptb_off", "side", "crosses", "idx", "up_sh", "dn_sh",
-            "spent", "fees", "winner", "win_src", "payout", "pnl", "cash_after", "partial", "surges")
+            "spent", "fees", "winner", "win_src", "payout", "pnl", "cash_after", "partial", "surges", "cost_up",
+            "cost_dn", "repairs", "chances")
     out = {k: r.get(k) for k in keep}
     out["buys"] = [{k: b.get(k) for k in ("left", "side", "want", "got", "avg", "cost", "fee", "src", "retry")}
                    for b in r.get("buys", [])]
@@ -459,11 +531,19 @@ class Engine:
         self._sigma_at = -1
         self.ctx: Ctx | None = None
         self.basis_now = {"method": "point", "basis": 0.0, "sd": None, "n": 0}
+        # the settings in force are saved with the state (accounts of the other set of
+        # strategies keep their state, untouched, for a switch back)
+        self.state["config"] = asdict(self.cfg)
         accounts = self.state.setdefault("accounts", {})
         self.accounts: list[Account] = []
         for ac in self.cfg.account_configs():
             st = accounts.setdefault(ac.tag, new_account_state(ac, now))
-            self.accounts.append(Account(self, ac, st))
+            if ac.strategy in STRATEGY_SETS["dua-sisi"]:
+                from .duasisi import PairAccount  # here: duasisi itself builds on this module
+
+                self.accounts.append(PairAccount(self, ac, st))
+            else:
+                self.accounts.append(Account(self, ac, st))
         self._recover(now)
 
     # -- helpers --
@@ -490,6 +570,7 @@ class Engine:
                 r["pending"], r["retry"] = [], None
                 if r["status"] == "open" and (now >= r["end"] or not w or w["start_ts"] != r["start"]):
                     r["status"] = "tunggu"
+                if r["status"] == "tunggu":  # also a round of an account back from the other set
                     self._queue_result(r["market_id"], r["start"], r["end"])
         if w and now >= w["end_ts"]:
             self.finish_window(now)
@@ -540,6 +621,21 @@ class Engine:
             self.taken.setdefault((token, round(price, 4)), []).append((now, qty))
         if len(self.taken) > 200:
             self.taken = {k: v for k, v in self.taken.items() if v and now - v[-1][0] < TAKEN_S}
+
+    def on_trade(self, token: str, price: float, size: float, side: str, now: float, key=None,
+                 trade_ts: float | None = None) -> float:
+        """A real Polymarket trade, for the accounts that rest bids (Dua-Sisi maker)."""
+        return sum(a.on_trade(token, price, size, side, now, key=key, trade_ts=trade_ts)
+                   for a in self.accounts if hasattr(a, "on_trade"))
+
+    def on_book_change(self, token: str) -> None:
+        for a in self.accounts:
+            if hasattr(a, "on_book_change"):
+                a.on_book_change(token)
+
+    def resting(self) -> bool:
+        """Does any account have a bid in the book (so trades matter)?"""
+        return any(a.resting() for a in self.accounts if hasattr(a, "resting"))
 
     def fill(self, token: str, size: float, cap: float, now: float) -> dict | None:
         """A taker buy against the book of now; None when there is no usable book."""

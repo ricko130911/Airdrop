@@ -1,9 +1,12 @@
-"""``probbot kejar ...``: the commands and the menu page of Kejar-Balik (paper).
+"""``probbot kejar ...``: the commands and the menu page of the paper engine, with
+its two sets of strategies: Dua-Sisi (the default: buy UP and DOWN together under $1)
+and Kejar-Balik.
 
     probbot kejar              # live dashboard in Termux (Ctrl+C leaves it; the engine keeps running)
     probbot kejar web          # the address of the neon web dashboard (open it on the phone)
     probbot kejar cek          # call every source for real first
     probbot kejar on|off       # start or stop the 24-hour engine (with the web dashboard)
+    probbot kejar on --strategi kejar-balik   # switch the set of strategies (statistics stay)
     probbot kejar status|log|laporan|reset
     probbot kejar chainlink    # test a Chainlink Data Streams key (from env or typed hidden; never stored)
 """
@@ -24,7 +27,7 @@ from rich.text import Text
 
 from . import service
 from .files import read_json, tail, write_json
-from .kejar import KejarConfig, KejarError
+from .kejar import SET_NAME, STRATEGY_SETS, KejarConfig, KejarError
 from .kejar_live import Paths, check_kejar, load_config, load_view, reset, save_config
 from .kejar_ui import CYAN, LIME, MAGENTA, RED, YELLOW, brief, render, report_text, sections
 from .kejar_web import dashboard_url, ensure_token, is_private, local_ip, new_token, open_firewall
@@ -36,6 +39,8 @@ DISCLAIMER = ("Uang virtual. Tidak ada order yang dikirim ke Polymarket: bot han
 def settings_from(args, cfg: KejarConfig) -> KejarConfig:
     """The saved settings with what was given on the command line."""
     cfg = copy.deepcopy(cfg)
+    if getattr(args, "strategi", None):
+        cfg = cfg.switched(args.strategi)
     if getattr(args, "modal", None) is not None:
         for a in cfg.accounts:
             a["bankroll"] = float(args.modal)
@@ -67,6 +72,20 @@ def _set_port(base: Path, port: int) -> None:
     save_config(base, cfg)
 
 
+def _set_strategy(base: Path, cfg: KejarConfig) -> None:
+    """Another set of strategies for a run that already has statistics: its accounts
+    take over; the other set's accounts keep their state for a switch back."""
+    p = Paths(base)
+    state = read_json(p.state)
+    if state and state.get("config"):
+        state["config"]["strategy_set"] = cfg.strategy_set
+        state["config"]["accounts"] = cfg.accounts
+        write_json(p.state, state)
+    saved = load_config(base)
+    saved.strategy_set, saved.accounts = cfg.strategy_set, cfg.accounts
+    save_config(base, saved)
+
+
 def turn_on(console: Console, base: Path, cfg: KejarConfig | None = None) -> bool:
     paths = Paths(base)
     if not _websockets_ready():
@@ -76,10 +95,16 @@ def turn_on(console: Console, base: Path, cfg: KejarConfig | None = None) -> boo
     running = _running_config(base)
     if cfg is not None:
         if running is not None:
-            if [a["bankroll"] for a in running.accounts] != [a["bankroll"] for a in cfg.accounts]:
+            if {a["bankroll"] for a in running.accounts} != {a["bankroll"] for a in cfg.accounts}:
                 console.print(Text("Modal baru baru berlaku setelah reset (statistik lama disimpan di folder "
                                    "kejar.lama-*):\n  probbot kejar reset", style=YELLOW))
                 return False
+            if running.strategy_set != cfg.strategy_set:
+                if service.active(service.KEJAR, base):
+                    service.stop(service.KEJAR, base)
+                _set_strategy(base, cfg)
+                console.print(Text(f"⇄ Strategi diganti ke {cfg.set_name}. Statistik {running.set_name} tetap "
+                                   f"tersimpan dan lanjut lagi kalau diganti balik.", style=YELLOW))
             if running.web_port != cfg.web_port:
                 if service.active(service.KEJAR, base):
                     service.stop(service.KEJAR, base)
@@ -101,11 +126,15 @@ def turn_on(console: Console, base: Path, cfg: KejarConfig | None = None) -> boo
         console.print(Text(f"Gagal menyalakan: {exc}", style=RED))
         return False
     names = " + ".join(a.get("name", a.get("tag", "?")) for a in cfg.accounts)
-    console.print(Text(f"● Kejar-Balik menyala ({how}).", style=f"bold {LIME}"))
+    console.print(Text(f"● {cfg.set_name} menyala ({how}).", style=f"bold {LIME}"))
     console.print(Text(f"{cfg.asset.upper()} {cfg.minutes}m · {names}", style=CYAN))
     console.print(Text(f"modal virtual ${cfg.accounts[0]['bankroll']:,.0f} per akun", style=CYAN))
     if firewall:
         console.print(Text(f"Firewall: {firewall}", style="dim"))
+    if cfg.strategy_set == "dua-sisi":
+        console.print(Text("Untung pasti hanya kalau UP + DOWN + fee di bawah $1: itu jarang, jadi wajar kalau "
+                           "lama tidak ada pembelian. Ganti strategi: probbot kejar on --strategi kejar-balik",
+                           style="dim"))
     console.print(Text(DISCLAIMER, style="dim"))
     console.print(Text("Termux: probbot kejar   ·   web: probbot kejar web", style="dim"))
     return True
@@ -113,10 +142,10 @@ def turn_on(console: Console, base: Path, cfg: KejarConfig | None = None) -> boo
 
 def turn_off(console: Console, base: Path) -> None:
     if service.stop(service.KEJAR, base):
-        console.print(Text("■ Kejar-Balik dimatikan (web ikut mati). Statistik tetap tersimpan.",
+        console.print(Text("■ Mesin dimatikan (web ikut mati). Statistik tetap tersimpan.",
                            style=f"bold {YELLOW}"))
     else:
-        console.print(Text("Kejar-Balik memang tidak berjalan.", style="dim"))
+        console.print(Text("Mesin memang tidak berjalan.", style="dim"))
 
 
 def watch(console: Console, base: Path, refresh: float = 0.5) -> None:
@@ -133,7 +162,7 @@ def watch(console: Console, base: Path, refresh: float = 0.5) -> None:
                 time.sleep(refresh)
                 live.update(render(load_view(base), console))
     except KeyboardInterrupt:
-        console.print(Text("Keluar dari pantauan. Kejar-Balik tetap jalan di VPS (kalau menyala).", style="dim"))
+        console.print(Text("Keluar dari pantauan. Mesin tetap jalan di VPS (kalau menyala).", style="dim"))
 
 
 def show_status(console: Console, base: Path) -> None:
@@ -197,7 +226,7 @@ def show_web(console: Console, base: Path, fresh_token: bool = False) -> None:
 def do_reset(console: Console, base: Path, yes: bool = False) -> bool:
     paths = Paths(base)
     if not paths.dir.exists():
-        console.print(Text("Belum ada data Kejar-Balik.", style="dim"))
+        console.print(Text("Belum ada data mesin.", style="dim"))
         return True
     if not yes and not Confirm.ask("Mulai baru? Statistik sekarang dipindah ke folder kejar.lama-*", default=False):
         return False
@@ -221,10 +250,10 @@ def check(console: Console, base: Path) -> bool:
     from .ui import render_check
 
     cfg = _running_config(base) or load_config(base)
-    console.print(Panel(Text("Memanggil semua sumber data Kejar-Balik sungguhan: pasar BTC 5m (Gamma), order "
-                             "book dan websocket CLOB, fee pasar, harga Coinbase/Kraken/Bitstamp, stream "
+    console.print(Panel(Text("Memanggil semua sumber data mesin sungguhan: pasar BTC 5m (Gamma), order "
+                             "book, transaksi dan websocket CLOB, fee pasar, harga Coinbase/Kraken/Bitstamp, stream "
                              "Chainlink, dan hasil resmi. Hanya membaca, ±1 menit.", style="dim"),
-                        title=Text("✓ Cek Kejar-Balik", style=f"bold {CYAN}"), title_align="left",
+                        title=Text(f"✓ Cek {cfg.set_name}", style=f"bold {CYAN}"), title_align="left",
                         border_style=CYAN, box=box.ROUNDED, padding=(0, 1)))
     with console.status("[cyan]Mengecek...", spinner="dots"):
         checks = check_kejar(cfg, on_check=lambda c: console.print(render_check(c)),
@@ -315,8 +344,10 @@ def command(args, console: Console, base: Path) -> int:
         if action == "lihat":
             watch(console, base)
         elif action == "on":
-            given = getattr(args, "modal", None) is not None or getattr(args, "port", None) is not None
-            return 0 if turn_on(console, base, settings_from(args, load_config(base)) if given else None) else 1
+            given = (getattr(args, "modal", None) is not None or getattr(args, "port", None) is not None
+                     or bool(getattr(args, "strategi", None)))
+            current = _running_config(base) or load_config(base)
+            return 0 if turn_on(console, base, settings_from(args, current) if given else None) else 1
         elif action == "off":
             turn_off(console, base)
         elif action == "status":
@@ -342,13 +373,15 @@ def command(args, console: Console, base: Path) -> int:
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("kejar", help="Kejar-Balik: simulasi 2 akun di pasar BTC 5 menit + dashboard web neon")
+    p = sub.add_parser("kejar", help="Dua-Sisi / Kejar-Balik: simulasi 2 akun di pasar BTC 5 menit + web neon")
     p.add_argument("aksi", nargs="?", default="lihat",
                    choices=["lihat", "on", "off", "status", "web", "cek", "log", "laporan", "reset", "jalan",
                             "chainlink"],
                    help="lihat (default) | on | off | status | web | cek | log | laporan | reset | chainlink")
     p.add_argument("--modal", type=float, default=None, help="(on) modal virtual per akun, USD (default: 200)")
     p.add_argument("--port", type=int, default=None, help="(on) port dashboard web (default: 8080)")
+    p.add_argument("--strategi", choices=list(STRATEGY_SETS), default=None,
+                   help="(on) dua-sisi (default: beli UP+DOWN di bawah $1) | kejar-balik")
     p.add_argument("--token-baru", action="store_true", help="(web) buat kunci akses baru")
     p.add_argument("--ya", action="store_true", help="(reset) tanpa tanya")
     p.add_argument("--tanpa-chainlink", action="store_true", help="(jalan) jangan coba stream Chainlink")
@@ -359,16 +392,29 @@ def add_parser(sub) -> None:
 
 # --- menu page ------------------------------------------------------------------------------------
 
+def switch_strategy(console: Console, base: Path) -> bool:
+    """Menu: Dua-Sisi <-> Kejar-Balik, keeping both sets' statistics."""
+    current = _running_config(base) or load_config(base)
+    other = next(k for k in STRATEGY_SETS if k != current.strategy_set)
+    if not Confirm.ask(f"Ganti dari {current.set_name} ke {SET_NAME[other]}? (statistik keduanya tetap disimpan)",
+                       default=False):
+        return False
+    return turn_on(console, base, current.switched(other))
+
+
 def menu_page(console: Console, base: Path) -> None:
     while True:
         console.clear()
         view = load_view(base)
-        console.print(Panel(brief(view), title=Text("⚔ KEJAR-BALIK · PAPER", style=f"bold {MAGENTA}"),
+        cfg = _running_config(base) or load_config(base)
+        title = f"⚔ {cfg.set_name.upper()} · PAPER"
+        console.print(Panel(brief(view), title=Text(title, style=f"bold {MAGENTA}"),
                             title_align="left", border_style=MAGENTA, box=box.ROUNDED, padding=(0, 1)))
         console.print(Text(DISCLAIMER, style="dim"))
+        other = next(SET_NAME[k] for k in STRATEGY_SETS if k != cfg.strategy_set)
         items = (("1", "Pantau live (Termux)"), ("2", "Alamat dashboard web"), ("3", "Cek sumber data"),
                  ("4", "Nyalakan 24 jam"), ("5", "Matikan"), ("6", "Laporan per akun"), ("7", "Log terakhir"),
-                 ("8", "Mulai baru (reset)"), ("0", "Kembali"))
+                 ("8", "Mulai baru (reset)"), ("9", f"Ganti strategi ke {other}"), ("0", "Kembali"))
         for key, label in items:
             console.print(Text.assemble((f" {key} ", "bold black on " + (CYAN if key != "0" else "grey50")),
                                         (" " + label, "")))
@@ -394,4 +440,6 @@ def menu_page(console: Console, base: Path) -> None:
             show_log(console, base)
         elif choice == "8":
             do_reset(console, base)
+        elif choice == "9":
+            switch_strategy(console, base)
         Prompt.ask("\n[dim]Enter untuk kembali[/]", default="", show_default=False)

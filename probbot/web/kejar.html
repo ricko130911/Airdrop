@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#05030f">
 <meta name="color-scheme" content="dark">
 <meta name="robots" content="noindex,nofollow">
-<title>KEJAR·BALIK · Neon</title>
+<title>DUA·SISI · Neon</title>
 <style>
 :root{
   --bg:#05030f;--card:rgba(11,7,30,.88);--line:rgba(0,240,255,.18);
@@ -134,6 +134,31 @@ h2{margin:0;font-size:.8rem;letter-spacing:.2em;color:var(--cyan);text-shadow:0 
 .buys .s-up{color:var(--green)}.buys .s-down{color:var(--pink)}
 .buys .none{color:var(--dim)}
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:1px 16px;margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)}
+/* Dua-Sisi */
+.pairbox{margin-top:10px;padding:10px;border-radius:12px;border:1px solid var(--line);background:rgba(157,77,255,.06)}
+.sumline{font-family:var(--mono);font-size:clamp(.86rem,3.8vw,1.05rem);font-weight:700;display:flex;flex-wrap:wrap;
+  gap:4px 8px;align-items:baseline}
+.sumline .u{color:var(--green)}.sumline .d{color:var(--pink)}.sumline .f{color:var(--dim);font-weight:500}
+.sumline .t{color:#fff;text-shadow:0 0 10px var(--cyan)}
+.chip{font-family:var(--mono);font-size:.64rem;font-weight:800;letter-spacing:.08em;padding:2px 7px;border-radius:7px;
+  border:1px solid currentColor;white-space:nowrap}
+.chip.ok{color:var(--green);box-shadow:0 0 10px var(--green);animation:pulse 1.2s infinite}.chip.no{color:var(--dim)}
+.gauge{position:relative;height:10px;margin:8px 0 2px;border-radius:6px;background:rgba(122,127,174,.18);overflow:hidden}
+.gauge .fill{position:absolute;left:0;top:0;bottom:0;border-radius:6px;transition:width .5s;
+  background:linear-gradient(90deg,var(--green),var(--yellow),var(--pink))}
+.gauge .mark{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff;box-shadow:0 0 8px #fff}
+.legs{display:grid;grid-template-columns:auto 1fr auto;gap:5px 8px;align-items:center;margin-top:8px;font-family:var(--mono);
+  font-size:.74rem}
+.legs .bar{height:9px;border-radius:5px;transition:width .5s;min-width:2px}
+.legs .bar.u{background:var(--green);box-shadow:0 0 8px var(--green)}.legs .bar.d{background:var(--pink);box-shadow:0 0 8px var(--pink)}
+.legs .lu{color:var(--green)}.legs .ld{color:var(--pink)}
+.sure{margin-top:8px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.sure .v{font-family:var(--mono);font-size:1.25rem;font-weight:800}
+.orders{list-style:none;margin:6px 0 0;padding:0;font-family:var(--mono);font-size:.74rem}
+.orders li{display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px dashed rgba(157,77,255,.18)}
+.orders li:last-child{border-bottom:0}
+.orders .s-up{color:var(--green)}.orders .s-down{color:var(--pink)}.orders .none{color:var(--dim)}
+.src{font-size:.6rem;color:var(--dim);margin-left:4px}
 
 /* order book */
 .books{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -176,6 +201,7 @@ h2{margin:0;font-size:.8rem;letter-spacing:.2em;color:var(--cyan);text-shadow:0 
 .events .x{word-break:break-word}
 .k-beli{color:var(--cyan)}.k-menang{color:var(--green)}.k-kalah{color:var(--pink)}.k-alarm{color:var(--yellow)}
 .k-hasil{color:var(--lime)}.k-patokan{color:var(--purple)}.k-lewati{color:var(--dim)}.k-info{color:var(--dim)}
+.k-peluang{color:var(--lime)}.k-perbaiki{color:var(--yellow)}.k-timpang{color:var(--yellow)}.k-pasangan{color:var(--green)}
 .foot{text-align:center;font-size:.7rem;color:var(--dim);margin-top:18px;line-height:1.7;letter-spacing:.04em}
 
 @media (min-width:760px){
@@ -208,7 +234,7 @@ h2{margin:0;font-size:.8rem;letter-spacing:.2em;color:var(--cyan);text-shadow:0 
 <main class="wrap">
   <header class="top">
     <div>
-      <h1 class="logo" data-text="KEJAR·BALIK">KEJAR·BALIK</h1>
+      <h1 id="logo" class="logo" data-text="DUA·SISI">DUA·SISI</h1>
       <div class="sub">Simulasi · <span id="asset">BTC 5m</span> · uang virtual</div>
     </div>
     <div class="stat">
@@ -254,7 +280,7 @@ h2{margin:0;font-size:.8rem;letter-spacing:.2em;color:var(--cyan);text-shadow:0 
   <section class="card">
     <div class="head"><h2>RIWAYAT RONDE</h2><span class="dim small">waktu WIB</span></div>
     <div class="tbl-wrap"><table class="tbl">
-      <thead><tr><th>JAM</th><th>AKUN</th><th>MENANG</th><th>NYEBRANG</th><th>BELI</th><th class="r">PNL</th></tr></thead>
+      <thead><tr><th>JAM</th><th>AKUN</th><th>MENANG</th><th id="midcol">PASANGAN</th><th>BELI</th><th class="r">PNL</th></tr></thead>
       <tbody id="rounds"></tbody>
     </table></div>
   </section>
@@ -383,11 +409,17 @@ h2{margin:0;font-size:.8rem;letter-spacing:.2em;color:var(--cyan);text-shadow:0 
     Object.keys(errs).forEach(function (k) { msgs.push(k + ': ' + errs[k]); });
     showAlert(msgs);
     put('asset', String(L.asset || 'btc').toUpperCase() + ' ' + (L.minutes || 5) + 'm');
+    var title = String(L.title || 'DUA·SISI');
+    var logo = $('logo');
+    if (logo.getAttribute('data-text') !== title) {
+      logo.setAttribute('data-text', title); put(logo, title); document.title = title + ' · Neon';
+    }
+    put('midcol', L.strategy_set === 'kejar-balik' ? 'NYEBRANG' : 'PASANGAN');
     renderHero(L);
     drawChart();
     renderAccounts(L.accounts || []);
     renderBooks(L);
-    renderRounds(L.accounts || []);
+    renderRounds(L.accounts || [], L.strategy_set !== 'kejar-balik');
     renderFeeds(L.feeds || {});
     renderEvents(L.events || []);
     put('beat', 'detak ' + wib(L.heartbeat) + ' WIB · PID ' + (L.pid || '—') + ' · menunggu hasil ' + (L.unsettled || 0));
@@ -425,6 +457,12 @@ h2{margin:0;font-size:.8rem;letter-spacing:.2em;color:var(--cyan);text-shadow:0 
     rows.push(['Fee taker', num(F.rate) !== null ? 'rate ' + F.rate + ' · eksp ' + F.exp : '—']);
     rows.push(['Jeda order', num(F.latency) !== null ? F.latency.toFixed(2) + ' dtk' : '—']);
     rows.push(['Min. order', num(M.min_size) !== null ? M.min_size + ' saham' : '—']);
+    var Q = L.pair_quote;
+    if (Q) {
+      rows.unshift(['Bid UP + DOWN', num(Q.bid_sum) !== null ? cents(Q.bid_sum) : '—']);
+      rows.unshift(['Ask UP + DOWN + fee', num(Q.total) !== null
+        ? cents(Q.ask_sum) + ' + ' + cents(Q.fee) + ' = ' + cents(Q.total) : '—']);
+    }
     var meta = $('meta');
     if (meta.childNodes.length !== rows.length) {
       clear(meta);
@@ -548,7 +586,10 @@ h2{margin:0;font-size:.8rem;letter-spacing:.2em;color:var(--cyan);text-shadow:0 
   var BADGE = {
     up: ['PEGANG UP', 'b-green'], down: ['PEGANG DOWN', 'b-pink'], ambang: ['DALAM AMBANG', 'b-cyan'],
     patokan: ['TUNGGU PATOKAN', 'b-yellow'], mulai: ['TUNGGU WAKTU', 'b-purple'], proyeksi: ['HITUNG PROYEKSI', 'b-purple'],
-    harga_mati: ['HARGA MATI', 'b-red'], habis: ['MODAL HABIS', 'b-red'], tunggu: ['TUNGGU RONDE', 'b-dim']
+    harga_mati: ['HARGA MATI', 'b-red'], habis: ['MODAL HABIS', 'b-red'], tunggu: ['TUNGGU RONDE', 'b-dim'],
+    cari: ['CARI PELUANG', 'b-cyan'], kirim: ['KIRIM ORDER', 'b-yellow'], pasang: ['BID TERPASANG', 'b-purple'],
+    timpang: ['TIMPANG', 'b-yellow'], pasangan: ['PASANGAN AMAN', 'b-green'], akhir: ['DETIK TERAKHIR', 'b-dim'],
+    book: ['BOOK BELUM SIAP', 'b-red']
   };
   function buildCard(a) {
     var c = el('article', 'card acct');
@@ -570,11 +611,172 @@ h2{margin:0;font-size:.8rem;letter-spacing:.2em;color:var(--cyan);text-shadow:0 
     clear(box);
     items.forEach(function (it) { box.appendChild(it); });
   }
+  function buildPairCard() {
+    var c = el('article', 'card acct');
+    var head = el('div', 'head'), name = el('h2'), badge = el('span', 'badge b-dim', '—');
+    head.appendChild(name); head.appendChild(badge);
+    var note = el('div', 'note');
+    var eqRow = el('div', 'eq'), eq = el('div', 'mono eqv', '—'), pnl = el('div', 'mono pnlv');
+    eqRow.appendChild(eq); eqRow.appendChild(pnl);
+    var spark = el('canvas', 'spark'), money = el('div', 'kv3');
+    var box = el('div', 'pairbox'), boxLabel = el('div', 'label'), sum = el('div', 'sumline'), gauge = el('div', 'gauge');
+    var fill = el('span', 'fill'), mark = el('span', 'mark');
+    gauge.appendChild(fill); gauge.appendChild(mark);
+    boxLabel.style.marginTop = '0';
+    var legs = el('div', 'legs'), sure = el('div', 'sure'), orders = el('ul', 'orders');
+    [boxLabel, sum, gauge, legs, sure, orders].forEach(function (n) { box.appendChild(n); });
+    var round = el('div', 'round'), buys = el('ul', 'buys'), stats = el('div', 'stats');
+    [head, note, eqRow, spark, money, box, round, el('div', 'label', 'Beli terakhir ronde ini'), buys, stats]
+      .forEach(function (n) { c.appendChild(n); });
+    $('accounts').appendChild(c);
+    return {pair: true, c: c, name: name, badge: badge, note: note, eq: eq, pnl: pnl, spark: spark, money: money,
+      boxLabel: boxLabel, sum: sum, gauge: gauge, fill: fill, mark: mark, legs: legs, sure: sure, orders: orders,
+      round: round, buys: buys, stats: stats, curve: []};
+  }
+  var SRC = {taker: 'taker', maker: 'bid terisi', perbaikan: 'lengkapi'};
+  function renderPair(k, a) {
+    var P = a.pair || {}, r = P.round, st = P.stats || {}, base = a.stats || {};
+    var taker = P.strategy === 'taker';
+    put(k.name, a.name || a.tag);
+    var b = BADGE[a.badge] || [String(a.badge || '—').toUpperCase(), 'b-dim'];
+    put(k.badge, b[0], 'badge ' + b[1]);
+    put(k.note, (taker ? 'Taker · ' : 'Maker · ') + (a.note || ''));
+    put(k.eq, usd(a.equity, 2));
+    var roi = num(a.bankroll) ? (num(a.pnl) || 0) / a.bankroll : null;
+    put(k.pnl, sgn(a.pnl, 2) + (roi !== null ? ' (' + (roi >= 0 ? '+' : '') + (roi * 100).toFixed(1) + '%)' : ''), 'mono pnlv ' + tone(a.pnl));
+    fillBox(k.money, [kv('Kas', usd(a.cash)), kv('Terkunci', usd(a.locked)),
+      taker ? kv('Modal awal', usd(a.bankroll)) : kv('Ditahan bid', usd(P.reserved))]);
+
+    // the cheapest pair on offer (taker) or the two bids (maker), against the line
+    var S = P.scan, Qb = P.quote, line = taker ? num(P.pair_max) : num(P.bid_sum);
+    var parts = [], total = null;
+    if (taker) {
+      put(k.boxLabel, 'Ask UP + ask DOWN + fee · batas ' + cents(line));
+      if (S) {
+        total = num(S.total);
+        parts = [['u', 'UP ' + cents(S.ask_up)], ['f', '+'], ['d', 'DOWN ' + cents(S.ask_dn)], ['f', '+ fee ' + cents(S.fee)],
+          ['f', '='], ['t', cents(S.total)]];
+      }
+    } else {
+      put(k.boxLabel, 'Bid UP + bid DOWN · target ' + cents(line));
+      if (Qb && (num(Qb.up) !== null || num(Qb.dn) !== null)) {
+        // one side already held: its average price stands in for its bid
+        var upP = num(Qb.up), dnP = num(Qb.dn), upT = 'UP ' + cents(upP), dnT = 'DOWN ' + cents(dnP);
+        if (upP === null && r && num(r.avg_up) !== null) { upP = r.avg_up; upT = 'UP ' + cents(upP) + ' dimiliki'; }
+        if (dnP === null && r && num(r.avg_dn) !== null) { dnP = r.avg_dn; dnT = 'DOWN ' + cents(dnP) + ' dimiliki'; }
+        if (upP !== null && dnP !== null) {
+          total = upP + dnP;
+          parts = [['u', upT], ['f', '+'], ['d', dnT], ['f', '='], ['t', cents(total)]];
+        } else {
+          parts = [upP !== null ? ['u', upT] : ['d', dnT]];
+        }
+      }
+    }
+    clear(k.sum);
+    if (!parts.length) k.sum.appendChild(el('span', 'f', taker ? 'menunggu ask UP dan DOWN' : 'tidak ada bid sekarang'));
+    parts.forEach(function (x) { k.sum.appendChild(el('span', x[0], x[1])); });
+    if (total !== null && line !== null) {
+      var ok = total <= line + 1e-9;
+      k.sum.appendChild(el('span', 'chip ' + (ok ? 'ok' : 'no'), ok ? (taker ? 'UNTUNG' : 'DI BAWAH $1') : 'TERLALU MAHAL'));
+    }
+    // gauge from 90¢ to 105¢, the line marked
+    var lo = 0.90, hi = 1.05;
+    k.fill.style.width = (total === null ? 0 : Math.max(0, Math.min(1, (total - lo) / (hi - lo))) * 100).toFixed(1) + '%';
+    k.mark.style.left = (line === null ? 0 : Math.max(0, Math.min(1, (line - lo) / (hi - lo))) * 100).toFixed(1) + '%';
+
+    // the two sides held this round
+    clear(k.legs);
+    var up = r ? (num(r.up_sh) || 0) : 0, dn = r ? (num(r.dn_sh) || 0) : 0, mx = Math.max(up, dn, 1);
+    [['UP', up, 'u', 'lu'], ['DOWN', dn, 'd', 'ld']].forEach(function (x) {
+      k.legs.appendChild(el('span', x[3], x[0]));
+      var wrap = el('span'), bar = el('span', 'bar ' + x[2]);
+      bar.style.display = 'block'; bar.style.width = (x[1] / mx * 100).toFixed(1) + '%';
+      wrap.appendChild(bar); k.legs.appendChild(wrap);
+      k.legs.appendChild(el('span', x[3], String(Math.round(x[1] * 100) / 100)));
+    });
+    clear(k.sure);
+    k.sure.appendChild(el('span', 'label', 'Hasil terjamin ronde ini'));
+    k.sure.appendChild(el('span', 'v ' + tone(r ? r.sure : null), r ? sgn(r.sure) : '—'));
+
+    clear(k.orders);
+    if (!taker) {
+      var os = (r && r.orders) || [];
+      if (!os.length) k.orders.appendChild(el('li', 'none', 'tidak ada bid terbuka'));
+      os.forEach(function (o) {
+        var li = el('li');
+        li.appendChild(el('span', o.side === 0 ? 's-up' : 's-down', 'BID ' + side(o.side) + ' ' + cents(o.price) + ' × ' +
+          (Math.round(((num(o.shares) || 0) - (num(o.filled) || 0)) * 100) / 100)));
+        li.appendChild(el('span', 'dim', o.cancelling ? 'dibatalkan' : !o.live ? 'dikirim' :
+          'antre ' + fixed(num(o.queue) || 0, 0) + (num(o.filled) ? ' · terisi ' + o.filled : '')));
+        k.orders.appendChild(li);
+      });
+    }
+
+    if (r) {
+      var gap = num(r.gap) || 0;
+      fillBox(k.round, [
+        kv('Pasangan', String(Math.round((num(r.pairs) || 0) * 100) / 100)),
+        kv('Tanpa pasangan', Math.abs(gap) > 1e-9 ? (Math.round(Math.abs(gap) * 100) / 100) + ' ' + (gap > 0 ? 'UP' : 'DOWN') : '0',
+          Math.abs(gap) > 1e-9 ? 'neg' : ''),
+        kv('Biaya per pasang', num(r.pair_cost) !== null ? cents(r.pair_cost) : '—'),
+        kv('Modal ronde', usd(r.spent)),
+        kv('Jika UP', sgn(r.if_up), tone(r.if_up)),
+        kv('Jika DOWN', sgn(r.if_down), tone(r.if_down))
+      ].concat(r.legs ? [kv('Order jalan', String(r.legs), 'dim')] : [])
+       .concat(r.status && r.status !== 'open' ? [kv('Status', r.status === 'tunggu' ? 'tunggu hasil resmi' : r.status, 'dim')] : []));
+    } else {
+      fillBox(k.round, [el('div', 'empty', 'Belum ikut ronde ini.')]);
+    }
+
+    var items = ((r && r.buys) || []).slice().reverse().map(function (x) {
+      var li = el('li'), left = el('span', x.side === 0 ? 's-up' : 's-down',
+        side(x.side) + ' ' + (Math.round((num(x.got) || 0) * 100) / 100) + ' @ ' + cents(x.avg));
+      left.appendChild(el('span', 'src', SRC[x.src] || x.src || ''));
+      li.appendChild(left);
+      li.appendChild(el('span', '', usd(x.cost) + (num(x.fee) ? ' +fee ' + usd(x.fee, 3) : '')));
+      return li;
+    });
+    if (!items.length) items = [el('li', 'none', 'belum ada')];
+    fillBox(k.buys, items);
+
+    var rows = [
+      kv('PnL total', sgn(base.pnl_total), tone(base.pnl_total)),
+      kv('PnL hari ini', sgn(base.pnl_today), tone(base.pnl_today)),
+      kv('Dari pasangan', sgn(st.pnl_pairs), tone(st.pnl_pairs)),
+      kv('Dari sisa', sgn(st.pnl_unpaired), tone(st.pnl_unpaired)),
+      kv('Pasangan total', String(Math.round((num(st.pair_sh) || 0) * 100) / 100)),
+      kv('Ronde timpang', (st.lopsided || 0) + ' / ' + (base.rounds_played || 0)),
+      kv('Untung / rugi', (base.wins || 0) + ' / ' + (base.losses || 0)),
+      kv('Fee total', usd(base.fees)),
+      kv('Lengkapi', (st.repairs || 0) + '×')
+    ];
+    if (taker) {
+      rows.push(kv('Peluang', (st.chances || 0) + '×'));
+      rows.push(kv('Ask+fee rata', cents(st.scan_avg)));
+      rows.push(kv('Ask+fee termurah', cents(st.scan_min)));
+      rows.push(kv('Detik ≤ batas', (st.scan_hits || 0) + ' / ' + (st.scan_n || 0)));
+      rows.push(kv('Order kurang isi', (st.legs_short || 0) + ' / ' + (st.legs || 0)));
+    } else {
+      rows.push(kv('Bid dipasang', String(st.orders || 0)));
+      rows.push(kv('Bid terisi', (st.fills || 0) + '×'));
+      rows.push(kv('Bid rata', cents(st.bid_avg)));
+      rows.push(kv('Dibatalkan', String(st.cancels || 0)));
+    }
+    fillBox(k.stats, rows);
+    k.curve = a.curve || [];
+    drawSpark(k);
+  }
   function renderAccounts(list) {
     var seen = {};
     list.forEach(function (a) {
       var tag = String(a.tag || '?');
       seen[tag] = true;
+      if (a.pair) {
+        if (cards[tag] && !cards[tag].pair) { cards[tag].c.remove(); delete cards[tag]; }
+        renderPair(cards[tag] || (cards[tag] = buildPairCard()), a);
+        return;
+      }
+      if (cards[tag] && cards[tag].pair) { cards[tag].c.remove(); delete cards[tag]; }
       var k = cards[tag] || (cards[tag] = buildCard(a));
       var st = a.stats || {}, r = a.round;
       put(k.name, a.name || tag);
@@ -724,7 +926,7 @@ h2{margin:0;font-size:.8rem;letter-spacing:.2em;color:var(--cyan);text-shadow:0 
   }
 
   // ---------- rounds, feeds, events ----------
-  function renderRounds(list) {
+  function renderRounds(list, pairs) {
     var rows = [];
     list.forEach(function (a) { (a.recent || []).forEach(function (r) { rows.push([a.tag, r]); }); });
     rows.sort(function (x, y) { return (y[1].start || 0) - (x[1].start || 0) || String(x[0]).localeCompare(String(y[0])); });
@@ -740,7 +942,8 @@ h2{margin:0;font-size:.8rem;letter-spacing:.2em;color:var(--cyan);text-shadow:0 
       tr.appendChild(el('td', '', wib(r.start, false)));
       tr.appendChild(el('td', '', x[0]));
       tr.appendChild(el('td', win === 'UP' ? 'w-up' : win === 'DOWN' ? 'w-down' : 'w-x', win));
-      tr.appendChild(el('td', '', (r.crosses || 0) + '×'));
+      tr.appendChild(el('td', '', pairs ? String(Math.min(num(r.up_sh) || 0, num(r.dn_sh) || 0))
+        : (r.crosses || 0) + '×'));
       tr.appendChild(el('td', '', String(r.n_buys || 0)));
       tr.appendChild(el('td', 'r ' + tone(r.pnl), sgn(r.pnl)));
       body.appendChild(tr);

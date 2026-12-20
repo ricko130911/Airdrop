@@ -1,4 +1,5 @@
-"""Termux dashboard for Kejar-Balik: one screen, refreshed twice a second.
+"""Termux dashboard of the paper engine (Dua-Sisi or Kejar-Balik): one screen,
+refreshed twice a second.
 
 Everything comes from ``kejar/live.json`` (the engine writes it every second), so
 this screen can be opened, closed and opened again while the engine keeps
@@ -29,9 +30,18 @@ BADGE_LOOK = {
     "harga_mati": ("✗ HARGA MATI", "bold black on " + RED),
     "habis": ("✗ MODAL HABIS", "bold black on " + RED),
     "tunggu": ("◷ TUNGGU RONDE", "bold black on grey50"),
+    # Dua-Sisi
+    "cari": ("◎ CARI PELUANG", "bold black on " + CYAN),
+    "kirim": ("➤ KIRIM ORDER", "bold black on " + YELLOW),
+    "pasang": ("◆ BID TERPASANG", "bold black on " + PURPLE),
+    "timpang": ("⚠ TIMPANG", "bold black on " + YELLOW),
+    "pasangan": ("✓ PASANGAN AMAN", "bold black on " + GREEN),
+    "akhir": ("◷ DETIK TERAKHIR", "bold black on grey50"),
+    "book": ("✗ BOOK BELUM SIAP", "bold black on " + RED),
 }
 EVENT_STYLE = {"beli": CYAN, "menang": GREEN, "kalah": PINK, "alarm": YELLOW, "hasil": LIME, "patokan": PURPLE,
-               "lewati": DIM, "info": DIM}
+               "lewati": DIM, "info": DIM, "peluang": LIME, "perbaiki": YELLOW, "timpang": YELLOW,
+               "pasangan": GREEN}
 
 
 def side_name(side) -> str:
@@ -82,7 +92,7 @@ def header(view: dict, now: float) -> Panel:
     top.add_column(justify="right", no_wrap=True)
     left = Text()
     left.append("▌", style=CYAN)
-    left.append(" KEJAR·BALIK ", style=f"bold {CYAN}")
+    left.append(f" {live.get('title') or 'KEJAR·BALIK'} ", style=f"bold {CYAN}")
     left.append("▌", style=MAGENTA)
     left.append(" PAPER ", style=f"bold black on {LIME}")
     top.add_row(left, Text(wib(now, "%H:%M:%S") + " WIB", style="bold"))
@@ -143,7 +153,92 @@ def market_panel(view: dict, now: float, width: int) -> Panel:
     return _panel(Group(*body), "PASAR", PURPLE)
 
 
+def _badge_line(a: dict) -> Text:
+    look = BADGE_LOOK.get(a.get("badge") or "", (str(a.get("badge") or "-").upper(), "bold black on grey50"))
+    line = Text()
+    line.append(f" {look[0]} ", style=look[1])
+    if a.get("note"):
+        line.append(" " + a["note"], style=DIM)
+    return line
+
+
+def _order_text(o: dict) -> Text:
+    color = GREEN if o.get("side") == 0 else PINK
+    text = Text(f"{side_name(o.get('side'))} {cents(o.get('price'))}×{o.get('shares', 0) - o.get('filled', 0):g}",
+                style=color)
+    if o.get("cancelling"):
+        text.append(" batal", style=DIM)
+    elif not o.get("live"):
+        text.append(" kirim", style=DIM)
+    else:
+        text.append(f" antre {o.get('queue', 0):,.0f}", style=DIM)
+    return text
+
+
+def pair_panel(a: dict, color: str, width: int = 80) -> Panel:
+    """One Dua-Sisi account: its pairs this round, its bids or the cheapest pair on
+    offer, and what pairs and unpaired shares have earned."""
+    pair = a.get("pair") or {}
+    body: list = [_badge_line(a)]
+    pnl = a.get("pnl") or 0.0
+    roi = pnl / a["bankroll"] if a.get("bankroll") else 0.0
+    body.append(Text.assemble((money(a.get("equity")), "bold"), "  ",
+                              (f"{money(pnl, True)} ({roi:+.1%})", f"bold {tone(pnl)}")))
+    rows = [("Kas · terkunci", f"{money(a.get('cash'))} · {money(a.get('locked'))}")]
+    taker = pair.get("strategy") == "taker"
+    scan = pair.get("scan")
+    if taker:
+        line = pair.get("pair_max") or 0.99
+        if scan:
+            ok = scan["total"] <= line + 1e-9
+            rows.append(("Ask UP+DOWN+fee", Text(f"{cents(scan['total'])} (≤{cents(line)})",
+                                                 style=f"bold {GREEN if ok else ''}")))
+        else:
+            rows.append(("Ask UP+DOWN+fee", Text("-", style=DIM)))
+    r = pair.get("round")
+    if r:
+        gap = r.get("gap") or 0.0
+        rows += [
+            ("Saham UP / DOWN", f"{r.get('up_sh', 0):g} / {r.get('dn_sh', 0):g}"),
+            ("Pasangan · sisa", Text.assemble(f"{r.get('pairs', 0):g} · ",
+                                              (f"{abs(gap):g} {side_name(0 if gap > 0 else 1)}" if abs(gap) > 1e-9
+                                               else "0", YELLOW if abs(gap) > 1e-9 else ""))),
+            ("Biaya per pasang", cents(r.get("pair_cost")) if r.get("pair_cost") is not None else "-"),
+            ("Hasil terjamin", Text(money(r.get("sure"), True), style=f"bold {tone(r.get('sure'))}")),
+        ]
+        if abs(gap) > 1e-9:
+            rows.append(("Jika UP / DOWN", Text.assemble((money(r.get("if_up"), True), tone(r.get("if_up"))), " / ",
+                                                         (money(r.get("if_down"), True), tone(r.get("if_down"))))))
+        if not taker:
+            orders = r.get("orders") or []
+            if orders:
+                for o in orders:
+                    rows.append(("Bid", _order_text(o)))
+            elif pair.get("quote") is None and r.get("status") == "open":
+                rows.append(("Bid", Text("tidak ada", style=DIM)))
+        if r.get("status") == "tunggu":
+            rows.append(("Status", Text("tunggu hasil resmi", style=YELLOW)))
+    else:
+        rows.append(("Ronde ini", Text("belum ikut", style=DIM)))
+    st = pair.get("stats") or {}
+    base = a.get("stats") or {}
+    if taker:
+        rows.append(("Peluang · lengkapi", f"{st.get('chances', 0)} · {st.get('repairs', 0)}"))
+    else:
+        rows.append(("Terisi · lengkapi", f"{st.get('fills', 0)} · {st.get('repairs', 0)}"))
+    rows.append(("PnL pasangan · sisa", Text.assemble((money(st.get("pnl_pairs"), True), tone(st.get("pnl_pairs"))),
+                                                      " · ", (money(st.get("pnl_unpaired"), True),
+                                                              tone(st.get("pnl_unpaired"))))))
+    rows.append(("Ronde timpang · hari ini",
+                 Text.assemble(f"{st.get('lopsided', 0)}/{base.get('rounds_played', 0)} · ",
+                               (money(base.get("pnl_today"), True), tone(base.get("pnl_today"))))))
+    body.append(_rows(rows, width))
+    return _panel(Group(*body), (a.get("name") or a.get("tag") or "AKUN").upper(), color)
+
+
 def account_panel(a: dict, color: str, width: int = 80) -> Panel:
+    if a.get("pair"):
+        return pair_panel(a, color, width)
     look = BADGE_LOOK.get(a.get("badge") or "", (str(a.get("badge") or "-").upper(), "bold black on grey50"))
     r = a.get("round")
     if a.get("badge") in ("up", "down") and not (r and r.get("idx")):
@@ -211,8 +306,19 @@ def book_panel(view: dict) -> Panel:
                      Text(f"ask {cents(b.get('ask'))}", style=PINK),
                      f"{b.get('source') or '-'} {age:.0f}s" if age is not None else (b.get("source") or "-"))
     fee = live.get("fee") or {}
-    foot = Text(f"fee rate {fee.get('rate')} eksp {fee.get('exp')} · jeda {fee.get('latency') or 0:.2f}s", style=DIM)
-    return _panel(Group(grid, foot), "ORDER BOOK", CYAN)
+    parts = [grid]
+    q = live.get("pair_quote")
+    if q and q.get("ask_sum") is not None:
+        line = Text("ask UP+DOWN ", style=DIM)
+        line.append(cents(q["ask_sum"]), style="bold")
+        line.append(f" +fee {cents(q.get('fee'))} = ", style=DIM)
+        line.append(cents(q.get("total")), style=f"bold {GREEN if (q.get('total') or 9) < 1 else PINK}")
+        if q.get("bid_sum") is not None:
+            line.append(f" · bid {cents(q['bid_sum'])}", style=DIM)
+        parts.append(line)
+    parts.append(Text(f"fee rate {fee.get('rate')} eksp {fee.get('exp')} · jeda {fee.get('latency') or 0:.2f}s",
+                      style=DIM))
+    return _panel(Group(*parts), "ORDER BOOK", CYAN)
 
 
 def history_panel(view: dict, rows_max: int = 5) -> Panel:
@@ -222,22 +328,26 @@ def history_panel(view: dict, rows_max: int = 5) -> Panel:
         for r in a.get("recent") or []:
             entries.append((a.get("tag"), r))
     entries.sort(key=lambda x: (-(x[1].get("start") or 0), str(x[0])))
+    waiting = live.get("unsettled") or 0
+    title = "RIWAYAT" + (f" • {waiting} tunggu hasil" if waiting else "")
+    if not entries:  # a table with nothing in it only squeezes its columns on a phone
+        return _panel(Text("belum ada ronde selesai", style=DIM), title, PINK)
     table = Table(box=box.SIMPLE_HEAD, expand=True, show_edge=False, pad_edge=False, header_style="bold",
                   padding=(0, 0, 0, 1))
     table.add_column("Jam", no_wrap=True)
     table.add_column("Akun", no_wrap=True)
     table.add_column("Menang", no_wrap=True)
-    table.add_column("X", justify="right", no_wrap=True)
+    pairs = live.get("strategy_set") == "dua-sisi"
+    table.add_column("Psg" if pairs else "X", justify="right", no_wrap=True)
     table.add_column("PnL", justify="right", no_wrap=True)
     for tag, r in entries[:rows_max]:
         win = "refund" if r.get("win_src") == "kedaluwarsa" else (r.get("winner") or "-")
+        middle = f"{r.get('crosses', 0)}"
+        if pairs:
+            middle = f"{min(r.get('up_sh') or 0, r.get('dn_sh') or 0):g}"
         table.add_row(wib(r.get("start"), "%H:%M"), str(tag),
                       Text(win, style=GREEN if win == "UP" else PINK if win == "DOWN" else YELLOW),
-                      f"{r.get('crosses', 0)}", Text(money(r.get("pnl"), True), style=tone(r.get("pnl"))))
-    if not entries:
-        table.add_row("-", Text("belum ada ronde selesai", style=DIM), "", "", "")
-    waiting = live.get("unsettled") or 0
-    title = "RIWAYAT" + (f" • {waiting} tunggu hasil" if waiting else "")
+                      middle, Text(money(r.get("pnl"), True), style=tone(r.get("pnl"))))
     return _panel(table, title, PINK)
 
 
@@ -294,7 +404,7 @@ def sections(view: dict, width: int, now: float | None = None) -> list:
     if not live:
         text = ("Mesin menyala, menunggu data pertama..." if view["alive"]
                 else "Belum pernah dijalankan.\nNyalakan: probbot kejar on")
-        return [header(view, now), _panel(Text(text, style=YELLOW), "KEJAR-BALIK", PURPLE), footer(view)]
+        return [header(view, now), _panel(Text(text, style=YELLOW), "MESIN", PURPLE), footer(view)]
     parts = [header(view, now), market_panel(view, now, width)]
     for i, a in enumerate(live.get("accounts") or []):
         parts.append(account_panel(a, ACCOUNT_COLORS[i % len(ACCOUNT_COLORS)], width))
@@ -328,8 +438,9 @@ def brief(view: dict) -> Text:
     """One line for the home menu."""
     live = view["live"] or {}
     if not live and not view.get("has_state"):
-        return Text("⚔ Kejar-Balik belum dinyalakan", style=DIM)
-    line = Text("⚔ Kejar-Balik ", style="bold")
+        return Text("⚔ Dua-Sisi belum dinyalakan", style=DIM)
+    name = "Dua-Sisi" if live.get("strategy_set", "dua-sisi") == "dua-sisi" else "Kejar-Balik"
+    line = Text(f"⚔ {name} ", style="bold")
     line.append("● jalan" if view["alive"] else "○ mati", style=LIME if view["alive"] else DIM)
     for a in live.get("accounts") or []:
         pnl = a.get("pnl") or 0.0
@@ -344,6 +455,9 @@ def report_text(view: dict) -> str:
     for a in live.get("accounts") or []:
         st = a.get("stats") or {}
         wr = st.get("win_rate")
+        if a.get("pair"):
+            out += pair_report(a)
+            continue
         out += [
             f"== {a.get('name')} ({a.get('strategy')}) ==",
             f"Saldo     : {money(a.get('equity'))} (modal {money(a.get('bankroll'))}, PnL {money(a.get('pnl'), True)})",
@@ -363,6 +477,50 @@ def report_text(view: dict) -> str:
         out.append("")
     if not out:
         return "Belum ada data. Nyalakan: probbot kejar on"
-    out.append("Uang virtual. Hasil masa lalu bukan jaminan: ukuran beli naik setiap kali harga menyeberang "
-               "patokan, jadi satu ronde yang bolak-balik bisa memakan banyak modal.")
+    if live.get("strategy_set", "dua-sisi") == "dua-sisi":
+        out.append("Uang virtual. Pasangan UP+DOWN selalu dibayar $1, jadi untungnya pasti hanya kalau dibeli di "
+                   "bawah $1 termasuk fee. Saham tanpa pasangan (maker yang terisi satu sisi) ikut untung-rugi "
+                   "seperti taruhan biasa.")
+    else:
+        out.append("Uang virtual. Hasil masa lalu bukan jaminan: ukuran beli naik setiap kali harga menyeberang "
+                   "patokan, jadi satu ronde yang bolak-balik bisa memakan banyak modal.")
     return "\n".join(out)
+
+
+def pair_report(a: dict) -> list[str]:
+    st = a.get("stats") or {}
+    pair = a.get("pair") or {}
+    ps = pair.get("stats") or {}
+    wr = st.get("win_rate")
+    taker = pair.get("strategy") == "taker"
+    rule = (f"beli kalau ask UP + ask DOWN + fee ≤ {cents(pair.get('pair_max'))}" if taker
+            else f"bid UP + bid DOWN = {cents(pair.get('bid_sum'))}")
+    out = [
+        f"== {a.get('name')} ({a.get('strategy')}) ==",
+        f"Aturan    : {rule}; lengkapi sisi kurang sampai {cents(pair.get('repair_max'))} per pasang",
+        f"Saldo     : {money(a.get('equity'))} (modal {money(a.get('bankroll'))}, PnL {money(a.get('pnl'), True)})",
+        f"Kas       : {money(a.get('cash'))} · terkunci {money(a.get('locked'))}",
+        f"Ronde     : dilihat {st.get('rounds_seen', 0)}, ikut {st.get('rounds_played', 0)}, timpang "
+        f"{ps.get('lopsided', 0)}",
+        f"Untung    : {st.get('wins', 0)} · rugi {st.get('losses', 0)} · impas {st.get('flat', 0)}"
+        + (f" · {wr:.0%} untung" if wr is not None else ""),
+        f"PnL total : {money(st.get('pnl_total'), True)} · hari ini {money(st.get('pnl_today'), True)}",
+        f"  pasangan: {money(ps.get('pnl_pairs'), True)} dari {ps.get('pair_sh') or 0:g} pasang",
+        f"  sisa    : {money(ps.get('pnl_unpaired'), True)} dari {ps.get('unpaired_sh') or 0:g} saham tanpa pasangan",
+        f"Terbaik   : {money(st.get('best'), True)} · terburuk {money(st.get('worst'), True)}",
+        f"Beli      : {st.get('buys', 0)} · fee {money(st.get('fees'))} · lengkapi {ps.get('repairs', 0)}×",
+    ]
+    if taker:
+        avg, low = ps.get("scan_avg"), ps.get("scan_min")
+        n = ps.get("scan_n") or 0
+        out.append(f"Peluang   : {ps.get('chances', 0)}× · order kurang terisi {ps.get('legs_short', 0)} dari "
+                   f"{ps.get('legs', 0)}")
+        out.append(f"Ask+fee   : rata {cents(avg)} · termurah {cents(low)} · ≤ batas {ps.get('scan_hits', 0)} dari "
+                   f"{n} detik")
+    else:
+        out.append(f"Bid       : {ps.get('orders', 0)} dipasang · {ps.get('fills', 0)}× terisi · "
+                   f"{ps.get('cancels', 0)} dibatalkan")
+    if a.get("broke_at"):
+        out.append(f"MODAL HABIS sejak {wib(a['broke_at'], '%Y-%m-%d %H:%M')} WIB")
+    out.append("")
+    return out
