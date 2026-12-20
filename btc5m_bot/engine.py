@@ -611,22 +611,28 @@ class BotEngine:
             return ""
         extra = self.sim_ledger.trial_bets() if e.big_only else None
         what = "uang asli istirahat, dicoba di simulasi" if e.big_only else "hanya taruhan minimal"
+        # Uang asli hanya taruhan besar: rekor/rapor/masa uji hanya menghitung taruhan besar (asli + uji).
+        # Taruhan $2 & tembakan kecil (sinyal lebih lemah, sudah tidak memakai uang asli) tidak dihitung.
+        st = self.ledger.settings
+        big = e.big_only and st.taruhan_min * 1.25 < st.taruhan_maks
+        tag = " (taruhan besar)" if big else ""
         n, most = e.record_window, e.record_max_losses
         if n > 0:
-            count, losses = self.ledger.recent_record(self.asset, n, extra=extra)
+            count, losses = self.ledger.recent_record(self.asset, n, extra=extra, big=big)
             if losses > most:
-                return (f"rekor {self.asset}: {losses} kalah dari {count} ronde terakhir -> {what} "
+                return (f"rekor {self.asset}{tag}: {losses} kalah dari {count} ronde terakhir -> {what} "
                         f"(normal lagi bila <= {most} kalah dari {n} terakhir)")
         if e.market_window > 0:
             count, pnl = self.ledger.market_record(self.asset, self.cfg.round_seconds, e.market_window,
-                                                   extra=extra)
+                                                   extra=extra, big=big)
             if pnl < 0:
-                return (f"rapor {self.label}: rugi ${-pnl:,.2f} di {count} ronde terakhir -> {what} "
+                return (f"rapor {self.label}{tag}: rugi ${-pnl:,.2f} di {count} ronde terakhir -> {what} "
                         f"(normal lagi bila {e.market_window} ronde terakhirnya untung)")
         if e.proof_bets > 0:
-            count, _ = self.ledger.recent_record(self.asset, e.proof_bets, extra=extra)
+            count, _ = self.ledger.recent_record(self.asset, e.proof_bets, extra=extra, big=big)
             if count < e.proof_bets:
-                done = "taruhan (asli + uji)" if e.big_only else "taruhan uang asli"
+                done = ("taruhan besar (asli + uji)" if big else "taruhan (asli + uji)") if e.big_only \
+                    else "taruhan uang asli"
                 return (f"masa uji {self.asset}: baru {count}/{e.proof_bets} {done} -> {what} "
                         f"sampai terbukti")
         return ""

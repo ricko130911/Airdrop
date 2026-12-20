@@ -327,6 +327,12 @@ BOT_MIN_BEBAS=tidak
 BOT_BALIK_ARAH=tidak
 ```
 
+Rekor, rapor & masa uji (20 Des) hanya menghitung **taruhan besar** (uang asli + taruhan uji). Saat dinyalakan,
+BTC & ETH langsung "istirahat" karena rekor 5 kalah dari 10 ronde terakhir — sebagian besar kalah taruhan $2 dari
+masa taruhan $2 bebas (10–12 Des). Taruhan $2 & tembakan kecil sudah tidak memakai uang asli, jadi hasilnya
+tidak lagi menentukan boleh tidaknya taruhan besar. Kalah taruhan besar tetap membuat market istirahat.
+(Penyaring mati bila taruhan min ≈ maks, supaya masa uji tidak macet.)
+
 Pengaturan akun tetap: taruhan $2–$20, untung minimal $2, batas rugi harian $20, maks 2 taruhan per waktu
 selesai. Satu kekalahan $20 menghentikan pembelian sampai besok. Tidak ada jaminan hasil 10 Des terulang:
 BTC 5m 22/1 adalah hasil 23 taruhan saja, dan 10–12 Des (dengan taruhan $2 bebas) market yang sama minus.

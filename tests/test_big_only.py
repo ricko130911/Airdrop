@@ -111,3 +111,47 @@ def test_status_shows_big_only_line():
             "account": {}}
     text = format_status(data, now=ROUND)
     assert "💎 Uang asli hanya taruhan besar" in text and "uji 3/1 +$4.50 (1 terbuka)" in text
+
+
+# ------------------------------------------------------------------ rekor hanya taruhan besar
+def _settled_size(ledger: Ledger, n: int, source: str, amount: float, win: bool, start: int, t0: float,
+                  asset: str = "BTC", duration: int = 300) -> None:
+    for i in range(n):
+        s = start + i * duration
+        ledger.add_bet(s, "NAIK", amount, amount * 1.3, now=t0 + i, source=source, asset=asset,
+                       duration=duration)
+        ledger.settle_round(s, 100.0, 101.0 if win else 99.0, asset=asset, duration=duration)
+
+
+def test_record_big_ignores_2_dollar_and_small_shots(tmp_path):
+    led = Ledger(None)
+    led.settings = replace(led.settings, taruhan_min=2.0, taruhan_maks=20.0)
+    _settled_size(led, 3, "edge", 15.0, True, ROUND - 30000, 1000.0)          # 3 taruhan besar menang
+    _settled_size(led, 4, "edge", 2.0, False, ROUND - 20000, 2000.0)          # 4 kalah taruhan $2
+    _settled_size(led, 1, "edge-kecil", 5.0, False, ROUND - 10000, 3000.0)    # 1 kalah tembakan kecil
+    assert led.recent_record("BTC", 10) == (8, 5)
+    assert led.recent_record("BTC", 10, big=True) == (3, 0)
+    assert led.market_record("BTC", 300, 10, big=True) == (3, round(3 * 15.0 * 0.3, 2))
+
+
+def test_big_only_record_counts_big_bets_only(fake_api, tmp_path):
+    """Kalah taruhan $2 (masa taruhan $2 bebas) tidak membuat taruhan besar BTC istirahat."""
+    eng, clock = _engine(fake_api, tmp_path, market_window=0)
+    _settled_size(eng.ledger, 5, "edge", 15.0, True, ROUND - 60000, clock.t - 60000)
+    _settled_size(eng.ledger, 5, "edge", 2.0, False, ROUND - 30000, clock.t - 30000)
+    assert eng.record_limit() == ""
+    # tanpa mode taruhan besar: aturan lama (semua taruhan dihitung)
+    eng.edge = replace(eng.edge, big_only=False)
+    assert "rekor BTC: 5 kalah dari 10" in eng.record_limit()
+    # taruhan besar yang kalah tetap membuat istirahat
+    eng.edge = replace(eng.edge, big_only=True)
+    _settled_size(eng.ledger, 2, "edge", 15.0, False, ROUND - 10000, clock.t - 10000)
+    assert "rekor BTC (taruhan besar): 2 kalah dari 7" in eng.record_limit()
+
+
+def test_big_record_off_when_min_equals_max(fake_api, tmp_path):
+    """Taruhan min = maks: semua taruhan 'seukuran minimal', jadi penyaring dimatikan (tidak macet masa uji)."""
+    eng, clock = _engine(fake_api, tmp_path, market_window=0)
+    eng.ledger.settings = replace(eng.ledger.settings, taruhan_min=20.0, taruhan_maks=20.0)
+    _settled_size(eng.ledger, 5, "edge", 20.0, True, ROUND - 60000, clock.t - 60000)
+    assert eng.record_limit() == ""
