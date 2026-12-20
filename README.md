@@ -119,7 +119,14 @@ probbot kejar laporan    # ringkasan per akun
 probbot kejar log        # 30 baris log terakhir
 probbot kejar off        # matikan
 probbot kejar reset      # mulai baru; data lama disimpan di kejar.lama-*
+probbot kejar chainlink  # (opsional) cek key Chainlink Data Streams; tidak disimpan
 ```
+
+`kejar chainlink` login ke Chainlink Data Streams dengan tanda tangan yang sama seperti
+SDK resmi, mengambil harga BTC/USD terbaru, lalu membandingkannya di detik yang sama dengan
+stream Chainlink Polymarket. Key diambil dari `CHAINLINK_API_KEY` dan
+`CHAINLINK_USER_SECRET`, atau diketik tersembunyi. Key tidak pernah ditulis ke file.
+Kejar-Balik sendiri tidak butuh key ini.
 
 `probbot kejar on --modal 500` mengganti modal per akun (dari awal, lewat `reset`
 dulu). `probbot kejar on --port 8090` hanya mengganti port web. `kejar on` mematikan

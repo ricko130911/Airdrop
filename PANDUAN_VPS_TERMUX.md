@@ -334,6 +334,29 @@ Ukuran yang naik setiap kali sisi unggul berganti mirip martingale. Di ronde yan
 bolak-balik, modal bisa cepat terkuras. Nilai strateginya dari hasil berminggu-minggu,
 bukan dari beberapa ronde.
 
+**f. (Opsional) Cek key Chainlink Data Streams:**
+
+Kejar-Balik **tidak butuh** key ini. Harga Chainlink sudah dibaca dari stream milik
+Polymarket, tanpa key. Cek ini hanya untuk memastikan key Data Streams kamu aktif, dan
+membandingkan harganya dengan stream Polymarket di detik yang sama.
+
+```bash
+probbot kejar chainlink
+```
+
+Tempel API key, lalu user secret, saat diminta. Ketikannya memang tidak terlihat. Key
+tidak disimpan ke file dan tidak ditampilkan; yang muncul hanya 4 karakter terakhirnya.
+Dari Termux juga bisa: `bot kejar chainlink`.
+
+- **✓ KEY AKTIF (mainnet):** key bisa dipakai. Baris "Banding stream Polymarket"
+  menunjukkan apakah harganya **SAMA PERSIS** dengan stream Polymarket.
+- **✓ KEY AKTIF, tapi TESTNET:** key uji; harganya data uji, bukan harga pasar.
+- **✗ KEY BELUM BISA DIPAKAI:** baca alasannya. HTTP 401 = key atau secret salah, atau
+  sudah dicabut. HTTP 403 = langganan tidak mencakup feed itu.
+
+Jangan tulis key di file repo (repo ini publik), di chat, atau di grup. Kalau key pernah
+tersebar, cabut di portal Chainlink lalu buat yang baru.
+
 ## 10. Polybid 99¢: simulasi live lama (uang virtual)
 
 Polybid mensimulasikan bid 99¢ di pasar BTC 5 menit Polymarket dengan uang virtual.

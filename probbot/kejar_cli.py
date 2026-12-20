@@ -5,10 +5,13 @@
     probbot kejar cek          # call every source for real first
     probbot kejar on|off       # start or stop the 24-hour engine (with the web dashboard)
     probbot kejar status|log|laporan|reset
+    probbot kejar chainlink    # test a Chainlink Data Streams key (from env or typed hidden; never stored)
 """
 from __future__ import annotations
 
 import copy
+import os
+import sys
 import time
 from pathlib import Path
 
@@ -240,6 +243,65 @@ def check(console: Console, base: Path) -> bool:
     return ok
 
 
+def check_chainlink(console: Console, feed: str | None = None, testnet: bool = False, env=None,
+                    ask=None, **kwargs) -> int:
+    """``probbot kejar chainlink``: does a Chainlink Data Streams key work? The key
+    comes from the environment or is typed hidden; it is never stored or shown."""
+    from .chainlink_ds import BTC_USD, check_key
+    from .ui import render_check
+
+    env = os.environ if env is None else env
+    key = (env.get("CHAINLINK_API_KEY") or "").strip()
+    secret = (env.get("CHAINLINK_USER_SECRET") or "").strip()
+    source = "environment variable"
+    if not key or not secret:
+        if ask is None:
+            if not sys.stdin.isatty():
+                console.print(Text("Butuh CHAINLINK_API_KEY dan CHAINLINK_USER_SECRET, atau jalankan di terminal "
+                                   "supaya bisa diketik.", style=RED))
+                return 2
+            import getpass
+
+            ask = getpass.getpass
+        console.print(Panel(Text("Tempel API key dan user secret yang BARU. Ketikannya memang tidak terlihat. "
+                                 "Key tidak disimpan ke file dan tidak ditampilkan.", style="dim"),
+                            title=Text("◎ Key Chainlink", style=f"bold {CYAN}"), title_align="left",
+                            border_style=CYAN, box=box.ROUNDED, padding=(0, 1)))
+        try:
+            key = key or (ask("API key     : ") or "").strip()
+            secret = secret or (ask("User secret : ") or "").strip()
+        except (EOFError, KeyboardInterrupt):
+            console.print(Text("\nDibatalkan.", style="dim"))
+            return 2
+        source = "diketik"
+    if not key or not secret:
+        console.print(Text("API key dan user secret harus diisi.", style=RED))
+        return 2
+    console.print(Panel(Text.assemble(("Key …" + key[-4:], "bold"), (f" ({source})\n", "dim"),
+                                      ("Login ke Chainlink Data Streams, ambil harga BTC/USD terbaru, lalu "
+                                       "bandingkan di detik yang sama dengan stream Chainlink Polymarket. "
+                                       "Hanya membaca, ±15 detik.", "dim")),
+                        title=Text("✓ Cek Chainlink Data Streams", style=f"bold {CYAN}"), title_align="left",
+                        border_style=CYAN, box=box.ROUNDED, padding=(0, 1)))
+    with console.status("[cyan]Mengecek...", spinner="dots"):
+        result = check_key(key, secret, feed or BTC_USD, networks=("testnet",) if testnet else ("mainnet", "testnet"),
+                           on_check=lambda c: console.print(render_check(c)), **kwargs)
+    if result.active and result.network == "mainnet":
+        body = Text.assemble(("✓ KEY AKTIF (mainnet)", f"bold {LIME}"),
+                             (f"\nHarga BTC/USD Chainlink: ${result.price:,.2f}" if result.price else "", ""))
+    elif result.active:
+        body = Text.assemble(("✓ KEY AKTIF, tapi TESTNET", f"bold {YELLOW}"),
+                             ("\nHarganya data uji, bukan harga pasar Polymarket.", ""))
+    else:
+        problem = next((c for c in result.checks if c.state == "gagal"), None)
+        body = Text.assemble(("✗ KEY BELUM BISA DIPAKAI", f"bold {RED}"),
+                             (f"\n{problem.name}: {problem.detail}" if problem else "", ""))
+    body.append("\nSimpan key di tempat aman: bukan di repo, chat, atau grup. Pernah tersebar? Buat key baru.",
+                style="dim")
+    console.print(Panel(body, border_style=LIME if result.active else RED, box=box.DOUBLE, padding=(0, 1)))
+    return 0 if result.active else 1
+
+
 def run_engine(console: Console, base: Path, chainlink: bool = True) -> int:
     """``probbot kejar jalan``: the engine itself, in the foreground (the service runs this)."""
     from .kejar_live import serve
@@ -271,6 +333,8 @@ def command(args, console: Console, base: Path) -> int:
             return 0 if check(console, base) else 1
         elif action == "jalan":
             return run_engine(console, base, chainlink=not args.tanpa_chainlink)
+        elif action == "chainlink":
+            return check_chainlink(console, feed=args.feed, testnet=args.testnet)
     except KejarError as exc:
         console.print(Text(str(exc), style=RED))
         return 2
@@ -280,13 +344,16 @@ def command(args, console: Console, base: Path) -> int:
 def add_parser(sub) -> None:
     p = sub.add_parser("kejar", help="Kejar-Balik: simulasi 2 akun di pasar BTC 5 menit + dashboard web neon")
     p.add_argument("aksi", nargs="?", default="lihat",
-                   choices=["lihat", "on", "off", "status", "web", "cek", "log", "laporan", "reset", "jalan"],
-                   help="lihat (default) | on | off | status | web | cek | log | laporan | reset")
+                   choices=["lihat", "on", "off", "status", "web", "cek", "log", "laporan", "reset", "jalan",
+                            "chainlink"],
+                   help="lihat (default) | on | off | status | web | cek | log | laporan | reset | chainlink")
     p.add_argument("--modal", type=float, default=None, help="(on) modal virtual per akun, USD (default: 200)")
     p.add_argument("--port", type=int, default=None, help="(on) port dashboard web (default: 8080)")
     p.add_argument("--token-baru", action="store_true", help="(web) buat kunci akses baru")
     p.add_argument("--ya", action="store_true", help="(reset) tanpa tanya")
     p.add_argument("--tanpa-chainlink", action="store_true", help="(jalan) jangan coba stream Chainlink")
+    p.add_argument("--feed", default=None, help="(chainlink) feed ID lain (default: BTC/USD mainnet)")
+    p.add_argument("--testnet", action="store_true", help="(chainlink) key testnet saja")
     p.set_defaults(func=command)
 
 
