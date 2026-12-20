@@ -13,8 +13,9 @@ def _view(p=0.999, stress=0.985, left=60.0):
 
 
 def test_assess_certain_rules():
-    assert EdgeSettings().certain_prob == 0.99
-    s = EdgeSettings(certain_mode=True, certain_prob=0.97)
+    d = EdgeSettings()
+    assert (d.certain_prob, d.certain_edge, d.certain_min_profit) == (0.99, 0.0, 0.18)
+    s = EdgeSettings(certain_mode=True, certain_prob=0.97, certain_edge=0.01)
     ok = assess_certain(_view(), 0.96, s)
     assert ok.ok and "arah pasti" in ok.reason and ok.limit_price is not None
     assert ok.limit_price <= 0.985 - s.stress_buffer + 1e-9
@@ -27,6 +28,17 @@ def test_assess_certain_rules():
     # pindai awal: peluang di bawah ambang pasti tidak perlu membaca order book
     assert "97%" in precheck(_view(p=0.95), s)
     assert precheck(_view(p=0.95), EdgeSettings()) is None
+
+
+def test_certain_99_cents_allowed_when_stress_test_sure():
+    """Bawaan (selisih 0): harga 99¢ boleh bila uji stres >= 99,5% (harga <= uji stres - 0,5 poin)."""
+    s = EdgeSettings(certain_mode=True)
+    ok = assess_certain(_view(p=0.999, stress=0.996), 0.99, s)
+    assert ok.ok and abs(ok.limit_price - 0.991) < 1e-9
+    shaky = assess_certain(_view(p=0.999, stress=0.993), 0.99, s)   # 99,3% < 99¢ + 0,5 poin
+    assert not shaky.ok and "uji stres" in shaky.reason
+    unsure = assess_certain(_view(p=0.999, stress=0.985), 0.97, s)  # uji stres di bawah 99%
+    assert not unsure.ok and "belum pasti" in unsure.reason
 
 
 def test_env_certain_mode(monkeypatch):
@@ -99,8 +111,10 @@ def test_certain_min_profit_check(fake_api, tmp_path):
     eng, clock = _engine(fake_api, tmp_path)
     acc = eng.ledger.summary(420, now=clock.t)
     st = eng.ledger.settings
-    stake, _, why, _, miss = eng._certain_size(0.995, acc, st, 500.0, 0)   # untung $0,10 < $0,20
+    stake, _, why, _, miss = eng._certain_size(0.995, acc, st, 500.0, 0)   # untung $0,10 < $0,18
     assert stake == 0 and miss == "untung"
+    stake, _, why, _, miss = eng._certain_size(0.99, acc, st, 500.0, 200)  # 99¢ + biaya: ±$0,19 >= $0,18
+    assert stake == 20.0 and miss == "" and "untung bila menang ±$0.20" in why
     stake, _, why, _, miss = eng._certain_size(0.97, acc, st, 500.0, 0)
     assert stake == 20.0 and miss == "" and "untung bila menang ±$0.62" in why
 
@@ -125,3 +139,30 @@ def test_telegram_and_status_show_certain_mode():
     out = format_status(data, now=ROUND)
     assert "🎯 Mode pasti: hanya taruhan tetap $20.00" in out and "untung bila menang ≥ $0.20" in out
     assert "💎" not in out
+    assert "selisih" in out
+    data["edge"]["settings"]["certain_edge"] = 0.0
+    data["assets"] = [{"asset": "BTC", "label": "BTC 5m",
+                       "certain": {"rounds": 12, "ok": 3, "bought": 2, "no_seller": 4, "median": 0.99, "min": 0.98}},
+                      {"asset": "ETH", "label": "ETH 5m",
+                       "certain": {"rounds": 5, "ok": 0, "bought": 0, "no_seller": 5, "median": None, "min": None}}]
+    out = format_status(data, now=ROUND)
+    assert "selisih" not in out and "uji stres ≥ 97%" in out
+    assert "Momen pasti sejak bot menyala" in out
+    assert "BTC 5m: 12 ronde, lolos harga 3, dibeli 2 · app termurah median 99.0¢, min 98.0¢ · 4 ronde tanpa penjual" in out
+    assert "ETH 5m: 5 ronde, lolos harga 0, dibeli 0 · tidak ada penjual" in out
+
+
+def test_certain_moments_are_counted(fake_api, tmp_path):
+    eng, clock = _engine(fake_api, tmp_path)
+    assert eng.certain_info() is None
+    start = eng.current.start
+    eng._note_certain(start, _view(p=0.999, stress=0.99), None, False)      # tidak ada penjual
+    eng._note_certain(start, _view(p=0.999, stress=0.99), 0.99, False)
+    eng._note_certain(start, _view(p=0.999, stress=0.99), 0.995, False)     # yang termurah tetap 99¢
+    eng._note_certain(start + 300, _view(p=0.999, stress=0.995), 0.98, True)
+    eng._note_certain(start + 600, _view(p=0.999, stress=0.90), 0.90, False)  # belum pasti: tidak dihitung
+    eng._note_certain(start + 900, _view(p=0.999, stress=0.99), None, False)
+    info = eng.certain_info()
+    assert info == {"rounds": 3, "ok": 1, "bought": 0, "no_seller": 1, "median": 0.99, "min": 0.98}
+    eng._edge_scan(checks=[])                                                # beli pasti $20
+    assert eng.certain_info()["bought"] == 1

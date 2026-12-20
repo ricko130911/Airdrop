@@ -227,18 +227,27 @@ if ! grep -q '^BOT_PASTI=' "$ENV_FILE"; then
 
 # --- Mode pasti ---
 # Bot hanya membeli taruhan TETAP (BOT_PASTI_TARUHAN) saat arah hampir pasti: peluang uji stres >=
-# BOT_PASTI_PELUANG dan selisih peluang - harga >= BOT_PASTI_SELISIH. Untung bila menang minimal
-# BOT_PASTI_UNTUNG_MIN. Tanpa taruhan $2, tembakan kecil, order bertahap, balik arah, batas rekor.
+# BOT_PASTI_PELUANG dan harga <= uji stres - 0,5 poin (99¢ butuh uji stres >= 99,5%); selisih peluang -
+# harga >= BOT_PASTI_SELISIH. Untung bila menang minimal BOT_PASTI_UNTUNG_MIN ($20 di 99¢ = ±$0,19).
+# Tanpa taruhan $2, tembakan kecil, order bertahap, balik arah, batas rekor.
 # Taruhan tidak pernah dikecilkan: saldo/sisa batas rugi harian/likuiditas kurang -> dilewati.
 # Market uang asli tetap mengikuti BOT_EDGE_NYATA_ASET. Matikan: BOT_PASTI=tidak
 BOT_PASTI=ya
 BOT_PASTI_TARUHAN=20
-BOT_PASTI_UNTUNG_MIN=0.20
+BOT_PASTI_UNTUNG_MIN=0.18
 BOT_PASTI_PELUANG=0.99
-BOT_PASTI_SELISIH=0.01
+BOT_PASTI_SELISIH=0
 ENVPASTI
   sed -i 's/^BOT_EDGE_NYATA_ASET=.*/BOT_EDGE_NYATA_ASET=BTC-5M,ETH-5M/' "$ENV_FILE"
-  echo "Mode pasti aktif: taruhan tetap \$20, untung min \$0,20, uang asli hanya BTC 5m & ETH 5m."
+  echo "Mode pasti aktif: taruhan tetap \$20, untung min \$0,18, uang asli hanya BTC 5m & ETH 5m."
+fi
+# Sekali saja (20 Des): 6 hari Mode pasti tanpa satu pun pembelian. Saat uji stres >= 99% pasar sudah
+# menjual di 99¢, tetapi selisih 1 poin & untung min $0,20 melarang 99¢. Hanya mengubah nilai bawaan lama.
+if ! grep -q 'BOT_MIGRASI_PASTI_99' "$ENV_FILE"; then
+  sed -i -e 's/^BOT_PASTI_SELISIH=0\.01$/BOT_PASTI_SELISIH=0/' \
+         -e 's/^BOT_PASTI_UNTUNG_MIN=0\.20\?$/BOT_PASTI_UNTUNG_MIN=0.18/' "$ENV_FILE"
+  echo "BOT_MIGRASI_PASTI_99=selesai" >> "$ENV_FILE"
+  echo "Mode pasti: harga 99¢ kini boleh (selisih 0, untung min \$0,18) bila uji stres >= 99,5%."
 fi
 if ! grep -q 'BOT_HASIL_RESMI' "$ENV_FILE"; then
   cat >> "$ENV_FILE" <<'ENVRESMI'

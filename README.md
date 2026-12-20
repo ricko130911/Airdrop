@@ -298,15 +298,23 @@ BOT_MAX_KECIL_PER_WAKTU=4         # batas tembakan kecil yang DINAIKKAN (> $2) p
 Permintaan pemilik: tanpa taruhan $2, hanya membeli **$20** saat arah **hampir pasti**, untung kecil
 (mis. $0,20) tidak apa, bot selalu aktif di **market 5 menit**.
 
-- Satu jenis tembakan saja: peluang uji stres ≥ `BOT_PASTI_PELUANG` (99%), peluang model − harga ≥
-  `BOT_PASTI_SELISIH` (1 poin), uji stres ≥ harga + 0,5 poin, momentum aman, target resmi tidak janggal.
+- Satu jenis tembakan saja: peluang uji stres ≥ `BOT_PASTI_PELUANG` (99%), uji stres ≥ harga + 0,5 poin
+  (harga **99¢ butuh uji stres ≥ 99,5%**), peluang model − harga ≥ `BOT_PASTI_SELISIH` (0), momentum aman,
+  target resmi tidak janggal.
 - Taruhan **tetap** `BOT_PASTI_TARUHAN` ($20; 0 = taruhan maks di pengaturan akun), satu order, tidak dipecah,
   **tidak pernah dikecilkan**: saldo, sisa batas rugi harian atau likuiditas < $20 → dilewati.
-- Untung bila menang ≥ `BOT_PASTI_UNTUNG_MIN` ($0,20) setelah perkiraan biaya: harga beli paling tinggi ±99¢.
+- Untung bila menang ≥ `BOT_PASTI_UNTUNG_MIN` ($0,18) setelah perkiraan biaya: $20 di 99¢ = ±$0,19.
 - Tidak ada taruhan $2, tembakan kecil, Kelly, order bertahap, balik arah, maupun batas rekor/rapor/masa uji.
   Batas rugi harian, jeda 30 menit setelah kalah dan jaga data resmi tetap berlaku.
 - Simulasi memakai aturan yang sama ($20 saat pasti), jadi hasil simulasi BNB/15m/saham bisa dibandingkan.
 - Installer menyalakan mode ini **sekali** dan mengisi `BOT_EDGE_NYATA_ASET=BTC-5M,ETH-5M`.
+- **20 Des:** 6 hari tanpa satu pun pembelian. Saat uji stres ≥ 99% pasar sudah menjual di 99¢ (atau tidak
+  ada penjual), sedangkan aturan lama (selisih 1 poin, untung min $0,20) melarang 99¢. Installer mengubah
+  sekali `BOT_PASTI_SELISIH=0.01 → 0` dan `BOT_PASTI_UNTUNG_MIN=0.20 → 0.18` (nilai yang diubah sendiri
+  tidak disentuh).
+- `btc5m-live` menampilkan **"Momen pasti sejak bot menyala"** per market: jumlah ronde yang arahnya pasti,
+  berapa yang harganya lolos, berapa yang dibeli, dan harga app termurah (median/min) atau "tidak ada penjual".
+  Bila harga termurah tetap di atas 99¢, bot memang tidak akan membeli.
 - Risiko: di harga 97–99¢ satu kekalahan ($20) menghapus untung 30–100 kemenangan. Impas butuh menang ≥ harga
   beli (beli 97¢ → menang ≥ 97%). Dengan batas rugi harian $20, satu kekalahan (atau hari yang minus)
   menghentikan pembelian sampai besok, karena sisa batas rugi < $20.
@@ -329,9 +337,9 @@ spot Binance), harga yang benar-benar dijual di app, dan data resmi macet (dijag
 ```bash
 BOT_PASTI=ya                      # tidak = kembali ke aturan Edge biasa
 BOT_PASTI_TARUHAN=20
-BOT_PASTI_UNTUNG_MIN=0.20
+BOT_PASTI_UNTUNG_MIN=0.18
 BOT_PASTI_PELUANG=0.99
-BOT_PASTI_SELISIH=0.01
+BOT_PASTI_SELISIH=0
 ```
 
 ### Uang asli hanya taruhan besar (bawaan aktif sejak 12 Des)

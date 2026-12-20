@@ -97,10 +97,21 @@ def format_status(data: dict, now: float | None = None) -> str:
                         if acc.get("open_min_count") else ""))
     if edge.get("certain_mode"):
         stake = edge.get("certain_stake") or st.get("taruhan_maks")
-        lines.append(f"🎯 Mode pasti: hanya taruhan tetap {_money(stake)} saat arah hampir pasti (uji stres ≥ "
-                     f"{float(edge.get('certain_prob') or 0.99):.0%}, selisih ≥ "
-                     f"{float(edge.get('certain_edge') or 0.0) * 100:g} poin), untung bila menang ≥ "
-                     f"{_money(edge.get('certain_min_profit'))} · tanpa taruhan $2")
+        gap = float(edge.get("certain_edge") or 0.0)
+        prob = f"{float(edge.get('certain_prob') or 0.99) * 100:.1f}".rstrip("0").rstrip(".")
+        lines.append(f"🎯 Mode pasti: hanya taruhan tetap {_money(stake)} saat arah hampir pasti (uji stres ≥ {prob}%"
+                     + (f", selisih ≥ {gap * 100:g} poin" if gap > 0 else "")
+                     + f"), untung bila menang ≥ {_money(edge.get('certain_min_profit'))} · tanpa taruhan $2")
+        seen = [(a.get("label") or a.get("asset", "?"), a["certain"]) for a in (data.get("assets") or [])
+                if a.get("certain")]
+        if seen:
+            lines.append("  Momen pasti sejak bot menyala:")
+            for name, c in seen:
+                price = (f"app termurah median {c['median'] * 100:.1f}¢, min {c['min'] * 100:.1f}¢"
+                         if c.get("median") is not None else "tidak ada penjual")
+                lines.append(f"  {name}: {c['rounds']} ronde, lolos harga {c['ok']}, dibeli {c['bought']} · {price}"
+                             + (f" · {c['no_seller']} ronde tanpa penjual"
+                                if c.get("no_seller") and c.get("median") is not None else ""))
     elif edge.get("big_only"):
         done = [a.get("trial") or {} for a in (data.get("assets") or [])]
         wins = sum(t.get("wins", 0) for t in done)

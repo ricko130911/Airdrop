@@ -196,6 +196,7 @@ class Dashboard:
                 "note": eng.mode_note(),
                 "sim": sim_brief(eng.sim_ledger),
                 "trial": trial_brief(eng.sim_ledger),
+                "certain": eng.certain_info(),
                 "tracking": eng.tracking() if eng.relative else None,
                 "edge_reason": edge.get("reason"),
                 "edge_ok": edge.get("ok"),

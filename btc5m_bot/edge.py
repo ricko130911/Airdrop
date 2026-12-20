@@ -89,9 +89,9 @@ class EdgeSettings:
     # momentum aman. Taruhan tidak pernah dikecilkan: kurang saldo/likuiditas/batas rugi -> dilewati.
     certain_mode: bool = False
     certain_stake: float = 0.0
-    certain_min_profit: float = 0.20
+    certain_min_profit: float = 0.18   # $20 di 99¢ untung ±$0,19 setelah biaya
     certain_prob: float = 0.99         # backtest 14 hari BTC/ETH 5m: menang 99,88% (97%: 99,55%)
-    certain_edge: float = 0.01
+    certain_edge: float = 0.0          # 0: harga 99¢ boleh bila uji stres >= 99,5% (harga <= stres - 0,5 poin)
     # Balik arah (lindung nilai): market ini punya taruhan terbuka di satu sisi, lalu harga berbalik dan
     # model kini yakin sisi LAWAN menang (syarat normal: peluang >= 80%, selisih >= 3 poin, PLUS uji stres
     # >= hedge_min_stress) -> beli sisi lawan, paling besar hedge_max_ratio x taruhan yang terbuka.

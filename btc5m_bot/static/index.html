@@ -1684,7 +1684,7 @@ function renderEdge(e) {
       + `Kalah taruhan $2 hanya menjeda market itu.` : "")
     + (cfg.certain_mode ? ` MODE PASTI (aktif, menggantikan aturan ukuran di atas): bot hanya membeli taruhan tetap `
       + `${money(cfg.certain_stake || (S.account && S.account.settings ? S.account.settings.taruhan_maks : null))} saat arah hampir pasti `
-      + `(peluang uji stres ≥ ${pct(cfg.certain_prob ?? 0.99, 0)}, selisih ≥ ${Math.round((cfg.certain_edge ?? 0.01) * 1000) / 10} poin) `
+      + `(peluang uji stres ≥ ${pct(cfg.certain_prob ?? 0.99, 1)}${cfg.certain_edge > 0 ? `, selisih ≥ ${Math.round(cfg.certain_edge * 1000) / 10} poin` : ""}, harga ≤ uji stres − 0,5 poin) `
       + `dengan untung bila menang ≥ ${money(cfg.certain_min_profit)}; tanpa taruhan $2, tembakan kecil, order bertahap, balik arah `
       + `atau batas rekor. Taruhan tidak pernah dikecilkan: saldo, sisa batas rugi harian atau likuiditas kurang → dilewati.` : "")
     + (cfg.big_only && !cfg.certain_mode ? ` Uang asli hanya taruhan besar: market yang dibatasi rekor/rapor/masa uji dan tembakan kecil tidak memakai uang asli; `

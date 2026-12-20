@@ -213,6 +213,10 @@ class BotEngine:
         # Peluang yang lolos model (selisih >= minimal) tapi tidak/sudah dibeli, dihitung sekali per ronde
         # per alasan, sejak bot mulai: untuk menjawab "kenapa jarang membeli".
         self.edge_misses: dict[str, int] = {}
+        # Mode pasti: per ronde yang punya "momen pasti" (peluang & uji stres >= ambang) -> harga jual
+        # termurah yang terlihat (None = tidak ada penjual) dan apakah harganya lolos syarat beli.
+        self.certain_rounds: dict[int, dict] = {}
+        self.certain_bought = 0
         self._miss_seen: set[tuple[int, str]] = set()
         self.edge_view: EdgeView | None = None
         self.edge_status: dict = {}
@@ -782,6 +786,7 @@ class BotEngine:
             # Mode pasti: satu jenis tembakan saja (taruhan tetap saat arah hampir pasti).
             verdict = assess_certain(view, ask, self.edge)
             tier = "pasti" if verdict.ok and verdict.limit_price is not None else None
+            self._note_certain(rs.start, view, ask, tier is not None)
         else:
             verdict = assess(view, ask, self.edge)
             tier = "normal" if verdict.ok and verdict.limit_price is not None else None
@@ -987,6 +992,8 @@ class BotEngine:
                 rs.hedge_done = rs.edge_done = rs.small_done = True
             else:
                 rs.edge_done = True
+            if tier == "pasti":
+                self.certain_bought += 1
             if result["status"] == "SIMULASI":
                 self.sim_ledger.add_bet(rs.start, view.side, stake, result["shares"], now=self.clock.now(),
                                         source=(TRIAL_PREFIX if trial else "simulasi-") + source,
@@ -1086,6 +1093,29 @@ class BotEngine:
         why = (f"balik arah: posisi {other_side(view.side)} ${held:,.2f} terbuka, harga berbalik; {why}, "
                f"maks sebesar posisi -> ${stake:,.2f}")
         return stake, cap, why, 0.0, ""
+
+    def _note_certain(self, start: int, view: EdgeView, ask: float | None, ok: bool) -> None:
+        """Catat momen pasti ronde ini: harga jual termurah yang terlihat & apakah lolos syarat beli."""
+        p = self.edge.certain_prob
+        if view.p_side < p or view.p_stress < p:
+            return
+        r = self.certain_rounds.setdefault(start, {"ask": None, "ok": False})
+        if ask is not None and (r["ask"] is None or ask < r["ask"]):
+            r["ask"] = ask
+        r["ok"] = r["ok"] or ok
+        if len(self.certain_rounds) > 600:
+            for old in sorted(self.certain_rounds)[:100]:
+                del self.certain_rounds[old]
+
+    def certain_info(self) -> dict | None:
+        """Ringkasan momen pasti sejak bot menyala (untuk btc5m-live & dashboard)."""
+        if not self.edge.certain_mode or not self.certain_rounds:
+            return None
+        rounds = list(self.certain_rounds.values())
+        asks = sorted(r["ask"] for r in rounds if r["ask"] is not None)
+        return {"rounds": len(rounds), "ok": sum(1 for r in rounds if r["ok"]), "bought": self.certain_bought,
+                "no_seller": sum(1 for r in rounds if r["ask"] is None),
+                "median": asks[len(asks) // 2] if asks else None, "min": asks[0] if asks else None}
 
     def _certain_size(self, ask: float, acc: dict, st, liquidity, fee: float) -> tuple[float, float, str, float, str]:
         """Mode pasti: taruhan TETAP (BOT_PASTI_TARUHAN, bawaan taruhan maks akun). Tidak pernah
