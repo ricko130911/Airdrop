@@ -23,6 +23,8 @@ die() { printf '\n\033[1;31m[GAGAL] %s\033[0m\n' "$*"; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "Jalankan sebagai root (login root atau pakai sudo)."
 export DEBIAN_FRONTEND=noninteractive
 
+# Langkah 1-2 hanya di putaran pertama; setelah kode diambil, installer berlanjut dari salinan repo.
+if [ "${BTC5M_DARI_REPO:-}" != 1 ]; then
 say "[1/7] Memasang paket sistem (python, git, caddy, firewall)..."
 apt-get update -y -q
 apt-get install -y -q python3 python3-venv git curl ufw ca-certificates openssl
@@ -47,6 +49,13 @@ else
 fi
 mkdir -p "$APP_DIR/data"
 chown -R "$APP_USER:$APP_USER" "$APP_DIR/data"
+# Skrip dari raw.githubusercontent.com bisa tertinggal sampai 5 menit setelah update (cache CDN), padahal
+# kode di atas sudah terbaru: lanjutkan dengan installer dari kode yang baru diambil.
+if [ -f "$APP_DIR/deploy/install.sh" ]; then
+  export BTC5M_DARI_REPO=1
+  exec bash "$APP_DIR/deploy/install.sh"
+fi
+fi
 
 say "[3/7] Menyiapkan Python virtualenv..."
 python3 -m venv "$APP_DIR/.venv"
