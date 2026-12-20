@@ -292,7 +292,7 @@ fi
 say "[5/7] Memasang layanan systemd ($SERVICE)..."
 # Port dashboard lokal: bawaan 8080 (atau BOT_PORT di env). Bila dipakai program lain di VPS yang sama
 # (mis. bot lain), bot gagal hidup terus-menerus ("Address already in use") -> pilih port kosong lain.
-saved_port="$(grep -E '^BOT_PORT=[0-9]+$' "$ENV_FILE" | tail -1 | cut -d= -f2)"
+saved_port="$(grep -E '^BOT_PORT=[0-9]+$' "$ENV_FILE" | tail -1 | cut -d= -f2 || true)"
 PORT="${saved_port:-$PORT}"
 systemctl stop "$SERVICE" >/dev/null 2>&1 || true
 # Salinan bot ini yang berjalan di luar systemd (dijalankan manual) ikut dihentikan: dua bot = order dobel.
@@ -305,7 +305,7 @@ port_busy() {
   [ -n "$(ss -Hltn "sport = :$1" 2>/dev/null)" ]
 }
 if port_busy "$PORT"; then
-  used_by="$(ss -Hltnp "sport = :$PORT" 2>/dev/null | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2)"
+  used_by="$(ss -Hltnp "sport = :$PORT" 2>/dev/null | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2 || true)"
   old_port="$PORT"
   for p in $(seq 8090 8199); do
     if ! port_busy "$p"; then PORT="$p"; break; fi
@@ -392,7 +392,8 @@ if [ -z "${DOMAIN:-}" ]; then
   DOMAIN="$(echo "$PUBLIC_IP" | tr '.' '-').sslip.io"
 fi
 # Caddyfile milik program lain (bukan buatan installer ini) disimpan dulu, tidak hilang begitu saja.
-if [ -s /etc/caddy/Caddyfile ] && ! head -1 /etc/caddy/Caddyfile | grep -q 'installer BTC 5M Sniper'; then
+caddy_first="$(head -n 1 /etc/caddy/Caddyfile 2>/dev/null || true)"
+if [ -s /etc/caddy/Caddyfile ] && [ "${caddy_first#*installer BTC 5M Sniper}" = "$caddy_first" ]; then
   cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.sebelum-btc5m.$(date +%Y%m%d%H%M%S)"
   echo "Caddyfile lama (bukan dari bot ini) disalin ke /etc/caddy/Caddyfile.sebelum-btc5m.*"
 fi
