@@ -293,7 +293,40 @@ BOT_MAX_KECIL_PER_WAKTU=4         # batas tembakan kecil yang DINAIKKAN (> $2) p
 # lanjutan: BOT_EDGE_KECIL_MIN_PROB=0.90, BOT_EDGE_KECIL_MIN_EDGE=0.01
 ```
 
-### Mode pasti: taruhan tetap $20 saat arah hampir pasti (aktif sejak 14 Des)
+### Kembali ke taruhan besar seperti saat untung +$210 (aktif sejak 20 Des)
+
+Permintaan pemilik: "lebih sering membeli seperti dulu sampai profit +$200". Mode pasti (di bawah) enam
+hari tidak membeli sama sekali, dan untung ±$0,19 per menang butuh ±1.000 kemenangan untuk +$200.
+
+Pada 10 Des 17:45 WIB (sebelum taruhan $2 bebas & balik arah) uang asli total **+$210,25**, 86 menang /
+21 kalah. Per market saat itu:
+
+| Market | Taruhan | M/K | Total |
+|---|---|---|---|
+| BTC 5m | 23 | 22/1 | +$130,17 |
+| BTC 15m / 1h | 4 / 4 | 4/0 / 4/0 | +$19,23 / +$19,01 |
+| ETH 5m | 13 | 11/2 | +$19,03 |
+| ETH 15m / 1h | 4 / 3 | 4/0 / 3/0 | +$22,17 / +$12,04 |
+| BNB, saham, emas digabung | 56 | | −$11,40 |
+
+Taruhan besar (seluruh data sampai 11 Des): 72 taruhan, menang 88%, ROI +17%. Taruhan $2: 90 taruhan,
+menang 66%, ROI −10%.
+
+Installer (sekali, `BOT_MIGRASI_KEMBALI_BESAR`) mengisi:
+
+```bash
+BOT_PASTI=tidak                   # Edge scan biasa: peluang >= 80%, selisih >= 3 poin, 1/4 Kelly
+BOT_EDGE_NYATA_ASET=BTC,ETH       # uang asli BTC & ETH semua durasi (5m, 15m, 1h); lainnya simulasi
+BOT_HANYA_BESAR=ya                # taruhan $2, tembakan kecil, market rekor buruk -> taruhan uji simulasi
+BOT_MIN_BEBAS=tidak
+BOT_BALIK_ARAH=tidak
+```
+
+Pengaturan akun tetap: taruhan $2–$20, untung minimal $2, batas rugi harian $20, maks 2 taruhan per waktu
+selesai. Satu kekalahan $20 menghentikan pembelian sampai besok. Tidak ada jaminan hasil 10 Des terulang:
+BTC 5m 22/1 adalah hasil 23 taruhan saja, dan 10–12 Des (dengan taruhan $2 bebas) market yang sama minus.
+
+### Mode pasti: taruhan tetap $20 saat arah hampir pasti (14–20 Des, kini mati)
 
 Permintaan pemilik: tanpa taruhan $2, hanya membeli **$20** saat arah **hampir pasti**, untung kecil
 (mis. $0,20) tidak apa, bot selalu aktif di **market 5 menit**.
@@ -307,7 +340,7 @@ Permintaan pemilik: tanpa taruhan $2, hanya membeli **$20** saat arah **hampir p
 - Tidak ada taruhan $2, tembakan kecil, Kelly, order bertahap, balik arah, maupun batas rekor/rapor/masa uji.
   Batas rugi harian, jeda 30 menit setelah kalah dan jaga data resmi tetap berlaku.
 - Simulasi memakai aturan yang sama ($20 saat pasti), jadi hasil simulasi BNB/15m/saham bisa dibandingkan.
-- Installer menyalakan mode ini **sekali** dan mengisi `BOT_EDGE_NYATA_ASET=BTC-5M,ETH-5M`.
+- 14 Des installer menyalakan mode ini dan mengisi `BOT_EDGE_NYATA_ASET=BTC-5M,ETH-5M`; 20 Des dimatikan lagi.
 - **20 Des:** 6 hari tanpa satu pun pembelian. Saat uji stres ≥ 99% pasar sudah menjual di 99¢ (atau tidak
   ada penjual), sedangkan aturan lama (selisih 1 poin, untung min $0,20) melarang 99¢. Installer mengubah
   sekali `BOT_PASTI_SELISIH=0.01 → 0` dan `BOT_PASTI_UNTUNG_MIN=0.20 → 0.18` (nilai yang diubah sendiri
@@ -335,7 +368,7 @@ Semua kekalahan di 97% terjadi saat uji stres baru 97–98%. Belum dihitung: har
 spot Binance), harga yang benar-benar dijual di app, dan data resmi macet (dijaga terpisah).
 
 ```bash
-BOT_PASTI=ya                      # tidak = kembali ke aturan Edge biasa
+BOT_PASTI=tidak                   # ya = nyalakan mode pasti lagi
 BOT_PASTI_TARUHAN=20
 BOT_PASTI_UNTUNG_MIN=0.18
 BOT_PASTI_PELUANG=0.99

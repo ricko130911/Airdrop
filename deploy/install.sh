@@ -220,8 +220,8 @@ ENVBESAR
   sed -i 's/^BOT_MIN_BEBAS=.*/BOT_MIN_BEBAS=tidak/; s/^BOT_BALIK_ARAH=.*/BOT_BALIK_ARAH=tidak/' "$ENV_FILE"
   echo "Mode uang asli hanya taruhan besar aktif (BOT_HANYA_BESAR=ya, BOT_MIN_BEBAS=tidak, BOT_BALIK_ARAH=tidak)."
 fi
-# Sekali saja: Mode pasti (permintaan 14 Des): uang asli hanya taruhan tetap $20 saat arah hampir pasti,
-# untung bila menang minimal $0,20, hanya market 5 menit BTC & ETH. Tanpa taruhan $2.
+# Mode pasti (dicoba 14-20 Des, kini mati bawaan): uang asli hanya taruhan tetap $20 saat arah hampir
+# pasti. Enam hari tanpa satu pun pembelian, lihat migrasi BOT_MIGRASI_KEMBALI_BESAR di bawah.
 if ! grep -q '^BOT_PASTI=' "$ENV_FILE"; then
   cat >> "$ENV_FILE" <<'ENVPASTI'
 
@@ -231,15 +231,13 @@ if ! grep -q '^BOT_PASTI=' "$ENV_FILE"; then
 # harga >= BOT_PASTI_SELISIH. Untung bila menang minimal BOT_PASTI_UNTUNG_MIN ($20 di 99¢ = ±$0,19).
 # Tanpa taruhan $2, tembakan kecil, order bertahap, balik arah, batas rekor.
 # Taruhan tidak pernah dikecilkan: saldo/sisa batas rugi harian/likuiditas kurang -> dilewati.
-# Market uang asli tetap mengikuti BOT_EDGE_NYATA_ASET. Matikan: BOT_PASTI=tidak
-BOT_PASTI=ya
+# Market uang asli tetap mengikuti BOT_EDGE_NYATA_ASET. Nyalakan: BOT_PASTI=ya
+BOT_PASTI=tidak
 BOT_PASTI_TARUHAN=20
 BOT_PASTI_UNTUNG_MIN=0.18
 BOT_PASTI_PELUANG=0.99
 BOT_PASTI_SELISIH=0
 ENVPASTI
-  sed -i 's/^BOT_EDGE_NYATA_ASET=.*/BOT_EDGE_NYATA_ASET=BTC-5M,ETH-5M/' "$ENV_FILE"
-  echo "Mode pasti aktif: taruhan tetap \$20, untung min \$0,18, uang asli hanya BTC 5m & ETH 5m."
 fi
 # Sekali saja (20 Des): 6 hari Mode pasti tanpa satu pun pembelian. Saat uji stres >= 99% pasar sudah
 # menjual di 99¢, tetapi selisih 1 poin & untung min $0,20 melarang 99¢. Hanya mengubah nilai bawaan lama.
@@ -248,6 +246,20 @@ if ! grep -q 'BOT_MIGRASI_PASTI_99' "$ENV_FILE"; then
          -e 's/^BOT_PASTI_UNTUNG_MIN=0\.20\?$/BOT_PASTI_UNTUNG_MIN=0.18/' "$ENV_FILE"
   echo "BOT_MIGRASI_PASTI_99=selesai" >> "$ENV_FILE"
   echo "Mode pasti: harga 99¢ kini boleh (selisih 0, untung min \$0,18) bila uji stres >= 99,5%."
+fi
+# Sekali saja (20 Des, permintaan pemilik "lebih sering membeli seperti dulu sampai profit +$200"):
+# kembali ke Edge scan biasa (taruhan besar 1/4 Kelly, peluang >= 80%, selisih >= 3 poin) seperti saat
+# total untung +$210 (10 Des 17:45 WIB). Uang asli hanya BTC & ETH (5m, 15m, 1h): di data uang asli
+# sampai saat itu keduanya +$221,65, semua market lain digabung -$11,40. Taruhan $2, tembakan kecil & market
+# yang rekornya buruk tetap di simulasi (BOT_HANYA_BESAR); taruhan $2 bebas & balik arah tetap mati.
+if ! grep -q 'BOT_MIGRASI_KEMBALI_BESAR' "$ENV_FILE"; then
+  sed -i -e 's/^BOT_PASTI=.*/BOT_PASTI=tidak/' \
+         -e 's/^BOT_EDGE_NYATA_ASET=.*/BOT_EDGE_NYATA_ASET=BTC,ETH/' \
+         -e 's/^BOT_HANYA_BESAR=.*/BOT_HANYA_BESAR=ya/' \
+         -e 's/^BOT_MIN_BEBAS=.*/BOT_MIN_BEBAS=tidak/' \
+         -e 's/^BOT_BALIK_ARAH=.*/BOT_BALIK_ARAH=tidak/' "$ENV_FILE"
+  echo "BOT_MIGRASI_KEMBALI_BESAR=selesai" >> "$ENV_FILE"
+  echo "Kembali ke Edge scan taruhan besar (Mode pasti mati), uang asli: BTC & ETH semua durasi."
 fi
 if ! grep -q 'BOT_HASIL_RESMI' "$ENV_FILE"; then
   cat >> "$ENV_FILE" <<'ENVRESMI'
