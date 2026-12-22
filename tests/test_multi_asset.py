@@ -208,10 +208,13 @@ def test_summary_by_asset(tmp_path):
     assert a["aset"] == "BTC"
 
 
-def test_page_shows_only_live(multi_dashboard):
+def test_page_keeps_simulation_apart_from_live(multi_dashboard):
     base, _, _ = multi_dashboard
     page = _req(base + "/", "rahasia").read().decode()
     assert "Live per market" in page and "Taruhan live" in page
+    # Riwayat simulasi punya kartu sendiri, di luar buku uang asli.
+    money, sim = page.index('aria-label="Uang asli"'), page.index('aria-label="Riwayat simulasi"')
+    assert money < page.index('id="betBody"') < sim < page.index('id="simBody"')
     for gone in ("simCard", "Saldo simulasi", "Statistik sinyal", "btTxt"):
         assert gone not in page
 

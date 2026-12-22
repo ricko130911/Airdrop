@@ -370,7 +370,7 @@ LIVE
 chmod 755 /usr/local/bin/btc5m-live
 cat > /usr/local/bin/btc5m-sim <<SIM
 #!/usr/bin/env bash
-# Riwayat & hasil taruhan SIMULASI (dashboard hanya uang asli). Opsi: --jam 48, --jam 0 (semua), --baris 100
+# Riwayat & hasil taruhan SIMULASI (tanpa uang asli). Opsi: --jam 48, --jam 0 (semua), --baris 100
 cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot sim --zona "$ZONA" "\$@"
 SIM
 chmod 755 /usr/local/bin/btc5m-sim

@@ -10,6 +10,7 @@ Rute:
   POST /api/auto         nyalakan/matikan auto-tembak {"enabled": true}
   POST /api/akun         pengaturan modal {"modal_awal", "taruhan_min", "taruhan_maks", "batas_rugi_harian",
                          "untung_min", "target_harian", "ikut_saldo"}
+  GET  /api/simulasi     riwayat & hasil simulasi semua market, ?jam=24 (0 = semua)
   GET  /api/taruhan.csv  unduh catatan taruhan
   GET  /api/journal.csv  unduh jurnal sinyal
   GET  /healthz          cek hidup tanpa password: 200 "ok", atau 503 bila loop bot macet
@@ -41,8 +42,10 @@ from .binance import BinanceRest
 from .config import Settings
 from .engine import BotEngine
 from .rounds import parse_durations
+from .simlog import sim_report
 
 USERNAME = "admin"
+SIM_ROWS = 100                   # riwayat simulasi di dashboard (lengkapnya: btc5m-sim --jam 0 --baris 0)
 
 
 def sim_brief(ledger) -> dict:
@@ -229,6 +232,15 @@ class Dashboard:
         for eng in self.engines.values():
             eng.sim_ledger.settings = eng.ledger.settings
 
+    def simulation(self, hours: float = 24.0) -> dict:
+        """Riwayat simulasi semua market (terpisah dari buku uang asli)."""
+        bets = []
+        for eng in self.engines.values():
+            with eng.sim_ledger.lock:
+                bets += [dict(b) for b in eng.sim_ledger.bets]
+        bets.sort(key=lambda b: (b["waktu"], b["id"]))
+        return sim_report(bets, self.engine.clock.now(), hours, rows=SIM_ROWS)
+
     def page(self) -> bytes:
         if self._page is None or os.environ.get("BOT_DASHBOARD_DEV"):
             self._page = resources.files("btc5m_bot").joinpath("static/index.html").read_bytes()
@@ -306,6 +318,16 @@ class Dashboard:
                     self._send(200, _dumps(app.full_state(engine)), "application/json")
                 elif path == "/api/stream":
                     self._stream(engine)
+                elif path == "/api/simulasi":
+                    query = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+                    try:
+                        hours = float((query.get("jam") or ["24"])[0])
+                        if not 0 <= hours <= 24 * 366:
+                            raise ValueError
+                    except ValueError:
+                        self._send(400, b"jam harus angka 0-8784", "text/plain; charset=utf-8")
+                        return
+                    self._send(200, _dumps(app.simulation(hours)), "application/json")
                 elif path == "/api/taruhan.csv":
                     lp = app.engine.ledger.path
                     body = open(lp, "rb").read() if lp and os.path.exists(lp) else b""

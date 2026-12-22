@@ -166,7 +166,7 @@ def build_parser() -> argparse.ArgumentParser:
     stt.add_argument("--password", default=None, help="password dashboard (bawaan: dari file env)")
     stt.add_argument("--pantau", action="store_true", help="tampilkan terus, diperbarui tiap 5 detik (Ctrl+C keluar)")
 
-    sm = sub.add_parser("sim", help="riwayat & hasil taruhan SIMULASI semua market (dashboard hanya uang asli)")
+    sm = sub.add_parser("sim", help="riwayat & hasil taruhan SIMULASI semua market (tanpa uang asli)")
     sm.add_argument("--jam", type=float, default=24.0, help="periode ke belakang dalam jam (bawaan 24; 0 = semua)")
     sm.add_argument("--baris", type=int, default=30, help="jumlah riwayat yang ditampilkan (bawaan 30; 0 = semua)")
     sm.add_argument("--data", default="data", help="folder data bot (bawaan data)")

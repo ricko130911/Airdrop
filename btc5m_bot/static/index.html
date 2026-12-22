@@ -576,6 +576,11 @@
   .term-status .tsbar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--ng), var(--nc)); box-shadow: 0 0 10px var(--ng); transition: width 1s; }
   .term-status .tsr { margin-left: auto; }
   @media (max-width: 480px) { .term-status .tsw { display: none; } }
+  .simbook .term { border-color: rgba(139,92,246,.35); box-shadow: 0 0 30px rgba(139,92,246,.1), 0 14px 40px rgba(0,0,0,.5); }
+  .sim-per { display: flex; gap: 6px; }
+  .sim-need { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; font: 600 12px/1.3 var(--mono); }
+  .sim-need span { padding: 5px 9px; border-radius: 8px; border: 1px solid var(--hairline); color: var(--text-secondary); }
+  .sim-need span.ok { color: #7dffb0; border-color: rgba(57,255,136,.4); background: rgba(57,255,136,.07); }
   .term .feed { max-height: 380px; padding: 4px 6px; }
   .term .feed li { grid-template-columns: 58px 20px 1fr; font: 500 11.5px/1.45 var(--mono); border-bottom: 1px dashed rgba(255,255,255,.04); padding: 6px 4px; }
   .term .feed time { color: #4f6488; font-size: 11px; }
@@ -840,6 +845,41 @@
           <button class="btn primary" type="submit" style="margin-top:8px">Simpan</button>
         </form>
       </details>
+    </section>
+
+    <!-- simulasi: selalu terpisah dari buku uang asli -->
+    <section class="card span-12 simbook" id="simBook" aria-label="Riwayat simulasi">
+      <div class="money-head">
+        <h2 style="margin:0">🧪 Riwayat simulasi <span class="sub">tanpa uang · tidak ada order yang dikirim · tidak mengubah saldo asli</span></h2>
+        <div class="sim-per" role="group" aria-label="Periode simulasi">
+          <button class="btn on" type="button" data-jam="24" aria-pressed="true">24 jam</button>
+          <button class="btn" type="button" data-jam="0" aria-pressed="false">Semua</button>
+        </div>
+      </div>
+      <div class="small" id="simMain" style="margin:10px 0 8px">BTC + ETH (calon uang asli)</div>
+      <div class="tiles">
+        <div class="tile"><span>Hasil simulasi</span><b class="num" id="simPnl">–</b></div>
+        <div class="tile"><span>ROI</span><b class="num" id="simRoi">–</b></div>
+        <div class="tile"><span>Ronde selesai</span><b class="num" id="simRounds">–</b></div>
+        <div class="tile"><span>Menang / kalah</span><b class="num" id="simWL">–</b></div>
+        <div class="tile"><span>Win rate</span><b class="num" id="simRate">–</b></div>
+        <div class="tile" title="Rata-rata harga beli = win rate minimal supaya tidak rugi"><span>Harga beli</span><b class="num" id="simPrice">–</b></div>
+      </div>
+      <div class="sim-need" id="simNeed" aria-label="Syarat sebelum uang asli"></div>
+      <div class="small" id="simOther" style="margin-top:8px"></div>
+      <div class="small" id="simMarkets" style="margin-top:4px"></div>
+      <div class="term">
+        <div class="term-bar"><i></i><i></i><i></i><span class="tt">sniper — simulasi</span><span class="tr"><em style="color:#b59cff" id="simCount">–</em></span></div>
+        <div class="term-body">
+          <div class="term-cmd"><span class="pr">$</span>btc5m-sim <span class="cm"># tanpa uang, terbaru di atas</span></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Beli</th><th>Market</th><th aria-label="Sisi"><span class="full">Sisi</span></th><th class="r">Jumlah</th><th class="r hx">Harga</th><th aria-label="Hasil"><span class="full">Hasil</span></th><th class="r">Untung</th></tr></thead>
+              <tbody id="simBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- history -->
@@ -1189,6 +1229,7 @@ async function loadFull() {
   renderConfig(d.config || {});
   renderOrders(d.orders);
   renderAccount(d.account);
+  refreshSim();
   const sinceStart = d.round ? (d.t - d.round.start) : 999;
   const prevSignal = S.history[0] && S.history[0].signal && S.history[0].start === (d.round ? 2 * d.round.start - d.round.end : -1);
   fillRounds(prevSignal && sinceStart < 90);
@@ -1317,7 +1358,7 @@ function renderSims(list) {
       const res = (s.wins || s.losses) ? `${s.wins}/${s.losses} ${smoney(s.pnl)}` : "belum ada taruhan";
       return `${a.label || a.asset}: ${res}` + (t && t.clear ? ` (arah token cocok ${t.agree}/${t.clear})` : "");
     });
-  box.textContent = rows.length ? "🧪 Simulasi (tanpa uang) · " + rows.join(" · ") : "";
+  box.textContent = rows.length ? "🧪 Simulasi sejak awal (tanpa uang) · " + rows.join(" · ") : "";
 }
 function renderMisses(list) {
   const box = $("missStats"); if (!box) return;
@@ -1593,7 +1634,7 @@ function handleEvents(events) {
   renderFeed(events, false);
   for (const e of events) {
     if (e.type === "signal") { flash(); alarm("signal", e); prefillFromSignal(e); }
-    else if (e.type === "bet") { refreshAccount(); pulseNode("nOrder", "fire"); pokeCursor("order", "#betBody tr"); }
+    else if (e.type === "bet") { refreshAccount(); refreshSim(); pulseNode("nOrder", "fire"); pokeCursor("order", "#betBody tr"); }
     else if (e.type === "auto") { pulseNode("nOrder", "fire"); pokeCursor("order", "#autoBox"); }
     else if (e.type === "cancel") { alarm("cancel", e); }
     else if (e.type === "settle" && e.row) {
@@ -1871,6 +1912,59 @@ async function post(url, data) {
 async function refreshAccount() {
   try { const r = await fetch(api("/api/state"), { cache: "no-store" }); const d = await r.json(); renderAccount(d.account); renderEdge(d.edge); } catch (_) {}
 }
+// ---------- riwayat simulasi (terpisah dari uang asli) ----------
+S.simHours = localStorage.getItem("simJam") === "0" ? 0 : 24;
+async function refreshSim() {
+  const hours = S.simHours;
+  try {
+    const r = await fetch(`/api/simulasi?jam=${hours}`, { cache: "no-store" });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (hours === S.simHours) renderSimBook(d);       // periode sudah diganti: abaikan jawaban lama
+  } catch (_) {}
+}
+function renderSimBook(d) {
+  const t = d.total, tone = (n, v) => { n.classList.toggle("pos", v > 0); n.classList.toggle("neg", v < 0); };
+  for (const b of document.querySelectorAll(".sim-per .btn")) {
+    const on = Number(b.dataset.jam) === S.simHours; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
+  }
+  setText("simMain", `${d.main.join(" + ")} (calon uang asli) · ${d.hours ? d.hours + " jam terakhir" : "semua catatan"}`);
+  setText("simPnl", t.rounds ? smoney(t.pnl) : "–"); tone($("simPnl"), t.pnl);
+  setText("simRoi", t.roi == null ? "–" : (t.roi >= 0 ? "+" : "") + (t.roi * 100).toFixed(1) + "%"); tone($("simRoi"), t.roi || 0);
+  setText("simRounds", String(t.rounds) + (t.open ? ` +${t.open}⏳` : ""));
+  setText("simWL", `${t.wins}/${t.losses}`);
+  setText("simRate", t.win_rate == null ? "–" : Math.round(t.win_rate * 100) + "%");
+  setText("simPrice", t.price == null ? "–" : Math.round(t.price * 100) + "%");
+  $("simNeed").replaceChildren(...d.criteria.map((c) => el("span", c.ok ? "ok" : null, `${c.ok ? "✓" : "✗"} ${c.text}`)));
+  const o = d.others;
+  setText("simOther", o.rounds || o.open ? `Market lain: ${o.wins}/${o.losses} ${smoney(o.pnl)}` + (o.open ? ` · ${o.open} terbuka` : "") : "");
+  setText("simMarkets", d.markets.length ? "Per market: " + d.markets.map((m) => `${m.label} ${m.wins}/${m.losses} ${smoney(m.pnl)}` + (m.open ? ` (+${m.open} terbuka)` : "")).join(" · ") : "");
+  setText("simCount", d.rounds.length < d.count ? `${d.rounds.length} dari ${d.count} ronde` : `${d.count} ronde`);
+  const body = $("simBody"), rows = d.rounds.map((r) => {
+    const tr = document.createElement("tr"), mk = el("td"), dm = el("span", "dotm");
+    dm.style.color = assetColor(r.aset); mk.append(dm, document.createTextNode(`${r.aset} ${tfOf(r.durasi)}`));
+    const side = el("td", r.sisi === "NAIK" ? "s-naik" : "s-turun", r.sisi === "NAIK" ? "▲" : "▼"); side.append(el("span", "full", " " + r.sisi));
+    const win = r.pnl > 0, res = el("td", r.terbuka ? null : win ? "res-win" : "res-loss", r.terbuka ? "⏳" : win ? "✓" : "✗");
+    res.append(el("span", "full", r.terbuka ? " terbuka" : win ? " MENANG" : " KALAH"));
+    if (r.uji) { res.append(" uji"); res.title = "taruhan uji: peluang market uang asli yang sedang dibatasi"; }
+    tr.title = `Menang jadi ${money(r.bayar)}`;
+    tr.append(el("td", "num", `${dmy(r.waktu)} ${hms(r.waktu, false)}`), mk, side, el("td", "r num", money(r.jumlah)),
+      el("td", "r num hx", pct(r.jumlah / r.bayar, 0)), res,
+      el("td", "r num " + (r.terbuka ? "" : win ? "pos" : "neg"), r.terbuka ? "–" : smoney(r.pnl)));
+    return tr;
+  });
+  if (!rows.length) {
+    const tr = document.createElement("tr"), td = el("td", null, d.hours ? `Belum ada taruhan simulasi ${d.hours} jam terakhir. Ketuk "Semua" untuk catatan lama.` : "Belum ada taruhan simulasi.");
+    td.colSpan = 7; td.style.color = "var(--text-muted)"; td.style.whiteSpace = "normal"; tr.append(td); rows.push(tr);
+  }
+  body.replaceChildren(...rows);
+}
+for (const b of document.querySelectorAll(".sim-per .btn")) b.onclick = () => {
+  S.simHours = Number(b.dataset.jam); localStorage.setItem("simJam", String(S.simHours)); refreshSim();
+};
+setInterval(() => { if (!document.hidden) refreshSim(); }, 20000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshSim(); });
+
 function fillRounds(preferPrev) {
   const d = S.state; if (!d || !d.round) return;
   const sel = $("betRound"), cur = d.round.start, prev = cur - (d.round.end - d.round.start);

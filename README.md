@@ -36,7 +36,7 @@ saat update password tidak dicetak lagi, jadi output update aman untuk dibagikan
 |---|---|
 | **Cek VPS & bot sehat?** | `btc5m-cek` (server, layanan, dashboard, data tiap aset, auto-tembak, Telegram, log 1 jam) |
 | **Cek LIVE uang asli** | `btc5m-live` (sekali) atau `btc5m-live --pantau` (diperbarui tiap 5 detik, Ctrl+C keluar) |
-| **Riwayat simulasi** | `btc5m-sim` (24 jam terakhir), `btc5m-sim --jam 0` (semua), `--baris 100` (riwayat lebih panjang). Dashboard hanya menampilkan uang asli |
+| **Riwayat simulasi** | `btc5m-sim` (24 jam terakhir), `btc5m-sim --jam 0` (semua), `--baris 100` (riwayat lebih panjang). Di dashboard: kartu **🧪 Riwayat simulasi** (24 jam / Semua), terpisah dari buku uang asli |
 | Lihat log bot (order, hasil, peringatan) | `journalctl -u btc5m-bot -f` |
 | Restart bot | `systemctl restart btc5m-bot` |
 | Update ke versi terbaru | jalankan ulang perintah instal (password & jurnal tetap) |
@@ -260,9 +260,9 @@ Jadi tembak detik akhir hampir tidak pernah bisa terisi. Edge scan mencari pelua
 - **Disiplin:** maksimal 1 tembakan normal per aset per waktu selesai, batas rugi harian, dan jeda
   30 menit setelah kalah. **Kalah besar** menjeda semua market. **Kalah taruhan kecil** (tembakan kecil
   atau ≤ 1,25× taruhan minimal) hanya menjeda aset itu; market lain tetap jalan.
-- **Simulasi dulu:** bawaannya simulasi dengan pembukuan terpisah (`data/simulasi`). Dashboard hanya
-  menampilkan hasil **live** (uang asli); aset yang masih simulasi ditandai 🧪 SIM di tabnya. Uang asli
-  hanya jika `BOT_EDGE_NYATA=ya` **dan** `BOT_AUTO_MODE=nyata`.
+- **Simulasi dulu:** bawaannya simulasi dengan pembukuan terpisah (`data/simulasi*`). Di dashboard
+  hasilnya ada di kartu **🧪 Riwayat simulasi**, terpisah dari buku uang asli; aset yang masih simulasi
+  ditandai 🧪 SIM di tabnya. Uang asli hanya jika `BOT_EDGE_NYATA=ya` **dan** `BOT_AUTO_MODE=nyata`.
 
 Pindah ke uang asli setelah hasil simulasi meyakinkan:
 ```bash

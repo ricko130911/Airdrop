@@ -1,8 +1,8 @@
-"""Perintah `sim` (btc5m-sim di VPS): riwayat & hasil taruhan SIMULASI semua market.
+"""Riwayat & hasil taruhan SIMULASI semua market: perintah `sim` (btc5m-sim) dan kartu di dashboard.
 
-Dashboard hanya menampilkan uang asli, jadi riwayat simulasi dibaca langsung dari
-``data/simulasi*/taruhan.csv``. Hanya membaca berkas: tidak menyentuh bot, API, atau uang asli.
-Lebar baris dijaga <= 44 kolom supaya terbaca di Termux (HP).
+`btc5m-sim` membaca langsung ``data/simulasi*/taruhan.csv``; dashboard memakai pembukuan simulasi tiap
+engine lewat ``sim_report`` yang sama. Tidak pernah mengubah catatan, API, atau uang asli.
+Lebar baris teks dijaga <= 44 kolom supaya terbaca di Termux (HP).
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from .status import _clock, _money
 
 # Patokan sebelum memakai uang asli: cukup banyak ronde, untung, dan menang di atas harga beli.
 NEED_ROUNDS, NEED_ROI = 20, 0.05
+MAIN = ("BTC", "ETH")            # calon uang asli; market lain diringkas terpisah
 
 
 def read_sim_bets(data_dir: str) -> list[dict]:
@@ -41,7 +42,7 @@ def by_round(bets: list[dict]) -> list[dict]:
                                "jumlah": 0.0, "bayar": 0.0, "pnl": 0.0, "terbuka": False, "uji": False})
         r["jumlah"] += b["jumlah"]
         r["bayar"] += b["untuk_dimenangkan"]
-        r["pnl"] += b["pnl"] or 0.0
+        r["pnl"] = round(r["pnl"] + (b["pnl"] or 0.0), 2)
         r["terbuka"] = r["terbuka"] or b["status"] == OPEN
         r["uji"] = r["uji"] or is_trial(b)
     return list(rounds.values())
@@ -56,6 +57,37 @@ def totals(rounds: list[dict]) -> dict:
             "win_rate": wins / len(done) if done else None, "price": staked / paid if paid else None}
 
 
+def sim_report(bets: list[dict], now: float, hours: float = 24.0, main: tuple[str, ...] = MAIN,
+               rows: int = 30) -> dict:
+    """Ringkasan simulasi untuk btc5m-sim dan dashboard (angka yang sama di keduanya).
+
+    ``hours`` 0 = semua; ``rows`` 0 = semua riwayat. Riwayat urut terbaru di atas."""
+    since = now - hours * 3600 if hours > 0 else 0.0
+    rounds = by_round([b for b in bets if b["waktu"] >= since and b["status"] in (*DONE, OPEN)])
+    mine, others = ([r for r in rounds if (r["aset"] in main) is want] for want in (True, False))
+    t = totals(mine)
+    markets: dict[tuple, list[dict]] = {}
+    for r in rounds:
+        markets.setdefault((r["aset"], r["durasi"]), []).append(r)
+    rank = {a: i for i, a in enumerate(main)}
+    order = sorted(markets, key=lambda k: (rank.get(k[0], len(rank)), k))
+    newest = rounds[::-1]
+    return {
+        "hours": hours,
+        "main": list(main),
+        "total": t,
+        "others": totals(others),
+        "criteria": [
+            {"text": f"minimal {NEED_ROUNDS} ronde", "ok": t["rounds"] >= NEED_ROUNDS},
+            {"text": f"ROI minimal {NEED_ROI:+.0%}", "ok": (t["roi"] or 0.0) >= NEED_ROI},
+            {"text": "menang % di atas harga beli", "ok": t["rounds"] > 0 and t["win_rate"] > t["price"]},
+        ],
+        "markets": [{"label": f"{a} {tf_of(d)}", **totals(markets[a, d])} for a, d in order],
+        "count": len(rounds),
+        "rounds": newest[:rows] if rows > 0 else newest,
+    }
+
+
 def _block(title: str, t: dict) -> list[str]:
     lines = [title, f"  {t['rounds']} ronde: {t['wins']} menang / {t['losses']} kalah"
              + (f" (⏳{t['open']})" if t["open"] else "")]
@@ -66,37 +98,23 @@ def _block(title: str, t: dict) -> list[str]:
 
 
 def format_sim(bets: list[dict], now: float, zone: int | None, hours: float = 24.0,
-               main: tuple[str, ...] = ("BTC", "ETH"), rows: int = 30) -> str:
-    since = now - hours * 3600 if hours > 0 else 0.0
-    rounds = by_round([b for b in bets if b["waktu"] >= since and b["status"] in (*DONE, OPEN)])
+               main: tuple[str, ...] = MAIN, rows: int = 30) -> str:
+    rep = sim_report(bets, now, hours, main, rows)
     period = f"{hours:g} jam terakhir" if hours > 0 else "semua"
     lines = [f"🧪 SIMULASI (tanpa uang) · {period}", f"dibaca {_clock(now, zone, '%d-%m %H:%M')}", ""]
-    if not rounds:
+    if not rep["count"]:
         return "\n".join(lines + ["Belum ada taruhan simulasi di periode ini."])
-    mine = [r for r in rounds if r["aset"] in main]
-    t = totals(mine)
-    lines += _block(" + ".join(main) + " (calon uang asli)", t)
-    ok = [t["rounds"] >= NEED_ROUNDS, (t["roi"] or 0.0) >= NEED_ROI,
-          t["rounds"] > 0 and t["win_rate"] > t["price"]]
-    lines += [f"  {'✓' if ok[0] else '✗'} minimal {NEED_ROUNDS} ronde",
-              f"  {'✓' if ok[1] else '✗'} ROI minimal {NEED_ROI:+.0%}",
-              f"  {'✓' if ok[2] else '✗'} menang % di atas harga beli"]
-    others = [r for r in rounds if r["aset"] not in main]
-    if others:
-        lines += [""] + _block("Market lain", totals(others))
+    lines += _block(" + ".join(main) + " (calon uang asli)", rep["total"])
+    lines += [f"  {'✓' if c['ok'] else '✗'} {c['text']}" for c in rep["criteria"]]
+    if rep["others"]["rounds"] or rep["others"]["open"]:
+        lines += [""] + _block("Market lain", rep["others"])
     lines += ["", "Per market (menang/kalah):"]
-    markets: dict[tuple, list[dict]] = {}
-    for r in rounds:
-        markets.setdefault((r["aset"], r["durasi"]), []).append(r)
-    rank = {a: i for i, a in enumerate(main)}
-    for (asset, dur), group in sorted(markets.items(), key=lambda x: (rank.get(x[0][0], len(rank)), x[0])):
-        g = totals(group)
-        lines.append(f"  {asset + ' ' + tf_of(dur):<12} {g['wins']}/{g['losses']}  {_money(g['pnl'], True)}"
-                     + (f"  ⏳{g['open']}" if g["open"] else ""))
-    shown = rounds[::-1][:rows] if rows > 0 else rounds[::-1]
-    lines += ["", f"Riwayat ({len(shown)} dari {len(rounds)}, terbaru di atas):"]
-    for r in shown:
-        res = "⏳ terbuka" if r["terbuka"] else f"{'✓' if r['pnl'] > 0 else '✗'} {_money(round(r['pnl'], 2), True)}"
+    for m in rep["markets"]:
+        lines.append(f"  {m['label']:<12} {m['wins']}/{m['losses']}  {_money(m['pnl'], True)}"
+                     + (f"  ⏳{m['open']}" if m["open"] else ""))
+    lines += ["", f"Riwayat ({len(rep['rounds'])} dari {rep['count']}, terbaru di atas):"]
+    for r in rep["rounds"]:
+        res = "⏳ terbuka" if r["terbuka"] else f"{'✓' if r['pnl'] > 0 else '✗'} {_money(r['pnl'], True)}"
         lines.append(f"{_clock(r['waktu'], zone, '%d-%m %H:%M')} {r['aset']} {tf_of(r['durasi'])} "
                      f"{'▲' if r['sisi'] == 'NAIK' else '▼'} ${r['jumlah']:.0f}@{r['jumlah'] / r['bayar']:.0%} {res}"
                      + (" uji" if r["uji"] else ""))

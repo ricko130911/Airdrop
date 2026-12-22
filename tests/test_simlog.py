@@ -1,12 +1,16 @@
-"""Perintah `sim` (btc5m-sim): riwayat simulasi dibaca dari data/simulasi*/taruhan.csv."""
+"""Riwayat simulasi: perintah `sim` (btc5m-sim) dan kartu di dashboard (/api/simulasi)."""
+import json
 import time
 import unicodedata
+import urllib.error
 
 import pytest
 
 from btc5m_bot.cli import main
 from btc5m_bot.ledger import TRIAL_PREFIX, Ledger
-from btc5m_bot.simlog import by_round, format_sim, read_sim_bets, totals
+from btc5m_bot.simlog import by_round, format_sim, read_sim_bets, sim_report, totals
+
+from test_engine_web import ROUND as WEB_ROUND, _req
 
 ROUND = 1797921300
 NOW = ROUND + 8 * 3600
@@ -78,3 +82,39 @@ def test_cli_sim(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "1 menang / 0 kalah" in out and "✓ +$4.00" in out
     assert sorted(p.name for p in tmp_path.rglob("*")) == before                # hanya membaca
+
+
+def test_report_matches_text_and_orders_newest_first(tmp_path):
+    rep = sim_report(read_sim_bets(_data(tmp_path)), NOW, rows=2)
+    assert rep["count"] == 5 and len(rep["rounds"]) == 2
+    assert rep["rounds"][0]["terbuka"] and rep["rounds"][0]["aset"] == "ETH"
+    assert [m["label"] for m in rep["markets"]] == ["BTC 5m", "ETH 15m", "BNB 5m"]
+    assert [c["ok"] for c in rep["criteria"]] == [False, False, False]
+
+
+# ------------------------------------------------------------------ dashboard
+def test_dashboard_simulation_endpoint(multi_dashboard):
+    base, engines, shared = multi_dashboard
+    btc, eth = (engines[a].sim_ledger for a in ("BTC", "ETH"))
+    _bet(btc, WEB_ROUND - 600, True, WEB_ROUND - 500)
+    _bet(eth, WEB_ROUND - 300, False, WEB_ROUND - 200, asset="ETH")
+    _bet(btc, WEB_ROUND - 90000, True, WEB_ROUND - 90000)                       # lebih dari 24 jam lalu
+    shared.add_bet(WEB_ROUND - 300, "NAIK", 99, 120, now=WEB_ROUND - 100, source="edge", asset="BTC")
+    before = json.loads(_req(base + "/api/state", "rahasia").read())["account"]["balance"]
+
+    day = json.loads(_req(base + "/api/simulasi", "rahasia").read())
+    assert day["count"] == 2 and day["hours"] == 24
+    assert [(r["aset"], r["jumlah"], r["pnl"]) for r in day["rounds"]] == [("ETH", 20.0, -20.0), ("BTC", 20.0, 4.0)]
+    assert day["total"]["pnl"] == -16.0 and (day["total"]["wins"], day["total"]["losses"]) == (1, 1)
+    assert json.loads(_req(base + "/api/simulasi?jam=0", "rahasia").read())["count"] == 3
+    # saldo uang asli tidak tersentuh
+    assert json.loads(_req(base + "/api/state", "rahasia").read())["account"]["balance"] == before
+
+
+def test_dashboard_simulation_needs_login_and_valid_hours(multi_dashboard):
+    base, _, _ = multi_dashboard
+    for url, pwd, code in (("/api/simulasi", None, 401), ("/api/simulasi?jam=abc", "rahasia", 400),
+                           ("/api/simulasi?jam=-1", "rahasia", 400), ("/api/simulasi?jam=nan", "rahasia", 400)):
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _req(base + url, pwd)
+        assert exc.value.code == code
