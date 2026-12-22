@@ -166,6 +166,12 @@ def build_parser() -> argparse.ArgumentParser:
     stt.add_argument("--password", default=None, help="password dashboard (bawaan: dari file env)")
     stt.add_argument("--pantau", action="store_true", help="tampilkan terus, diperbarui tiap 5 detik (Ctrl+C keluar)")
 
+    sm = sub.add_parser("sim", help="riwayat & hasil taruhan SIMULASI semua market (dashboard hanya uang asli)")
+    sm.add_argument("--jam", type=float, default=24.0, help="periode ke belakang dalam jam (bawaan 24; 0 = semua)")
+    sm.add_argument("--baris", type=int, default=30, help="jumlah riwayat yang ditampilkan (bawaan 30; 0 = semua)")
+    sm.add_argument("--data", default="data", help="folder data bot (bawaan data)")
+    sm.add_argument("--zona", default="+7", help="zona waktu, mis. +7 untuk WIB")
+
     oc = sub.add_parser("order-cek", help="analisis order uang asli yang gagal: per sisa waktu, ruang harga, "
                                           "slippage, harga, ukuran, likuiditas, percobaan, durasi")
     oc.add_argument("--file", default="data/order_live.csv",
@@ -386,6 +392,16 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "status":
         return _status(args)
+
+    if args.cmd == "sim":
+        import time
+
+        from .simlog import format_sim, read_sim_bets
+
+        delta = zone.utcoffset(None) if zone else None
+        offset = int(delta.total_seconds() // 60) if delta is not None else None
+        print(format_sim(read_sim_bets(args.data), time.time(), offset, hours=args.jam, rows=args.baris))
+        return 0
 
     if args.cmd == "cek-vps":
         return _cek_vps(args, zone)

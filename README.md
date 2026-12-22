@@ -36,6 +36,7 @@ saat update password tidak dicetak lagi, jadi output update aman untuk dibagikan
 |---|---|
 | **Cek VPS & bot sehat?** | `btc5m-cek` (server, layanan, dashboard, data tiap aset, auto-tembak, Telegram, log 1 jam) |
 | **Cek LIVE uang asli** | `btc5m-live` (sekali) atau `btc5m-live --pantau` (diperbarui tiap 5 detik, Ctrl+C keluar) |
+| **Riwayat simulasi** | `btc5m-sim` (24 jam terakhir), `btc5m-sim --jam 0` (semua), `--baris 100` (riwayat lebih panjang). Dashboard hanya menampilkan uang asli |
 | Lihat log bot (order, hasil, peringatan) | `journalctl -u btc5m-bot -f` |
 | Restart bot | `systemctl restart btc5m-bot` |
 | Update ke versi terbaru | jalankan ulang perintah instal (password & jurnal tetap) |

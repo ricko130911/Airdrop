@@ -368,6 +368,12 @@ cat > /usr/local/bin/btc5m-live <<LIVE
 cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot status --url "http://127.0.0.1:$PORT" --env-file "$ENV_FILE" "\$@"
 LIVE
 chmod 755 /usr/local/bin/btc5m-live
+cat > /usr/local/bin/btc5m-sim <<SIM
+#!/usr/bin/env bash
+# Riwayat & hasil taruhan SIMULASI (dashboard hanya uang asli). Opsi: --jam 48, --jam 0 (semua), --baris 100
+cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot sim --zona "$ZONA" "\$@"
+SIM
+chmod 755 /usr/local/bin/btc5m-sim
 cat > /usr/local/bin/btc5m-cek <<HCEK
 #!/usr/bin/env bash
 # Cek kesehatan VPS & bot: server, layanan, dashboard, data tiap aset, auto-tembak, Telegram, log 1 jam.
@@ -456,6 +462,7 @@ cat <<DONE
   Telegram  : isi token di $ENV_FILE, tes dengan: btc5m-telegram-tes
   Auto-tembak: isi API key di $ENV_FILE, cek dengan: btc5m-api-cek
   Cek live  : btc5m-live   ·   Analisis order gagal: btc5m-order
+  Simulasi  : btc5m-sim (riwayat & hasil taruhan simulasi)
   Hasil resmi: btc5m-hasil (ronde Seri / tidak sesuai aturan, bukti untuk CS)
 
   PENTING: segera ganti password root VPS dengan perintah:  passwd
