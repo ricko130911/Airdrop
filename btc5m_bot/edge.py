@@ -204,6 +204,7 @@ class EdgeView:
     strike: float
     official_strike: bool
     live_price: bool
+    p_raw: float | None = None      # peluang model asli bila p_side sudah dikoreksi hasil belajar
 
 
 @dataclass

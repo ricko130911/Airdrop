@@ -289,6 +289,16 @@ if ! grep -q 'BOT_JAGA_TARGET' "$ENV_FILE"; then
 BOT_JAGA_TARGET=ya
 ENVJAGA
 fi
+if ! grep -q 'BOT_BELAJAR' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVBELAJAR'
+
+# --- Bot belajar ---
+# Tiap ronde yang dipindai dicatat (peluang model, harga app, hasil) lalu dipakai mengoreksi peluang model.
+# Baru dipakai setelah tebakannya terbukti lebih baik, dan hanya bisa menahan/mengecilkan taruhan.
+# Lihat: btc5m-belajar. Matikan: BOT_BELAJAR=tidak
+BOT_BELAJAR=ya
+ENVBELAJAR
+fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering
 # disalin/dibagikan untuk minta bantuan).
@@ -374,6 +384,12 @@ cat > /usr/local/bin/btc5m-sim <<SIM
 cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot sim --zona "$ZONA" "\$@"
 SIM
 chmod 755 /usr/local/bin/btc5m-sim
+cat > /usr/local/bin/btc5m-belajar <<BLJ
+#!/usr/bin/env bash
+# Apa yang sudah dipelajari bot dari hasil ronde, dan apakah sudah dipakai.
+cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -B -m btc5m_bot belajar "\$@"
+BLJ
+chmod 755 /usr/local/bin/btc5m-belajar
 cat > /usr/local/bin/btc5m-cek <<HCEK
 #!/usr/bin/env bash
 # Cek kesehatan VPS & bot: server, layanan, dashboard, data tiap aset, auto-tembak, Telegram, log 1 jam.
@@ -463,6 +479,7 @@ cat <<DONE
   Auto-tembak: isi API key di $ENV_FILE, cek dengan: btc5m-api-cek
   Cek live  : btc5m-live   ·   Analisis order gagal: btc5m-order
   Simulasi  : btc5m-sim (riwayat & hasil taruhan simulasi)
+  Belajar   : btc5m-belajar (apa yang sudah dipelajari bot)
   Hasil resmi: btc5m-hasil (ronde Seri / tidak sesuai aturan, bukti untuk CS)
 
   PENTING: segera ganti password root VPS dengan perintah:  passwd

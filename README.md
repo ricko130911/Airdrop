@@ -37,6 +37,7 @@ saat update password tidak dicetak lagi, jadi output update aman untuk dibagikan
 | **Cek VPS & bot sehat?** | `btc5m-cek` (server, layanan, dashboard, data tiap aset, auto-tembak, Telegram, log 1 jam) |
 | **Cek LIVE uang asli** | `btc5m-live` (sekali) atau `btc5m-live --pantau` (diperbarui tiap 5 detik, Ctrl+C keluar) |
 | **Riwayat simulasi** | `btc5m-sim` (24 jam terakhir), `btc5m-sim --jam 0` (semua), `--baris 100` (riwayat lebih panjang). Di dashboard: kartu **🧪 Riwayat simulasi** (24 jam / Semua), terpisah dari buku uang asli |
+| **Bot belajar** | `btc5m-belajar`: berapa ronde yang sudah dicatat, apa yang dipelajari, dan apakah sudah dipakai |
 | Lihat log bot (order, hasil, peringatan) | `journalctl -u btc5m-bot -f` |
 | Restart bot | `systemctl restart btc5m-bot` |
 | Update ke versi terbaru | jalankan ulang perintah instal (password & jurnal tetap) |
@@ -275,6 +276,24 @@ Kembali ke simulasi: ganti `ya` menjadi `tidak`. Opsi lanjutan: `BOT_EDGE_MIN_ED
 Ini belum terbukti menguntungkan. Model bisa salah, dan pemain lain di market ini juga cepat.
 Selisih harga yang muncul bisa berarti pasar tahu sesuatu yang tidak dilihat model. Itulah alasan
 simulasi dijalankan dulu.
+
+### Bot belajar dari hasil (bawaan aktif sejak 24 Des)
+
+Di semua ronde model cukup akurat, tetapi bot hanya membeli saat harga app jauh lebih murah dari peluang
+model, dan justru di ronde seperti itu pasar kadang lebih tahu. 23–24 Des: BTC+ETH yang dibeli menang 12
+dari 20 (60%), padahal model yakin >= 80%. Karena itu bot sekarang belajar dari hasilnya sendiri:
+
+1. **Mencatat** tiap ronde yang dipindai ke `data/belajar.csv` (peluang model, harga app, hasil akhir),
+   termasuk yang tidak dibeli. Tidak menambah permintaan ke API.
+2. **Belajar** seberapa besar model dan harga app masing-masing layak dipercaya (regresi logistik, mulai
+   persis dari model lama, data lama pelan-pelan dilupakan, disesuaikan per aset). Diperbarui tiap 15 menit.
+3. **Menguji diri**: tebakannya disimpan sebelum hasil ronde diketahui. Baru dipakai setelah >= 200 ronde
+   dan >= 30 peluang layak beli, dan hanya selama tebakannya lebih baik daripada model lama.
+4. **Hanya mengerem**: bisa menahan atau mengecilkan taruhan (uang asli dan simulasi). Tidak pernah menambah
+   taruhan, menaikkan ukuran, atau melonggarkan batas. Mode pasti dan balik arah tidak dipengaruhi.
+
+Akibatnya bot bisa **lebih jarang** membeli. Belajar tidak menjamin untung: bila pasar memang sudah benar,
+hasil belajarnya adalah tidak membeli. Matikan: `BOT_BELAJAR=tidak`.
 
 ### Tembakan kecil $2 (lebih sering membeli) dan tambah taruhan
 

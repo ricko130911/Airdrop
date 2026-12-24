@@ -13,7 +13,7 @@ import queue
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 from .binance import BinanceError, BinanceRest, PriceFeed
@@ -187,6 +187,8 @@ class BotEngine:
         # Engine utama: cocokkan catatan taruhan uang asli dengan hasil resmi Binance (official.py).
         self.official_check = None
         self.official_every = 60.0
+        # Bot belajar (learning.Learner), dipakai bersama semua market; None = mati (BOT_BELAJAR=tidak).
+        self.learner = None
         self._jobs: "queue.Queue[tuple]" = queue.Queue()
         self.zone_offset_minutes: int | None = None
         self.rest = rest or BinanceRest()
@@ -811,9 +813,26 @@ class BotEngine:
             small = assess_small(view, ask, self.edge)
             if small.ok and small.limit_price is not None:
                 verdict, tier = small, "kecil"
+        if self.learner is not None and not held:
+            worthy = verdict if not self.edge.certain_mode and tier == "normal" else assess(view, ask, self.edge)
+            self.learner.see(self.asset, self.cfg.round_seconds, rs.start, view.side, left, view.p_side,
+                             view.p_stress, ask, worthy.ok, self.clock.now())
         if tier == "normal" and rs.small_done and rs.small_side != view.side:
             tier = None
             verdict = replace_reason(verdict, f"arah berbalik dari tembakan kecil {rs.small_side}; tidak menambah")
+        if self.learner is not None and tier in ("normal", "kecil") and ask is not None:
+            # Hasil belajar hanya mengerem: peluang dikoreksi turun (taruhan mengecil) atau taruhan ditahan.
+            need = self.edge.small_min_edge if tier == "kecil" else self.edge.min_edge
+            learned, hold = self.learner.judge(self.asset, view.p_side, ask, need)
+            if hold:
+                status.update({"ask": ask, "edge": learned - ask, "reason": hold, "ok": False, "tier": None})
+                self.edge_status = status
+                self._miss(rs, "belajar")
+                return
+            if learned < view.p_side:
+                verdict = replace(verdict, edge=learned - ask, reason=f"selisih {(learned - ask) * 100:+.1f} poin",
+                                  limit_price=min(verdict.limit_price, learned - need))
+                view = replace(view, p_side=learned, p_raw=view.p_side)
         status.update({"ask": ask, "edge": verdict.edge, "reason": verdict.reason, "ok": tier is not None,
                        "tier": tier})
         if tier == "kecil":
@@ -985,7 +1004,8 @@ class BotEngine:
         if trial:
             name = f"UJI {name}"
             why = f"{why}; {trial}"
-        head = (f"{name} {self.label} {view.side}: app {ask:.0%} vs model {view.p_side:.1%} (stres {view.p_stress:.1%}), "
+        head = (f"{name} {self.label} {view.side}: app {ask:.0%} vs model {view.p_raw or view.p_side:.1%} (stres {view.p_stress:.1%}), "
+                f"{f'hasil belajar {view.p_side:.1%}, ' if view.p_raw else ''}"
                 f"selisih {verdict.edge * 100:+.1f} poin, sisa {left:.0f} dtk, {why}.")
         label = {"TERKIRIM": "🤖 ORDER DIKIRIM", "SIMULASI": "🧪 SIMULASI", "DILEWATI": "⏭ DILEWATI",
                  "GAGAL": "❌ GAGAL"}.get(result["status"], result["status"])
@@ -1701,6 +1721,14 @@ class BotEngine:
         with self.lock:
             self.history.append(row)
         self._settle_bets(rs.start, strike, final)
+        if self.learner is not None:
+            # Saham/komoditas tanpa harga akhir resmi hanya perkiraan dari token: tidak dipakai belajar.
+            sure = final != strike and not (self.relative and rs.final_api is None)
+            try:
+                self.learner.settle(self.asset, self.cfg.round_seconds, rs.start,
+                                    (NAIK if final > strike else TURUN) if sure else None, self.clock.now())
+            except OSError as exc:
+                self.emit("warning", f"Gagal menulis catatan belajar: {exc}")
         msg = f"Ronde selesai: akhir {final:,.2f} vs target {strike:,.2f} -> {row['outcome']}."
         if result:
             msg += f" Sinyal {rs.signal.side} -> {result}."  # type: ignore[union-attr]
@@ -1752,6 +1780,7 @@ class BotEngine:
         data["edge"] = {"enabled": self.edge.enabled, "mode": self.edge_mode(), "note": self.mode_note(),
                         "basis": self.basis_info(),
                         "settings": self.edge.to_dict(), "status": dict(self.edge_status), "sim": sim}
+        data["learning"] = self.learner.status() if self.learner is not None else None
         data["telegram"] = self.telegram.status() if self.telegram is not None else {"enabled": False}
         source = self if self.primary or self.primary_engine is None else self.primary_engine
         ping = dict(source.ping)

@@ -56,7 +56,7 @@ def _clock(ts: float, offset_min: int | None, fmt: str = "%H:%M:%S") -> str:
 MISS_TXT = {"dikirim": "order dikirim", "kecil": "tembakan kecil dikirim", "likuiditas": "likuiditas kurang",
             "harga": "harga di atas batas", "untung": "untung < minimal",
             "ukuran": "taruhan < minimal", "batas": "batas waktu selesai", "error": "error API",
-            "uji": "taruhan uji (simulasi)", "lain": "lainnya"}
+            "uji": "taruhan uji (simulasi)", "belajar": "ditahan hasil belajar", "lain": "lainnya"}
 
 
 def format_status(data: dict, now: float | None = None) -> str:
@@ -122,6 +122,10 @@ def format_status(data: dict, now: float | None = None) -> str:
                      "-> taruhan uji di simulasi sampai terbukti"
                      + (f" · uji {wins}/{losses} {_money(pnl, True)}" if wins or losses else "")
                      + (f" ({pending} terbuka)" if pending else ""))
+    if data.get("learning"):
+        from .learning import brief
+
+        lines.append(brief(data["learning"]))
     if edge.get("hedge_enabled"):
         lines.append(f"🔄 Balik arah: aktif · harga berbalik & model yakin sisi lawan (uji stres ≥ "
                      f"{float(edge.get('hedge_min_stress') or 0.9):.0%}) & harganya di app masih murah -> beli "

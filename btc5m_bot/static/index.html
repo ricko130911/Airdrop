@@ -772,6 +772,7 @@
       <div class="small" id="orderStats" style="margin-top:10px"></div>
       <div class="small" id="missStats" style="margin-top:6px"></div>
       <div class="small" id="simStats" style="margin-top:6px"></div>
+      <div class="small" id="learnStats" style="margin-top:6px"></div>
       <details class="settings rules"><summary>📜 Aturan Edge scan &amp; batas</summary><div class="small" id="edgeRules" style="margin-top:8px"></div></details>
     </section>
 
@@ -1349,7 +1350,7 @@ function renderTabs(list) {
   renderSims(list);
 }
 const MISS_TXT = { dikirim: "dikirim", kecil: "tembakan kecil", likuiditas: "likuiditas kurang", harga: "harga di atas batas", untung: "untung < minimal",
-  ukuran: "taruhan < minimal", batas: "batas waktu selesai", error: "error API", uji: "taruhan uji (simulasi)", lain: "lainnya" };
+  ukuran: "taruhan < minimal", batas: "batas waktu selesai", error: "error API", uji: "taruhan uji (simulasi)", belajar: "ditahan hasil belajar", lain: "lainnya" };
 function renderSims(list) {
   const box = $("simStats"); if (!box) return;
   const rows = (list || []).filter((a) => a.mode !== "nyata" && ((a.sim && (a.sim.wins || a.sim.losses)) || (a.tracking && a.tracking.clear)))
@@ -1359,6 +1360,17 @@ function renderSims(list) {
       return `${a.label || a.asset}: ${res}` + (t && t.clear ? ` (arah token cocok ${t.agree}/${t.clear})` : "");
     });
   box.textContent = rows.length ? "🧪 Simulasi sejak awal (tanpa uang) · " + rows.join(" · ") : "";
+}
+const LEARN_TXT = { kumpul: "mengumpulkan data", uji: "belum terbukti lebih baik, hanya mengamati", aktif: "AKTIF, ikut menahan taruhan" };
+function renderLearning(r) {
+  const box = $("learnStats"); if (!box) return;
+  if (!r) { box.textContent = ""; return; }
+  const parts = [LEARN_TXT[r.stage] || "–", `${r.rounds} ronde dicatat`];
+  if (r.stage === "kumpul") parts.push(`teruji ${r.tested}/${r.tested_need} ronde`, `${r.tested_bets}/${r.bets_need} layak beli`);
+  const w = r.worthy || {};
+  if (w.n) parts.push(`peluang layak beli: model ${(w.model * 100).toFixed(0)}%, nyata ${(w.real * 100).toFixed(0)}%, harga ${(w.price * 100).toFixed(0)}%`);
+  if (r.held && r.held.rounds) parts.push(`ditahan ${r.held.wins}/${r.held.losses} ${smoney(r.held.pnl)} (per $10)`);
+  box.textContent = "🧠 Belajar · " + parts.join(" · ");
 }
 function renderMisses(list) {
   const box = $("missStats"); if (!box) return;
@@ -1438,6 +1450,7 @@ function applyState(d) {
   if (d.ping) renderPing(d.ping);
   if (d.telegram) renderTelegram(d.telegram);
   if ("edge" in d) renderEdge(d.edge);
+  if ("learning" in d) renderLearning(d.learning);
   if (!d.round) {
     $("stateTitle").textContent = "BOT SEDANG MEMULAI";
     $("stateReason").textContent = "memuat data awal dari Binance (biasanya 10–40 detik setelah restart)…";

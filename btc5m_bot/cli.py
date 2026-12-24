@@ -172,6 +172,9 @@ def build_parser() -> argparse.ArgumentParser:
     sm.add_argument("--data", default="data", help="folder data bot (bawaan data)")
     sm.add_argument("--zona", default="+7", help="zona waktu, mis. +7 untuk WIB")
 
+    bl = sub.add_parser("belajar", help="apa yang sudah dipelajari bot dari hasil ronde, dan apakah sudah dipakai")
+    bl.add_argument("--data", default="data", help="folder data bot (bawaan data)")
+
     oc = sub.add_parser("order-cek", help="analisis order uang asli yang gagal: per sisa waktu, ruang harga, "
                                           "slippage, harga, ukuran, likuiditas, percobaan, durasi")
     oc.add_argument("--file", default="data/order_live.csv",
@@ -333,6 +336,10 @@ def main(argv: list[str] | None = None) -> int:
         from .orderlog import OrderLog
 
         order_log = OrderLog(os.path.join(data_dir, "order_live.csv"))
+        from .edge import EdgeSettings
+        from .learning import Learner
+
+        learner = Learner.from_env(data_dir, EdgeSettings.from_env().min_edge)
         engines: dict[str, BotEngine] = {}
         from .assets import info as asset_info
 
@@ -362,6 +369,7 @@ def main(argv: list[str] | None = None) -> int:
                                             asset=asset, switch=switch, round_seconds=DURATIONS[tf])
                 eng.telegram = telegram
                 eng.order_log = order_log
+                eng.learner = learner
                 eng.primary = not engines
                 eng.primary_engine = next(iter(engines.values()), None)
                 engines[eng.market] = eng
@@ -401,6 +409,20 @@ def main(argv: list[str] | None = None) -> int:
         delta = zone.utcoffset(None) if zone else None
         offset = int(delta.total_seconds() // 60) if delta is not None else None
         print(format_sim(read_sim_bets(args.data), time.time(), offset, hours=args.jam, rows=args.baris))
+        return 0
+
+    if args.cmd == "belajar":
+        import os
+
+        from .edge import EdgeSettings
+        from .learning import Learner, format_learning
+
+        path = os.path.join(args.data, "belajar.csv")
+        if not os.path.exists(path):
+            print("Belum ada catatan belajar. Tunggu beberapa ronde setelah bot diperbarui\n"
+                  "(atau BOT_BELAJAR=tidak di pengaturan).")
+            return 0
+        print(format_learning(Learner(path, EdgeSettings.from_env().min_edge).status()))
         return 0
 
     if args.cmd == "cek-vps":
