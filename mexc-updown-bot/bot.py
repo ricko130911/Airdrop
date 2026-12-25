@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import select
 import shutil
 import sys
@@ -65,20 +66,20 @@ def run_screen(engine: Engine) -> None:
 
 
 def run_plain(engine: Engine) -> None:
-    shown = None
+    told = slot = None
     while True:
         view = engine.tick()
-        if view.message and view.message != shown:
-            print(f"{view.clock} {view.message}", flush=True)
-            shown = view.message
-        if view.left % 30 == 0:
-            if view.problem:
-                print(f"{view.clock} {view.problem}", flush=True)
-            else:
-                e = view.estimate
-                limits = " ".join(f"{s}<={cents(view.limits[s])}" if view.limits[s] else f"{s} jangan" for s in (UP, DOWN))
-                print(f"{view.clock} [{view.span}] sisa {view.left:>3}s selisih {e.twap - e.target:+8.2f} "
-                      f"UP {e.p_up:6.1%} | beli {limits}", flush=True)
+        note = view.message or view.problem or engine.notifier.error
+        kind = re.sub(r"\d+", "", note)  # "terlambat 7 dtk", "terlambat 8 dtk" cukup sekali
+        if note and kind != told:
+            print(f"{view.clock} {note}", flush=True)
+        told = kind
+        if not view.problem and slot != (view.span, view.left // 30):  # satu baris per 30 detik
+            slot = (view.span, view.left // 30)
+            e = view.estimate
+            limits = " ".join(f"{s}<={cents(view.limits[s])}" if view.limits[s] else f"{s} jangan" for s in (UP, DOWN))
+            print(f"{view.clock} [{view.span}] sisa {view.left:>3}s selisih {e.twap - e.target:+8.2f} "
+                  f"UP {e.p_up:6.1%} | beli {limits}", flush=True)
         time.sleep(1 - time.time() % 1)
 
 

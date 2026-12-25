@@ -7,7 +7,7 @@ sebagai simulasi, jadi kamu bisa menilai botnya sebelum memakai uang sungguhan.
 **Bot tidak memasang order.** Order kamu tekan sendiri di aplikasi MEXC
 ([alasannya](#kenapa-tidak-pasang-order-otomatis)).
 
-Tidak butuh akun, API key, atau `pip install`. Cukup Python 3.9 ke atas.
+Tidak butuh akun, API key, atau `pip install`. Cukup Python 3.11 ke atas.
 
 ## Pasang di Termux
 
