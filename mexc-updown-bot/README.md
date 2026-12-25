@@ -115,11 +115,14 @@ BTC yang sama, sehingga harga murah jarang muncul.
 
 ## Kenapa tidak pasang order otomatis?
 
-- Tidak ditemukan API resmi MEXC untuk Prediction Markets (dicek 25 Des 2026).
-  Dokumentasi API-nya mencakup spot dan futures.
+- MEXC belum menyediakan API order untuk Prediction Markets (dicek 26 Des 2026 WIB).
+  [Dokumentasi API-nya](https://www.mexc.com/api-docs/spot-v3/change-log) mencakup Spot,
+  Futures, Broker, P2P, dan CLI. Alat resminya, [mexc-cli](https://github.com/mexcdevelop/mexc-cli)
+  0.0.26, punya 309 perintah, tetapi untuk Prediction Markets hanya bisa melihat aset dan
+  memindahkan dana.
 - [Panduan risk control MEXC](https://www.mexc.com/announcements/article/mexc-risk-control-guideline-17827791524314)
-  melarang order lewat skrip atau bot tanpa izin, juga melarang mencari endpoint
-  tersembunyi. Akun yang melanggar bisa dibekukan.
+  melarang order lewat skrip atau bot tanpa izin (5.2.1) dan mencari endpoint tersembunyi
+  (5.2.3). Akun yang melanggar bisa dibekukan sampai 180 hari atau lebih, bahkan ditutup.
 
 Kalau MEXC membuka API resmi untuk produk ini, pemasangan order bisa ditambahkan.
 
@@ -128,8 +131,10 @@ Kalau MEXC membuka API resmi untuk produk ini, pemasangan order bisa ditambahkan
 - Hasil di bot dihitung dari harga Binance (atau MEXC spot bila Binance tidak bisa
   dijangkau), bukan Chainlink. Pada ronde yang selisih akhirnya hanya beberapa dolar,
   hasil resmi MEXC bisa berbeda.
-- Biaya taker bawaan 2,5%. Cocokkan dengan yang tampil di aplikasi, lalu ubah
-  `BIAYA_TAKER` bila beda.
+- Biaya taker bawaan 2,5% adalah angka hati-hati.
+  [Panduan MEXC](https://www.mexc.com/learn/article/what-is-mexc-prediction-markets-a-beginners-guide/1)
+  (3 Des 2026) menyebut sedang ada promo biaya 0%. Cek tarif di halaman order, lalu isi
+  `BIAYA_TAKER` sesuai yang tampil.
 - Market 5 menit berisiko tinggi. Mulai dari simulasi, dan jangan pakai uang yang tidak
   siap hilang.
 
