@@ -303,8 +303,10 @@ class Telegram:
                       f"💰 Untung <b>{money(pnl, True)}</b> ({pnl / amount * 100:+.1f}%)" if amount else ""]
         else:
             if draw:
-                lines.append(f"ℹ️ Harga akhir sama dengan target: dibayar separuh, <code>{money(amount + pnl)}</code> dari "
-                             f"taruhan <code>{money(amount)}</code>")
+                shares = float(bet.get("untuk_dimenangkan") or 0.0)
+                lines.append("ℹ️ Harga akhir sama dengan target: aturan Binance membayar 50¢ per lembar"
+                             + (f", harga belinya {amount / shares * 100:.1f}¢" if shares else "")
+                             + f". Kembali <code>{money(amount + pnl)}</code> dari <code>{money(amount)}</code>")
             lines.append(f"{'💰 Untung' if pnl > 0 else '💸 Rugi'} <b>{money(pnl, True)}</b>")
         if summary:
             lines += [LINE] + self._account(summary)

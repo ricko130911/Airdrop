@@ -280,15 +280,15 @@ simulasi dijalankan dulu.
 
 ### Mode Rutin: sering membeli, $5 di BNB 5 & 15 menit (sejak 26 Des)
 
-Bot membeli begitu harga app cukup jauh di bawah peluangnya. Pembeliannya sering dan harganya murah (rata-rata ±68¢),
+Bot membeli begitu harga app cukup jauh di bawah peluangnya. Pembeliannya sering dan harganya murah (rata-rata ±65¢),
 jadi kalah lebih sering daripada kalau hanya membeli saat hampir pasti, tetapi untung totalnya di uji paling besar.
 
 | Syarat | Nilai | Alasannya |
 |---|---|---|
 | Harga app di bawah peluang gabungan | harga + biaya minimal 5 poin di bawahnya | selisih inilah sumber untungnya |
-| Untung bila menang | 20–90% (harga 53–83¢ termasuk biaya) | rata-rata ±47% (harga ±68¢) |
+| Untung bila menang | 20–150% (harga 40–83¢ termasuk biaya) | rata-rata ±58%; di bawah 40¢ tidak terbukti untung |
 | Peluang gabungan minimal | tidak ada (`BOT_RUTIN_PELUANG=0`) | diisi 90 = hanya membeli saat hampir pasti, lihat di bawah |
-| Arah menurut model | ≥ 60%, dan harga app maksimal 25 poin di bawah model | arah belum jelas atau data tertinggal: dilewati |
+| Arah menurut model | ≥ 55%, dan harga app maksimal 25 poin di bawah model | arah belum jelas atau data tertinggal: dilewati |
 | Harga app jelas | jarak penjual dan pembeli maksimal 10 sen | harga app = tengah keduanya |
 | Sisa waktu | 5m & 15m: 285–30 detik, 1h: 600–30 detik | 15m hanya di 5 menit terakhir, tidak membeli jauh dari akhir ronde |
 
@@ -306,17 +306,30 @@ jadi kalah lebih sering daripada kalau hanya membeli saat hampir pasti, tetapi u
 
   | Market dan cara uji | Pembelian per hari | Menang / seri / kalah | Hasil |
   |---|---|---|---|
-  | BNB 5m, uji silang | 163 | 70% / 6% / 25% (2,8 : 1) | +6,5% ±1,9 per dolar, ±$53 per hari |
-  | BNB 5m, gladi | 120 | 73% / 6% / 21% (3,5 : 1) | +13,5% per dolar, ±$81 per hari |
-  | BNB 5m + 15m, uji silang | 174 | 70% / 5% / 24% (2,9 : 1) | +6,2% ±1,8 per dolar, ±$54 per hari |
-  | BNB 5m + 15m, gladi | 130 | 73% / 6% / 21% (3,6 : 1) | +13,0% per dolar, ±$84 per hari |
+  | BNB 5m, uji silang | 186 | 67% / 6% / 27% (2,5 : 1) | +8,9% ±1,9 per dolar, ±$83 per hari |
+  | BNB 5m, uji silang, hanya bila sesudahnya ada transaksi nyata | 124 | 66% / 7% / 27% (2,5 : 1) | +10,5% ±2,4 per dolar, ±$66 per hari |
+  | BNB 5m + 15m, uji silang | 194 | 68% / 6% / 26% (2,6 : 1) | +8,7% ±1,8 per dolar, ±$84 per hari |
+  | BNB 5m + 15m, gladi | 136 | 71% / 6% / 23% (3,1 : 1) | +14,3% ±2,2 per dolar, ±$97 per hari |
+  | Yang sama tanpa harga di bawah 53¢, uji silang / gladi | 186 / 130 | 2,9 : 1 / 3,6 : 1 | ±$66 / ±$85 per hari |
 
-  Hari dengan untung $100 atau lebih: 14% dari hari (uji silang) sampai 36% (gladi). Hari yang rugi: 2–11%. Bila harga
-  terisi selalu 2¢ lebih mahal, rata-ratanya turun ke ±$27 per hari dan 25% hari rugi. Hasil nyata bisa lebih rendah:
+  Hari dengan untung $100 atau lebih: 38% dari hari (uji silang) sampai 48% (gladi). Hari yang rugi: 1–4%. Bila harga
+  terisi selalu 2¢ lebih mahal, rata-ratanya turun ke ±$52 per hari dan 13% hari rugi. Hasil nyata bisa lebih rendah:
   harga dari blockchain bukan order book-nya, datanya hanya 11 hari, dan celahnya bisa menutup.
-- **Kalah itu biasa di aturan ini.** Rata-rata 1 dari 4–5 pembelian kalah (−$5), di uji pernah 6–9 kali rugi beruntun, dan
-  hasil total pernah turun $45–61 dari puncaknya. Satu kekalahan di harga 68¢ tertutup oleh ±2 kemenangan.
-- **Seri** (harga akhir sama persis dengan target): kedua sisi dibayar separuh, 50¢ per lembar. Di harga 68¢ itu −$1,36.
+- **Harga murah saat arah berbalik.** Di BNB 5m sisi yang lebih murah di app akhirnya menang di 475 dari 1.606 ronde pada
+  sisa 4 menit (30%, harganya ±33¢), 273 dari 1.509 pada sisa 2 menit (18%, ±23¢), dan 100 dari 1.021 pada sisa 30
+  detik (10%, ±17¢). Harganya selalu sedikit di atas peluangnya: asal membeli sisi murah rugi 7–49% per dolar di BNB, juga
+  rugi di BTC dan ETH. Memilih saatnya **sebelum** berbalik, dengan model dan gerak harga 5–120 detik terakhir, tetap
+  tidak untung. Yang untung adalah **sesaat setelah** arah berbalik di Binance, saat harga app belum menyusul. Karena itu
+  bot hanya membeli sisi yang sedang unggul menurut model, dan sejak 26 Des harganya boleh mulai 40¢: di gladi ±19
+  pembelian per hari di bawah 53¢, menang 61%, tiap menang rata-rata +$5,70. Buktinya lebih tipis daripada harga di
+  atasnya (+32% ±8 per dolar di gladi, +18% ±9 bila harus ada transaksi nyata, +6% ±8 bila ordernya terlambat 6 detik).
+  `btc5m-rutin` menampilkan hasilnya sendiri di baris `harga <53¢`.
+- **Kalah itu biasa di aturan ini.** Rata-rata 1 dari 4 pembelian kalah (−$5), di uji pernah 6–9 kali rugi beruntun, dan
+  hasil total pernah turun $50–100 dari puncaknya. Satu kekalahan di harga 68¢ tertutup oleh ±2 kemenangan, di 47¢ oleh ±1.
+- **Seri** (harga akhir sama persis dengan target): kedua sisi dibayar separuh, 50¢ per lembar. Di harga 68¢ itu −$1,32,
+  di harga 47¢ +$0,32. Saat BNB sepi seri lebih sering (9% dari pembelian di jam-jam paling sepi, biasanya 6%), tetapi
+  kekalahannya tidak bertambah dan rata-ratanya tetap +$0,51 ±0,31 per pembelian. Sisi murahnya tetap terlalu mahal,
+  walau seri dibayar 50¢, jadi aturannya tidak dibedakan. Rata-ratanya baru impas bila seri mencapai ±18% pembelian.
 - **Satu pembelian per koin per waktu selesai.** Ronde 5m, 15m, dan 1h yang selesai bersamaan memakai harga akhir yang
   sama, jadi dua pembelian di sana sama saja dengan satu taruhan $10.
 - **Pengaman:** batas rugi harian dan target harian tetap berlaku. Order batal bila peluang turun lebih dari 3 poin
@@ -333,15 +346,15 @@ jadi kalah lebih sering daripada kalau hanya membeli saat hampir pasti, tetapi u
   ±2 menit bila jaringan terganggu. Order yang tidak terisi bukan pembelian, jadi tidak dikabarkan (jumlahnya ada di
   `btc5m-rutin`). Penolakan dari API, mis. saldo habis, dikabarkan paling banyak sekali per jam.
 - **`btc5m-rutin`** menampilkan aturan yang dipakai, hasilnya, apa yang sudah dipelajari, dan adu aturan dengan aturan
-  lain di ronde yang sama tanpa uang (selisih 7 poin, peluang minimal 88% dan 90%, tanpa belajar). Hasil tiap aturan
-  dicatat terpisah, jadi saat aturannya diganti angkanya tidak tercampur.
+  lain di ronde yang sama tanpa uang (tanpa harga di bawah 53¢, selisih 7 poin, peluang minimal 88% dan 90%, tanpa
+  belajar). Hasil aturan selisih harga dan aturan peluang minimal dicatat terpisah, jadi tidak tercampur.
 
 ```bash
 BOT_RUTIN=ya                  # tidak = kembali ke Edge scan biasa
 BOT_RUTIN_TARUHAN=5           # jumlah tetap per pembelian (tidak pernah di atas taruhan maks di dashboard)
 BOT_RUTIN_PELUANG=0           # peluang gabungan minimal (%), 0 = bebas
 BOT_RUTIN_SELISIH=5           # harga app minimal segini poin di bawah peluang gabungan
-BOT_RUTIN_UNTUNG=20-90        # untung (%) bila menang
+BOT_RUTIN_UNTUNG=20-150       # untung (%) bila menang; 20-90 = tanpa harga di bawah 53 sen
 BOT_RUTIN_TELEGRAM=semua      # ringkas = satu ringkasan per jam
 BOT_EDGE_NYATA_ASET=BNB-5M,BNB-15M   # market uang asli
 # lanjutan: BOT_MODEL_KOREKSI=tidak mematikan koreksi volatilitas model 5 & 15 menit

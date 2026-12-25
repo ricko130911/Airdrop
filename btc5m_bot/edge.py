@@ -137,15 +137,17 @@ class EdgeSettings:
     routine_start_15m: float = 285.0       # 600 di uji hasilnya hampir sama, tetapi separuh pembeliannya jauh dari akhir
     routine_start_1h: float = 600.0
     routine_end: float = 30.0              # berhenti membeli saat sisa < ini
-    routine_prob: float = 0.60             # peluang model minimal: di bawah ini harga app tidak dibaca
+    routine_prob: float = 0.55             # peluang model minimal: di bawah ini harga app tidak dibaca
     routine_sure: float = 0.0              # peluang gabungan minimal, BOT_RUTIN_PELUANG dalam persen (0 = bebas)
     routine_gap: float = 0.05              # peluang gabungan - (harga + biaya), BOT_RUTIN_SELISIH dalam poin
     routine_slip: float = 0.02             # order boleh terisi paling jauh segini di atas harga yang dilihat
     routine_give: float = 0.015            # dan paling banyak segini dari routine_gap boleh habis karenanya
     routine_spread: float = 0.10           # jarak jual-beli di app lebih lebar dari ini: harga app belum jelas
     routine_drop: float = 0.03             # peluang turun lebih dari ini sebelum order dikirim -> batal
-    routine_gain_min: float = 0.20         # untung bila menang (BOT_RUTIN_UNTUNG=20-90 persen)
-    routine_gain_max: float = 0.90
+    # Untung bila menang (BOT_RUTIN_UNTUNG=20-150 persen = harga 40-83 sen). Harga di bawah 53 sen kebanyakan muncul
+    # sesaat setelah arah berbalik di Binance, saat harga app belum menyusul.
+    routine_gain_min: float = 0.20
+    routine_gain_max: float = 1.50
     routine_digest: bool = False           # Telegram: ringkasan tiap jam, bukan pesan tiap pembelian & hasil
 
     @classmethod
@@ -220,7 +222,7 @@ class EdgeSettings:
 
     @property
     def gain_text(self) -> str:
-        """Untung per pembelian Mode Rutin bila menang, mis. "20–90%"."""
+        """Untung per pembelian Mode Rutin bila menang, mis. "20–150%"."""
         return f"{self.routine_gain_min * 100:.0f}–{self.routine_gain_max * 100:.0f}%"
 
     @property
@@ -249,7 +251,7 @@ def _fraction(value: float) -> float:
 
 
 def _gain_range(text: str | None) -> tuple[float, float]:
-    """'20-90' -> (0.20, 0.90). Dibatasi 5-200% (harga 33-95¢); teks yang tidak terbaca = bawaan."""
+    """'20-150' -> (0.20, 1.50). Dibatasi 5-200% (harga 33-95¢); teks yang tidak terbaca = bawaan."""
     try:
         low, high = sorted(min(max(float(p.strip().rstrip("%")) / 100, 0.05), 2.0)
                            for p in (text or "").replace("–", "-").split("-"))

@@ -1,9 +1,11 @@
 """Mode Rutin (BOT_RUTIN=ya): taruhan kecil yang tetap, mis. $5, di market kripto 5m/15m/1h.
 
 Aturan belinya di ``edge.assess_routine``: harga app + biaya minimal 5 poin di bawah PELUANG GABUNGAN dan untung
-20-90% bila menang. Dengan BOT_RUTIN_PELUANG=90 bot hanya membeli saat peluangnya minimal 90% (lebih sering menang,
-jauh lebih jarang membeli). Paling banyak satu pembelian per koin per waktu selesai (5m/15m/1h yang selesai
-bersamaan memakai harga akhir yang sama). Modul ini menghitung peluang itu, belajar dari hasilnya, dan menjaga:
+20-150% bila menang. Harga murah (di bawah 53 sen) kebanyakan muncul sesaat setelah arah berbalik di Binance, saat
+harga app belum menyusul; menebak SEBELUM arahnya berbalik terbukti rugi di uji. Dengan BOT_RUTIN_PELUANG=90 bot
+hanya membeli saat peluangnya minimal 90% (lebih sering menang, jauh lebih jarang membeli). Paling banyak satu
+pembelian per koin per waktu selesai (5m/15m/1h yang selesai bersamaan memakai harga akhir yang sama). Modul ini
+menghitung peluang itu, belajar dari hasilnya, dan menjaga:
 
   1. PELUANG GABUNGAN. Harga app adalah penebak terbaik, tetapi tidak di semua market sempurna. Di BNB 5m
      favorit menang lebih sering daripada harganya, dan model masih menambah informasi:
@@ -20,9 +22,9 @@ bersamaan memakai harga akhir yang sama). Modul ini menghitung peluang itu, bela
      yang terisi; pembelian yang jadinya tidak menguntungkan ditahan.
   4. REM. Bila hasil taruhan terakhir (semua market uang asli) jelas merugi, uang asli istirahat, aturan yang
      sama lanjut di simulasi, dan uang asli jalan lagi sendiri setelah hasilnya pulih.
-  5. ADU ATURAN. Dicatat juga, tanpa uang, apa hasilnya bila aturannya lain (``RULES``: selisih 5 atau 7 poin,
-     peluang minimal 88% atau 90%) atau tanpa belajar. Hasil tiap aturan dicatat dengan namanya sendiri
-     (``rule_key``), jadi saat aturannya diganti hasilnya tidak tercampur.
+  5. ADU ATURAN. Dicatat juga, tanpa uang, apa hasilnya bila aturannya lain (``RULES``: tanpa harga murah, selisih
+     7 poin, peluang minimal 88% atau 90%) atau tanpa belajar. Aturan selisih harga dan aturan peluang minimal
+     dicatat dengan namanya sendiri (``rule_key``), jadi saat diganti hasilnya tidak tercampur.
 """
 
 from __future__ import annotations
@@ -65,8 +67,9 @@ BRAKE_WINDOW, BRAKE_LAST, BRAKE_MIN = 4 * 86400.0, 150, 60
 REST_Z, RESUME_Z = -1.5, -0.8
 # Adu aturan: kunci di kolom lolos -> (nama di laporan, syaratnya).
 _SURE = {"routine_gap": 0.04, "routine_gain_min": 0.05, "routine_gain_max": 0.50, "routine_end": 45.0}
-_OFTEN = {"routine_sure": 0.0, "routine_gain_min": 0.20, "routine_gain_max": 0.90, "routine_end": 30.0}
-RULES = {"celah": ("selisih ≥5", {**_OFTEN, "routine_gap": 0.05}), "celah7": ("selisih ≥7", {**_OFTEN, "routine_gap": 0.07}),
+_OFTEN = {"routine_sure": 0.0, "routine_gap": 0.05, "routine_gain_min": 0.20, "routine_gain_max": 1.50, "routine_end": 30.0}
+RULES = {"celah": ("harga ≥53¢", {**_OFTEN, "routine_gain_max": 0.90}), "murah": ("harga ≥40¢", _OFTEN),
+         "murah7": ("selisih ≥7", {**_OFTEN, "routine_gap": 0.07}),
          "pasti88": ("peluang ≥88%", {**_SURE, "routine_sure": 0.88}),
          "pasti90": ("peluang ≥90%", {**_SURE, "routine_sure": 0.90})}
 
@@ -344,6 +347,11 @@ def is_rule(bet: dict, s: EdgeSettings) -> bool:
     return rule_source(s) in str(bet.get("sumber") or "")
 
 
+def is_cheap(bet: dict) -> bool:
+    """Harga beli + biaya di bawah 53 sen: untungnya di atas 90% bila menang."""
+    return float(bet["untuk_dimenangkan"]) > 1.9 * float(bet["jumlah"])
+
+
 def is_sim(bet: dict) -> bool:
     return str(bet.get("sumber") or "").startswith("simulasi")
 
@@ -418,11 +426,12 @@ def routine_report(book: RoutineBook, real: list[dict], sim: list[dict], now: fl
         if is_rule(b, s):
             markets.setdefault((is_sim(b), b["aset"], int(b.get("durasi") or 300)), []).append(b)
     show = live or [market_key("BNB", 300)]
+    mine = {name: [b for b in bets if is_rule(b, s)] for name, bets in (("real", real), ("sim", sim))}
     return {
         "hours": hours, "live": [label_of(k) for k in live], "rest": rest, "stake": s.routine_stake,
         "rule": (f"peluang ≥{s.routine_sure * 100:g}%, selisih ≥{s.routine_gap * 100:g} poin" if s.routine_sure > 0
                  else f"selisih ≥{s.routine_gap * 100:g} poin, untung {s.gain_text}"),
-        "real": tally([b for b in real if is_rule(b, s)]), "sim": tally([b for b in sim if is_rule(b, s)]),
+        **{name: {**tally(bets), "cheap": tally([b for b in bets if is_cheap(b)])} for name, bets in mine.items()},
         "old": tally([b for b in real if not is_rule(b, s)]), "failed": book.failed(since),
         "markets": [{"label": f"{a} {tf_of(d)}", "sim": x, **tally(markets[x, a, d])} for x, a, d in sorted(markets)],
         "show": [label_of(k) for k in show], "trials": trial_table([r for r in rows if r.market in show], s),
@@ -455,6 +464,8 @@ def format_routine(r: dict, when: str) -> str:
                       *([f"  menang : kalah = {odds(t)}"] if odds(t) else []),
                       f"  hasil {_money(t['pnl'])}",
                       f"  menang {t['rate']:.0%}{' (seri = ½)' if t['draws'] else ''} · impas di {t['price']:.0%}"]
+        if t["cheap"]["price"]:
+            lines.append(f"  harga <53¢: {score(t['cheap'])} · {_money(t['cheap']['pnl'])}")
         if name != "💰 UANG ASLI":
             continue
         if done < t["bought"]:
