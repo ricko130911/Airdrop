@@ -175,6 +175,12 @@ def build_parser() -> argparse.ArgumentParser:
     bl = sub.add_parser("belajar", help="apa yang sudah dipelajari bot dari hasil ronde, dan apakah sudah dipakai")
     bl.add_argument("--data", default="data", help="folder data bot (bawaan data)")
 
+    rt = sub.add_parser("rutin", help="hasil Mode Rutin: berapa ronde dibeli, menang/kalah, adu aturan beli")
+    rt.add_argument("--jam", type=float, default=24.0, help="periode ke belakang dalam jam (bawaan 24; 0 = semua)")
+    rt.add_argument("--data", default="data", help="folder data bot (bawaan data)")
+    rt.add_argument("--zona", default="+7", help="zona waktu, mis. +7 untuk WIB")
+    rt.add_argument("--env-file", default=ENV_FILE, help=f"file variabel lingkungan (bawaan {ENV_FILE})")
+
     oc = sub.add_parser("order-cek", help="analisis order uang asli yang gagal: per sisa waktu, ruang harga, "
                                           "slippage, harga, ukuran, likuiditas, percobaan, durasi")
     oc.add_argument("--file", default="data/order_live.csv",
@@ -340,6 +346,9 @@ def main(argv: list[str] | None = None) -> int:
         from .learning import Learner
 
         learner = Learner.from_env(data_dir, EdgeSettings.from_env().min_edge)
+        from .routine import RoutineBook
+
+        routine = RoutineBook(os.path.join(data_dir, "rutin.csv"), trim=True)
         engines: dict[str, BotEngine] = {}
         from .assets import info as asset_info
 
@@ -370,6 +379,7 @@ def main(argv: list[str] | None = None) -> int:
                 eng.telegram = telegram
                 eng.order_log = order_log
                 eng.learner = learner
+                eng.routine = routine
                 eng.primary = not engines
                 eng.primary_engine = next(iter(engines.values()), None)
                 engines[eng.market] = eng
@@ -424,6 +434,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         print(format_learning(Learner(path, EdgeSettings.from_env().min_edge).status()))
         return 0
+
+    if args.cmd == "rutin":
+        return _routine(args, zone)
 
     if args.cmd == "cek-vps":
         return _cek_vps(args, zone)
@@ -587,6 +600,44 @@ def _cek_vps(args: argparse.Namespace, zone) -> int:
     return 1 if any(status == health.FAIL for _, status, _ in rows) else 0
 
 
+def _routine(args: argparse.Namespace, zone) -> int:
+    """btc5m-rutin: hanya membaca catatan bot (tanpa API, tanpa mengubah apa pun)."""
+    import os
+    import time
+
+    from .edge import EdgeSettings
+    from .routine import BRAKE_WINDOW, RoutineBook, brake, format_routine, is_routine, market_report
+    from .simlog import read_real_bets, read_sim_bets
+    from .status import _clock
+
+    load_env_file(args.env_file)
+    s, now = EdgeSettings.from_env(), time.time()
+    if not s.routine_mode:
+        print("Mode Rutin mati (BOT_RUTIN=tidak di pengaturan).")
+    book = RoutineBook(os.path.join(args.data, "rutin.csv"))
+    real = [b for b in read_real_bets(args.data) if is_routine(b)]
+    sim = [b for b in read_sim_bets(args.data) if is_routine(b)]
+    coins = {r.asset for r in book.rows} | {b["aset"] for b in real + sim}
+    if not coins:
+        print("Belum ada catatan Mode Rutin. Tunggu beberapa ronde\nsetelah bot diperbarui.")
+        return 0
+    since = now - args.jam * 3600 if args.jam > 0 else 0.0
+    order = ["BTC", "ETH", "BNB"]
+    reports = []
+    for coin in sorted(coins, key=lambda c: (order.index(c) if c in order else len(order), c)):
+        mine, test = ([b for b in bets if b["aset"] == coin] for bets in (real, sim))
+        live = s.live and s.wants_real(coin, f"{coin}-5m", "kripto")
+        rep = market_report(book, coin, [b for b in mine if b["waktu"] >= since],
+                            [b for b in test if b["waktu"] >= since], now, args.jam, s.routine_stake, live)
+        last = sorted((b for b in mine + test if b["waktu"] >= now - BRAKE_WINDOW), key=lambda b: b["waktu"])
+        rep["rest"] = brake(last, bool(last) and str(last[-1]["sumber"]).startswith("simulasi")) if live else ""
+        reports.append(rep)
+    delta = zone.utcoffset(None) if zone else None
+    offset = int(delta.total_seconds() // 60) if delta is not None else None
+    print(format_routine(reports, s.routine_prob, _clock(now, offset, "%d-%m %H:%M"), s.gain_text))
+    return 0
+
+
 def _status(args: argparse.Namespace) -> int:
     import os
     import time
@@ -690,6 +741,13 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
             ok(f"{b.get('accountType')}: {b.get('availableBalanceDisplay')} (aktif: {b.get('enabled')})")
     except AutoTradeError as exc:
         bad(str(exc))
+    try:
+        limit, room = api.quota()
+        if room is not None:
+            ok(f"Batas beli harian dari Binance: sisa ${room:,.2f}"
+               + (f" dari ${limit:,.2f}" if limit is not None else ""))
+    except AutoTradeError as exc:
+        print(f"          batas beli harian: tidak terbaca ({exc})")
 
     clock = ServerClock(BinanceRest())
     clock.sync()

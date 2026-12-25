@@ -14,6 +14,7 @@ import urllib.request
 
 from .ledger import fmt_uptime
 from .rounds import tf_of
+from .routine import gain_state
 
 MODE_TXT = {"nyata": "💰 ASLI", "simulasi": "🧪 SIM", "off": "⏹ OFF"}
 
@@ -56,7 +57,28 @@ def _clock(ts: float, offset_min: int | None, fmt: str = "%H:%M:%S") -> str:
 MISS_TXT = {"dikirim": "order dikirim", "kecil": "tembakan kecil dikirim", "likuiditas": "likuiditas kurang",
             "harga": "harga di atas batas", "untung": "untung < minimal",
             "ukuran": "taruhan < minimal", "batas": "batas waktu selesai", "error": "error API",
-            "uji": "taruhan uji (simulasi)", "belajar": "ditahan hasil belajar", "lain": "lainnya"}
+            "uji": "taruhan uji (simulasi)", "belajar": "ditahan hasil belajar",
+            "turun": "peluang turun sebelum order dikirim", "lain": "lainnya"}
+
+
+def _routine_lines(edge: dict, assets: list[dict]) -> list[str]:
+    """Mode Rutin: aturannya dan hasil 24 jam terakhir tiap market."""
+    gain = edge.get("gain_text") or ""
+    lines = [f"🔁 Mode Rutin: beli {_money(edge['routine_stake'])} per ronde 5 menit kripto begitu peluang ≥ "
+             f"{edge['routine_prob']:.0%} dan harga tidak di atas peluang itu (maks {edge['routine_max_price'] * 100:.0f}¢)"
+             + (f", atau untung {gain} bila peluang ≥ harga + {edge['routine_gain_edge'] * 100:.0f} poin" if gain else "")
+             + " · market lain hanya simulasi"]
+    for a in assets:
+        r = a.get("routine")
+        if not r:
+            continue
+        t = r["real"] if r["live"] and not r.get("rest") else r["sim"]
+        lines.append(f"  {a.get('label')} {'🧪' if t is r['sim'] else '💰'} 24 jam: dibeli {t['bought']} dari "
+                     f"{r['rounds']} ronde · {t['wins']}/{t['losses']} {_money(t['pnl'], True)}"
+                     + (f" · harga rata-rata {t['price']:.0%}" if t["price"] else "")
+                     + (f" · order gagal {r['failed']}" if r["failed"] else "")
+                     + (f" · jalur untung {gain}: {gain_state(r)}" if gain else ""))
+    return lines
 
 
 def format_status(data: dict, now: float | None = None) -> str:
@@ -81,13 +103,18 @@ def format_status(data: dict, now: float | None = None) -> str:
     limit = st.get("batas_rugi_harian")
     free = bool(edge.get("min_free")) and acc.get("loss_room_big") is not None
     room = acc.get("loss_room_big") if free else acc.get("loss_room_today")
-    lines.append(f"Pengaturan: taruhan {_money(st.get('taruhan_min'))}–{_money(st.get('taruhan_maks'))} · "
-                 + (f"untung minimal {_money(st.get('untung_min'))} · " if st.get("untung_min") else "")
+    routine = bool(edge.get("routine_mode"))
+    lines.append("Pengaturan: taruhan "
+                 + (f"{_money(min(edge['routine_stake'], st.get('taruhan_maks') or edge['routine_stake']))} tetap"
+                    if routine else f"{_money(st.get('taruhan_min'))}–{_money(st.get('taruhan_maks'))}") + " · "
+                 + (f"untung minimal {_money(st.get('untung_min'))} · " if st.get("untung_min") and not routine else "")
                  + (f"batas rugi harian {_money(limit)} (sisa {_money(room)}"
                     + (" untuk taruhan besar)" if free else ")") if limit else "tanpa batas rugi harian")
                  + (f" · maks {edge['max_bets_per_round']} taruhan{' besar' if free else ''} per waktu selesai"
-                    if edge.get("max_bets_per_round") else ""))
-    if free:
+                    if edge.get("max_bets_per_round") and not routine else ""))
+    if routine:
+        lines += _routine_lines(edge, data.get("assets") or [])
+    elif free:
         cap = edge.get("min_open_max") or 0
         lines.append("💸 Taruhan $2 bebas: taruhan minimal boleh di semua market yang ada peluang "
                      "(tanpa jatah per waktu selesai)"
@@ -95,7 +122,9 @@ def format_status(data: dict, now: float | None = None) -> str:
                      + (f"; berhenti bila rugi hari ini {_money(limit)}" if limit else "")
                      + (f" · terbuka sekarang {acc['open_min_count']} ({_money(acc.get('open_min_amount'))})"
                         if acc.get("open_min_count") else ""))
-    if edge.get("certain_mode"):
+    if routine:
+        pass
+    elif edge.get("certain_mode"):
         stake = edge.get("certain_stake") or st.get("taruhan_maks")
         gap = float(edge.get("certain_edge") or 0.0)
         prob = f"{float(edge.get('certain_prob') or 0.99) * 100:.1f}".rstrip("0").rstrip(".")
@@ -126,7 +155,7 @@ def format_status(data: dict, now: float | None = None) -> str:
         from .learning import brief
 
         lines.append(brief(data["learning"]))
-    if edge.get("hedge_enabled"):
+    if edge.get("hedge_enabled") and not routine:
         lines.append(f"🔄 Balik arah: aktif · harga berbalik & model yakin sisi lawan (uji stres ≥ "
                      f"{float(edge.get('hedge_min_stress') or 0.9):.0%}) & harganya di app masih murah -> beli "
                      f"sisi lawan, maks {float(edge.get('hedge_max_ratio') or 1.0):g}× posisi terbuka")

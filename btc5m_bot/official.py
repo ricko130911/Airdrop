@@ -57,7 +57,10 @@ class OfficialChecker:
                 if bet_end(b) <= now - SETTLE_DELAY]
         if not todo:
             return []
-        positions, complete = self._positions(wallet, min(bet_end(b) for b in todo), now)
+        oldest = min(bet_end(b) for b in todo)
+        # Detail market yang tidak dibutuhkan lagi dibuang (Mode Rutin: sampai 288 market per hari).
+        self.topics = {tid: t for tid, t in self.topics.items() if t["end"] >= oldest - TOLERANCE}
+        positions, complete = self._positions(wallet, oldest, now)
         ends = {bet_end(b) for b in todo}
         candidates: dict[int, list[dict]] = {}
         seen_ends: list[float] = []

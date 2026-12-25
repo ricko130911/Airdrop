@@ -14,7 +14,7 @@ import json
 import os
 import threading
 import time
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, astuple, dataclass, replace
 
 FIELDS = ["id", "waktu", "ronde_mulai_epoch", "sisi", "jumlah", "untuk_dimenangkan",
           "status", "pnl", "target", "harga_akhir", "sumber", "order_id", "aset", "durasi", "resmi"]
@@ -105,6 +105,10 @@ class Ledger:
         self.first_bet_at: float | None = None
         self.lock = threading.Lock()
         self.bets: list[dict] = []
+        # Naik tiap catatan berubah: ringkasan hanya dihitung ulang bila perlu (dashboard memintanya tiap
+        # detik, dan Mode Rutin menambah ±200 taruhan per hari).
+        self.version = 0
+        self._summary: tuple[tuple, dict] | None = None
         self.settings = AccountSettings()
         self.last_loss = 0.0          # kekalahan BESAR terakhir: jeda bersama semua market
         self.last_loss_asset: dict[str, float] = {}   # kekalahan tembakan kecil (dinaikkan): jeda aset itu
@@ -167,6 +171,7 @@ class Ledger:
         return min(times, default=None)
 
     def _save(self) -> None:
+        self.version += 1
         if not self.path:
             return
         tmp = self.path + ".tmp"
@@ -412,10 +417,30 @@ class Ledger:
         target = self.settings.target_harian
         return target > 0 and self.pnl_today(zone_offset_minutes, now) >= target
 
+    def recent_bets(self, source: str, asset: str, duration: int, since: float) -> list[dict]:
+        """Taruhan satu market sejak ``since`` yang sumbernya memuat ``source`` (urut waktu)."""
+        out = []
+        with self.lock:
+            for b in reversed(self.bets):            # terbaru di belakang: berhenti begitu lewat batas
+                if b["waktu"] < since:
+                    break
+                if (source in str(b.get("sumber") or "") and (b.get("aset") or "BTC") == asset
+                        and int(b.get("durasi") or 300) == duration):
+                    out.append(dict(b))
+        return out[::-1]
+
     def summary(self, zone_offset_minutes: int | None = None, now: float | None = None) -> dict:
         now = now if now is not None else time.time()
-        offset = (zone_offset_minutes or 0) * 60
         day_start = _day_start(zone_offset_minutes, now)
+        key = (self.version, day_start, zone_offset_minutes, astuple(self.settings))
+        cached = self._summary
+        if cached is None or cached[0] != key:
+            cached = self._summary = (key, self._summarize(zone_offset_minutes, day_start))
+        since = cached[1]["live_since"]
+        return {**cached[1], "live_for": max(now - since, 0.0) if since is not None else None}
+
+    def _summarize(self, zone_offset_minutes: int | None, day_start: float) -> dict:
+        offset = (zone_offset_minutes or 0) * 60
         with self.lock:
             bets = [dict(b) for b in self.bets]
             s = self.settings
@@ -497,7 +522,6 @@ class Ledger:
             "target_hit": target > 0 and pnl_today >= target,
             "by_day": by_day,
             "live_since": since,
-            "live_for": max(now - since, 0.0) if since is not None else None,
             "recent": sorted(bets, key=lambda b: b["id"], reverse=True)[:30],
             "by_asset": by_asset,
             "by_market": by_market,

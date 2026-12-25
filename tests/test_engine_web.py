@@ -64,6 +64,10 @@ class FakeRest:
     def klines_1s(self, symbol, start_s, end_s):
         return [(s, self._close(s)) for s in range(start_s, end_s) if s + 1 <= self.clock.t]
 
+    def klines_1m(self, symbol, limit=1000):
+        now = int(self.clock.t) // 60 * 60
+        return [(m, self._close(m + 59)) for m in range(now - 60 * limit, now, 60)]
+
     def strike_for_round(self, symbol, start):
         return self._close(start - 1) if start <= self.clock.t else None
 

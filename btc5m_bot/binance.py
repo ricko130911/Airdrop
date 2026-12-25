@@ -160,6 +160,11 @@ class BinanceRest:
             cursor = last_second + 1
         return out
 
+    def klines_1m(self, symbol: str, limit: int = KLINE_LIMIT) -> list[tuple[int, float]]:
+        """Candle 1 menit terakhir yang sudah selesai. Hasil: [(detik_buka, harga_close), ...]."""
+        data = self._get("/api/v3/klines", {"symbol": symbol, "interval": "1m", "limit": limit})
+        return [(int(row[0]) // 1000, float(row[4])) for row in data[:-1]]  # type: ignore[index]
+
     def close_at(self, symbol: str, second: int) -> float | None:
         """Harga close candle 1 detik yang dibuka pada ``second`` (None bila belum ada)."""
         rows = self.klines_1s(symbol, second, second + 1)

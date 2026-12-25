@@ -139,6 +139,13 @@ def test_checker_corrects_draw_and_ignores_other_assets(tmp_path):
     # putaran berikutnya: tidak ada yang perlu dicek -> tidak memanggil API
     calls = len(api.queries)
     assert checker.check(now=ROUND + 500) == [] and len(api.queries) == calls
+    # taruhan baru: detail market yang sudah selesai dicek dibuang (tidak menumpuk di memori)
+    new = led.add_bet(ROUND + 300, "NAIK", 2.0, 2.2, now=ROUND + 400, asset="BTC")
+    led.settle_round(ROUND + 300, 1.0, 2.0)
+    api.positions.append(_pos(11, "Naik", start=ROUND + 300))
+    api.details[11] = _detail({"Naik": (True, "1"), "Turun": (False, "0")}, start=ROUND + 300)
+    checker.check(now=ROUND + 700)
+    assert led.get(new["id"])["resmi"] == "1" and set(checker.topics) == {11}
 
 
 def test_checker_waits_until_resolved_and_matches_duration(tmp_path):

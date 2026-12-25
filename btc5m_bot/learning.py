@@ -10,8 +10,9 @@ Cara kerja:
      ronde: saat pertama terlihat dan saat pertama lolos syarat beli. Taruhan yang tidak dibeli ikut
      dicatat, jadi datanya puluhan kali lebih banyak daripada dari taruhan saja.
   2. BELAJAR. Regresi logistik: logit(peluang) = a + b*logit(model) + c*logit(harga app). Titik awalnya
-     a=0, b=1, c=0 (persis model lama) dan hanya bergeser sejauh didukung data. Data lama pelan-pelan
-     dilupakan (paruh 14 hari) supaya ikut perubahan pasar. Belajar per grup, lalu disesuaikan per aset.
+     a=0, b=c=0,5 (model dan harga app sama tahunya) dan hanya bergeser sejauh didukung data. Titik awal
+     lama "model saja" terlalu lambat sadar saat harga app lebih tahu. Data lama pelan-pelan dilupakan
+     (paruh 14 hari) supaya ikut perubahan pasar. Belajar per grup, lalu disesuaikan per aset.
   3. DIUJI DULU. Peluang hasil belajar disimpan SEBELUM hasil ronde diketahui. Hasil belajar baru
      dipakai bila di catatan itu tebakannya terbukti lebih baik daripada model lama, dan berhenti
      dipakai lagi bila tidak.
@@ -30,8 +31,8 @@ from dataclasses import dataclass
 
 FIELDS = ["waktu", "ronde", "aset", "durasi", "sisi", "sisa_detik", "p_model", "p_stres", "harga",
           "p_belajar", "layak", "tahan", "menang"]
-START = (0.0, 1.0, 0.0)              # a, b, c awal = model lama
-PRIOR_SD = (0.3, 0.3, 0.3)           # seberapa jauh boleh bergeser tanpa banyak data (grup)
+START = (0.0, 0.5, 0.5)              # a, b, c awal: model dan harga app sama tahunya
+PRIOR_SD = (0.3, 0.5, 0.5)           # seberapa jauh boleh bergeser tanpa banyak data (grup)
 ASSET_SD = (0.2, 0.1, 0.1)           # penyesuaian per aset dari hasil grup
 HALF_LIFE = 14 * 86400.0             # detik: bobot data turun setengah
 KEEP = 20000                         # catatan terbaru yang dipakai belajar (±1 minggu semua market)

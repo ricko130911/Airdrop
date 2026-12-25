@@ -28,10 +28,16 @@ def _world(lr: Learner, rounds: int, model: float, market: float, seed: int = 1,
     lr.refit(T0 + rounds * 300)
 
 
-def test_fit_starts_as_old_model_and_moves_with_data():
-    assert fit([]) == (0.0, 1.0, 0.0)
-    one = fit([(2.0, 0.5, 0.0, 1.0)])
-    assert abs(one[1] - 1.0) < 0.25                       # satu kekalahan tidak mengubah banyak
+def test_fit_starts_half_and_half_and_moves_with_data():
+    assert fit([]) == (0.0, 0.5, 0.5)                     # model & harga app sama tahunya
+    seen = [(2.2, 1.8, 1.0, 1.0)] * 90 + [(2.2, 1.8, 0.0, 1.0)] * 10        # 100 catatan = mulai dipakai
+
+    def prob(points):
+        a, b, c = fit(points)
+        return expit(a + b * 2.2 + c * 1.8)
+
+    assert prob(seen) == pytest.approx(0.89, abs=0.02)
+    assert 0 < prob(seen) - prob(seen + [(2.2, 1.8, 0.0, 1.0)]) < 0.02       # satu kalah lagi: bergeser sedikit
     lr = Learner(None)
     assert lr.prob("BTC", 0.9, 0.7) is None and lr.judge("BTC", 0.9, 0.7) == (0.9, "")
 
@@ -156,5 +162,5 @@ def test_engine_shrinks_or_ignores(fake_api, tmp_path):
     eng._edge_scan(checks=[])
     assert len(fake_api.orders) == 2
     msg = next(e["message"] for e in events if "ORDER DIKIRIM" in e["message"])
-    assert "hasil belajar 92" in msg and "model 99" in msg
+    assert "hasil belajar 92" in msg and "vs model 100.0%" in msg
     assert eng.edge_view.p_raw is None                    # keadaan pasar asli tidak diubah

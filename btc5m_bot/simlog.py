@@ -12,6 +12,7 @@ import glob
 import os
 
 from .ledger import DONE, OPEN, _parse_row, is_trial
+from .routine import is_routine
 from .rounds import tf_of
 from .status import _clock, _money
 
@@ -22,8 +23,17 @@ MAIN = ("BTC", "ETH")            # calon uang asli; market lain diringkas terpis
 
 def read_sim_bets(data_dir: str) -> list[dict]:
     """Semua taruhan simulasi (semua market), urut waktu beli. Baris rusak dilewati."""
+    return _read_bets(glob.glob(os.path.join(data_dir, "simulasi*", "taruhan.csv")))
+
+
+def read_real_bets(data_dir: str) -> list[dict]:
+    """Semua taruhan uang asli, urut waktu beli (hanya dibaca)."""
+    return _read_bets(glob.glob(os.path.join(data_dir, "taruhan.csv")))
+
+
+def _read_bets(paths: list[str]) -> list[dict]:
     bets = []
-    for path in sorted(glob.glob(os.path.join(data_dir, "simulasi*", "taruhan.csv"))):
+    for path in sorted(paths):
         with open(path, newline="", encoding="utf-8") as f:
             for row in csv.DictReader(f):
                 try:
@@ -39,7 +49,8 @@ def by_round(bets: list[dict]) -> list[dict]:
     for b in bets:
         r = rounds.setdefault((b["aset"], b["durasi"], b["ronde_mulai_epoch"]),
                               {"aset": b["aset"], "durasi": b["durasi"], "waktu": b["waktu"], "sisi": b["sisi"],
-                               "jumlah": 0.0, "bayar": 0.0, "pnl": 0.0, "terbuka": False, "uji": False})
+                               "jumlah": 0.0, "bayar": 0.0, "pnl": 0.0, "terbuka": False, "uji": False,
+                               "rutin": is_routine(b)})
         r["jumlah"] += b["jumlah"]
         r["bayar"] += b["untuk_dimenangkan"]
         r["pnl"] = round(r["pnl"] + (b["pnl"] or 0.0), 2)
@@ -64,11 +75,13 @@ def sim_report(bets: list[dict], now: float, hours: float = 24.0, main: tuple[st
     ``hours`` 0 = semua; ``rows`` 0 = semua riwayat. Riwayat urut terbaru di atas."""
     since = now - hours * 3600 if hours > 0 else 0.0
     rounds = by_round([b for b in bets if b["waktu"] >= since and b["status"] in (*DONE, OPEN)])
-    mine, others = ([r for r in rounds if (r["aset"] in main) is want] for want in (True, False))
+    # Mode Rutin (taruhan kecil hampir tiap ronde) dihitung sendiri: patokan di bawah untuk Edge scan.
+    scan = [r for r in rounds if not r["rutin"]]
+    mine, others = ([r for r in scan if (r["aset"] in main) is want] for want in (True, False))
     t = totals(mine)
     markets: dict[tuple, list[dict]] = {}
     for r in rounds:
-        markets.setdefault((r["aset"], r["durasi"]), []).append(r)
+        markets.setdefault((r["aset"], r["durasi"], r["rutin"]), []).append(r)
     rank = {a: i for i, a in enumerate(main)}
     order = sorted(markets, key=lambda k: (rank.get(k[0], len(rank)), k))
     newest = rounds[::-1]
@@ -77,12 +90,14 @@ def sim_report(bets: list[dict], now: float, hours: float = 24.0, main: tuple[st
         "main": list(main),
         "total": t,
         "others": totals(others),
+        "routine": totals([r for r in rounds if r["rutin"]]),
         "criteria": [
             {"text": f"minimal {NEED_ROUNDS} ronde", "ok": t["rounds"] >= NEED_ROUNDS},
             {"text": f"ROI minimal {NEED_ROI:+.0%}", "ok": (t["roi"] or 0.0) >= NEED_ROI},
             {"text": "menang % di atas harga beli", "ok": t["rounds"] > 0 and t["win_rate"] > t["price"]},
         ],
-        "markets": [{"label": f"{a} {tf_of(d)}", **totals(markets[a, d])} for a, d in order],
+        "markets": [{"label": f"{a} {tf_of(d)}" + (" rutin" if rut else ""), **totals(markets[a, d, rut])}
+                    for a, d, rut in order],
         "count": len(rounds),
         "rounds": newest[:rows] if rows > 0 else newest,
     }
@@ -104,6 +119,8 @@ def format_sim(bets: list[dict], now: float, zone: int | None, hours: float = 24
     lines = [f"🧪 SIMULASI (tanpa uang) · {period}", f"dibaca {_clock(now, zone, '%d-%m %H:%M')}", ""]
     if not rep["count"]:
         return "\n".join(lines + ["Belum ada taruhan simulasi di periode ini."])
+    if rep["routine"]["rounds"] or rep["routine"]["open"]:
+        lines += _block("🔁 Mode Rutin (rinci: btc5m-rutin)", rep["routine"]) + [""]
     lines += _block(" + ".join(main) + " (calon uang asli)", rep["total"])
     lines += [f"  {'✓' if c['ok'] else '✗'} {c['text']}" for c in rep["criteria"]]
     if rep["others"]["rounds"] or rep["others"]["open"]:
@@ -117,5 +134,5 @@ def format_sim(bets: list[dict], now: float, zone: int | None, hours: float = 24
         res = "⏳ terbuka" if r["terbuka"] else f"{'✓' if r['pnl'] > 0 else '✗'} {_money(r['pnl'], True)}"
         lines.append(f"{_clock(r['waktu'], zone, '%d-%m %H:%M')} {r['aset']} {tf_of(r['durasi'])} "
                      f"{'▲' if r['sisi'] == 'NAIK' else '▼'} ${r['jumlah']:.0f}@{r['jumlah'] / r['bayar']:.0%} {res}"
-                     + (" uji" if r["uji"] else ""))
+                     + (" uji" if r["uji"] else " rutin" if r["rutin"] else ""))
     return "\n".join(lines)

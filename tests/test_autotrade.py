@@ -38,6 +38,7 @@ class FakePrediction:
         self.resolved = {}         # topik -> {"Up": (winner, price), "Down": (...)} setelah market selesai
         self.settled = []          # posisi selesai (position/settled-history)
         self.settled_queries = []
+        self.quota = {"dailyLimit": "5000", "remainingDailyLimit": "4310.5"}
 
     def handle(self, method, path, query):
         self.calls.append((method, path, query))
@@ -46,6 +47,8 @@ class FakePrediction:
                                  "walletId": "w-77"}]}
         if path == f"{P}/balance/payment-options":
             return {"items": [{"accountType": "MPC", "availableBalanceDisplay": "140.52", "enabled": True}]}
+        if path == f"{P}/quota/limit/status":
+            return self.quota
         if path == f"{P}/category/list":
             return {"categories": [{"id": "crypto", "name": "Crypto", "subcategories": [{"id": "btc", "name": "BTC"}]}]}
         if path == f"{P}/market/list":
@@ -290,6 +293,13 @@ def test_wrong_secret_fails_cleanly(fake_api):
     res = trader.execute("NAIK", 20, 0.99, ROUND, ROUND + 300)
     assert res["status"] == "GAGAL"
     assert "rahasia-salah" not in res["reason"] and SECRET not in res["reason"]
+
+
+def test_daily_quota_read_and_missing(fake_api):
+    api = make_trader(fake_api).api
+    assert api.quota() == (5000.0, 4310.5)
+    fake_api.quota = {"dailyLimit": None}
+    assert api.quota() == (None, None)
 
 
 def test_errors_are_sanitized():

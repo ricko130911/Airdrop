@@ -299,6 +299,30 @@ if ! grep -q 'BOT_BELAJAR' "$ENV_FILE"; then
 BOT_BELAJAR=ya
 ENVBELAJAR
 fi
+# Permintaan pemilik 25 Des: "membeli lebih sering setiap round 5 menit, amount maksimal $2" dan "beli $2
+# dengan untung per pembelian 40-60%". Uang asli atau simulasi tetap mengikuti BOT_EDGE_NYATA.
+if ! grep -q '^BOT_RUTIN=' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVRUTIN'
+
+# --- Mode Rutin (market 5 menit kripto) ---
+# Satu taruhan TETAP (BOT_RUTIN_TARUHAN) per ronde, begitu salah satu jalur ini terpenuhi:
+#   hampir pasti : peluang >= BOT_RUTIN_PELUANG, harga app 85¢ sampai BOT_RUTIN_HARGA_MAKS (untung kecil).
+#   untung besar : untung bila menang BOT_RUTIN_UNTUNG persen (harga 63-71¢), hanya bila peluangnya minimal
+#                  3 poin di atas harga. Mulai membeli setelah 400 catatan belajar (sekitar 1 hari).
+# Market 15m/1h/saham hanya simulasi selama mode ini menyala. Batas rugi & target harian tetap berlaku. Rem
+# otomatis: bila 100-400 taruhan terakhir jelas rugi, uang asli istirahat dan lanjut di simulasi sampai pulih.
+# Lihat hasilnya: btc5m-rutin. Kembali ke cara lama: BOT_RUTIN=tidak
+BOT_RUTIN=ya
+BOT_RUTIN_TARUHAN=2
+BOT_RUTIN_PELUANG=0.94
+BOT_RUTIN_HARGA_MAKS=0.98
+# tidak = matikan jalur untung besar
+BOT_RUTIN_UNTUNG=40-60
+# Telegram order uang asli: ringkas = satu pesan per jam, semua = tiap pembelian & hasil
+BOT_RUTIN_TELEGRAM=ringkas
+ENVRUTIN
+  echo "Mode Rutin aktif: satu taruhan \$2 per ronde di market 5 menit (lihat hasilnya: btc5m-rutin)."
+fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering
 # disalin/dibagikan untuk minta bantuan).
@@ -390,6 +414,12 @@ cat > /usr/local/bin/btc5m-belajar <<BLJ
 cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -B -m btc5m_bot belajar "\$@"
 BLJ
 chmod 755 /usr/local/bin/btc5m-belajar
+cat > /usr/local/bin/btc5m-rutin <<RTN
+#!/usr/bin/env bash
+# Hasil Mode Rutin (taruhan tetap tiap ronde 5 menit) dan adu aturannya. Opsi: --jam 6, --jam 0 (semua)
+cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -B -m btc5m_bot rutin --zona "$ZONA" --env-file "$ENV_FILE" "\$@"
+RTN
+chmod 755 /usr/local/bin/btc5m-rutin
 cat > /usr/local/bin/btc5m-cek <<HCEK
 #!/usr/bin/env bash
 # Cek kesehatan VPS & bot: server, layanan, dashboard, data tiap aset, auto-tembak, Telegram, log 1 jam.
@@ -479,6 +509,7 @@ cat <<DONE
   Auto-tembak: isi API key di $ENV_FILE, cek dengan: btc5m-api-cek
   Cek live  : btc5m-live   ·   Analisis order gagal: btc5m-order
   Simulasi  : btc5m-sim (riwayat & hasil taruhan simulasi)
+  Mode Rutin: btc5m-rutin (hasil taruhan tetap tiap ronde 5 menit)
   Belajar   : btc5m-belajar (apa yang sudah dipelajari bot)
   Hasil resmi: btc5m-hasil (ronde Seri / tidak sesuai aturan, bukti untuk CS)
 

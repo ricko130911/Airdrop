@@ -770,6 +770,7 @@
       <h2>Live per market <span class="sub">meja market · hasil uang asli tiap aset &amp; durasi · ketuk kartu untuk membuka</span></h2>
       <div class="desk" id="liveGrid"></div>
       <div class="small" id="orderStats" style="margin-top:10px"></div>
+      <div class="small" id="routineStats" style="margin-top:6px"></div>
       <div class="small" id="missStats" style="margin-top:6px"></div>
       <div class="small" id="simStats" style="margin-top:6px"></div>
       <div class="small" id="learnStats" style="margin-top:6px"></div>
@@ -1350,7 +1351,8 @@ function renderTabs(list) {
   renderSims(list);
 }
 const MISS_TXT = { dikirim: "dikirim", kecil: "tembakan kecil", likuiditas: "likuiditas kurang", harga: "harga di atas batas", untung: "untung < minimal",
-  ukuran: "taruhan < minimal", batas: "batas waktu selesai", error: "error API", uji: "taruhan uji (simulasi)", belajar: "ditahan hasil belajar", lain: "lainnya" };
+  ukuran: "taruhan < minimal", batas: "batas waktu selesai", error: "error API", uji: "taruhan uji (simulasi)", belajar: "ditahan hasil belajar",
+  turun: "peluang turun sebelum order dikirim", lain: "lainnya" };
 function renderSims(list) {
   const box = $("simStats"); if (!box) return;
   const rows = (list || []).filter((a) => a.mode !== "nyata" && ((a.sim && (a.sim.wins || a.sim.losses)) || (a.tracking && a.tracking.clear)))
@@ -1694,8 +1696,15 @@ function renderEdge(e) {
   if (!e || !e.enabled) { line.hidden = true; return; }
   line.hidden = false;
   const adv = $("advice");
-  const edgeTxt = "Strategi Edge scan: 3 menit terakhir tiap ronde, bot membandingkan harga jual di app dengan peluang model "
-    + "dan hanya membeli saat app jelas lebih murah (selisih ≥ 3 poin, lolos uji stres). Kartu TEMBAK di atas tetap tampil sebagai info.";
+  const cfg = e.settings || {}, five = S.state && (S.state.tf || "5m") === "5m" && !(e.basis || {}).relative;
+  const routine = !!cfg.routine_mode && five;
+  const edgeTxt = routine
+    ? `Mode Rutin: 3 menit terakhir tiap ronde, bot membeli satu taruhan ${money(cfg.routine_stake)} di sisi yang hampir pasti menang `
+      + `(peluang ≥ ${pct(cfg.routine_prob, 0)}), asal harganya di app tidak di atas peluang itu`
+      + (cfg.gain_text ? `, atau di harga yang untungnya ${cfg.gain_text} bila peluangnya jelas di atas harga` : "")
+      + ". Kartu TEMBAK di atas tetap tampil sebagai info."
+    : "Strategi Edge scan: 3 menit terakhir tiap ronde, bot membandingkan harga jual di app dengan peluang model "
+      + "dan hanya membeli saat app jelas lebih murah (selisih ≥ 3 poin, lolos uji stres). Kartu TEMBAK di atas tetap tampil sebagai info.";
   if (adv.dataset.default !== edgeTxt) { adv.dataset.default = edgeTxt; if (!(S.state && S.state.signal)) adv.textContent = edgeTxt; }
   $("edgeMode").textContent = EDGE_MODE_TXT[e.mode] || e.mode;
   const st = e.status || {};
@@ -1703,7 +1712,8 @@ function renderEdge(e) {
   if (st.side && st.ask != null) {
     const parts = [document.createTextNode(`${st.side === "NAIK" ? "▲" : "▼"} ${st.side}: app `),
       el("b", "num", pct(st.ask, 0)), document.createTextNode(" vs model "), el("b", "num", pct(st.p, 1)),
-      document.createTextNode(` (stres ${pct(st.p_stress, 1)})`)];
+      document.createTextNode(st.q != null ? " → peluang " : ` (stres ${pct(st.p_stress, 1)})`)];
+    if (st.q != null) parts.push(el("b", "num", pct(st.q, 1)));
     const reason = st.reason || "";
     if (st.edge != null && !reason.startsWith("selisih")) parts.push(document.createTextNode(" · selisih "), el("b", "num", `${(st.edge * 100).toFixed(1)} poin`));
     parts.push(document.createTextNode(" · "), st.ok ? el("span", "edge-ok", st.tier === "kecil" ? "✓ layak (tembakan kecil)" : st.tier === "pasti" ? "✓ layak (pasti)" : "✓ layak") : document.createTextNode(reason));
@@ -1717,14 +1727,27 @@ function renderEdge(e) {
     setText("nEdgeTxt", st.ask != null && st.p != null ? `app ${pct(st.ask, 0)}·${pct(st.p, 0)}` : (st.reason || "menunggu").slice(0, 18));
     ne.classList.toggle("hot", !!st.ok); ne.classList.toggle("on", e.mode === "nyata" || e.mode === "simulasi");
   }
-  const cfg = e.settings || {};
+  if (routine) {
+    $("edgeRules").textContent = `Aturan Mode Rutin: satu taruhan tetap ${money(cfg.routine_stake)} per ronde, dibeli saat sisa `
+      + `${cfg.start_left}–${cfg.end_left} dtk begitu peluang ≥ ${pct(cfg.routine_prob, 0)} dan harga app `
+      + `${Math.round(cfg.routine_min_price * 100)}–${Math.round(cfg.routine_max_price * 100)}¢ (termasuk biaya) tidak di atas peluang itu. `
+      + (cfg.gain_text ? `Jalur untung besar: harga yang untungnya ${cfg.gain_text} bila menang, hanya bila peluang ≥ harga + `
+        + `${Math.round(cfg.routine_gain_edge * 100)} poin dan bot sudah cukup belajar; di harga itu sekitar 1 dari 3 kalah. ` : "")
+      + `Peluang = gabungan model bot dan harga app; bobotnya dipelajari dari hasil tiap ronde. Di jalur hampir pasti, sekali kalah `
+      + `setara puluhan kali menang, jadi tidak ada yang pasti. Rem otomatis: bila 100+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di simulasi `
+      + `sampai pulih. Batas rugi harian dan target harian tetap berlaku; tidak ada jeda setelah kalah.`;
+    renderRoutine();
+    return;
+  }
+  renderRoutine();
   const bs = e.basis || {};
   const tr = bs.tracking;
   const basisTxt = bs.relative
     ? `selisih gerak token Binance vs harga resmi, cadangan ${usd(bs.buffer)}` + (tr && tr.clear ? `, arah cocok ${tr.agree}/${tr.clear} ronde` : ", belum terukur")
     : bs.last == null ? "selisih Chainlink−Binance belum terukur"
     : `selisih Chainlink−Binance terakhir ${bs.last >= 0 ? "+" : "−"}$${Math.abs(bs.last).toFixed(2)}, terbesar 2 jam $${Number(bs.buffer).toFixed(2)}`;
-  $("edgeRules").textContent = `Aturan Edge scan: pindai sisa ${cfg.start_left}–${cfg.end_left} dtk · peluang ≥ ${pct(cfg.min_prob, 0)} · `
+  $("edgeRules").textContent = (cfg.routine_mode ? "Mode Rutin aktif: uang asli hanya untuk market kripto 5 menit, market ini hanya simulasi. " : "")
+    + `Aturan Edge scan: pindai sisa ${cfg.start_left}–${cfg.end_left} dtk · peluang ≥ ${pct(cfg.min_prob, 0)} · `
     + `selisih ${Math.round(cfg.min_edge * 100)}–${Math.round(cfg.max_edge * 100)} poin · uji stres ×${cfg.stress} `
     + `+ geser harga (${basisTxt}) · `
     + `¼ Kelly sampai taruhan maks, taruhan minimal dipegang ketat · `
@@ -1755,6 +1778,18 @@ function renderEdge(e) {
     + (S.account && S.account.settings && S.account.settings.target_harian > 0
       ? ` Target harian ${money(S.account.settings.target_harian)}: ` + (S.account.target_stop === false
         ? "hanya ditampilkan (BOT_TARGET_LANJUT=ya)." : "setelah tercapai bot berhenti membeli uang asli sampai besok.") : "");
+}
+
+function renderRoutine() {
+  const box = $("routineStats"); if (!box) return;
+  const rows = (S.assets || []).filter((a) => a.routine).map((a) => {
+    const r = a.routine, sim = !r.live || !!r.rest, t = sim ? r.sim : r.real;
+    return `${a.label} ${sim ? "🧪" : "💰"} dibeli ${t.bought} dari ${r.rounds} ronde, ${t.wins}/${t.losses} ${smoney(t.pnl)}`
+      + (t.price ? `, harga ${pct(t.price, 0)}` : "") + (r.failed ? `, order gagal ${r.failed}` : "");
+  });
+  const gain = (S.assets || []).filter((a) => a.routine && a.routine.gain_text).map((a) => `${a.label} ${a.routine.gain_text}`);
+  box.textContent = rows.length ? "🔁 Mode Rutin 24 jam · " + rows.join(" · ")
+    + (gain.length ? ` · Jalur untung besar: ${gain.join(", ")}` : "") : "";
 }
 
 // ---------- uang asli ----------
@@ -1860,7 +1895,7 @@ function renderLive() {
     const eq = card.querySelector(".eq");
     eq.style.setProperty("--c", up == null ? "var(--text-muted)" : up ? "var(--up)" : "var(--down)");
     eq.style.setProperty("--amp", p == null ? 0.3 : (0.35 + Math.min(1, Math.abs(p - 0.5) * 2) * 0.65).toFixed(2));
-    const bets = card.querySelector(".mk-bets"); bets.replaceChildren(el("b", null, String(s2.bets || 0)), document.createTextNode(` taruhan · ${s2.wins || 0}/${s2.losses || 0}`));
+    const bets = card.querySelector(".mk-bets"); bets.replaceChildren(el("b", null, String(s2.bets || 0)), document.createTextNode(`${s2.bets >= 100 ? "×" : " taruhan"} · ${s2.wins || 0}/${s2.losses || 0}`));
     card.querySelector(".mk-rate").textContent = done ? pct(s2.wins / done, 0) : (p == null ? "–" : `${up ? "▲" : "▼"} ${pct(up ? p : 1 - p, 0)}`);
     const td = card.querySelector(".mk-today"); td.textContent = smoney(s2.pnl_today ?? 0); td.className = "mk-today " + (s2.pnl_today > 0 ? "pos" : s2.pnl_today < 0 ? "neg" : "");
     const tt = card.querySelector(".mk-total"); tt.textContent = smoney(s2.pnl_total ?? 0) + (s2.open_amount ? ` (+${money(s2.open_amount)})` : ""); tt.className = "mk-total " + (s2.pnl_total > 0 ? "pos" : s2.pnl_total < 0 ? "neg" : "");
@@ -1950,7 +1985,8 @@ function renderSimBook(d) {
   setText("simPrice", t.price == null ? "–" : Math.round(t.price * 100) + "%");
   $("simNeed").replaceChildren(...d.criteria.map((c) => el("span", c.ok ? "ok" : null, `${c.ok ? "✓" : "✗"} ${c.text}`)));
   const o = d.others;
-  setText("simOther", o.rounds || o.open ? `Market lain: ${o.wins}/${o.losses} ${smoney(o.pnl)}` + (o.open ? ` · ${o.open} terbuka` : "") : "");
+  const brief = (name, x) => x && (x.rounds || x.open) ? `${name}: ${x.wins}/${x.losses} ${smoney(x.pnl)}` + (x.open ? ` · ${x.open} terbuka` : "") : "";
+  setText("simOther", [brief("🔁 Mode Rutin", d.routine), brief("Market lain", o)].filter(Boolean).join(" · "));
   setText("simMarkets", d.markets.length ? "Per market: " + d.markets.map((m) => `${m.label} ${m.wins}/${m.losses} ${smoney(m.pnl)}` + (m.open ? ` (+${m.open} terbuka)` : "")).join(" · ") : "");
   setText("simCount", d.rounds.length < d.count ? `${d.rounds.length} dari ${d.count} ronde` : `${d.count} ronde`);
   const body = $("simBody"), rows = d.rounds.map((r) => {
@@ -1960,6 +1996,7 @@ function renderSimBook(d) {
     const win = r.pnl > 0, res = el("td", r.terbuka ? null : win ? "res-win" : "res-loss", r.terbuka ? "⏳" : win ? "✓" : "✗");
     res.append(el("span", "full", r.terbuka ? " terbuka" : win ? " MENANG" : " KALAH"));
     if (r.uji) { res.append(" uji"); res.title = "taruhan uji: peluang market uang asli yang sedang dibatasi"; }
+    else if (r.rutin) { res.append(" 🔁"); res.title = "Mode Rutin"; }
     tr.title = `Menang jadi ${money(r.bayar)}`;
     tr.append(el("td", "num", `${dmy(r.waktu)} ${hms(r.waktu, false)}`), mk, side, el("td", "r num", money(r.jumlah)),
       el("td", "r num hx", pct(r.jumlah / r.bayar, 0)), res,

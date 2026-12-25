@@ -1,5 +1,7 @@
 """Notifikasi Telegram KHUSUS order live uang asli: beli (terisi), menang/kalah, order gagal.
 
+Mode Rutin membeli ratusan taruhan kecil per hari: kabarnya diringkas satu pesan per jam (``fmt_routine``).
+
 Aktif otomatis bila TELEGRAM_BOT_TOKEN dan TELEGRAM_CHAT_ID terisi (di VPS: /etc/btc5m-bot.env).
 Simulasi, sinyal, dan pesan "bot aktif" tidak dikirim. Setiap pesan diberi judul (TELEGRAM_JUDUL,
 bawaan "BINANCE PREDICT"); pesan menang/kalah memuat total untung sejak taruhan uang asli pertama dan
@@ -18,6 +20,7 @@ from typing import Callable
 import requests
 
 from .ledger import fmt_uptime, official_ratio
+from .routine import is_gain
 
 LINE = "━━━━━━━━━━━━━━━━━━"
 TITLE = "BINANCE PREDICT"
@@ -297,6 +300,39 @@ class Telegram:
         if table:
             lines += [LINE, "📋 <b>Ringkasan semua koin</b> (USD)", table]
         return self._head("\n".join(line for line in lines if line))
+
+    def fmt_routine(self, bets: list[dict], failed: int, since: float, until: float, summary: dict) -> str:
+        """Ringkasan taruhan uang asli Mode Rutin yang rondenya mulai dalam [since, until)."""
+        done = [b for b in bets if b.get("pnl") is not None]
+        lost = [b for b in done if float(b["pnl"]) < 0]
+        pnl = sum(float(b["pnl"]) for b in done)
+        lines = [f"🔁 <b>TARUHAN RUTIN</b> · {self._round(int(since), int(until))}", LINE]
+        if done:
+            lines += [f"🏆 {len(done) - len(lost)} menang / {len(lost)} kalah dari {len(bets)} taruhan",
+                      f"{'💰' if pnl >= 0 else '💸'} Hasil <b>{money(pnl, True)}</b>"]
+        best = [b for b in done if is_gain(b)]
+        if best:
+            wins = sum(1 for b in best if float(b["pnl"]) > 0)
+            lines.append(f"⭐ Termasuk jalur untung besar: {wins}/{len(best) - wins} "
+                         f"<b>{money(sum(float(b['pnl']) for b in best), True)}</b>")
+        for b in lost[:8]:
+            lines.append(f"🔴 {self._time(b['ronde_mulai_epoch']).split(' ')[0]} {_e(b.get('aset') or 'BTC')} "
+                         f"{self._arrow(str(b['sisi']))} {_e(b['sisi'])} "
+                         f"@{pct(b['jumlah'] / b['untuk_dimenangkan'], 0)} <code>{money(b['pnl'], True)}</code>")
+        if len(lost) > 8:
+            lines.append(f"🔴 … dan {len(lost) - 8} kalah lainnya")
+        if len(done) < len(bets):
+            lines.append(f"⏳ {len(bets) - len(done)} menunggu hasil")
+        if failed:
+            lines.append(f"⚠️ {failed} order gagal (uang tidak terpakai)")
+        lines += [LINE] + self._account(summary)
+        return self._head("\n".join(line for line in lines if line))
+
+    def fmt_brake(self, label: str, reason: str, summary: dict) -> str:
+        """Rem otomatis Mode Rutin: uang asli istirahat (``reason`` terisi) atau jalan lagi."""
+        lines = ([f"⏸ <b>REM OTOMATIS</b> · {_e(label)}", LINE, f"📝 {_e(reason)}"] if reason else
+                 [f"▶️ <b>UANG ASLI JALAN LAGI</b> · {_e(label)}", LINE, "📝 Hasil di simulasi sudah pulih."])
+        return self._head("\n".join([*lines, LINE, *(x for x in self._account(summary) if x)]))
 
     def fmt_official(self, change: dict, summary: dict | None) -> str:
         """Catatan bot dikoreksi ke hasil RESMI Binance (mis. market diselesaikan "Seri": bayaran dibagi)."""

@@ -37,6 +37,7 @@ saat update password tidak dicetak lagi, jadi output update aman untuk dibagikan
 | **Cek VPS & bot sehat?** | `btc5m-cek` (server, layanan, dashboard, data tiap aset, auto-tembak, Telegram, log 1 jam) |
 | **Cek LIVE uang asli** | `btc5m-live` (sekali) atau `btc5m-live --pantau` (diperbarui tiap 5 detik, Ctrl+C keluar) |
 | **Riwayat simulasi** | `btc5m-sim` (24 jam terakhir), `btc5m-sim --jam 0` (semua), `--baris 100` (riwayat lebih panjang). Di dashboard: kartu **🧪 Riwayat simulasi** (24 jam / Semua), terpisah dari buku uang asli |
+| **Mode Rutin** | `btc5m-rutin` (24 jam terakhir), `--jam 6`, `--jam 0` (semua): berapa ronde dibeli, menang/kalah, dan adu aturan beli |
 | **Bot belajar** | `btc5m-belajar`: berapa ronde yang sudah dicatat, apa yang dipelajari, dan apakah sudah dipakai |
 | Lihat log bot (order, hasil, peringatan) | `journalctl -u btc5m-bot -f` |
 | Restart bot | `systemctl restart btc5m-bot` |
@@ -277,7 +278,45 @@ Ini belum terbukti menguntungkan. Model bisa salah, dan pemain lain di market in
 Selisih harga yang muncul bisa berarti pasar tahu sesuatu yang tidak dilihat model. Itulah alasan
 simulasi dijalankan dulu.
 
+### Mode Rutin: taruhan tetap $2 di market 5 menit (aktif sejak 25 Des)
+
+Permintaan pemilik: "membeli lebih sering setiap round 5 menit, amount maksimal $2" dan "untung per
+pembelian 40-60%". Di market 5 menit kripto bot membeli paling banyak **satu taruhan tetap** per ronde, begitu
+salah satu jalur ini terpenuhi:
+
+| Jalur | Harga app | Untung bila menang ($2) | Syarat |
+|---|---|---|---|
+| Hampir pasti | 85–98¢ | $0,04–$0,34 | peluang ≥ 94% dan di atas harga (2 poin saat sisa 180 detik, turun sampai 0 saat sisa 60 detik) |
+| Untung besar | ±63–71¢ | $0,80–$1,20 | peluang minimal 3 poin di atas harga; mulai membeli setelah 400 catatan belajar (sekitar 1 hari) |
+
+- **Peluang** adalah gabungan model dan harga app. Bobotnya dihitung ulang tiap jam dari hasil semua ronde yang
+  dipantau (`data/rutin.csv`), termasuk yang tidak dibeli, dan khusus untuk order yang benar-benar terisi.
+- **Tidak ada yang pasti menang.** Di harga 95¢ satu kekalahan menghapus ±20 kemenangan. Di harga 63–71¢ bot
+  harus menang 63–71% hanya untuk impas.
+- **Kenapa untung 40–60% tidak dibeli di setiap ronde?** Uji 45 hari harga BTC & ETH asli (harga app tiruan):
+  tanpa pilih-pilih menangnya 61–64% padahal perlu ±65%, jadi rugi $9–$17 per hari per koin di sebagian besar
+  skenario. Hasil di harga app yang asli dicatat tanpa uang, lihat baris `untung*` di `btc5m-rutin`.
+- **Pengaman:** batas rugi harian dan target harian tetap berlaku. Rem otomatis: bila hasil 100–400 taruhan
+  terakhir jelas merugi, uang asli istirahat, aturan yang sama lanjut di simulasi, dan uang asli jalan lagi
+  sendiri setelah hasilnya pulih. Tidak dipakai di mode ini: Kelly, jeda setelah kalah, rekor/rapor, balik arah.
+- **Uang asli** mengikuti `BOT_EDGE_NYATA` dan `BOT_EDGE_NYATA_ASET`; koin lain memakai aturan yang sama di
+  simulasi. Market 15 menit, 1 jam dan saham hanya simulasi selama mode ini menyala.
+- **Telegram** (uang asli saja): satu ringkasan per jam. Pesan langsung hanya untuk status order yang tidak
+  jelas, batas rugi/target tercapai, order gagal (maksimal 1 per jam) dan rem.
+
+```bash
+BOT_RUTIN=ya                  # tidak = kembali ke Edge scan biasa
+BOT_RUTIN_TARUHAN=2           # jumlah tetap per pembelian
+BOT_RUTIN_PELUANG=0.94        # jalur hampir pasti: lebih rendah = lebih sering, lebih sering kalah
+BOT_RUTIN_HARGA_MAKS=0.98
+BOT_RUTIN_UNTUNG=40-60        # untung (%) bila menang di jalur untung besar; tidak = matikan
+BOT_RUTIN_TELEGRAM=ringkas    # semua = pesan tiap pembelian & hasil
+# lanjutan: BOT_MODEL_KOREKSI=tidak mematikan koreksi volatilitas model 5 menit
+```
+
 ### Bot belajar dari hasil (bawaan aktif sejak 24 Des)
+
+Bagian ini untuk Edge scan biasa. Mode Rutin punya cara belajar sendiri (lihat di atas).
 
 Di semua ronde model cukup akurat, tetapi bot hanya membeli saat harga app jauh lebih murah dari peluang
 model, dan justru di ronde seperti itu pasar kadang lebih tahu. 23–24 Des: BTC+ETH yang dibeli menang 12

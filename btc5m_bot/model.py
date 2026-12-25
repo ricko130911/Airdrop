@@ -7,7 +7,9 @@ Inti idenya:
     dan diambil yang LEBIH BESAR, supaya bot tetap waspada saat pasar tiba-tiba
     liar maupun sesaat setelah pasar liar mereda;
   * ekor distribusi dibuat tebal (Student-t) karena BTC sering melompat
-    lebih jauh daripada yang diperkirakan distribusi normal.
+    lebih jauh daripada yang diperkirakan distribusi normal;
+  * di ronde 5 menit kripto volatilitasnya dikoreksi menurut sisa waktu dan
+    menurut sepi/liarnya pasar dibanding biasanya (``calibrated_sigma``).
 """
 
 from __future__ import annotations
@@ -70,6 +72,62 @@ class VolEstimator:
     @property
     def ready(self) -> bool:
         return self.samples >= 60
+
+
+class MinuteVol:
+    """Volatilitas "biasanya" (paruh 6 jam) dari return per menit, dalam satuan per detik.
+
+    ``VolEstimator`` hanya melihat ±15 menit terakhir. Pembanding ini menjawab: pasar sekarang lebih
+    sepi atau lebih liar daripada biasanya? (dipakai ``calibrated_sigma``)"""
+
+    def __init__(self, half_life_minutes: float = 360.0, min_samples: int = 120) -> None:
+        self._lam = 0.5 ** (1.0 / half_life_minutes)
+        self.min_samples = min_samples
+        self.samples = 0
+        self._sum = self._w = 0.0
+        self._minute: int | None = None              # menit berjalan dan harga terakhirnya
+        self._price = 0.0
+        self._closed: tuple[int, float] | None = None    # menit terakhir yang selesai, harga penutupnya
+
+    def update(self, ts: float, price: float) -> None:
+        """Masukkan harga pada detik ``ts``; satu sampel dihitung tiap menit selesai."""
+        minute = int(ts) // 60
+        if price <= 0 or (self._minute is not None and minute < self._minute):
+            return
+        if self._minute is not None and minute > self._minute:
+            if self._closed is not None:
+                span = self._minute - self._closed[0]
+                r = math.log(self._price / self._closed[1])
+                lam = self._lam ** span
+                self._sum = lam * self._sum + (1.0 - lam) * r * r / (60.0 * span)
+                self._w = lam * self._w + (1.0 - lam)
+                self.samples += span
+            self._closed = (self._minute, self._price)
+        self._minute, self._price = minute, price
+
+    def sigma(self) -> float | None:
+        """None selama datanya belum cukup."""
+        if self.samples < self.min_samples or self._sum <= 0:
+            return None
+        return math.sqrt(self._sum / self._w)
+
+
+# Koreksi volatilitas ronde 5 menit kripto: konstanta, ln(sisa detik / 60), ln(volatilitas / biasanya).
+# Dari 45 hari data per detik BTC & ETH (25.892 ronde). Tanpa koreksi model terlalu yakin di awal jendela
+# dan saat pasar sepi (nyata 2-3 poin lebih rendah), kurang yakin di 30 detik terakhir dan saat liar.
+# Dilatih di satu koin/30 hari, diuji di koin lain/15 hari sisanya: selisih model vs nyata tinggal < 1 poin.
+CALIBRATION_5M = (0.05, -0.10, 0.22)
+
+
+def calibrated_sigma(sigma: float, usual: float | None, secs_left: float) -> float:
+    """Volatilitas yang dipakai model di ronde 5 menit kripto. ``usual``: ``MinuteVol.sigma()``;
+    selama belum siap volatilitasnya tidak diubah."""
+    if not usual or sigma <= 0 or secs_left <= 0:
+        return sigma
+    a, b, c = CALIBRATION_5M
+    left = min(max(secs_left, 10.0), 300.0)          # di bawah 10 detik tidak diuji
+    factor = math.exp(a + b * math.log(left / 60.0) + c * math.log(sigma / usual))
+    return sigma / min(max(factor, 0.6), 1.7)
 
 
 def prob_up(price: float, strike: float, secs_left: float, sigma_per_sec: float,

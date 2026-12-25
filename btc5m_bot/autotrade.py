@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from typing import Any, Callable
 
+from .edge import with_fee
+
 WEI = Decimal(10) ** 18
 MODES = ("off", "simulasi", "nyata")
 UP_WORDS = ("up", "naik", "higher", "above", "rise")
@@ -231,6 +233,17 @@ class PredictionAPI:
     def balances(self) -> list[dict]:
         data = self.call("GET", f"{self.P}/balance/payment-options")
         return (data or {}).get("items") or [] if isinstance(data, dict) else list(data or [])
+
+    def quota(self) -> tuple[float | None, float | None]:
+        """(batas transaksi harian akun ini, sisanya hari ini); None = tidak diberitahukan."""
+        data = self.call("GET", f"{self.P}/quota/limit/status")
+        out = []
+        for key in ("dailyLimit", "remainingDailyLimit"):
+            try:
+                out.append(float(data[key]))
+            except (KeyError, TypeError, ValueError):
+                out.append(None)
+        return out[0], out[1]
 
     def search(self, query: str, top_k: int = 20) -> list[dict]:
         data = _shared(("search", self._base(), query, top_k),
@@ -685,12 +698,16 @@ class AutoTrader:
     # ------------------------------------------------------------------ eksekusi
     def execute(self, side: str, stake: float, max_price: float, round_start: int,
                 round_end: int, mode: str | None = None, min_stake: float | None = None,
-                min_profit: float | None = None, max_stake: float | None = None) -> dict:
+                min_profit: float | None = None, max_stake: float | None = None,
+                guard: Callable[[], str] | None = None, raw_book: Any = None) -> dict:
         """Coba beli. Selalu mengembalikan dict hasil (tidak melempar error).
 
         ``min_stake``: jangan pernah membeli di bawah jumlah ini (likuiditas tipis -> dilewati).
         ``min_profit``: untung bila menang (lembar - taruhan, menurut quote) minimal sebesar ini. Bila
-        kurang, quote diminta sekali lagi dengan taruhan yang cukup (maks ``max_stake``), atau dilewati."""
+        kurang, quote diminta sekali lagi dengan taruhan yang cukup (maks ``max_stake``), atau dilewati.
+        ``guard``: dipanggil tepat sebelum order dikirim; teks alasan = batal ("" = kirim).
+        ``raw_book``: order book yang baru saja dibaca. Tidak dibaca lagi dan toleransi slippage langsung
+        diminta selebar ruang sampai harga batas, jadi biasanya cukup satu quote (order lebih cepat sampai)."""
         floor = max(self.settings.min_order, min_stake or 0.0)
         result = {"side": side, "stake": stake, "max_price": max_price, "round_start": round_start,
                   "status": "DILEWATI", "reason": "", "price": None, "worst_price": None,
@@ -722,7 +739,8 @@ class AutoTrader:
             amount = stake
             liquidity = None
             try:
-                book = summarize_book(self.api.order_book(rm.vendor, rm.market_id, token), max_price)
+                book = summarize_book(self.api.order_book(rm.vendor, rm.market_id, token)
+                                      if raw_book is None else raw_book, max_price)
                 result["book"] = book
                 liquidity = book["depth_le"] if book["levels"] else (None if book["unknown_levels"] else 0.0)
             except AutoTradeError:
@@ -753,6 +771,16 @@ class AutoTrader:
             wide0 = self.settings.max_slippage_bps
             if best:
                 wide0 = min(wide0, int((1.0 - best / max_price) * 10_000) - 5)
+            slack = 0
+            if best and raw_book is not None:
+                base = min(int((1.0 - with_fee(best, rm.fee_rate_bps) / max_price) * 10_000) - 5,
+                           self.settings.max_slippage_bps)
+                if base < 10:
+                    result["reason"] = f"harga jual termurah {side} {best:.2%} terlalu dekat dengan batas {max_price:.2%}"
+                    return self._finish(result)
+                # Quote kedua hanya bila toleransinya bisa melebar > 1,5 poin: tiap quote menunda order, dan
+                # di gladi harga asli per detik cara ini membeli 7% lebih banyak dengan hasil sama baik.
+                slack = 150
             q_slip = base
             tries = [amount, amount / 2, amount / 4]
             for attempt in [round(a, 2) for a in tries if round(a, 2) >= floor]:
@@ -784,7 +812,7 @@ class AutoTrader:
             # harga terburuk = harga / (1 - slippage). Dipersempit bila quote lebar melewati batas.
             room = int((1.0 - (stake / shares) / max_price) * 10_000) - 5
             wide = min(room, self.settings.max_slippage_bps)
-            if wide >= 10 and (wide > slip or (wide < slip and stake / min_shares > max_price)):
+            if wide >= 10 and (wide > slip + slack or (wide < slip and stake / min_shares > max_price)):
                 try:
                     q2 = self.api.quote(self.wallet_address or "", token, stake, wide,
                                         self.settings.funding_source, fee_rate_bps=rm.fee_rate_bps)
@@ -831,6 +859,9 @@ class AutoTrader:
                                         f"(harga {result['price']:.2%} termasuk biaya; minimal ${min_profit:,.2f}"
                                         + (f", butuh ±${need:,.2f}" if need < math.inf else "") + ")")
                     return self._finish(result)
+            result["reason"] = guard() if guard is not None else ""
+            if result["reason"]:
+                return self._finish(result)
             if mode != "nyata":
                 result["status"] = "SIMULASI"
                 result["reason"] = f"layak di {result['price']:.2%}; mode simulasi, order tidak dikirim"
