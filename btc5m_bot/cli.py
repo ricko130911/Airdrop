@@ -346,9 +346,9 @@ def main(argv: list[str] | None = None) -> int:
         from .learning import Learner
 
         learner = Learner.from_env(data_dir, EdgeSettings.from_env().min_edge)
-        from .routine import RoutineBook
+        from .routine import FILE, RoutineBook
 
-        routine = RoutineBook(os.path.join(data_dir, "rutin.csv"), trim=True)
+        routine = RoutineBook(os.path.join(data_dir, FILE), trim=True)
         engines: dict[str, BotEngine] = {}
         from .assets import info as asset_info
 
@@ -607,9 +607,10 @@ def _routine(args: argparse.Namespace, zone) -> int:
     import os
     import time
 
-    from .assets import CRYPTO, group
+    from .assets import CRYPTO
     from .edge import EdgeSettings
-    from .routine import (BRAKE_WINDOW, MAIN, RoutineBook, brake, format_routine, is_routine, is_rule,
+    from .rounds import DURATIONS
+    from .routine import (BRAKE_WINDOW, FILE, RoutineBook, brake, format_routine, is_routine, is_rule, market_key,
                           routine_report, split_key)
     from .simlog import read_real_bets, read_sim_bets
     from .status import _clock
@@ -618,17 +619,17 @@ def _routine(args: argparse.Namespace, zone) -> int:
     s, now = EdgeSettings.from_env(), time.time()
     if not s.routine_mode:
         print("Mode Rutin mati (BOT_RUTIN=tidak di pengaturan).")
-    book = RoutineBook(os.path.join(args.data, "rutin.csv"))
+    book = RoutineBook(os.path.join(args.data, FILE))
     real = [b for b in read_real_bets(args.data) if is_routine(b)]
     sim = [b for b in read_sim_bets(args.data) if is_routine(b)]
     if not book.rows and not real and not sim:
         print("Belum ada catatan Mode Rutin. Tunggu beberapa ronde\nsetelah bot diperbarui.")
         return 0
-    coins = dict.fromkeys((*MAIN, *(split_key(r.asset)[0] for r in book.rows), *(b["aset"] for b in real + sim)))
-    live = [c for c in coins if group(c) == CRYPTO
-            and any(s.wants_real(c, f"{c}-{tf}", CRYPTO) for tf in ("5m", "15m", "1h"))] if s.live else []
-    last = sorted((b for b in real + sim if is_rule(b) and b["aset"] in live and b["waktu"] >= now - BRAKE_WINDOW),
-                  key=lambda b: b["waktu"])
+    coins = dict.fromkeys(("BNB", "BTC", "ETH", *(split_key(r.market)[0] for r in book.rows)))
+    live = [market_key(c, seconds) for c in coins for tf, seconds in DURATIONS.items()
+            if s.live and s.wants_real(c, f"{c}-{tf}", CRYPTO)]
+    last = sorted((b for b in real + sim if is_rule(b) and b["waktu"] >= now - BRAKE_WINDOW
+                   and market_key(b["aset"], int(b.get("durasi") or 300)) in live), key=lambda b: b["waktu"])
     delta = zone.utcoffset(None) if zone else None
     offset = int(delta.total_seconds() // 60) if delta is not None else None
     print(format_routine(routine_report(book, real, sim, now, args.jam, s.routine_stake, live, brake(last)),

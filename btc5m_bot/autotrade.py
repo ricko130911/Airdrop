@@ -990,8 +990,9 @@ def parse_book_size(raw: Any) -> float | None:
 
 
 def summarize_book(book: dict, max_price: float) -> dict:
-    """Ringkas sisi ask: harga jual termurah, USDT tersedia <= max_price dan total."""
+    """Ringkas order book: harga jual termurah, harga beli tertinggi, USDT tersedia <= max_price dan total."""
     levels, unknown = [], 0
+    bids = [parse_book_price(b.get("price")) for b in book.get("bids") or [] if parse_book_size(b.get("size"))]
     for ask in book.get("asks") or []:
         price, size = parse_book_price(ask.get("price")), parse_book_size(ask.get("size"))
         if price is None or size is None:
@@ -1003,6 +1004,7 @@ def summarize_book(book: dict, max_price: float) -> dict:
     depth_all = sum(p * q for p, q, _ in levels)
     best = levels[0] if levels else None
     return {"best_ask": best[0] if best else None, "best_ask_raw": best[2] if best else None,
+            "best_bid": max((b for b in bids if b is not None), default=None),
             "best_ask_usdt": best[0] * best[1] if best else 0.0, "depth_le": depth_le,
             "depth_all": depth_all, "levels": len(levels), "unknown_levels": unknown}
 

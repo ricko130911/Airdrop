@@ -335,7 +335,7 @@ class Ledger:
     def settle_round(self, round_start: int, strike: float, final: float,
                      asset: str | None = None, duration: int | None = None) -> list[dict]:
         """Selesaikan taruhan terbuka ronde ini (untuk satu aset bila ``asset`` diisi).
-        Harga akhir = target dihitung kalah."""
+        Harga akhir = target: SERI, kedua sisi dibayar separuh (0,5 per lembar)."""
         settled = []
         with self.lock:
             for bet in self.bets:
@@ -346,10 +346,11 @@ class Ledger:
                 if duration is not None and int(bet.get("durasi") or 300) != int(duration):
                     continue
                 won = final > strike if bet["sisi"] == "NAIK" else final < strike
-                bet["status"] = WIN if won else LOSS
-                bet["pnl"] = round(bet["untuk_dimenangkan"] - bet["jumlah"], 2) if won else -bet["jumlah"]
+                bet["status"] = DRAW if final == strike else WIN if won else LOSS
+                paid = bet["untuk_dimenangkan"] * (0.5 if final == strike else 1.0)
+                bet["pnl"] = -bet["jumlah"] if bet["status"] == LOSS else round(paid - bet["jumlah"], 2)
                 bet["target"], bet["harga_akhir"] = strike, final
-                if not won:
+                if bet["status"] == LOSS:
                     name = str(bet.get("aset") or "BTC").upper()
                     if self.is_min_size(bet):
                         self.last_loss_market[(name, int(bet.get("durasi") or 300))] = time.time()

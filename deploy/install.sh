@@ -337,6 +337,24 @@ PYMIG
   echo "Aturan beli baru: \$5 per pembelian, market 5m/15m/1h, untung 20-90% bila menang, Telegram tiap pembelian."
   echo "Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-)"
 fi
+# Sekali saja (permintaan pemilik 25 Des malam: bot yang lebih pintar dan menguntungkan). Aturan Mode Rutin kini
+# memakai "peluang gabungan" (model + harga app), dan uang asli pindah ke BNB 5 menit: di 182 jam harga app asli
+# hanya market itu yang terbukti punya celah; aturan sebelumnya di BTC & ETH impas atau rugi. Nilai BOT_RUTIN_*
+# yang sudah diatur tetap dipakai, dan uang asli atau simulasi tetap mengikuti BOT_EDGE_NYATA.
+if ! grep -q '^BOT_MIGRASI_CELAH=' "$ENV_FILE"; then
+  OLD_LIVE="$(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2- || true)"
+  # Penjelasan syarat beli di file pengaturan ikut disesuaikan.
+  sed -i -e 's/dibeli begitu tiga syarat ini terpenuhi:$/dibeli begitu dua syarat ini terpenuhi:/' \
+         -e 's/^#   1\. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawah peluang model .*/#   1. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawah peluang gabungan (lebih kecil = lebih sering);/' \
+         -e 's/^#   2\. harga koin sedang bergerak ke arah taruhan;$/#      peluang gabungan = model + harga app, bobotnya dipelajari dari hasil tiap ronde;/' \
+         -e 's/^#   3\. untung bila menang di antara/#   2. untung bila menang di antara/' "$ENV_FILE"
+  if grep -q '^BOT_RUTIN=ya' "$ENV_FILE"; then
+    sed -i 's/^BOT_EDGE_NYATA_ASET=.*/BOT_EDGE_NYATA_ASET=BNB-5M/' "$ENV_FILE"
+    echo "Aturan beli baru: harga app harus di bawah peluang gabungan (model + harga app, belajar dari tiap ronde)."
+    echo "Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-) (sebelumnya ${OLD_LIVE:-tidak ada}). Market lain di simulasi."
+  fi
+  echo "BOT_MIGRASI_CELAH=selesai" >> "$ENV_FILE"
+fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering
 # disalin/dibagikan untuk minta bantuan).
@@ -523,7 +541,7 @@ cat <<DONE
   Auto-tembak: isi API key di $ENV_FILE, cek dengan: btc5m-api-cek
   Cek live  : btc5m-live   ·   Analisis order gagal: btc5m-order
   Simulasi  : btc5m-sim (riwayat & hasil taruhan simulasi)
-  Mode Rutin: btc5m-rutin (hasil taruhan tetap di market 5m/15m/1h)
+  Mode Rutin: btc5m-rutin (hasil taruhan tetap & apa yang dipelajari bot)
   Belajar   : btc5m-belajar (apa yang sudah dipelajari bot)
   Hasil resmi: btc5m-hasil (ronde Seri / tidak sesuai aturan, bukti untuk CS)
 

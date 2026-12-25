@@ -14,7 +14,7 @@ import urllib.request
 
 from .ledger import fmt_uptime
 from .rounds import tf_of
-from .routine import learn_text
+from .routine import learn_text, score
 
 MODE_TXT = {"nyata": "💰 ASLI", "simulasi": "🧪 SIM", "off": "⏹ OFF"}
 
@@ -63,27 +63,26 @@ MISS_TXT = {"dikirim": "order dikirim", "kecil": "tembakan kecil dikirim", "liku
 
 def _routine_lines(edge: dict, assets: list[dict]) -> list[str]:
     """Mode Rutin: aturannya dan hasil 24 jam terakhir tiap market."""
-    lines = [f"🔁 Mode Rutin: beli {_money(edge['routine_stake'])} (kripto 5m/15m/1h) begitu harga app ≥ "
-             f"{edge['routine_gap'] * 100:g} poin di bawah peluang model dan harganya bergerak searah · untung "
-             f"{edge['gain_text']} bila menang"]
-    learn, none = {}, []
+    lines = [f"🔁 Mode Rutin: beli {_money(edge['routine_stake'])} begitu harga app ≥ {edge['routine_gap'] * 100:g} "
+             f"poin di bawah peluang gabungan (model + harga app) · untung {edge['gain_text']} bila menang"]
+    learn, none = [], []
     for a in assets:
         r = a.get("routine")
         if not r:
             continue
         if r["live"]:
-            learn[r["learn"]["group"]] = r["learn"]
+            learn.append(r["learn"])
         t = r["real"] if r["live"] and not r.get("rest") else r["sim"]
         if not t["bought"] and not r["failed"]:
             none.append(str(a.get("label")))
             continue
         lines.append(f"  {a.get('label')} {'🧪' if t is r['sim'] else '💰'} 24 jam: {t['bought']} beli"
-                     + (f" · {t['wins']}/{t['losses']} {_money(t['pnl'], True)} · impas {t['price']:.0%}"
+                     + (f" · {score(t)} {_money(t['pnl'], True)} · menang {t['rate']:.0%}, impas {t['price']:.0%}"
                         if t["price"] else "")
                      + (f" · order gagal {r['failed']}" if r["failed"] else ""))
     if none:
         lines.append(f"  belum membeli dalam 24 jam: {', '.join(none)}")
-    return lines + [f"  🧠 Belajar {name}: {learn_text(state)}" for name, state in learn.items()]
+    return lines + [f"  🧠 Belajar {state['market']}: {' · '.join(learn_text(state))}" for state in learn]
 
 
 def format_status(data: dict, now: float | None = None) -> str:

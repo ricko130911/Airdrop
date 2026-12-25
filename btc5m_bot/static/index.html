@@ -1699,8 +1699,8 @@ function renderEdge(e) {
   const cfg = e.settings || {}, routine = !!cfg.routine_mode && !(e.basis || {}).relative;
   const gap = Math.round((cfg.routine_gap || 0) * 1000) / 10;
   const edgeTxt = routine
-    ? `Mode Rutin: bot membeli ${money(cfg.routine_stake)} begitu harga di app minimal ${gap} poin lebih murah dari peluang model `
-      + `dan harga ${S.asset || "koin"} sedang bergerak searah (untung ${cfg.gain_text} bila menang). Kartu TEMBAK di atas tetap tampil sebagai info.`
+    ? `Mode Rutin: bot membeli ${money(cfg.routine_stake)} begitu harga di app minimal ${gap} poin lebih murah dari peluang gabungan `
+      + `(model + harga app, dipelajari dari hasil tiap ronde), untung ${cfg.gain_text} bila menang. Kartu TEMBAK di atas tetap tampil sebagai info.`
     : "Strategi Edge scan: 3 menit terakhir tiap ronde, bot membandingkan harga jual di app dengan peluang model "
       + "dan hanya membeli saat app jelas lebih murah (selisih ≥ 3 poin, lolos uji stres). Kartu TEMBAK di atas tetap tampil sebagai info.";
   if (adv.dataset.default !== edgeTxt) { adv.dataset.default = edgeTxt; if (!(S.state && S.state.signal)) adv.textContent = edgeTxt; }
@@ -1710,7 +1710,7 @@ function renderEdge(e) {
   if (st.side && st.ask != null) {
     const parts = [document.createTextNode(`${st.side === "NAIK" ? "▲" : "▼"} ${st.side}: app `),
       el("b", "num", pct(st.ask, 0)), document.createTextNode(" vs model "), el("b", "num", pct(st.p, 1)),
-      document.createTextNode(st.q != null ? " → hasil belajar " : routine ? "" : ` (stres ${pct(st.p_stress, 1)})`)];
+      document.createTextNode(st.q != null ? (routine ? " → peluang gabungan " : " → hasil belajar ") : routine ? "" : ` (stres ${pct(st.p_stress, 1)})`)];
     if (st.q != null) parts.push(el("b", "num", pct(st.q, 1)));
     const reason = st.reason || "";
     if (st.edge != null && !reason.startsWith("selisih")) parts.push(document.createTextNode(" · selisih "), el("b", "num", `${(st.edge * 100).toFixed(1)} poin`));
@@ -1727,12 +1727,12 @@ function renderEdge(e) {
   }
   if (routine) {
     $("edgeRules").textContent = `Aturan Mode Rutin: taruhan tetap ${money(cfg.routine_stake)}, dibeli saat sisa `
-      + `${cfg.routine_start}–${cfg.routine_end} dtk bila (1) harga app + biaya minimal ${gap} poin di bawah peluang model, `
-      + `(2) harga koin dalam 5 detik terakhir bergerak ke arah taruhan, dan (3) untung bila menang ${cfg.gain_text}. `
-      + `Paling banyak satu pembelian per koin per waktu selesai (5m/15m/1h yang selesai bersamaan memakai harga akhir yang sama). `
-      + `Hasil tiap ronde dipelajari dan ikut menahan pembelian setelah cukup catatan. Tidak ada yang pasti menang: di harga 75¢ bot `
-      + `harus menang 75% hanya untuk impas. Rem otomatis: bila 60+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di `
-      + `simulasi sampai pulih. Batas rugi harian dan target harian tetap berlaku; tidak ada jeda setelah kalah.`;
+      + `${cfg.routine_start}–${cfg.routine_end} dtk bila (1) harga app + biaya minimal ${gap} poin di bawah peluang gabungan, dan `
+      + `(2) untung bila menang ${cfg.gain_text}. Peluang gabungan dihitung dari model dan harga app; bobotnya dipelajari per market dari `
+      + `hasil semua ronde dan dari pembelian bot sendiri. Di market yang harganya sudah pas (mis. BTC & ETH 5m) bot hampir tidak pernah membeli. `
+      + `Paling banyak satu pembelian per koin per waktu selesai. Tidak ada yang pasti menang: di harga 75¢ bot harus menang 75% hanya `
+      + `untuk impas. Rem otomatis: bila 60+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di simulasi sampai pulih. `
+      + `Batas rugi harian dan target harian tetap berlaku; tidak ada jeda setelah kalah.`;
     renderRoutine();
     return;
   }
@@ -1779,16 +1779,17 @@ function renderEdge(e) {
 
 function renderRoutine() {
   const box = $("routineStats"); if (!box) return;
-  const mine = (S.assets || []).filter((a) => a.routine), lines = [], none = [], learn = {};
+  const mine = (S.assets || []).filter((a) => a.routine), lines = [], none = [], learn = [];
   for (const a of mine) {
     const r = a.routine, sim = !r.live || !!r.rest, t = sim ? r.sim : r.real;
-    if (r.live) learn[r.learn.group] = r.learn;
+    if (r.live) learn.push(r.learn);
     if (!t.bought && !r.failed) { none.push(a.label); continue; }
     lines.push(`${sim ? "🧪" : "💰"} ${a.label}: ${t.bought} beli`
-      + (t.price ? ` · ${t.wins}/${t.losses} ${smoney(t.pnl)} · impas ${pct(t.price, 0)}` : "") + (r.failed ? ` · order gagal ${r.failed}` : ""));
+      + (t.price ? ` · ${t.wins}/${t.losses}${t.draws ? "/" + t.draws + " seri" : ""} ${smoney(t.pnl)} · menang ${pct(t.rate, 0)}, impas ${pct(t.price, 0)}` : "") + (r.failed ? ` · order gagal ${r.failed}` : ""));
   }
   if (none.length) lines.push(`Belum membeli: ${none.join(", ")}`);
-  for (const l of Object.values(learn)) lines.push(`🧠 Belajar ${l.group}: ` + (l.active ? `${l.count} catatan, ikut menahan` : `${l.count}/${l.need} catatan`));
+  for (const l of learn) lines.push(`🧠 Belajar ${l.market}: ${l.count} catatan ronde · percaya model ${pct(l.model_weight, 0)}, app ${pct(1 - l.model_weight, 0)}`
+    + ` · koreksi dari ${l.bought} pembelian ${l.correction.toFixed(1)} poin`);
   box.textContent = lines.length ? ["🔁 Mode Rutin 24 jam", ...lines].join("\n") : "";
 }
 

@@ -23,7 +23,7 @@ momentum, harga terburuk dari quote). Bila kemudian di ronde yang sama selisihny
 bot MENAMBAH taruhan ukuran Kelly di sisi yang sama.
 
 "Mode Rutin" (``assess_routine``, BOT_RUTIN=ya) memakai aturan lain untuk market kripto 5m/15m/1h: taruhan
-kecil yang tetap, sering, saat harga app tertinggal dari gerakan harga. Lihat routine.py.
+kecil yang tetap, sering, saat harga app di bawah peluang gabungan model + harga app. Lihat routine.py.
 """
 
 from __future__ import annotations
@@ -125,22 +125,23 @@ class EdgeSettings:
     # Setelah target untung harian (dashboard) tercapai: berhenti beli uang asli sampai besok, atau
     # tetap jalan bila BOT_TARGET_LANJUT=ya (target hanya ditampilkan).
     target_continue: bool = False
-    # Mode Rutin (BOT_RUTIN=ya): market kripto 5m/15m/1h membeli taruhan TETAP (routine_stake) saat harga app
-    # tertinggal: harga + biaya >= routine_gap di bawah peluang model DAN harga koin sedang bergerak ke arah
-    # taruhan. Uang asli hanya untuk mode ini; saham & komoditas tetap Edge scan di simulasi. Tanpa Kelly, uji
-    # stres, jeda setelah kalah, rekor/rapor/masa uji. Diuji di 45 hari harga BTC & ETH per detik dengan 9 cara
-    # harga app terbentuk: dibanding aturan Edge scan (selisih >= 3 poin) membeli ±2,5x lebih sering dan
-    # hasilnya lebih baik di semuanya. Syarat searah yang paling menentukan: tanpa itu yang murah sering
-    # memang pantas murah. 60 detik terakhir merugi, jadi berhenti sebelum itu.
+    # Mode Rutin (BOT_RUTIN=ya): market kripto 5m/15m/1h membeli taruhan TETAP (routine_stake) saat harga app +
+    # biaya >= routine_gap di bawah peluang GABUNGAN (model dan harga app bersama-sama, lihat routine.py). Uang
+    # asli hanya untuk mode ini; saham & komoditas tetap Edge scan di simulasi. Tanpa Kelly, uji stres, jeda
+    # setelah kalah, rekor/rapor/masa uji. Diuji di 182 jam harga app ASLI (transaksi Predict.fun di blockchain,
+    # 15-25 Des), uji silang: BNB 5m untung +7,6% ±2,0 per dolar, ±107 pembelian per hari. Di BTC & ETH 5m harga
+    # app sudah pas, jadi aturan ini hampir tidak pernah membeli di sana.
     routine_mode: bool = False
     routine_stake: float = 5.0
-    routine_start: float = 240.0           # mulai membeli saat sisa <= ini; for_duration memilih per durasi
+    routine_start: float = 285.0           # mulai membeli saat sisa <= ini; for_duration memilih per durasi
     routine_start_15m: float = 600.0
     routine_start_1h: float = 600.0
-    routine_end: float = 60.0              # berhenti membeli saat sisa < ini
-    routine_prob: float = 0.70             # peluang model minimal
-    routine_gap: float = 0.05              # selisih peluang model - (harga + biaya), BOT_RUTIN_SELISIH dalam poin
-    routine_z: float = 1.0                 # gerak 5 detik ke arah taruhan, dalam simpangan baku
+    routine_end: float = 30.0              # berhenti membeli saat sisa < ini
+    routine_prob: float = 0.60             # peluang model minimal: di bawah ini harga app tidak dibaca
+    routine_gap: float = 0.05              # peluang gabungan - (harga + biaya), BOT_RUTIN_SELISIH dalam poin
+    routine_slip: float = 0.02             # order boleh terisi paling jauh segini di atas harga yang dilihat
+    routine_give: float = 0.015            # dan paling banyak segini dari routine_gap boleh habis karenanya
+    routine_spread: float = 0.10           # jarak jual-beli di app lebih lebar dari ini: harga app belum jelas
     routine_drop: float = 0.03             # peluang turun lebih dari ini sebelum order dikirim -> batal
     routine_gain_min: float = 0.20         # untung bila menang (BOT_RUTIN_UNTUNG=20-90 persen)
     routine_gain_max: float = 0.90
@@ -340,6 +341,14 @@ def with_fee(price: float, fee_bps: float | None = None) -> float:
     return min(price + 2 * rate / 10_000 * price * (1 - price), 0.999)
 
 
+def app_price(ask: float | None, bid: float | None, s: EdgeSettings) -> float | None:
+    """Harga app = tengah antara penjual termurah dan pembeli tertinggi. None bila belum jelas: salah satunya
+    tidak ada, atau jaraknya lebih dari ``routine_spread``."""
+    if ask is None or bid is None or not 0.0 < bid <= ask < 1.0 or ask - bid > s.routine_spread + 1e-9:
+        return None
+    return (ask + bid) / 2
+
+
 def precheck_routine(view: EdgeView, s: EdgeSettings) -> str | None:
     """Mode Rutin: alasan tidak perlu membaca order book (None = lanjut)."""
     if not view.official_strike:
@@ -351,12 +360,12 @@ def precheck_routine(view: EdgeView, s: EdgeSettings) -> str | None:
     return None
 
 
-def assess_routine(view: EdgeView, ask: float | None, s: EdgeSettings, fee_bps: float | None = None,
-                   learned: float | None = None) -> Assessment:
-    """Mode Rutin: beli bila harga + biaya >= ``routine_gap`` di bawah peluang model, untungnya bila menang
-    di dalam batas, dan harga koin sedang bergerak ke arah taruhan. ``learned``: peluang hasil belajar
-    (routine.py); hanya menahan, tidak pernah melonggarkan. ``limit_price`` = harga efektif (termasuk biaya
-    & slippage) termahal yang masih layak."""
+def assess_routine(view: EdgeView, ask: float | None, q: float | None, s: EdgeSettings,
+                   fee_bps: float | None = None, proven: float | None = None) -> Assessment:
+    """Mode Rutin: beli bila harga + biaya >= ``routine_gap`` di bawah peluang gabungan ``q`` dan untungnya bila
+    menang di dalam batas. ``proven``: ``q`` setelah dikoreksi hasil pembelian sendiri (routine.py); pembelian
+    yang menurut itu tidak menguntungkan ditahan. ``limit_price`` = harga efektif (termasuk biaya & slippage)
+    termahal yang masih layak."""
     early = precheck_routine(view, s)
     if early:
         return Assessment(False, early)
@@ -364,28 +373,25 @@ def assess_routine(view: EdgeView, ask: float | None, s: EdgeSettings, fee_bps: 
         return Assessment(False, f"di luar jendela beli ({s.routine_end:.0f}-{s.routine_start:.0f} dtk)")
     if ask is None:
         return Assessment(False, f"tidak ada penjual {view.side}")
+    if q is None:
+        return Assessment(False, "harga app belum jelas (jarak penjual dan pembeli terlalu lebar)")
     cost = with_fee(ask, fee_bps)
-    edge, gain = view.p_side - cost, 1 / cost - 1
+    edge, gain = q - cost, 1 / cost - 1
     price = f"harga app {ask:.0%} (+biaya {cost:.1%})"
-    if edge > s.max_edge:
-        return Assessment(False, f"{price} {edge * 100:.0f} poin di bawah model: tidak wajar, kemungkinan data "
-                                 "tertinggal", edge)
+    if view.p_side - cost > s.max_edge:
+        return Assessment(False, f"{price} {(view.p_side - cost) * 100:.0f} poin di bawah model: tidak wajar, "
+                                 "kemungkinan data tertinggal", edge)
+    if edge < s.routine_gap:
+        return Assessment(False, f"{price} belum {s.routine_gap * 100:g} poin di bawah peluang {q:.1%}", edge)
     if gain < s.routine_gain_min - 1e-9:
         return Assessment(False, f"{price}: untungnya hanya {gain:.0%} bila menang (< {s.routine_gain_min:.0%})", edge)
     if gain > s.routine_gain_max + 1e-9:
         return Assessment(False, f"{price}: terlalu murah, untung {gain:.0%} (> {s.routine_gain_max:.0%})", edge)
-    if edge < s.routine_gap:
-        return Assessment(False, f"{price} belum {s.routine_gap * 100:g} poin di bawah peluang model "
-                                 f"{view.p_side:.1%}", edge)
-    if view.momentum_z < s.routine_z:
-        return Assessment(False, f"menunggu harga bergerak ke arah {view.side} (z {view.momentum_z:+.1f}, butuh "
-                                 f"{s.routine_z:+.1f})", edge)
-    limit = min(view.p_side - s.routine_gap, 1 / (1 + s.routine_gain_min))
-    if learned is not None and cost > learned:
-        return Assessment(False, f"ditahan hasil belajar: {price} di atas peluang {learned:.1%}", edge)
-    if learned is not None:
-        limit = min(limit, learned)
-    return Assessment(True, f"{price}, model {view.p_side:.1%}, untung {gain:.0%} bila menang", edge, limit)
+    if proven is not None and proven < cost:
+        return Assessment(False, f"ditahan: dari hasil pembelian sendiri peluangnya {proven:.1%}, di bawah harga "
+                                 f"{cost:.1%}", edge)
+    limit = min(q - s.routine_gap + s.routine_give, cost + s.routine_slip, 1 / (1 + s.routine_gain_min))
+    return Assessment(True, f"{price}, peluang {q:.1%}, untung {gain:.0%} bila menang", edge, limit)
 
 
 def kelly_fraction_binary(p: float, price: float) -> float:

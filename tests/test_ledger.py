@@ -44,7 +44,7 @@ def test_ledger_pnl_and_persistence(tmp_path):
         led.add_bet(ROUND, "ATAS", 20, 21, now=ROUND)       # sisi salah
     won = led.settle_round(ROUND, strike=60000.0, final=59990.0)
     assert won[0]["status"] == "MENANG" and won[0]["pnl"] == pytest.approx(0.41)
-    lost = led.settle_round(ROUND + 300, strike=59990.0, final=59990.0)   # seri = kalah
+    lost = led.settle_round(ROUND + 300, strike=59990.0, final=59989.0)
     assert lost[0]["status"] == "KALAH" and lost[0]["pnl"] == -40
     summ = led.summary(zone_offset_minutes=420, now=ROUND + 600)
     assert summ["balance"] == pytest.approx(100 + 0.41 - 40)
@@ -58,6 +58,17 @@ def test_ledger_pnl_and_persistence(tmp_path):
     assert led2.summary(420, now=ROUND + 600)["balance"] == pytest.approx(60.41)
     assert led2.delete_bet(1) and not led2.delete_bet(99)
     assert Ledger(str(tmp_path)).summary(420, now=ROUND + 600)["balance"] == pytest.approx(60.0)
+
+
+def test_final_equal_to_target_pays_half_to_both_sides(tmp_path):
+    led = Ledger(str(tmp_path))
+    led.add_bet(ROUND, "NAIK", 5.0, 6.9, now=ROUND + 200, asset="BNB")
+    led.add_bet(ROUND, "TURUN", 5.0, 12.0, now=ROUND + 200, asset="BNB")
+    done = led.settle_round(ROUND, strike=467.3, final=467.3)
+    assert [(b["status"], b["pnl"]) for b in done] == [("SERI", -1.55), ("SERI", 1.0)]
+    assert led.summary(420, now=ROUND + 600)["draws"] == 2 and led.last_loss == 0.0 and led.last_loss_asset == {}
+    assert led.apply_official(1, 0.5) is None                 # hasil resmi sama: tidak ada koreksi
+    assert led.apply_official(2, 0.0)["bet"]["pnl"] == -5.0   # hasil resmi beda: tetap dikoreksi
 
 
 def test_ledger_stop_today(tmp_path):

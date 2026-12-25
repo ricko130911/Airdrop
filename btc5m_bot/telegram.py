@@ -263,7 +263,7 @@ class Telegram:
                  + (f" · sisa {left:.0f} dtk" if left is not None else ""),
                  f"💵 Taruhan    <code>{money(amount)}</code>",
                  f"🎯 Harga beli <code>{pct(amount / payout if payout else None)}</code>"
-                 + (f"  (model {pct(p_model)}" + (f", uji stres {pct(p_stress)}" if p_stress is not None else "")
+                 + (f"  ({'peluang' if kind == 'rutin' else 'model'} {pct(p_model)}" + (f", uji stres {pct(p_stress)}" if p_stress is not None else "")
                     + ")" if p_model is not None else "")]
         if edge is not None:
             lines.append(f"📈 Selisih    <code>{edge * 100:+.1f} poin</code>")
@@ -283,13 +283,13 @@ class Telegram:
     def fmt_result(self, bet: dict, summary: dict | None, simulated: bool = False,
                    cooldown_minutes: float | None = None, pause_asset: str | None = None,
                    target_stop: bool = True) -> str:
-        won = bet.get("status") == "MENANG"
+        won, draw = bet.get("status") == "MENANG", bet.get("status") == "SERI"
         side = str(bet.get("sisi"))
         start = int(bet.get("ronde_mulai_epoch") or 0)
         pnl = float(bet.get("pnl") or 0.0)
         amount = float(bet.get("jumlah") or 0.0)
         tag = "🧪 SIMULASI · " if simulated else ""
-        head = f"🏆 <b>{tag}MENANG!</b>" if won else f"🔴 <b>{tag}KALAH</b>"
+        head = f"🏆 <b>{tag}MENANG!</b>" if won else f"⚖️ <b>{tag}SERI</b>" if draw else f"🔴 <b>{tag}KALAH</b>"
         asset = _e(str(bet.get("aset") or "BTC").upper())
         duration = int(bet.get("durasi") or 300)
         lines = [f"{head} {self._arrow(side)} {_e(side)} · {asset} {tf_label(duration)}", LINE,
@@ -302,7 +302,10 @@ class Telegram:
             lines += [f"💵 Taruhan <code>{money(amount)}</code> → <code>{money(float(bet.get('untuk_dimenangkan') or 0))}</code>",
                       f"💰 Untung <b>{money(pnl, True)}</b> ({pnl / amount * 100:+.1f}%)" if amount else ""]
         else:
-            lines.append(f"💸 Rugi <b>{money(pnl, True)}</b>")
+            if draw:
+                lines.append(f"ℹ️ Harga akhir sama dengan target: dibayar separuh, <code>{money(amount + pnl)}</code> dari "
+                             f"taruhan <code>{money(amount)}</code>")
+            lines.append(f"{'💰 Untung' if pnl > 0 else '💸 Rugi'} <b>{money(pnl, True)}</b>")
         if summary:
             lines += [LINE] + self._account(summary)
             if not won and summary.get("stop_today"):
@@ -317,7 +320,7 @@ class Telegram:
             elif target > 0:
                 lines.append(f"🎯 Target hari ini {money(target)} · kurang {money(target - today)}\n"
                              f"<code>{progress_bar(today / target)}</code> {max(today / target, 0.0) * 100:.0f}%")
-        if not won and cooldown_minutes:
+        if not won and not draw and cooldown_minutes:
             if pause_asset:
                 lines.append(f"⏸ Jeda {cooldown_minutes:.0f} menit untuk {_e(pause_asset.upper())} saja "
                              "(taruhan kecil); market lain tetap jalan.")

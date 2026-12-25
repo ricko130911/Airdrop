@@ -1,20 +1,25 @@
-"""Mode Rutin (BOT_RUTIN=ya): taruhan kecil yang tetap, mis. $5, sesering mungkin di market kripto 5m/15m/1h.
+"""Mode Rutin (BOT_RUTIN=ya): taruhan kecil yang tetap, mis. $5, di market kripto 5m/15m/1h.
 
-Aturan belinya di ``edge.assess_routine``: harga app minimal 5 poin di bawah peluang model (termasuk biaya)
-saat harga koin sedang bergerak ke arah taruhan, artinya app tertinggal dari gerakan itu. Paling banyak satu
-pembelian per koin per waktu selesai (5m/15m/1h yang selesai bersamaan memakai harga akhir yang sama). Modul
-ini bagian yang belajar dan menjaga:
+Aturan belinya di ``edge.assess_routine``: harga app + biaya minimal 5 poin di bawah PELUANG GABUNGAN. Paling
+banyak satu pembelian per koin per waktu selesai (5m/15m/1h yang selesai bersamaan memakai harga akhir yang
+sama). Modul ini menghitung peluang itu, belajar dari hasilnya, dan menjaga:
 
-  1. BELAJAR. Tiap ronde yang lolos aturan dicatat di ``data/rutin.csv`` bersama hasilnya, dibeli atau tidak.
-     Tiap jam dihitung ulang seberapa besar model dan harga app masing-masing layak dipercaya:
-     logit(peluang) = a + b*logit(model) + c*logit(harga app), titik awal setengah-setengah. BTC dan ETH
-     (semua durasi) belajar bersama, lalu digeser oleh order uang asli yang TERISI: yang terisi cenderung
-     yang harganya sedang turun, jadi menangnya sedikit lebih jarang. Setelah MIN_FIT catatan, pembelian
-     yang harganya di atas peluang hasil belajar ditahan. Hanya menahan, tidak pernah melonggarkan.
-  2. REM. Bila hasil taruhan terakhir (semua market uang asli) jelas merugi, uang asli istirahat, aturan yang
+  1. PELUANG GABUNGAN. Harga app adalah penebak terbaik, tetapi tidak di semua market sempurna. Di BNB 5m
+     favorit menang lebih sering daripada harganya, dan model masih menambah informasi:
+         logit(q) = a + m * (logit(model) - logit(app)) + s * logit(app)
+     m = seberapa jauh ikut model saat berbeda dari app; s > 1 = favorit terlalu murah di app. Titik awalnya
+     (``START``) dari 182 jam transaksi asli Predict.fun di blockchain (15-25 Des 2026), per market.
+  2. BELAJAR DARI SEMUA RONDE. Di sisa waktu tertentu (``MARKS``) model, harga app dan hasil akhirnya dicatat
+     di ``data/celah.csv``, dibeli atau tidak. Tiap jam bobot tiap market dihitung ulang dari catatannya; data
+     lama pelan-pelan dilupakan. Bila celahnya menutup, bot berhenti membeli sendiri; bila celah baru muncul
+     di market lain, market itu mulai membeli (uang asli tetap hanya market di BOT_EDGE_NYATA_ASET).
+  3. BELAJAR DARI PEMBELIAN SENDIRI. Bot memilih saat peluangnya terlihat paling bagus, dan di saat seperti itu
+     hitungannya sedikit terlalu optimis (di uji: dikira 79%, menang 76%). Geseran ini mulai dari hasil uji
+     lalu mengikuti pembelian yang terisi; pembelian yang jadinya tidak menguntungkan ditahan.
+  4. REM. Bila hasil taruhan terakhir (semua market uang asli) jelas merugi, uang asli istirahat, aturan yang
      sama lanjut di simulasi, dan uang asli jalan lagi sendiri setelah hasilnya pulih.
-  3. ADU ATURAN. Dicatat juga, tanpa uang, apa hasilnya bila aturannya lain (selisih 4 atau 7 poin, tanpa
-     syarat searah, atau aturan simulasi yang lama).
+  5. ADU ATURAN. Dicatat juga, tanpa uang, apa hasilnya bila aturannya lain (selisih 4 atau 7 poin, tanpa
+     belajar, atau aturan lama: harga koin searah).
 """
 
 from __future__ import annotations
@@ -26,28 +31,37 @@ import threading
 import time
 from dataclasses import dataclass, replace
 
-from .edge import EdgeSettings, EdgeView, assess, assess_routine, with_fee
-from .learning import HALF_LIFE, PRIOR_SD, START, expit, fit, logit
-from .ledger import OPEN, result_key
+from .edge import EdgeSettings, EdgeView, assess_routine, with_fee
+from .learning import HALF_LIFE, expit, fit, logit
+from .ledger import DRAW, OPEN, WIN
 from .rounds import DURATIONS, tf_of
 
-SOURCE = "edge-rutin"                    # semua taruhan Mode Rutin di buku taruhan (juga aturan $2 25-26 Des)
-RULE_SOURCE = "edge-rutin-searah"        # aturan yang dipakai sekarang (simulasi: "simulasi-edge-rutin-searah")
-FIELDS = ["waktu", "ronde", "aset", "sisi", "sisa_detik", "p_model", "harga", "p_akhir", "belajar", "lolos",
-          "beli", "menang"]
-HIT, ORDER = "aturan", "order"           # kolom belajar: saat pertama lolos aturan; saat membeli
-MAIN = ("BTC", "ETH")                    # belajar bersama; koin lain belajar dari catatannya sendiri
-MIN_FIT = 200                            # catatan sebelum hasil belajar ikut menahan
-REAL_SD = (0.3, 0.1, 0.1)                # pergeseran order terisi dari hasil semua catatan (terutama a)
+FILE = "celah.csv"                       # catatan di folder data (rutin.csv = aturan sebelumnya, tidak dipakai lagi)
+SOURCE = "edge-rutin"                    # semua taruhan Mode Rutin di buku taruhan (juga aturan-aturan sebelumnya)
+RULE_SOURCE = "edge-rutin-celah"         # aturan yang dipakai sekarang (simulasi: "simulasi-edge-rutin-celah")
+FIELDS = ["waktu", "ronde", "market", "sisi", "sisa_detik", "p_model", "harga", "app", "p_gabungan", "belajar",
+          "lolos", "beli", "hasil"]
+REF, ORDER = "acuan", "order"            # kolom belajar: catatan di MARKS; saat membeli
+TIE = "SERI"                             # harga akhir = target: kedua sisi dibayar separuh
+MARKS = (540.0, 360.0, 240.0, 180.0, 120.0, 60.0)      # sisa detik saat ronde dicatat untuk belajar
+MARK_LATE = 10.0                         # paling lambat segini setelahnya
+NOTE_WEIGHT = 0.6                        # catatan di ronde yang sama saling terkait: tidak dihitung penuh
+# Bobot awal (a, m, s) per market. Yang tidak disebut: harga app dianggap sudah pas.
+FAIR = (0.0, 0.0, 1.0)
+START = {"BNB": (0.0, 0.35, 1.30), "BNB 15m": (0.0, 0.40, 1.35), "BNB 1h": (0.0, 0.35, 1.30),
+         "ETH": (0.0, 0.05, 1.05), "ETH 15m": (0.0, 0.20, 1.05), "ETH 1h": (0.0, 0.10, 1.0)}
+START_SD = {300: (0.05, 0.10, 0.05)}     # ketelitian titik awal (simpangan baku) = laju belajar, per durasi
+OTHER_SD = (0.12, 0.20, 0.15)
+SHIFT, SHIFT_SD = -0.18, 0.10            # geseran awal dari pembelian sendiri (logit): 79% -> 76%
 REFIT_EVERY = 3600.0
-KEEP, FILE_MAX = 40_000, 80_000
+KEEP, FILE_MAX = 60_000, 120_000
 PENDING_MAX = 2 * 3600.0
 # Rem: 150 taruhan terakhir (maks 4 hari, minimal 60). Rugi sejauh 1,5 simpangan baku dari impas -> istirahat.
 BRAKE_WINDOW, BRAKE_LAST, BRAKE_MIN = 4 * 86400.0, 150, 60
 REST_Z, RESUME_Z = -1.5, -0.8
-# Adu aturan: tanda di kolom lolos -> nama di laporan. "" = aturan yang dipakai tanpa hasil belajar (HIT).
-TRIALS = {"pakai": "dipakai", "": "tanpa belajar", "4": "beda 4 poin", "7": "beda 7 poin",
-          "diam": "tanpa searah", "sim": "simulasi lama"}
+# Adu aturan: tanda di kolom lolos -> nama di laporan.
+TRIALS = {"pakai": "dipakai", "awal": "tanpa belajar", "4": "beda 4 poin", "7": "beda 7 poin",
+          "lama": "aturan lama"}
 
 
 def market_key(asset: str, seconds: int) -> str:
@@ -61,19 +75,56 @@ def split_key(key: str) -> tuple[str, int]:
     return coin, DURATIONS.get(tf, 300)
 
 
-def group_of(key: str) -> str:
-    """Kelompok belajar satu market."""
-    coin = split_key(key)[0]
-    return "+".join(MAIN) if coin in MAIN else coin
+def label_of(key: str) -> str:
+    """Nama market untuk ditampilkan: "BTC" -> "BTC 5m"."""
+    coin, seconds = split_key(key)
+    return f"{coin} {tf_of(seconds)}"
 
 
-def trial_marks(view: EdgeView, ask: float, s: EdgeSettings, fee_bps: float | None, bought: bool) -> set[str]:
-    """Aturan mana saja yang akan membeli saat ini. ``bought``: aturan yang dipakai (dengan hasil belajar)."""
-    other = {"4": replace(s, routine_gap=0.04), "7": replace(s, routine_gap=0.07),
-             "diam": replace(s, routine_z=-math.inf)}
-    marks = {name for name, rule in other.items() if assess_routine(view, ask, rule, fee_bps).ok}
-    if assess(view, ask, s).ok:
-        marks.add("sim")
+def _inputs(p: float, app: float) -> tuple[float, float]:
+    """(logit model - logit app, logit app), dibatasi di 2-98% dan 3-97% supaya satu ronde tidak menentukan."""
+    x = logit(min(max(app, 0.03), 0.97))
+    return logit(min(max(p, 0.02), 0.98)) - x, x
+
+
+def blend(weights: tuple, p: float, app: float) -> float:
+    """Peluang gabungan dari peluang model ``p`` dan harga app ``app``."""
+    a, m, s = weights
+    gap, x = _inputs(p, app)
+    return expit(a + m * gap + s * x)
+
+
+def fit_shift(points: list[tuple[float, float, float]]) -> float:
+    """Geseran peluang (logit) dari pembelian sendiri. ``points``: (logit peluang, hasil 0-1, bobot)."""
+    d, prec = SHIFT, 1.0 / (SHIFT_SD * SHIFT_SD)
+    for _ in range(25):
+        grad, hess = prec * (SHIFT - d), prec
+        for x, y, w in points:
+            q = expit(x + d)
+            grad += w * (y - q)
+            hess += w * q * (1.0 - q)
+        d += grad / hess
+        if abs(grad / hess) < 1e-6:
+            break
+    return d
+
+
+def _old_rule(view: EdgeView, ask: float, s: EdgeSettings, fee_bps: float | None) -> bool:
+    """Aturan 25 Des ("searah"): harga 5 poin di bawah peluang MODEL saat harga koin bergerak ke arah taruhan."""
+    cost = with_fee(ask, fee_bps)
+    return (view.p_side >= 0.70 and 0.05 <= view.p_side - cost <= s.max_edge and view.momentum_z >= 1.0
+            and s.routine_gain_min <= 1 / cost - 1 <= s.routine_gain_max
+            and 60.0 <= view.left <= min(s.routine_start, 240.0 if s.routine_start < 300.0 else 600.0))
+
+
+def trial_marks(view: EdgeView, ask: float, app: float, q: float, market: str, s: EdgeSettings,
+                fee_bps: float | None, bought: bool) -> set[str]:
+    """Aturan mana saja yang akan membeli saat ini. ``bought``: aturan yang dipakai."""
+    first = blend(START.get(market, FAIR), view.p_side, app)
+    marks = {name for name, prob, rule in (("4", q, replace(s, routine_gap=0.04)), ("7", q, replace(s, routine_gap=0.07)),
+                                           ("awal", first, s)) if assess_routine(view, ask, prob, rule, fee_bps).ok}
+    if _old_rule(view, ask, s, fee_bps):
+        marks.add("lama")
     return marks | ({"pakai"} if bought else set())
 
 
@@ -83,30 +134,32 @@ def _marks(text: str) -> tuple[str, ...]:
 
 @dataclass(slots=True)
 class Row:
-    """Satu saat yang dicatat di satu ronde, dan hasil rondenya (``won`` None = belum selesai)."""
+    """Satu saat yang dicatat di satu ronde, dan hasil rondenya (``won``: 1 menang, 0 kalah, 0,5 seri; None =
+    belum selesai)."""
     time: float
     start: int
-    asset: str                       # market, lihat ``market_key``
+    market: str                      # lihat ``market_key``
     side: str
     left: float
     p: float                         # peluang model
-    ask: float                       # harga app
-    q: float                         # peluang hasil belajar saat itu (0 = belum ada)
-    learn: tuple[str, ...] = ()      # HIT / ORDER
-    passed: tuple[str, ...] = ()     # aturan lain yang pertama lolos di saat ini (kunci TRIALS)
+    ask: float                       # harga jual termurah
+    app: float                       # harga app (tengah penjual & pembeli)
+    q: float                         # peluang gabungan saat itu
+    learn: str = ""                  # REF / ORDER
+    passed: tuple[str, ...] = ()     # aturan yang pertama lolos di saat ini (kunci TRIALS)
     buy: str = ""                    # "" | asli | simulasi | gagal
-    won: bool | None = None
+    won: float | None = None
 
     def to_csv(self) -> dict:
-        return dict(zip(FIELDS, (f"{self.time:.0f}", self.start, self.asset, self.side, f"{self.left:.0f}",
-                                 f"{self.p:.4f}", f"{self.ask:.4f}", f"{self.q:.4f}",
-                                 ";".join(self.learn), ";".join(self.passed), self.buy, int(bool(self.won)))))
+        return dict(zip(FIELDS, (f"{self.time:.0f}", self.start, self.market, self.side, f"{self.left:.0f}",
+                                 f"{self.p:.4f}", f"{self.ask:.4f}", f"{self.app:.4f}", f"{self.q:.4f}", self.learn,
+                                 ";".join(self.passed), self.buy, f"{self.won or 0.0:g}")))
 
     @classmethod
     def from_csv(cls, r: dict) -> "Row":
-        return cls(float(r["waktu"]), int(r["ronde"]), r["aset"], r["sisi"], float(r["sisa_detik"]),
-                   float(r["p_model"]), float(r["harga"]), float(r["p_akhir"]), _marks(r["belajar"]),
-                   _marks(r["lolos"]), r["beli"], {"0": False, "1": True}[r["menang"]])
+        return cls(float(r["waktu"]), int(r["ronde"]), r["market"], r["sisi"], float(r["sisa_detik"]),
+                   float(r["p_model"]), float(r["harga"]), float(r["app"]), float(r["p_gabungan"]), r["belajar"],
+                   _marks(r["lolos"]), r["beli"], {"0": 0.0, "0.5": 0.5, "1": 1.0}[r["hasil"]])
 
 
 class RoutineBook:
@@ -119,8 +172,9 @@ class RoutineBook:
         self.shot_lock = threading.Lock()        # simulasi: satu pembelian per koin per waktu selesai
         self.rows: list[Row] = []
         self.pending: dict[tuple[str, int], list[Row]] = {}
-        self.params: dict[str, tuple] = {}       # "BTC+ETH" / "BTC+ETH:asli" / "BNB" -> (a, b, c)
-        self.count: dict[str, int] = {}          # catatan belajar tiap kelompok
+        self.weights: dict[str, tuple] = {}      # market -> (a, m, s) hasil belajar
+        self.shifts: dict[str, float] = {}       # market -> geseran dari pembelian sendiri
+        self.count: dict[str, list[int]] = {}    # market -> [catatan ronde, pembelian]
         self.version = 0
         self.last_fit = 0.0
         self._fitting = False
@@ -159,44 +213,48 @@ class RoutineBook:
             writer.writerows(r.to_csv() for r in rows)
 
     # ------------------------------------------------------------------ dipakai engine
-    def prob(self, market: str, p: float, ask: float, real: bool = False) -> float | None:
-        """Peluang hasil belajar (None = belum cukup catatan). ``real``: ikut belajar dari order yang terisi."""
-        group = group_of(market)
-        found = (self.params.get(f"{group}:asli") if real else None) or self.params.get(group)
-        if found is None:
-            return None
-        a, b, c = found
-        return expit(a + b * logit(p) + c * logit(ask))
+    def prob(self, market: str, p: float, app: float) -> float:
+        """Peluang gabungan: model + harga app, dengan bobot terbaru market ini."""
+        return blend(self.weights.get(market) or START.get(market, FAIR), p, app)
 
-    def state(self, group: str = "+".join(MAIN)) -> dict:
-        """Kemajuan belajar satu kelompok. ``market_weight``: porsi kepercayaan ke harga app."""
-        found = self.params.get(f"{group}:asli") or self.params.get(group)
-        b, c = (max(x, 0.0) for x in found[1:]) if found else (0.0, 0.0)
-        return {"group": group, "count": self.count.get(group, 0), "need": MIN_FIT, "active": found is not None,
-                "market_weight": c / (b + c) if b + c > 0 else None}
+    def proven(self, market: str, q: float) -> float:
+        """``q`` setelah dikoreksi hasil pembelian sendiri di market ini."""
+        return expit(logit(q) + self.shifts.get(market, SHIFT))
 
-    def see(self, market: str, start: int, side: str, left: float, p: float, ask: float, q: float | None,
-            hit: bool, passed: set[str], now: float) -> None:
-        """Catat saat ini bila ada aturan yang baru pertama kali lolos di ronde ini. ``hit``: aturan yang
-        dipakai, sebelum hasil belajar menahannya."""
+    def state(self, market: str) -> dict:
+        """Apa yang sudah dipelajari di satu market. ``model_weight``: porsi kepercayaan ke model (sisanya harga
+        app); ``correction``: koreksi dari pembelian sendiri di peluang 79%, dalam poin persen."""
+        _, m, s = self.weights.get(market) or START.get(market, FAIR)
+        model, app = max(m, 0.0), max(s - m, 0.0)
+        notes, bought = self.count.get(market, (0, 0))
+        return {"market": label_of(market), "count": notes, "bought": bought,
+                "model_weight": model / (model + app) if model + app > 0 else 0.0,
+                "correction": round((self.proven(market, 0.79) - 0.79) * 100, 1)}
+
+    def see(self, market: str, start: int, side: str, left: float, p: float, ask: float, app: float, q: float,
+            passed: set[str], now: float) -> None:
+        """Dipanggil tiap harga app dibaca. Dicatat bila sudah waktunya (``MARKS``) atau ada aturan yang baru
+        pertama kali lolos di ronde ini."""
+        mark = next((m for m in MARKS if m - MARK_LATE < left <= m), None)
         with self.lock:
             rows = self.pending.get((market, start), [])
-            learn = (HIT,) if hit and not any(HIT in r.learn for r in rows) else ()
+            ref = mark is not None and not any(r.learn == REF and r.left > mark - MARK_LATE and r.left <= mark
+                                               for r in rows)
             passed = passed - {t for r in rows for t in r.passed}
-            if learn or passed:
+            if ref or passed:
                 self.pending.setdefault((market, start), []).append(
-                    Row(now, start, market, side, left, p, ask, q or 0.0, learn, tuple(sorted(passed))))
+                    Row(now, start, market, side, left, p, ask, app, q, REF if ref else "", tuple(sorted(passed))))
 
-    def order(self, market: str, start: int, side: str, left: float, p: float, ask: float, q: float | None,
+    def order(self, market: str, start: int, side: str, left: float, p: float, ask: float, app: float, q: float,
               kind: str, now: float) -> Row:
         """Catat pembelian ("asli" / "simulasi"). Ordernya ternyata gagal: ubah ``buy`` menjadi "gagal"."""
-        row = Row(now, start, market, side, left, p, ask, q or 0.0, (ORDER,), buy=kind)
+        row = Row(now, start, market, side, left, p, ask, app, q, ORDER, buy=kind)
         with self.lock:
             self.pending.setdefault((market, start), []).append(row)
         return row
 
     def settle(self, market: str, start: int, winner: str | None, now: float) -> None:
-        """Ronde selesai. ``winner`` None = hasil tidak pasti (seri): catatan dibuang."""
+        """Ronde selesai. ``winner``: NAIK / TURUN / SERI; None = hasilnya tidak pasti, catatan dibuang."""
         with self.lock:
             rows = self.pending.pop((market, start), [])
             for old in [k for k in self.pending if k[1] < now - PENDING_MAX]:
@@ -204,9 +262,8 @@ class RoutineBook:
             if not rows or winner is None:
                 return
             for r in rows:
-                r.won = r.side == winner
-                if HIT in r.learn:                       # dihitung ulang tepat saat belajar
-                    self.count[group_of(market)] = self.count.get(group_of(market), 0) + 1
+                r.won = 0.5 if winner == TIE else float(r.side == winner)
+                self._tick(r)                            # dihitung ulang tepat saat belajar
             self.rows = (self.rows + rows)[-KEEP:]
             self.version += 1
             self._append(rows)
@@ -214,6 +271,13 @@ class RoutineBook:
                 return
             self._fitting = True
         threading.Thread(target=self._refit_job, args=(now,), name="belajar-rutin", daemon=True).start()
+
+    def _tick(self, r: Row) -> None:
+        n = self.count.setdefault(r.market, [0, 0])
+        if r.learn == REF:
+            n[0] += 1
+        elif r.learn == ORDER and r.buy != "gagal":
+            n[1] += 1
 
     def _refit_job(self, now: float) -> None:
         try:
@@ -226,26 +290,22 @@ class RoutineBook:
         now = now if now is not None else time.time()
         with self.lock:
             rows = list(self.rows)
-        seen: dict[str, list] = {}
-        filled: dict[str, list] = {}
+        notes: dict[str, list] = {}
+        bought: dict[str, list] = {}
         for r in rows:
-            group = group_of(r.asset)
-            point = (logit(r.p), logit(r.ask), 1.0 if r.won else 0.0,
-                     0.5 ** (max(now - r.time, 0.0) / HALF_LIFE))
-            if HIT in r.learn:
-                seen.setdefault(group, []).append(point)
-            elif ORDER in r.learn and r.buy == "asli":
-                filled.setdefault(group, []).append(point)
-        params: dict[str, tuple] = {}
-        for group, points in seen.items():
-            if len(points) < MIN_FIT:
-                continue
-            params[group] = fit(points, START, PRIOR_SD)
-            if group in filled:
-                params[f"{group}:asli"] = fit(filled[group], params[group], REAL_SD)
+            age = 0.5 ** (max(now - r.time, 0.0) / HALF_LIFE)
+            if r.learn == REF:
+                notes.setdefault(r.market, []).append((*_inputs(r.p, r.app), r.won, NOTE_WEIGHT * age))
+            elif r.learn == ORDER and r.buy != "gagal":
+                bought.setdefault(r.market, []).append((logit(r.q), r.won, age))
+        weights = {market: fit(points, START.get(market, FAIR), START_SD.get(split_key(market)[1], OTHER_SD))
+                   for market, points in notes.items()}
+        shifts = {market: fit_shift(points) for market, points in bought.items()}
         with self.lock:
-            self.params, self.last_fit = params, now
-            self.count = {group: len(points) for group, points in seen.items()}
+            self.weights, self.shifts, self.last_fit = weights, shifts, now
+            self.count = {}
+            for r in self.rows:
+                self._tick(r)
             self.version += 1
 
     def since(self, when: float) -> list[Row]:
@@ -257,7 +317,7 @@ class RoutineBook:
         """Jumlah order uang asli yang gagal di ronde yang mulai dalam [since, until)."""
         with self.lock:
             return sum(1 for r in self.rows if r.buy == "gagal" and since <= r.start < until
-                       and market in ("", r.asset))
+                       and market in ("", r.market))
 
 
 # ---------------------------------------------------------------------------------- rem & ringkasan
@@ -266,7 +326,7 @@ def is_routine(bet: dict) -> bool:
 
 
 def is_rule(bet: dict) -> bool:
-    """Taruhan aturan yang dipakai sekarang (bukan aturan $2 sebelumnya)."""
+    """Taruhan aturan yang dipakai sekarang (bukan aturan-aturan Mode Rutin sebelumnya)."""
     return RULE_SOURCE in str(bet.get("sumber") or "")
 
 
@@ -289,17 +349,24 @@ def brake(bets: list[dict]) -> str:
     if gain > (RESUME_Z if is_sim(bets[-1]) else REST_Z) * spread:
         return ""
     t = tally(done)
-    return (f"rem otomatis: {len(done)} taruhan terakhir {t['wins']}/{t['losses']} ({_money(t['pnl'])}) -> uang asli "
+    return (f"rem otomatis: {len(done)} taruhan terakhir {score(t)} ({_money(t['pnl'])}) -> uang asli "
             "istirahat, dicoba di simulasi sampai hasilnya pulih")
 
 
 def tally(bets: list[dict]) -> dict:
-    """Jumlah, menang/kalah, untung/rugi dan harga beli rata-rata (= % menang untuk impas)."""
+    """Jumlah, menang/kalah/seri, untung/rugi. ``rate``: % menang (seri dihitung setengah); ``price``: harga beli
+    rata-rata = % menang untuk impas."""
     done = [b for b in bets if b["status"] != OPEN]
-    wins = sum(1 for b in done if result_key(b) == "wins")
+    wins, draws = (sum(1 for b in done if b["status"] == status) for status in (WIN, DRAW))
     staked, paid = sum(b["jumlah"] for b in done), sum(b["untuk_dimenangkan"] for b in done)
-    return {"bought": len(bets), "wins": wins, "losses": len(done) - wins,
+    return {"bought": len(bets), "wins": wins, "draws": draws, "losses": len(done) - wins - draws,
+            "rate": (wins + draws / 2) / len(done) if done else None,
             "pnl": round(sum(b["pnl"] for b in done), 2), "price": staked / paid if paid else None}
+
+
+def score(t: dict) -> str:
+    """"7/2", atau "7/2/1" bila ada yang seri."""
+    return f"{t['wins']}/{t['losses']}" + (f"/{t['draws']}" if t["draws"] else "")
 
 
 def trial_table(rows: list[Row], stake: float) -> list[dict]:
@@ -309,12 +376,13 @@ def trial_table(rows: list[Row], stake: float) -> list[dict]:
     for at in TRIALS:
         hits: dict[tuple, Row] = {}
         for r in rows:
-            if (HIT in r.learn if at == "" else at in r.passed):
-                coin, seconds = split_key(r.asset)
+            if at in r.passed:
+                coin, seconds = split_key(r.market)
                 hits.setdefault((coin, r.start + seconds), r)
         costs = [(with_fee(r.ask), r.won) for r in hits.values()]
-        out.append({"at": at, "rounds": len(costs), "wins": sum(1 for _, won in costs if won),
-                    "pnl": round(sum(stake / c - stake if won else -stake for c, won in costs), 2),
+        out.append({"at": at, "rounds": len(costs),
+                    "rate": sum(won for _, won in costs) / len(costs) if costs else None,
+                    "pnl": round(sum(stake / c * won - stake for c, won in costs), 2),
                     "price": len(costs) / sum(1 / c for c, _ in costs) if costs else None})
     return out
 
@@ -322,24 +390,22 @@ def trial_table(rows: list[Row], stake: float) -> list[dict]:
 def routine_report(book: RoutineBook, real: list[dict], sim: list[dict], now: float, hours: float, stake: float,
                    live: list[str], rest: str = "") -> dict:
     """Hasil Mode Rutin semua market selama ``hours`` terakhir (0 = semua). ``real``/``sim``: taruhan Mode Rutin
-    di buku uang asli / simulasi; ``live``: koin yang memakai uang asli."""
+    di buku uang asli / simulasi; ``live``: market (``market_key``) yang memakai uang asli."""
     since = now - hours * 3600 if hours > 0 else 0.0
     rows = book.since(since)
     real, sim = ([b for b in bets if b["waktu"] >= since] for bets in (real, sim))
     markets: dict[tuple, list[dict]] = {}
     for b in real + sim:
         if is_rule(b):
-            markets.setdefault((b["aset"], int(b.get("durasi") or 300), is_sim(b)), []).append(b)
-    rank = {coin: i for i, coin in enumerate((*MAIN, "BNB"))}
-    order = sorted(markets, key=lambda k: (k[2], rank.get(k[0], len(rank)), k))
-    coins = live or list(MAIN)
+            markets.setdefault((is_sim(b), b["aset"], int(b.get("durasi") or 300)), []).append(b)
+    show = live or [market_key("BNB", 300)]
     return {
-        "hours": hours, "live": live, "rest": rest, "stake": stake,
+        "hours": hours, "live": [label_of(k) for k in live], "rest": rest, "stake": stake,
         "real": tally([b for b in real if is_rule(b)]), "sim": tally([b for b in sim if is_rule(b)]),
         "old": tally([b for b in real if not is_rule(b)]), "failed": book.failed(since),
-        "markets": [{"label": f"{a} {tf_of(d)}", "sim": s, **tally(markets[a, d, s])} for a, d, s in order],
-        "coins": coins, "trials": trial_table([r for r in rows if split_key(r.asset)[0] in coins], stake),
-        "learn": [book.state(g) for g in dict.fromkeys(group_of(c) for c in coins)],
+        "markets": [{"label": f"{a} {tf_of(d)}", "sim": s, **tally(markets[s, a, d])} for s, a, d in sorted(markets)],
+        "show": [label_of(k) for k in show], "trials": trial_table([r for r in rows if r.market in show], stake),
+        "learn": [book.state(k) for k in show],
     }
 
 
@@ -347,13 +413,11 @@ def _money(v: float) -> str:
     return f"{'−' if v < 0 else '+'}${abs(v):,.2f}"
 
 
-def learn_text(state: dict) -> str:
-    """Kemajuan belajar satu kelompok, untuk laporan & dashboard."""
-    if not state["active"]:
-        return f"{state['count']}/{state['need']} catatan"
-    weight = state["market_weight"]
-    return f"{state['count']} catatan, ikut menahan" + (
-        f" (percaya model {1 - weight:.0%}, app {weight:.0%})" if weight is not None else "")
+def learn_text(state: dict) -> list[str]:
+    """Apa yang sudah dipelajari di satu market, untuk laporan & btc5m-live."""
+    return [f"{state['count']} catatan ronde",
+            f"percaya model {state['model_weight']:.0%}, app {1 - state['model_weight']:.0%}",
+            f"koreksi dari {state['bought']} pembelian: {state['correction']:+.1f} poin"]
 
 
 def format_routine(r: dict, when: str) -> str:
@@ -363,10 +427,11 @@ def format_routine(r: dict, when: str) -> str:
         if not t["bought"] and name != "💰 UANG ASLI":
             continue
         lines += ["", f"{name}: {t['bought']} pembelian"]
-        done = t["wins"] + t["losses"]
+        done = t["wins"] + t["losses"] + t["draws"]
         if done:
-            lines += [f"  {t['wins']} menang / {t['losses']} kalah · {_money(t['pnl'])}",
-                      f"  menang {t['wins'] / done:.0%} · impas di {t['price']:.0%}"]
+            lines += [f"  {t['wins']} menang / {t['losses']} kalah" + (f" / {t['draws']} seri" if t["draws"] else ""),
+                      f"  hasil {_money(t['pnl'])}",
+                      f"  menang {t['rate']:.0%}{' (seri = ½)' if t['draws'] else ''} · impas di {t['price']:.0%}"]
         if name != "💰 UANG ASLI":
             continue
         if done < t["bought"]:
@@ -374,26 +439,21 @@ def format_routine(r: dict, when: str) -> str:
         if r["failed"]:
             lines.append(f"  order gagal {r['failed']} (uang tidak terpakai)")
         if r["old"]["bought"]:
-            old = r["old"]
-            lines.append(f"  aturan $2 lama: {old['wins']}/{old['losses']} · {_money(old['pnl'])}")
+            lines.append(f"  aturan lama: {score(r['old'])} · {_money(r['old']['pnl'])}")
         if r["rest"]:
             lines.append("  ⏸ rem otomatis: uang asli istirahat")
-        if not r["live"]:
-            lines.append("  tidak dipakai (BOT_EDGE_NYATA=tidak)")
+        lines.append(f"  dipakai di: {', '.join(r['live'])}" if r["live"] else "  tidak dipakai (BOT_EDGE_NYATA=tidak)")
     if r["markets"]:
-        lines += ["", "Per market (menang/kalah):"]
+        lines += ["", "Per market (menang/kalah/seri):"]
         for m in r["markets"]:
-            wl = f"{m['wins']}/{m['losses']}"
-            lines.append(f"  {'🧪' if m['sim'] else '💰'} {m['label']:<8} {wl:>7}  {_money(m['pnl']):>9}")
+            lines.append(f"  {'🧪' if m['sim'] else '💰'} {m['label']:<8} {score(m):>9}  {_money(m['pnl']):>9}")
     for state in r["learn"]:
-        text = learn_text(state) if state["active"] else f"{learn_text(state)} (ikut menahan setelah {state['need']})"
-        lines += ["", f"Belajar {state['group']}:", *("  " + part for part in text.replace(" (", "\n(").split("\n"))]
+        lines += ["", f"🧠 Belajar {state['market']}:", *("  " + part for part in learn_text(state))]
     if any(t["rounds"] for t in r["trials"]):
-        lines += ["", f"Adu aturan {'+'.join(r['coins'])} (tanpa uang, ${r['stake']:g}):",
+        lines += ["", f"Adu aturan {'+'.join(r['show'])} (tanpa uang, ${r['stake']:g}):",
                   "  aturan         beli menang impas    hasil"]
         for t in r["trials"]:
-            won = f"{t['wins'] / t['rounds']:.0%}" if t["rounds"] else "–"
-            price = f"{t['price']:.0%}" if t["rounds"] else "–"
+            won, price = (f"{v:.0%}" if v is not None else "–" for v in (t["rate"], t["price"]))
             name = TRIALS[t["at"]] + (" ◀" if t["at"] == "pakai" else "")
             lines.append(f"  {name:<13}{t['rounds']:>6} {won:>6} {price:>5} {_money(t['pnl']):>8}")
     return "\n".join(lines)

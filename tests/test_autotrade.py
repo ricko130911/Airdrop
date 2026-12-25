@@ -34,6 +34,7 @@ class FakePrediction:
         self.orders = []
         self.quotes = []           # slippageBps tiap quote
         self.history_status = "FILLED"
+        self.spread = 0.02         # jarak penjual termurah - pembeli tertinggi
         self.min_fill_slip = 0     # quote ditolak "lacks liquidity" bila slippageBps < nilai ini
         self.resolved = {}         # topik -> {"Up": (winner, price), "Down": (...)} setelah market selesai
         self.settled = []          # posisi selesai (position/settled-history)
@@ -94,7 +95,8 @@ class FakePrediction:
             shares = self.liquidity / self.price
             return {"tokenId": query["tokenId"], "asks": [
                 {"price": f"{self.price:.3f}", "size": f"{shares:.4f}"},
-                {"price": "0.999", "size": "500"}]}          # di atas batas: tidak dihitung
+                {"price": "0.999", "size": "500"}],          # di atas batas: tidak dihitung
+                "bids": [{"price": f"{self.price - self.spread:.3f}", "size": "50"}, {"price": "0.010", "size": "900"}]}
         if path == f"{P}/trade/get-quote":
             if self.liquidity is not None and Decimal(query["amountIn"]) / WEI > Decimal(str(self.liquidity)):
                 return ("ERR", -9000, "The market lacks enough liquidity for this trade. "
@@ -442,6 +444,9 @@ def test_book_price_formats():
     sm = summarize_book(book, 0.99)
     assert sm["best_ask"] == pytest.approx(0.985) and sm["best_ask_raw"] == "98.5"
     assert sm["depth_le"] == pytest.approx(19.7) and sm["depth_all"] == pytest.approx(29.66)
+    assert sm["best_bid"] is None                                     # tidak ada pembeli
+    bids = [{"price": "0.95", "size": "5"}, {"price": "0.97", "size": "3"}, {"price": "0.98", "size": "0"}, {"price": "x"}]
+    assert summarize_book({**book, "bids": bids}, 0.99)["best_bid"] == pytest.approx(0.97)
 
 
 def test_skip_reason_shows_best_ask(fake_api):

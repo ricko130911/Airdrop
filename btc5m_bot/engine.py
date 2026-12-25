@@ -19,8 +19,8 @@ from typing import Callable
 from .binance import BinanceError, BinanceRest, PriceFeed
 from .clock import ServerClock
 from .config import Settings
-from .edge import (EdgeSettings, EdgeView, assess, assess_certain, assess_routine, assess_small, kelly_stake,
-                   precheck, precheck_routine, sure_cap, with_fee)
+from .edge import (EdgeSettings, EdgeView, app_price, assess, assess_certain, assess_routine, assess_small,
+                   kelly_stake, precheck, precheck_routine, sure_cap, with_fee)
 from .ledger import OPEN, TRIAL_PREFIX, Ledger, is_small, suggest_stake
 from .official import bet_end
 from .orderlog import OrderLog
@@ -32,7 +32,7 @@ except Exception:  # pragma: no cover
 from .model import MinuteVol, PriceHistory, VolEstimator, calibrated_sigma, expected_move_usd, prob_up
 from .notify import Notifier
 from .rounds import round_bounds, tf_label, tf_of
-from .routine import (BRAKE_WINDOW, RULE_SOURCE, RoutineBook, brake, group_of, is_routine, market_key, tally,
+from .routine import (BRAKE_WINDOW, RULE_SOURCE, TIE, RoutineBook, brake, is_routine, market_key, tally,
                       trial_marks)
 from .strategy import NAIK, TEMBAK, TURUN, Decision, decide, fmt_prob
 
@@ -771,7 +771,7 @@ class BotEngine:
                          for ledger in (self.ledger, self.sim_ledger))
             self._routine_info = (key, {"live": live, "hours": hours, "real": real, "sim": sim,
                                         "failed": self.routine.failed(since, market=market),
-                                        "learn": self.routine.state(group_of(market))})
+                                        "learn": self.routine.state(market)})
         return {**self._routine_info[1], "rest": self.routine_rest() if live else ""}
 
     def mode_note(self) -> str:
@@ -1159,27 +1159,27 @@ class BotEngine:
         view, left = self.edge_view, rs.end - self.clock.now()
         if view is None or view.round_start != rs.start or view.side != side:
             return stop("arah berganti saat membaca harga app")
-        ask = summarize_book(raw_book, 1.0)["best_ask"]
+        book = summarize_book(raw_book, 1.0)
+        ask, app = book["best_ask"], app_price(book["best_ask"], book["best_bid"], e)
         ask = ask if ask is not None and 0.0 < ask < 1.0 else None
         market, real, fee = market_key(self.asset, self.cfg.round_seconds), mode == "nyata", rm.fee_rate_bps
-        learned = self.routine.prob(market, view.p_side, ask, real) if ask is not None else None
-        verdict = assess_routine(view, ask, e, fee, learned)
-        if ask is not None:
-            now = self.clock.now()
-            self.routine.see(market, rs.start, side, left, view.p_side, ask, learned,
-                             assess_routine(view, ask, e, fee).ok, trial_marks(view, ask, e, fee, verdict.ok), now)
-            if self.learner is not None and view.p_side >= e.min_prob and left <= e.start_left:
-                self.learner.see(self.asset, self.cfg.round_seconds, rs.start, side, left, view.p_side,
-                                 view.p_stress, ask, assess(view, ask, e).ok, now)
+        q = self.routine.prob(market, view.p_side, app) if app is not None else None
+        verdict = assess_routine(view, ask, q, e, fee, self.routine.proven(market, q) if q is not None else None)
+        if app is not None and q is not None:
+            self.routine.see(market, rs.start, side, left, view.p_side, ask, app, q,
+                             trial_marks(view, ask, app, q, market, e, fee, verdict.ok), self.clock.now())
+        if ask is not None and self.learner is not None and view.p_side >= e.min_prob and left <= e.start_left:
+            self.learner.see(self.asset, self.cfg.round_seconds, rs.start, side, left, view.p_side, view.p_stress,
+                             ask, assess(view, ask, e).ok, self.clock.now())
         if rs.edge_done:
             return stop(bought)
-        status.update({"ask": ask, "q": learned, "edge": verdict.edge, "ok": verdict.ok})
+        status.update({"ask": ask, "app": app, "q": q, "edge": verdict.edge, "ok": verdict.ok})
         ledger = self.ledger if real else self.sim_ledger
         blocked = self._target_reason(ledger, mode)
         if blocked or not verdict.ok:
             return stop(blocked or verdict.reason)
         with (ledger if real else self.routine).shot_lock:
-            self._routine_shoot(rs, view, verdict, ask, learned, left, mode, ledger, status, checks, raw_book)
+            self._routine_shoot(rs, view, verdict, ask, app, q, left, mode, ledger, status, checks, raw_book)
 
     def _brake_news(self, mode: str) -> None:
         """Kabarkan sekali saat rem Mode Rutin mulai atau lepas (semua market, jadi cukup dari satu engine)."""
@@ -1200,7 +1200,7 @@ class BotEngine:
         ledgers = [self.ledger] if real else [e.sim_ledger for e in self.peers if e.asset == self.asset]
         return [b for ledger in ledgers for b in ledger.bets_ending_at(end) if b.get("aset", "BTC") == self.asset]
 
-    def _routine_shoot(self, rs: RoundState, view: EdgeView, verdict, ask: float, learned: float | None,
+    def _routine_shoot(self, rs: RoundState, view: EdgeView, verdict, ask: float, app: float, q: float,
                        left: float, mode: str, ledger: Ledger, status: dict, checks: list, raw_book) -> None:
         """Kirim satu taruhan Mode Rutin. Jumlahnya tetap: bila tidak cukup, dilewati, tidak dikecilkan."""
         trader, e, st = self.trader, self.edge, ledger.settings
@@ -1254,7 +1254,7 @@ class BotEngine:
             return
         now, real = self.clock.now(), result["status"] == "TERKIRIM"
         row = self.routine.order(market_key(self.asset, self.cfg.round_seconds), rs.start, view.side, left,
-                                 view.p_side, ask, learned, "asli" if real else "simulasi", now)
+                                 view.p_side, ask, app, q, "asli" if real else "simulasi", now)
         bet = ledger.add_bet(rs.start, view.side, stake, result["shares"], now=now,
                              source=RULE_SOURCE if real else f"simulasi-{RULE_SOURCE}",
                              order_id=str(result.get("order_id") or "") or None, asset=self.asset,
@@ -1262,7 +1262,7 @@ class BotEngine:
         self.emit("bet", f"{'Taruhan' if real else '🧪 Simulasi'} rutin dicatat: {self.label} {view.side} "
                          f"${stake:,.2f} -> menang jadi ${result['shares']:,.2f}.")
         if real:
-            info = {"side": view.side, "start": rs.start, "end": rs.end, "p": view.p_side, "edge": verdict.edge,
+            info = {"side": view.side, "start": rs.start, "end": rs.end, "p": q, "edge": verdict.edge,
                     "left": left, "price": view.price, "strike": view.strike, "stake": stake,
                     "quote_price": result.get("price"), "worst_price": result.get("worst_price"),
                     "limit": verdict.limit_price, "slippage_bps": result.get("slippage_bps"),
@@ -1984,11 +1984,12 @@ class BotEngine:
             self.history.append(row)
         self._settle_bets(rs.start, strike, final)
         # Saham/komoditas tanpa harga akhir resmi hanya perkiraan dari token: tidak dipakai belajar.
-        sure = final != strike and not (self.relative and rs.final_api is None)
-        winner = (NAIK if final > strike else TURUN) if sure else None
+        sure = not (self.relative and rs.final_api is None)
+        winner = (NAIK if final > strike else TURUN if final < strike else TIE) if sure else None
         try:
             if self.learner is not None:
-                self.learner.settle(self.asset, self.cfg.round_seconds, rs.start, winner, self.clock.now())
+                self.learner.settle(self.asset, self.cfg.round_seconds, rs.start, winner if winner != TIE else None,
+                                    self.clock.now())
             if self.routine_on:
                 self.routine.settle(market_key(self.asset, self.cfg.round_seconds), rs.start, winner,
                                     self.clock.now())
