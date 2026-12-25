@@ -7,16 +7,16 @@ from dataclasses import dataclass
 
 @dataclass
 class Config:
-    modal: float = 100.0         # saldo simulasi awal (USDT)
+    modal: float = 100.0         # saldo awal (USDT), dasar ukuran order dan batas rugi
     biaya_taker: float = 2.5     # % dari nilai order
     margin: float = 4.0          # jarak aman dari harga wajar (sen)
     kelly: float = 0.25          # bagian dari ukuran Kelly penuh
     maks_persen: float = 5.0     # taruhan terbesar per ronde (% saldo)
     harga_min: float = 5.0       # tidak membeli di bawah harga ini (sen)
     harga_maks: float = 95.0     # tidak membeli di atas harga ini (sen)
-    sisa_min: int = 30           # berhenti memberi sinyal pada sisa detik ini
+    sisa_min: int = 30           # batas akhir memasang order (sisa detik)
     rugi_harian: float = 10.0    # berhenti hari itu setelah rugi sekian % dari modal
-    alarm: float = 75.0          # getar/Telegram saat peluang satu sisi mencapai % ini
+    alarm: float = 75.0          # kirim sinyal saat peluang satu sisi mencapai % ini
     zona: float = 7.0            # selisih jam dari UTC: WIB 7, WITA 8, WIT 9
     sumber: str = "auto"         # auto, binance, atau mexc
     telegram_token: str = ""
@@ -44,6 +44,18 @@ def read_env_file(path: str) -> dict[str, str]:
                     key, value = line.split("=", 1)
                     values[key.strip().upper()] = value.strip().strip("\"'")
     return values
+
+
+def save(path: str, values: dict[str, str]) -> None:
+    """Ganti nilai tertentu tanpa menyentuh baris lain. Berkasnya hanya bisa dibaca pemiliknya."""
+    lines = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as file:
+            lines = [line.rstrip("\n") for line in file if line.split("=", 1)[0].strip().upper() not in values]
+    lines += [f"{key}={value}" for key, value in values.items()]
+    with open(path, "w", encoding="utf-8", opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
+        file.write("\n".join(lines) + "\n")
+    os.chmod(path, 0o600)
 
 
 def load(path: str, environ=os.environ) -> Config:

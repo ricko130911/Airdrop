@@ -1,75 +1,107 @@
 # Bot Up/Down BTC 5 Menit (MEXC Prediction Markets)
 
-Bot ini menghitung peluang **UP** dan **DOWN** tiap ronde 5 menit, lalu memberi tahu
-harga beli maksimum yang masih masuk akal setelah biaya. Setiap keputusan dicatat
-sebagai simulasi, jadi kamu bisa menilai botnya sebelum memakai uang sungguhan.
+Bot memantau harga BTC tiap detik, lalu mengirim **order siap pasang** ke HP: arah
+(UP atau DOWN), harga limit, dan jumlah share. Kamu memasangnya di aplikasi MEXC. Begitu
+order itu tidak layak lagi, bot mengirim pesan **BATAL**. Hasil dan saldo dicatat otomatis.
 
-**Bot tidak memasang order.** Order kamu tekan sendiri di aplikasi MEXC
-([alasannya](#kenapa-tidak-pasang-order-otomatis)).
+```
+🔴 BELI DOWN: limit 70.8¢, 5 share
+Ronde 08:25-08:30, pasang sebelum 08:29:30
+Peluang 77%, bayar paling banyak $3.63
 
-Tidak butuh akun, API key, atau `pip install`. Cukup Python 3.11 ke atas.
+Harga DOWN di MEXC di atas 70.8¢? Jangan dibeli.
+```
 
-## Pasang di Termux
+**Bot tidak menekan Beli.** Order kamu pasang sendiri
+([alasannya](#kenapa-tidak-pasang-order-otomatis)). Tidak butuh API key atau login MEXC,
+juga tidak butuh `pip install`. Cukup Python 3.11 ke atas.
+
+## Pasang
+
+**1. Buat bot Telegram.** Buka [@BotFather](https://t.me/BotFather), kirim `/newbot`, ikuti
+petunjuknya, lalu salin token yang diberikan.
+
+**2. Jalankan di VPS Ubuntu** (disarankan, karena tetap hidup saat HP dikunci):
+
+```bash
+apt update && apt install -y git python3
+git clone -b claude/gracious-lamport-zkazxe https://github.com/ricko130911/Airdrop
+cd Airdrop/mexc-updown-bot
+python3 bot.py --telegram
+```
+
+Perintah terakhir meminta token tadi, menghubungkan Telegram, lalu mengirim contoh sinyal
+untuk mencoba tombolnya. Setelah itu nyalakan botnya:
+
+```bash
+nohup python3 bot.py --polos > bot.log 2>&1 &
+```
+
+Mematikan: `pkill -f "bot.py --polos"`. Melihat catatannya: `tail bot.log`.
+
+**Atau di Termux**, dengan layar live:
 
 ```bash
 pkg update -y && pkg install -y python git
-git clone https://github.com/ricko130911/Airdrop
+git clone -b claude/gracious-lamport-zkazxe https://github.com/ricko130911/Airdrop
 cd Airdrop/mexc-updown-bot
-python bot.py
+python3 bot.py --telegram     # lewati baris ini kalau tidak memakai Telegram
+termux-wake-lock
+python3 bot.py
 ```
 
-Di VPS Ubuntu, jalankan di dalam `tmux` supaya tetap hidup saat Termux ditutup:
-
-```bash
-apt install -y git tmux
-git clone https://github.com/ricko130911/Airdrop
-cd Airdrop/mexc-updown-bot
-tmux -u new -A -s updown python3 bot.py
-```
-
-Keluar tanpa mematikan bot: `Ctrl+B` lalu `D`. Membuka lagi: `tmux -u attach -t updown`.
+Tanpa Telegram, buka Termux dan MEXC berdampingan (layar terbagi). HP bergetar saat ada
+sinyal, asalkan Termux sedang tampil di layar.
 
 ## Cara pakai
 
-1. Buka MEXC dan Termux berdampingan (split screen).
-2. HP bergetar saat peluang satu sisi mencapai 75%. Lihat kolom **beli maks**.
-3. Kalau harga di MEXC **sama atau lebih murah** dari beli maks, itu layak dibeli.
-   Kalau lebih mahal, lewati ronde itu.
-4. Ketik harga yang kamu lihat, misalnya `58.6 43` (UP lalu DOWN), lalu Enter. Bot
-   menjawab beli atau jangan, berapa share, dan mencatatnya sebagai simulasi.
+1. Buka MEXC di **Prediction Markets > Up/Down > 5 Min > BTC** dan biarkan terbuka.
+2. Saat sinyal masuk, bandingkan harga di aplikasi dengan harga limit dari bot.
+   - Di atas limit: jangan dibeli.
+   - Sama atau di bawah: pilih Up atau Down, **Limit Order**, isi Price dan Shares persis
+     seperti di pesan, lalu **Review Order**.
+3. Order terisi: ketuk **Sudah terisi**. Bot berhenti mengirim sinyal di ronde itu, lalu
+   melaporkan menang atau kalah.
+4. Tidak terisi dalam beberapa detik: batalkan. Order yang menggantung biasanya terisi
+   justru saat harga berbalik melawanmu.
 
-| Ketik | Arti |
-|---|---|
-| `58.6 43` | UP 58.6¢, DOWN 43¢ |
-| `58.6` | UP saja |
-| `d43` | DOWN saja |
-| `q` | keluar |
+Patokannya sederhana: **selama belum ada pesan BATAL, harga limit itu masih layak.** Setelah
+BATAL, jangan beli, walaupun harganya terlihat murah. Murahnya karena peluangnya memang turun.
 
-Pakai **Limit Order**, dan batalkan kalau tidak terisi dalam beberapa detik. Order yang
-dibiarkan menggantung biasanya terisi justru saat harga berbalik melawanmu.
+Ada sekitar dua sinyal tiap ronde, siang dan malam. Ketuk **Jeda sinyal** kalau mau berhenti
+dulu. Kirim pesan apa saja ke bot untuk melihat saldo dan keadaannya. HP dalam mode Jangan
+Ganggu tidak berbunyi, jadi izinkan Telegram di pengaturan mode itu.
 
-Kebanyakan ronde jawabannya "jangan beli". Itu normal, karena harga pasar umumnya sudah wajar.
+**Latihan dulu tanpa uang:** ketuk **Sudah terisi** setiap kali harga di aplikasi sama atau
+di bawah limit, tanpa memasang ordernya. Lihat saldonya setelah beberapa hari.
+
+Di layar Termux: `b` sudah terisi, `j` jeda atau lanjut, `q` keluar.
+
+## Pengaturan
+
+Buka dengan `nano config.env`, lalu nyalakan ulang botnya. Yang paling penting:
+
+```
+MODAL=100         # samakan dengan saldo Prediction Markets kamu
+BIAYA_TAKER=2.5   # samakan dengan biaya yang tampil di aplikasi
+```
+
+Ukuran order paling besar 5% dari saldo, dan sinyal berhenti sampai besok setelah rugi 10%
+dari modal. Dengan saldo di bawah sekitar $20, ukuran amannya tidak sampai 1 share, jadi bot
+tidak mengirim sinyal. Semua pengaturan lain ada di `config.example.env`.
+
+Catatan tersimpan di `data/transaksi.csv` dan `data/ronde.csv`. Untuk mulai dari nol, hapus
+folder `data`.
 
 ## Membaca layar
 
 - **▲ +$12.08 dari target**: selisih rata-rata 60 detik ke target. Angka inilah yang
   dibandingkan dengan aplikasi MEXC. Harga absolutnya bisa beda puluhan dolar karena
   sumbernya beda (Binance USDT dan Chainlink USD), tetapi selisihnya hampir sama.
+- **beli maks**: harga tertinggi yang layak saat ini juga, untuk tiap sisi.
 - **harga detik ini**: arah yang sedang dituju rata-rata itu.
 - **Tepat / harapan**: seberapa sering bot benar, dan seberapa sering seharusnya benar.
   Kalau "tepat" jauh di bawah "harapan" setelah 100 ronde lebih, berhenti memakainya.
-
-## Telegram (opsional)
-
-```bash
-cp config.example.env config.env
-nano config.env      # isi TELEGRAM_TOKEN dan TELEGRAM_CHAT_ID
-```
-
-Untuk jalan tanpa layar di VPS: `nohup python3 bot.py --polos > bot.log &`
-
-Semua pengaturan lain (modal, biaya, margin, batas rugi) ada di berkas yang sama.
-Catatan simulasi tersimpan di `data/transaksi.csv` dan `data/ronde.csv`.
 
 ## Cara bot menghitung
 
@@ -77,6 +109,9 @@ UP menang bila rata-rata harga 60 detik terakhir (TWAP) sama dengan atau di atas
 rata-rata 60 detik sebelum ronde dimulai. Bot memakai harga sekarang, volatilitas, sisa
 waktu, dan bagian rata-rata yang sudah terkunci di menit terakhir. Momentum dan order
 flow sudah dicoba dan tidak menambah ketepatan, jadi tidak dipakai.
+
+Harga limit = peluang dikurangi jarak aman 4 sen dan biaya. Sinyal dibatalkan saat peluang
+turun sampai titik impas harga limit itu.
 
 ## Hasil uji
 
@@ -107,11 +142,24 @@ flow sudah dicoba dan tidak menambah ketepatan, jadi tidak dipakai.
 | 60 detik | 91,0% |
 | 20 detik | 98,3% |
 
-Ulangi sendiri: `python backtest.py --hari 12 --sampai 2026-12-24`
+**Pesan BATAL memang perlu dituruti.** Aturan sinyalnya diuji pada ronde yang sama:
+
+| 6.866 sinyal | Kata bot | Menang | Titik impas |
+|---|---|---|---|
+| Saat dikirim | 79,7% | 80,2% | 75,6% |
+| Masih berlaku setelah 30 detik | 89,7% | 90,3% | 76,1% |
+| Saat dibatalkan | 70,8% | 69,4% | 74,9% |
+
+Titik impas adalah peluang menang yang dibutuhkan supaya tidak rugi bila membeli di harga
+limit. Separuh sinyal bertahan 30 detik atau lebih, dan 85% ronde punya sinyal seperti itu.
+
+Ulangi sendiri: `python3 backtest.py --hari 12 --sampai 2026-12-24` (tambahkan `--sinyal`
+untuk tabel terakhir).
 
 **Ini bukan bukti untung.** Yang teruji adalah kejujuran peluangnya. Harga Up/Down MEXC
 di masa lalu tidak tersedia, jadi laba tidak bisa diuji mundur. Pasar juga melihat harga
-BTC yang sama, sehingga harga murah jarang muncul.
+BTC yang sama, jadi kemungkinan banyak sinyal harus kamu lewati karena harga di aplikasi
+sudah di atas limit. Itu normal.
 
 ## Kenapa tidak pasang order otomatis?
 
@@ -128,19 +176,24 @@ Kalau MEXC membuka API resmi untuk produk ini, pemasangan order bisa ditambahkan
 
 ## Batasan
 
+- Pesan BATAL hanya sampai kalau bot dan HP sama-sama tersambung internet. Kalau ragu,
+  jangan pasang order.
 - Hasil di bot dihitung dari harga Binance (atau MEXC spot bila Binance tidak bisa
   dijangkau), bukan Chainlink. Pada ronde yang selisih akhirnya hanya beberapa dolar,
-  hasil resmi MEXC bisa berbeda.
+  hasil resmi MEXC bisa berbeda. Bot memberi tahu kalau selisihnya setipis itu.
+- Bot mencatat harga beli sebesar harga limit. Kalau ordermu terisi lebih murah, saldo
+  aslinya sedikit lebih baik daripada catatan bot.
 - Biaya taker bawaan 2,5% adalah angka hati-hati.
   [Panduan MEXC](https://www.mexc.com/learn/article/what-is-mexc-prediction-markets-a-beginners-guide/1)
   (3 Des 2026) menyebut sedang ada promo biaya 0%. Cek tarif di halaman order, lalu isi
   `BIAYA_TAKER` sesuai yang tampil.
-- Market 5 menit berisiko tinggi. Mulai dari simulasi, dan jangan pakai uang yang tidak
+- Market 5 menit berisiko tinggi. Mulai dari latihan, dan jangan pakai uang yang tidak
   siap hilang.
 
 ## Untuk pengembang
 
 ```bash
-python -m unittest discover tests     # tes
-python backtest.py --hari 7           # uji model dengan data asli
+python3 -m unittest discover tests     # tes
+python3 backtest.py --hari 7           # uji model dengan data asli
+python3 backtest.py --hari 1 --sinyal  # uji sinyal dan pembatalannya
 ```

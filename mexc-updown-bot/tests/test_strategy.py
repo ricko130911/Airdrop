@@ -1,4 +1,5 @@
 import os
+import stat
 import tempfile
 import unittest
 
@@ -22,36 +23,39 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(strategy.max_price(0.05, self.config), 0)
         self.assertEqual(strategy.max_price(0.999, Config(margin=0, biaya_taker=0)), 0.95)
 
-    def test_buys_cheap_side_and_counts_the_fee(self):
-        d = strategy.decide(0.8, 120, {UP: 0.62, DOWN: 0.4}, 100, 0, self.config)
-        self.assertEqual((d.side, d.price), (UP, 0.62))
-        self.assertAlmostEqual(d.cost, d.shares * 0.62 * 1.025)
-        self.assertLessEqual(d.cost, 5.0)  # maks 5% dari saldo 100
-        d = strategy.decide(0.3, 120, {UP: 0.5, DOWN: 0.5}, 100, 0, self.config)
-        self.assertEqual(d.side, DOWN)
+    def test_plan_orders_the_stronger_side_within_the_stake_limit(self):
+        for p_up, side in ((0.8, UP), (0.2, DOWN)):
+            order, reason = strategy.plan(p_up, 100, 0, self.config)
+            self.assertEqual((order.side, order.p, reason), (side, 0.8, ""))
+            self.assertEqual(order.price, strategy.max_price(0.8, self.config))
+            self.assertAlmostEqual(order.cost, order.shares * order.price * 1.025)
+        for p_up in (0.75, 0.9, 0.99):
+            self.assertLessEqual(strategy.plan(p_up, 100, 0, self.config)[0].cost, 5)  # maks 5% dari saldo
 
-    def test_refuses_when_it_should(self):
-        good = {UP: 0.62}
-        cases = {
-            "mepet": strategy.decide(0.8, 29, good, 100, 0, self.config),
-            "rugi harian": strategy.decide(0.8, 120, good, 90, -10, self.config),
-            "kemahalan": strategy.decide(0.8, 120, {UP: 0.78}, 100, 0, self.config),
-            "tidak layak": strategy.decide(0.02, 120, {UP: 0.03}, 100, 0, self.config),
-            "di bawah batas": strategy.decide(0.2, 120, {UP: 0.04}, 100, 0, self.config),
-            "terlalu kecil": strategy.decide(0.8, 120, good, 5, 0, self.config),
-        }
-        for reason, decision in cases.items():
-            self.assertEqual(decision.side, "", reason)
-            self.assertIn(reason, decision.reason)
+    def test_plan_says_why_there_is_no_order(self):
+        for reason, args in {"rugi harian": (0.8, 90, -10), "terlalu kecil": (0.8, 5, 0)}.items():
+            order, text = strategy.plan(*args, self.config)
+            self.assertIsNone(order)
+            self.assertIn(reason, text)
+        self.assertIn("tidak layak", strategy.plan(0.52, 100, 0, Config(margin=50))[1])
+
+    def test_order_is_worth_it_until_the_edge_is_gone(self):
+        order, _ = strategy.plan(0.8, 100, 0, self.config)
+        even = order.price * 1.025  # peluang impas, termasuk biaya
+        self.assertTrue(strategy.worth(order, even + 0.001, self.config))
+        self.assertFalse(strategy.worth(order, even - 0.001, self.config))
 
 
 class ConfigTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = os.path.join(folder.name, "config.env")
+
     def load(self, text, environ=None):
-        with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, "config.env")
-            with open(path, "w") as file:
-                file.write(text)
-            return config.load(path, environ or {})
+        with open(self.path, "w") as file:
+            file.write(text)
+        return config.load(self.path, environ or {})
 
     def test_file_then_environment(self):
         c = self.load("MODAL = 250 # komentar\nBIAYA_TAKER=1,5\nSISA_MIN=45\nTELEGRAM_TOKEN='1:aB-c_d'\n", {"MODAL": "300"})
@@ -66,6 +70,18 @@ class ConfigTest(unittest.TestCase):
     def test_example_file_matches_the_defaults(self):
         example = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.example.env")
         self.assertEqual(config.load(example, {}), Config())
+
+    def test_save_replaces_only_the_given_settings(self):
+        config.save(self.path, {"TELEGRAM_TOKEN": "1:lama"})  # berkas belum ada
+        self.load("MODAL=250 # komentar\nTELEGRAM_TOKEN=1:lama\nMARGIN=6")
+        config.save(self.path, {"TELEGRAM_TOKEN": "2:baru", "TELEGRAM_CHAT_ID": "77"})
+        c = config.load(self.path, {})
+        self.assertEqual((c.modal, c.margin, c.telegram_token, c.telegram_chat_id), (250, 6, "2:baru", "77"))
+        with open(self.path) as file:
+            text = file.read()
+        self.assertIn("# komentar", text)
+        self.assertNotIn("lama", text)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
 
 
 if __name__ == "__main__":

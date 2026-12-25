@@ -1,3 +1,4 @@
 config.env
 data/
 __pycache__/
+bot.log

@@ -5,6 +5,7 @@ import re
 import textwrap
 
 from . import model
+from .engine import FILLED, VOID
 from .strategy import DOWN, UP, cents
 
 WIDTH = 46
@@ -67,8 +68,22 @@ def chart(path: list, room: int) -> str:
     return "".join((green if v >= 0 else red)(BLOCKS[round((v - low) * scale)]) for v in path)
 
 
-def render(view, journal, typed: str, columns: int, rows: int) -> list[str]:
-    """Susun layar. Bila keyboard HP terbuka (baris sedikit), bagian bawah dibuang dulu."""
+def card(view, room: int) -> list[str]:
+    """Bagian terpenting: order yang harus dipasang sekarang, atau alasan belum ada."""
+    lines, signal = [], view.signal
+    if signal:
+        tint = yellow if signal.state == VOID else dim if view.late and signal.state != FILLED else TINT[signal.order.side]
+        lines = [bold(tint(line)) for line in textwrap.wrap(signal.line(), room)]
+        lines += textwrap.wrap(signal.hint(view.late), room)
+    elif view.waiting:
+        lines = [dim(line) for line in textwrap.wrap(view.waiting, room)]
+    if view.message and view.message != view.waiting:
+        lines += [(green if view.good else yellow)(line) for line in textwrap.wrap(view.message, room)[:2]]
+    return lines
+
+
+def render(view, journal, columns: int, rows: int) -> list[str]:
+    """Susun layar. Bila layar pendek (layar terbagi), bagian bawah dibuang dulu."""
     total = max(30, min(columns, WIDTH))
     room = total - 4
     e = view.estimate
@@ -97,24 +112,18 @@ def render(view, journal, typed: str, columns: int, rows: int) -> list[str]:
         reference = [chart(view.path, room),
                      f"{dim('harga detik ini')} {gap_text(e.price - e.target)} {dim('dari target')}"]
 
-    ask = [f"Harga di MEXC › {bold(typed)}█"]
-    if view.message:
-        ask += [(green if view.good else yellow)(line) for line in textwrap.wrap(view.message, room)[:2]]
-    else:
-        ask.append(dim("ketik harga UP DOWN, mis. 58.6 43"))
-
     count, right, expected = journal.accuracy()
     past = "".join(TINT[r]("▲" if r == UP else "▼") for r in view.results) or dim("belum ada")
     record = [spread("Ronde lalu " + past, "", room),
               f"Tepat {right:.0%}, harapan {expected:.0%} ({count} ronde)" if count else dim("Ketepatan: belum ada data"),
-              spread(f"Simulasi ${journal.balance:,.2f} " + (green if journal.profit >= 0 else red)(money(journal.profit)),
+              spread(f"Saldo ${journal.balance:,.2f} " + (green if journal.profit >= 0 else red)(money(journal.profit)),
                      f"M{journal.wins} K{len(journal.trades) - journal.wins}", room)]
-    if journal.position:
+    if journal.position and not (view.signal and view.signal.state == FILLED):
         held = journal.position
         record.append(TINT[held["sisi"]](f"Pegang {held['sisi']} {held['share']} share @{cents(held['harga'])}"))
 
     # Urutan tampil tetap; yang prioritasnya rendah hilang dulu bila layar pendek.
-    sections = [(0, head), (0, main), (2, reference), (0, ask), (1, record)]
+    sections = [(0, head), (0, card(view, room)), (0, main), (2, reference), (1, record)]
     for drop in (2, 1):
         if sum(len(lines) + 1 for _, lines in sections if lines) + 2 > rows:
             sections = [s for s in sections if s[0] != drop]
@@ -124,5 +133,6 @@ def render(view, journal, typed: str, columns: int, rows: int) -> list[str]:
             out.append(dim("├" + "─" * (total - 2) + "┤"))
         out += [dim("│ ") + clip(line, room) + dim(" │") for line in lines]
     out.append(dim("╰" + "─" * (total - 2) + "╯"))
-    out.append(dim(f" q keluar · harga acuan {view.source}"))
+    toggle = "lanjut" if view.paused else "jeda"
+    out.append(dim(clip(f" b terisi · j {toggle} · q keluar · {view.source}", total)))
     return out[:rows]

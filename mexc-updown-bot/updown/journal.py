@@ -1,4 +1,4 @@
-"""Catatan simulasi dan ketepatan model, disimpan sebagai CSV agar mudah dibuka."""
+"""Catatan order dan ketepatan model, disimpan sebagai CSV agar mudah dibuka."""
 from __future__ import annotations
 
 import csv
@@ -21,7 +21,7 @@ class Journal:
         self.rounds, self._right, self._expected = 0, 0, 0.0
         for row in self._read("ronde.csv"):
             self._count(float(row["peluang_up"]), row["hasil"])
-        self.position = None  # posisi simulasi yang belum selesai
+        self.position = None  # order terisi yang rondenya belum selesai
         path = self._path("posisi.json")
         if os.path.exists(path):
             with open(path, encoding="utf-8") as file:
@@ -48,7 +48,7 @@ class Journal:
     def stamp(self, epoch: float) -> str:
         return dt.datetime.fromtimestamp(epoch, self.zone).strftime("%Y-%m-%d %H:%M:%S")
 
-    # --- simulasi ---
+    # --- order ---
 
     @property
     def balance(self) -> float:
