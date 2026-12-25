@@ -23,7 +23,7 @@ momentum, harga terburuk dari quote). Bila kemudian di ronde yang sama selisihny
 bot MENAMBAH taruhan ukuran Kelly di sisi yang sama.
 
 "Mode Rutin" (``assess_routine``, BOT_RUTIN=ya) memakai aturan lain untuk market kripto 5m/15m/1h: taruhan
-kecil yang tetap, hanya saat peluang gabungan (model + harga app) >= 90% dan harga app di bawahnya. Lihat
+kecil yang tetap, sering, saat harga app cukup jauh di bawah peluang gabungan (model + harga app). Lihat
 routine.py.
 """
 
@@ -126,28 +126,26 @@ class EdgeSettings:
     # Setelah target untung harian (dashboard) tercapai: berhenti beli uang asli sampai besok, atau
     # tetap jalan bila BOT_TARGET_LANJUT=ya (target hanya ditampilkan).
     target_continue: bool = False
-    # Mode Rutin (BOT_RUTIN=ya): market kripto 5m/15m/1h membeli taruhan TETAP (routine_stake) saat peluang
-    # GABUNGAN (model dan harga app bersama-sama, lihat routine.py) >= routine_sure dan harga app + biaya >=
-    # routine_gap di bawahnya. Tujuannya sering menang (minimal ±10 menang : 1 kalah) dengan untung kecil per
-    # pembelian. Uang asli hanya untuk mode ini; saham & komoditas tetap Edge scan di simulasi. Tanpa Kelly, uji
-    # stres, jeda setelah kalah, rekor/rapor/masa uji. Diuji di 182 jam harga app ASLI (transaksi Predict.fun di
-    # blockchain, 15-25 Des): BNB 5m 40-60 pembelian per hari di harga rata-rata 86 sen, 92% menang, 2% seri,
-    # 5,5% kalah (±16 : 1), +8-9% per dolar. Di BTC & ETH 5m harga app sudah pas: hampir tidak pernah membeli.
+    # Mode Rutin (BOT_RUTIN=ya): market kripto 5m/15m/1h membeli taruhan TETAP (routine_stake) saat harga app +
+    # biaya >= routine_gap di bawah peluang GABUNGAN (model dan harga app bersama-sama, lihat routine.py). Uang
+    # asli hanya untuk mode ini; saham & komoditas tetap Edge scan di simulasi. Tanpa Kelly, uji stres, jeda
+    # setelah kalah, rekor/rapor/masa uji. Dengan routine_sure > 0 bot hanya membeli saat peluangnya minimal
+    # segitu: lebih sering menang, jauh lebih jarang membeli. Hasil uji kedua cara: README, "Mode Rutin".
     routine_mode: bool = False
     routine_stake: float = 5.0
     routine_start: float = 285.0           # mulai membeli saat sisa <= ini; for_duration memilih per durasi
-    routine_start_15m: float = 600.0
+    routine_start_15m: float = 285.0       # 600 di uji hasilnya hampir sama, tetapi separuh pembeliannya jauh dari akhir
     routine_start_1h: float = 600.0
-    routine_end: float = 45.0              # berhenti membeli saat sisa < ini (di akhir ronde seri lebih sering)
+    routine_end: float = 30.0              # berhenti membeli saat sisa < ini
     routine_prob: float = 0.60             # peluang model minimal: di bawah ini harga app tidak dibaca
-    routine_sure: float = 0.90             # peluang gabungan minimal, BOT_RUTIN_PELUANG dalam persen
-    routine_gap: float = 0.04              # peluang gabungan - (harga + biaya), BOT_RUTIN_SELISIH dalam poin
+    routine_sure: float = 0.0              # peluang gabungan minimal, BOT_RUTIN_PELUANG dalam persen (0 = bebas)
+    routine_gap: float = 0.05              # peluang gabungan - (harga + biaya), BOT_RUTIN_SELISIH dalam poin
     routine_slip: float = 0.02             # order boleh terisi paling jauh segini di atas harga yang dilihat
     routine_give: float = 0.015            # dan paling banyak segini dari routine_gap boleh habis karenanya
     routine_spread: float = 0.10           # jarak jual-beli di app lebih lebar dari ini: harga app belum jelas
     routine_drop: float = 0.03             # peluang turun lebih dari ini sebelum order dikirim -> batal
-    routine_gain_min: float = 0.05         # untung bila menang (BOT_RUTIN_UNTUNG=5-50 persen)
-    routine_gain_max: float = 0.50
+    routine_gain_min: float = 0.20         # untung bila menang (BOT_RUTIN_UNTUNG=20-90 persen)
+    routine_gain_max: float = 0.90
     routine_digest: bool = False           # Telegram: ringkasan tiap jam, bukan pesan tiap pembelian & hasil
 
     @classmethod
@@ -225,6 +223,15 @@ class EdgeSettings:
         """Untung per pembelian Mode Rutin bila menang, mis. "20–90%"."""
         return f"{self.routine_gain_min * 100:.0f}–{self.routine_gain_max * 100:.0f}%"
 
+    @property
+    def rule_text(self) -> str:
+        """Syarat beli Mode Rutin dalam satu kalimat, lanjutan dari "beli $5 ..."."""
+        gap = f"{self.routine_gap * 100:g} poin"
+        if self.routine_sure > 0:
+            return (f"hanya bila peluangnya ≥ {self.routine_sure * 100:g}% (model + harga app) dan harga app ≥ {gap} "
+                    f"di bawahnya · untung {self.gain_text} bila menang")
+        return f"begitu harga app ≥ {gap} di bawah peluang gabungan (model + harga app) · untung {self.gain_text} bila menang"
+
     def wants_real(self, asset: str, market: str, group: str) -> bool:
         """BOT_EDGE_NYATA_ASET menyebut market ini: nama aset, market (mis. BTC-5m), grup, atau SEMUA."""
         return any(name.upper() in self.live_assets for name in (asset, market, group, "SEMUA"))
@@ -232,7 +239,7 @@ class EdgeSettings:
     def to_dict(self) -> dict:
         data = asdict(self)
         data["live_assets"] = list(self.live_assets)
-        data["gain_text"] = self.gain_text
+        data["gain_text"], data["rule_text"] = self.gain_text, self.rule_text
         return data
 
 
@@ -242,7 +249,7 @@ def _fraction(value: float) -> float:
 
 
 def _gain_range(text: str | None) -> tuple[float, float]:
-    """'5-50' -> (0.05, 0.50). Dibatasi 5-200% (harga 33-95¢); teks yang tidak terbaca = bawaan."""
+    """'20-90' -> (0.20, 0.90). Dibatasi 5-200% (harga 33-95¢); teks yang tidak terbaca = bawaan."""
     try:
         low, high = sorted(min(max(float(p.strip().rstrip("%")) / 100, 0.05), 2.0)
                            for p in (text or "").replace("–", "-").split("-"))

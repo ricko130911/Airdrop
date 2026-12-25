@@ -592,7 +592,7 @@
   .feed .t-info span:last-child { color: #8ea4c8; }
 
   /* kursor agen */
-  #cursors { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 45; pointer-events: none; }
+  #cursors { position: absolute; left: 0; top: 0; width: 100%; height: 0; overflow-x: clip; z-index: 45; pointer-events: none; }  /* clip: kursor di tepi kanan tidak melebarkan halaman HP */
   .cur { position: absolute; left: 0; top: 0; opacity: 0; transition: transform 1.6s cubic-bezier(.65,0,.25,1), opacity .6s; will-change: transform;
          filter: drop-shadow(0 0 6px var(--c)); }
   .cur.show { opacity: .95; }
@@ -1697,10 +1697,8 @@ function renderEdge(e) {
   line.hidden = false;
   const adv = $("advice");
   const cfg = e.settings || {}, routine = !!cfg.routine_mode && !(e.basis || {}).relative;
-  const gap = Math.round((cfg.routine_gap || 0) * 1000) / 10, sure = Math.round((cfg.routine_sure || 0) * 1000) / 10;
   const edgeTxt = routine
-    ? `Mode Rutin: bot membeli ${money(cfg.routine_stake)} hanya saat peluang gabungannya (model + harga app, dipelajari dari hasil `
-      + `tiap ronde) minimal ${sure}% dan harga di app minimal ${gap} poin lebih murah dari itu. Kartu TEMBAK di atas tetap tampil sebagai info.`
+    ? `Mode Rutin: bot membeli ${money(cfg.routine_stake)} ${cfg.rule_text}. Kartu TEMBAK di atas tetap tampil sebagai info.`
     : "Strategi Edge scan: 3 menit terakhir tiap ronde, bot membandingkan harga jual di app dengan peluang model "
       + "dan hanya membeli saat app jelas lebih murah (selisih ≥ 3 poin, lolos uji stres). Kartu TEMBAK di atas tetap tampil sebagai info.";
   if (adv.dataset.default !== edgeTxt) { adv.dataset.default = edgeTxt; if (!(S.state && S.state.signal)) adv.textContent = edgeTxt; }
@@ -1727,11 +1725,10 @@ function renderEdge(e) {
   }
   if (routine) {
     $("edgeRules").textContent = `Aturan Mode Rutin: taruhan tetap ${money(cfg.routine_stake)}, dibeli saat sisa `
-      + `${cfg.routine_start}–${cfg.routine_end} dtk bila (1) peluang gabungannya minimal ${sure}%, (2) harga app + biaya minimal `
-      + `${gap} poin di bawahnya, dan (3) untung bila menang ${cfg.gain_text}. Peluang gabungan dihitung dari model dan harga app; bobotnya dipelajari per market dari `
+      + `${cfg.routine_start}–${cfg.routine_end} dtk ${cfg.rule_text} (selisihnya dihitung setelah biaya). Peluang gabungan dihitung dari model dan harga app; bobotnya dipelajari per market dari `
       + `hasil semua ronde dan dari pembelian bot sendiri. Di market yang harganya sudah pas (mis. BTC & ETH 5m) bot hampir tidak pernah membeli. `
-      + `Paling banyak satu pembelian per koin per waktu selesai. Tidak ada yang pasti menang: di harga 86¢ satu kekalahan baru `
-      + `tertutup oleh ±6 kemenangan. Rem otomatis: bila 60+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di simulasi sampai pulih. `
+      + `Paling banyak satu pembelian per koin per waktu selesai. Tidak ada yang pasti menang: di harga 68¢ satu kekalahan baru `
+      + `tertutup oleh ±2 kemenangan, di 86¢ oleh ±6. Rem otomatis: bila 60+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di simulasi sampai pulih. `
       + `Batas rugi harian dan target harian tetap berlaku; tidak ada jeda setelah kalah.`;
     renderRoutine();
     return;

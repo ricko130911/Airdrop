@@ -32,7 +32,7 @@ except Exception:  # pragma: no cover
 from .model import MinuteVol, PriceHistory, VolEstimator, calibrated_sigma, expected_move_usd, prob_up
 from .notify import Notifier
 from .rounds import round_bounds, tf_label, tf_of
-from .routine import (BRAKE_WINDOW, RULE_SOURCE, TIE, RoutineBook, brake, is_routine, market_key, tally,
+from .routine import (BRAKE_WINDOW, TIE, RoutineBook, brake, is_routine, market_key, rule_source, tally,
                       trial_marks)
 from .strategy import NAIK, TEMBAK, TURUN, Decision, decide, fmt_prob
 
@@ -755,7 +755,7 @@ class BotEngine:
         if self._brake[0] != key:
             since = now - BRAKE_WINDOW
             bets = [b for e in live for ledger in (self.ledger, e.sim_ledger)
-                    for b in ledger.recent_bets(RULE_SOURCE, e.asset, e.cfg.round_seconds, since)]
+                    for b in ledger.recent_bets(rule_source(e.edge), e.asset, e.cfg.round_seconds, since)]
             self._brake = (key, brake(sorted(bets, key=lambda b: b["waktu"])))
         return self._brake[1]
 
@@ -767,7 +767,8 @@ class BotEngine:
         key = (self.ledger.version, self.sim_ledger.version, self.routine.version, now // 300, live)
         if self._routine_info is None or self._routine_info[0] != key:
             since, market = now - hours * 3600, market_key(self.asset, self.cfg.round_seconds)
-            real, sim = (tally(ledger.recent_bets(RULE_SOURCE, self.asset, self.cfg.round_seconds, since))
+            rule = rule_source(self.edge)
+            real, sim = (tally(ledger.recent_bets(rule, self.asset, self.cfg.round_seconds, since))
                          for ledger in (self.ledger, self.sim_ledger))
             self._routine_info = (key, {"live": live, "hours": hours, "real": real, "sim": sim,
                                         "failed": self.routine.failed(since, market=market),
@@ -1256,7 +1257,7 @@ class BotEngine:
         row = self.routine.order(market_key(self.asset, self.cfg.round_seconds), rs.start, view.side, left,
                                  view.p_side, ask, app, q, "asli" if real else "simulasi", now)
         bet = ledger.add_bet(rs.start, view.side, stake, result["shares"], now=now,
-                             source=RULE_SOURCE if real else f"simulasi-{RULE_SOURCE}",
+                             source=("" if real else "simulasi-") + rule_source(e),
                              order_id=str(result.get("order_id") or "") or None, asset=self.asset,
                              duration=self.cfg.round_seconds)
         self.emit("bet", f"{'Taruhan' if real else '🧪 Simulasi'} rutin dicatat: {self.label} {view.side} "

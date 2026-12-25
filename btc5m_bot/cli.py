@@ -628,11 +628,11 @@ def _routine(args: argparse.Namespace, zone) -> int:
     coins = dict.fromkeys(("BNB", "BTC", "ETH", *(split_key(r.market)[0] for r in book.rows)))
     live = [market_key(c, seconds) for c in coins for tf, seconds in DURATIONS.items()
             if s.live and s.wants_real(c, f"{c}-{tf}", CRYPTO)]
-    last = sorted((b for b in real + sim if is_rule(b) and b["waktu"] >= now - BRAKE_WINDOW
+    last = sorted((b for b in real + sim if is_rule(b, s) and b["waktu"] >= now - BRAKE_WINDOW
                    and market_key(b["aset"], int(b.get("durasi") or 300)) in live), key=lambda b: b["waktu"])
     delta = zone.utcoffset(None) if zone else None
     offset = int(delta.total_seconds() // 60) if delta is not None else None
-    print(format_routine(routine_report(book, real, sim, now, args.jam, s.routine_stake, live, brake(last)),
+    print(format_routine(routine_report(book, real, sim, now, args.jam, s, live, brake(last)),
                          _clock(now, offset, "%d-%m %H:%M")))
     return 0
 

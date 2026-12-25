@@ -311,18 +311,18 @@ if ! grep -q '^BOT_RUTIN_SELISIH=' "$ENV_FILE"; then
 
 # --- Mode Rutin (market kripto 5m, 15m, 1h) ---
 # Taruhan TETAP (BOT_RUTIN_TARUHAN dolar), dibeli begitu tiga syarat ini terpenuhi:
-#   1. peluang gabungannya minimal BOT_RUTIN_PELUANG persen (lebih tinggi = lebih sering menang, lebih jarang beli);
+#   1. peluang gabungannya minimal BOT_RUTIN_PELUANG persen (0 = bebas; lebih tinggi = lebih sering menang, lebih jarang beli);
 #      peluang gabungan = model + harga app, bobotnya dipelajari dari hasil tiap ronde;
 #   2. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawahnya;
-#   3. untung bila menang di antara BOT_RUTIN_UNTUNG persen (5-50 = harga 67-95 sen).
+#   3. untung bila menang di antara BOT_RUTIN_UNTUNG persen (20-90 = harga 53-83 sen).
 # Satu pembelian per koin per waktu selesai. Batas rugi & target harian tetap berlaku. Rem otomatis: bila 60
 # taruhan terakhir atau lebih jelas rugi, uang asli istirahat dan lanjut di simulasi sampai pulih.
 # Lihat hasilnya: btc5m-rutin. Kembali ke cara lama: BOT_RUTIN=tidak
 BOT_RUTIN=ya
 BOT_RUTIN_TARUHAN=5
-BOT_RUTIN_PELUANG=90
-BOT_RUTIN_SELISIH=4
-BOT_RUTIN_UNTUNG=5-50
+BOT_RUTIN_PELUANG=0
+BOT_RUTIN_SELISIH=5
+BOT_RUTIN_UNTUNG=20-90
 # Telegram order uang asli: semua = tiap pembelian & hasil, ringkas = satu pesan per jam
 BOT_RUTIN_TELEGRAM=semua
 ENVRUTIN
@@ -352,20 +352,30 @@ if ! grep -q '^BOT_MIGRASI_CELAH=' "$ENV_FILE"; then
   fi
   echo "BOT_MIGRASI_CELAH=selesai" >> "$ENV_FILE"
 fi
-# Sekali saja (permintaan pemilik 25 Des malam: ±10 menang untuk 1 kalah). Bot hanya membeli saat peluangnya minimal
-# 90%, jadi untung per pembelian lebih kecil daripada batas 20-90% yang lama. Taruhan, market uang asli dan uang asli
-# atau simulasi tidak berubah.
+# BOT_RUTIN_PELUANG (peluang minimal, 0 = bebas) baru ada sejak 25 Des malam: tambahkan bila belum ada.
 if ! grep -q '^BOT_RUTIN_PELUANG=' "$ENV_FILE"; then
   sed -i -e '/^# Taruhan TETAP (BOT_RUTIN_TARUHAN dolar), dibeli begitu/s/begitu .* syarat ini terpenuhi:$/begitu tiga syarat ini terpenuhi:/' \
-         -e '/^#   1\. harga app + biaya minimal BOT_RUTIN_SELISIH poin/c\#   1. peluang gabungannya minimal BOT_RUTIN_PELUANG persen (lebih tinggi = lebih sering menang, lebih jarang beli);' \
+         -e '/^#   1\. harga app + biaya minimal BOT_RUTIN_SELISIH poin/c\#   1. peluang gabungannya minimal BOT_RUTIN_PELUANG persen (0 = bebas; lebih tinggi = lebih sering menang, lebih jarang beli);' \
          -e '/^#   2\. harga koin sedang bergerak ke arah taruhan;$/d' \
-         -e '/^#   [23]\. untung bila menang di antara BOT_RUTIN_UNTUNG persen/c\#   2. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawahnya;\n#   3. untung bila menang di antara BOT_RUTIN_UNTUNG persen (5-50 = harga 67-95 sen).' \
-         -e 's/^BOT_RUTIN_SELISIH=.*/BOT_RUTIN_PELUANG=90\nBOT_RUTIN_SELISIH=4/' \
-         -e 's/^BOT_RUTIN_UNTUNG=.*/BOT_RUTIN_UNTUNG=5-50/' "$ENV_FILE"
+         -e '/^#   [23]\. untung bila menang di antara BOT_RUTIN_UNTUNG persen/c\#   2. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawahnya;\n#   3. untung bila menang di antara BOT_RUTIN_UNTUNG persen (20-90 = harga 53-83 sen).' \
+         -e 's/^BOT_RUTIN_SELISIH=/BOT_RUTIN_PELUANG=0\nBOT_RUTIN_SELISIH=/' "$ENV_FILE"
+fi
+# Sekali saja (permintaan pemilik 25 Des tengah malam: "saya mau aturan lama saja", dan BNB 15 menit ikut uang asli
+# seperti di simulasi). Setelah beberapa jam dengan peluang minimal 90%, Mode Rutin kembali ke selisih harga 5 poin
+# dan untung 20-90%: jauh lebih sering membeli, lebih sering kalah, untung totalnya di uji paling besar. Taruhan,
+# batas rugi harian, dan uang asli atau simulasi (BOT_EDGE_NYATA) tidak berubah.
+if ! grep -q '^BOT_MIGRASI_SERING=' "$ENV_FILE"; then
   if grep -q '^BOT_RUTIN=ya' "$ENV_FILE"; then
-    echo "Aturan beli baru: peluang minimal 90% dan harga app 4 poin di bawahnya (tujuan ±10 menang : 1 kalah)."
+    sed -i -e 's/^BOT_RUTIN_PELUANG=.*/BOT_RUTIN_PELUANG=0/' \
+           -e 's/^BOT_RUTIN_SELISIH=.*/BOT_RUTIN_SELISIH=5/' \
+           -e 's/^BOT_RUTIN_UNTUNG=.*/BOT_RUTIN_UNTUNG=20-90/' \
+           -e '/^#   1\. peluang gabungannya minimal/s/persen (lebih tinggi/persen (0 = bebas; lebih tinggi/' \
+           -e '/^#   3\. untung bila menang di antara/s/(5-50 = harga 67-95 sen)/(20-90 = harga 53-83 sen)/' \
+           -e 's/^BOT_EDGE_NYATA_ASET=BNB-5M[[:space:]]*$/BOT_EDGE_NYATA_ASET=BNB-5M,BNB-15M/' "$ENV_FILE"
+    echo "Aturan beli: harga app minimal 5 poin di bawah peluangnya, untung 20-90% bila menang (lebih sering membeli)."
     echo "Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-)"
   fi
+  echo "BOT_MIGRASI_SERING=selesai" >> "$ENV_FILE"
 fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering

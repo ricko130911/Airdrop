@@ -63,8 +63,7 @@ MISS_TXT = {"dikirim": "order dikirim", "kecil": "tembakan kecil dikirim", "liku
 
 def _routine_lines(edge: dict, assets: list[dict]) -> list[str]:
     """Mode Rutin: aturannya dan hasil 24 jam terakhir tiap market."""
-    lines = [f"🔁 Mode Rutin: beli {_money(edge['routine_stake'])} hanya bila peluangnya ≥ {edge['routine_sure'] * 100:g}% "
-             f"(model + harga app) dan harga app ≥ {edge['routine_gap'] * 100:g} poin di bawahnya"]
+    lines = [f"🔁 Mode Rutin: beli {_money(edge['routine_stake'])} {edge['rule_text']}"]
     learn, none = [], []
     for a in assets:
         r = a.get("routine")
