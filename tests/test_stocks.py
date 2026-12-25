@@ -729,6 +729,8 @@ def test_telegram_result_shows_daily_target():
     assert "Target harian $50.00 tercapai!" in text and "berhenti membeli sampai besok" in text
     text = tg.fmt_result(bet, {**base, "pnl_today": 60.0, "target_hit": True})   # sudah tercapai tadi
     assert "Target" not in text
+    text = tg.fmt_result(bet, {**base, "pnl_today": 30.0, "wins": 190, "losses": 77, "draws": 5})
+    assert "📊 190 menang / 77 kalah, termasuk 5 seri (71%)" in text      # seri sudah dihitung di dalam yang kalah
     text = tg.fmt_result(bet, {**base, "pnl_today": 52.0, "target_hit": True}, target_stop=False)
     assert "Bot tetap jalan." in text
 

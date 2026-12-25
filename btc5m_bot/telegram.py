@@ -244,8 +244,8 @@ class Telegram:
                 f"<b>{money(summary.get('pnl_today'), True)}</b>",
                 self.total_line(summary, self._date),
                 f"📊 {wins} menang / {losses} kalah"
+                + (f", termasuk {summary['draws']} seri" if summary.get("draws") else "")
                 + (f" ({rate * 100:.0f}%)" if rate is not None else "")
-                + (f" · {summary['draws']} seri" if summary.get("draws") else "")
                 + (f" · ROI {summary['roi'] * 100:+.1f}%" if summary.get("roi") is not None else ""),
                 uptime_line(summary)]
 
