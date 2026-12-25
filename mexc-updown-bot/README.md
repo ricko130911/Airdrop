@@ -80,16 +80,32 @@ flow sudah dicoba dan tidak menambah ketepatan, jadi tidak dipakai.
 
 ## Hasil uji
 
-Data BTC/USDT per detik dari Binance. Parameter dicocokkan pada 21 Nov - 12 Des 2026,
-lalu diuji pada 13 - 24 Des 2026 (3.456 ronde yang tidak dipakai saat mencocokkan).
+**Rumus target cocok dengan aplikasi MEXC.** Dibandingkan dengan layar aplikasi pada
+25 Des 2026, pukul 23:10 ke 23:15 WIB:
 
-| Sisa waktu | Arah benar | | Kata bot | Kenyataan |
-|---|---|---|---|---|
-| 240 detik | 68,3% | | 57,5% | 58,1% |
-| 120 detik | 82,8% | | 67,5% | 67,2% |
-| 60 detik | 91,0% | | 77,5% | 80,0% |
-| 30 detik | 97,3% | | 87,6% | 88,1% |
-| 20 detik | 98,3% | | 96,6% | 97,0% |
+| | Perubahan target |
+|---|---|
+| Aplikasi MEXC | +$63.08 |
+| Bot (rata-rata 60 detik) | +$62.47 |
+| Kalau memakai harga sesaat | +$46.07 |
+
+**Peluangnya jujur.** Datanya BTC/USDT per detik dari Binance. Parameter dicocokkan pada
+21 Nov - 12 Des 2026, lalu diuji pada 3.456 ronde lain (13 - 24 Des 2026).
+
+| Peluang kata bot | Kenyataan |
+|---|---|
+| 57,5% | 58,1% |
+| 67,5% | 67,2% |
+| 77,5% | 80,0% |
+| 87,6% | 88,1% |
+| 96,6% | 97,0% |
+
+| Sisa waktu | Arah benar |
+|---|---|
+| 240 detik | 68,3% |
+| 120 detik | 82,8% |
+| 60 detik | 91,0% |
+| 20 detik | 98,3% |
 
 Ulangi sendiri: `python backtest.py --hari 12 --sampai 2026-12-24`
 
@@ -99,17 +115,19 @@ BTC yang sama, sehingga harga murah jarang muncul.
 
 ## Kenapa tidak pasang order otomatis?
 
-- Belum ditemukan API resmi MEXC untuk Prediction Markets. API resminya mencakup spot
-  dan futures.
-- Panduan risk control MEXC melarang order lewat skrip atau bot tanpa izin tertulis,
-  dan melarang mencari endpoint tersembunyi. Sanksinya akun dibekukan.
+- Tidak ditemukan API resmi MEXC untuk Prediction Markets (dicek 25 Des 2026).
+  Dokumentasi API-nya mencakup spot dan futures.
+- [Panduan risk control MEXC](https://www.mexc.com/announcements/article/mexc-risk-control-guideline-17827791524314)
+  melarang order lewat skrip atau bot tanpa izin, juga melarang mencari endpoint
+  tersembunyi. Akun yang melanggar bisa dibekukan.
 
 Kalau MEXC membuka API resmi untuk produk ini, pemasangan order bisa ditambahkan.
 
 ## Batasan
 
-- Hasil di bot dihitung dari harga Binance, bukan Chainlink. Pada ronde yang selisih
-  akhirnya hanya beberapa dolar, hasil resmi MEXC bisa berbeda.
+- Hasil di bot dihitung dari harga Binance (atau MEXC spot bila Binance tidak bisa
+  dijangkau), bukan Chainlink. Pada ronde yang selisih akhirnya hanya beberapa dolar,
+  hasil resmi MEXC bisa berbeda.
 - Biaya taker bawaan 2,5%. Cocokkan dengan yang tampil di aplikasi, lalu ubah
   `BIAYA_TAKER` bila beda.
 - Market 5 menit berisiko tinggi. Mulai dari simulasi, dan jangan pakai uang yang tidak

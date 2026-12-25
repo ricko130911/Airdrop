@@ -103,7 +103,7 @@ class Mexc(Binance):
 
     def seconds(self, start: int, end: int) -> dict[int, float]:
         """MEXC tidak punya candle 1 detik, jadi disusun dari daftar transaksi."""
-        last = {}  # detik -> (waktu ms, harga) transaksi terakhir pada detik itu
+        last = {}  # detik -> harga transaksi terakhir pada detik itu
         since = (start - 30) * 1000  # sedikit lebih awal: harga sebelum transaksi pertama
         until = end * 1000 - 1
         while since <= until:
@@ -111,21 +111,16 @@ class Mexc(Binance):
                                    startTime=since, endTime=until, limit=1000)
             if not trades:
                 break
+            # MEXC mengurutkan dari yang terbaru dan membulatkan T ke detik, jadi di dalam satu
+            # detik hanya urutan daftar yang menunjukkan mana transaksi terakhir.
             for trade in trades:
-                stamp = trade["T"]
-                if stamp >= last.get(stamp // 1000, (0,))[0]:
-                    last[stamp // 1000] = (stamp, float(trade["p"]))
+                last.setdefault(trade["T"] // 1000, float(trade["p"]))
             if len(trades) < 1000:
                 break
-            # MEXC boleh mengurutkan dari yang terbaru: lanjutkan ke bagian yang belum terambil.
-            newest, oldest = max(t["T"] for t in trades), min(t["T"] for t in trades)
-            if trades[0]["T"] >= trades[-1]["T"] and oldest > since:
-                until = oldest - 1
-            else:
-                since = newest + 1
+            until = trades[-1]["T"] - 1
         closes, price = {}, None
         for second in range(start - 30, end):
-            price = last[second][1] if second in last else price
+            price = last.get(second, price)
             if second >= start and price is not None:
                 closes[second] = price
         return closes
