@@ -1,8 +1,8 @@
 """Daftar aset yang bisa dipantau bot: kripto, saham dan komoditas.
 
 Setiap aset punya simbol Binance spot sebagai sumber harga live (WebSocket order book):
-  * kripto: pasangan USDT biasa (BTCUSDT, ...). Harga resmi market (Chainlink / Binance) praktis
-    sama dengan BID Binance, jadi model membandingkan harga langsung dengan target resmi;
+  * kripto: pasangan USDT biasa (BTCUSDT, ...). Harga resmi market = harga tengah order book
+    Binance (binance.py), jadi model membandingkan harga langsung dengan target resmi;
   * saham & komoditas: harga resmi market = Chainlink (NVDAUSDT, XAUUSDT, ...), yang tidak bisa dibaca
     langsung. Sumber live: token Binance yang mengikuti harga saham/emas (NVDABUSDT, PAXGUSDT, ...).
     Harga token bisa selisih (premi, kurs, jam pasar) dari harga resmi market, jadi model memakai

@@ -7,7 +7,7 @@ import math
 import sys
 from datetime import datetime
 
-from .binance import BinanceError, BinanceRest
+from .binance import BinanceError, BinanceRest, mid_price
 from .config import Settings
 from .rounds import fmt_time, parse_zone, round_bounds
 
@@ -370,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
                 eng = BotEngine(replace(cfg, symbol=symbol, round_seconds=DURATIONS[tf]), use_ws=not args.rest,
                                 journal_path=journal, notifier=Notifier(bell=False, telegram=False),
                                 ledger=ledger, rest=rest, clock=clock, feed=feed, asset=asset)
-                # Catatan selisih target resmi - BID (basis) TIDAK dipakai bersama: sumber harga resmi
+                # Catatan selisih target resmi - harga Binance (basis) TIDAK dipakai bersama: sumber harga resmi
                 # bisa beda per durasi (mis. BTC 5m/15m Chainlink, BTC 1h Binance BTCUSDT).
                 feed = eng.feed
                 eng.trader = build_from_env(os.path.join(data_dir, "auto.json"),
@@ -532,9 +532,9 @@ def _cek(args: argparse.Namespace, zone) -> int:
                 if boundary > now - 1.5:
                     print(f"  {label:<28}: belum ada (ronde belum sampai di sini)")
                     continue
-                price = rest.bid_at_boundary(symbol, boundary)
+                price = rest.price_at_boundary(symbol, boundary)
                 before, after = rest.trades_around(symbol, boundary)
-                print(f"  {label:<28}: {price:,.2f}  (BID)" if price is not None else f"  {label}: tidak ada data")
+                print(f"  {label:<28}: {price:,.2f}" if price is not None else f"  {label}: tidak ada data")
                 for title, row in ((f"transaksi terakhir sebelum {fmt_time(boundary, zone)}", before),
                                    ("transaksi pertama sesudahnya", after)):
                     if row:
@@ -552,7 +552,7 @@ def _cek(args: argparse.Namespace, zone) -> int:
         print(f"Gagal mengambil data Binance: {exc}")
         return 1
 
-    print(f"{n} ronde terakhir {symbol} (BID order book Binance). Cocokkan dengan tab 'Lampau' di app.")
+    print(f"{n} ronde terakhir {symbol} (harga tengah order book Binance). Cocokkan dengan tab 'Lampau' di app.")
     print(f"{'Ronde':<23}{'Target':>14}{'Akhir':>14}  Hasil")
     for s in starts:
         strike = prices.get(s)
@@ -791,10 +791,10 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
                  "bot memakai gerak token, bukan harganya)" if ours else f" | token {symbol} belum terbaca"))
     elif rm.start_price is not None:
         diff = (ours - rm.start_price) if ours is not None else None
-        # Chainlink wajar selisih sedikit dari BID Binance; "BEDA" hanya bila > 0,05% (sama dengan bot).
+        # Harga resmi wajar selisih sedikit dari perkiraan ini; "BEDA" hanya bila > 0,05% (sama dengan bot).
         status = "OK" if diff is None or abs(diff) <= abs(rm.start_price) * 0.0005 else "BEDA"
         print(f"  [{status}]    target resmi API {rm.start_price:,.2f} (dipakai bot)"
-              + (f" | perkiraan BID {ours:,.2f}, selisih {diff:+,.2f}" if diff is not None else ""))
+              + (f" | perkiraan bot {ours:,.2f}, selisih {diff:+,.2f}" if diff is not None else ""))
     else:
         print("  [INFO]  target resmi (startPrice) belum tersedia dari API untuk ronde ini.")
     if set(rm.tokens) == {"NAIK", "TURUN"}:
@@ -807,7 +807,7 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
         from .autotrade import run_test_order
 
         left = end - clock.now()
-        last = BinanceRest().book_ticker(symbol)[0]
+        last = mid_price(*BinanceRest().book_ticker(symbol))
         ref = (ours or last) if meta.relative else (rm.start_price or ours or last)
         side = args.sisi or ("NAIK" if last >= ref else "TURUN")
         print(f"6) TES ORDER ASLI ${args.tes_order:g} {side} | {asset} {last:,.2f} vs target {ref:,.2f} | "
@@ -852,7 +852,7 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
 
     if args.quote > 0:
         print(f"6) Quote ${args.quote:g} (TANPA order)")
-        last = BinanceRest().book_ticker(symbol)[0]
+        last = mid_price(*BinanceRest().book_ticker(symbol))
         ref = (ours or last) if meta.relative else (rm.start_price or ours or last)
         side = "NAIK" if ref <= last else "TURUN"
         try:

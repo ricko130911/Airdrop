@@ -23,7 +23,8 @@ momentum, harga terburuk dari quote). Bila kemudian di ronde yang sama selisihny
 bot MENAMBAH taruhan ukuran Kelly di sisi yang sama.
 
 "Mode Rutin" (``assess_routine``, BOT_RUTIN=ya) memakai aturan lain untuk market kripto 5m/15m/1h: taruhan
-kecil yang tetap, sering, saat harga app di bawah peluang gabungan model + harga app. Lihat routine.py.
+kecil yang tetap, hanya saat peluang gabungan (model + harga app) >= 90% dan harga app di bawahnya. Lihat
+routine.py.
 """
 
 from __future__ import annotations
@@ -125,26 +126,28 @@ class EdgeSettings:
     # Setelah target untung harian (dashboard) tercapai: berhenti beli uang asli sampai besok, atau
     # tetap jalan bila BOT_TARGET_LANJUT=ya (target hanya ditampilkan).
     target_continue: bool = False
-    # Mode Rutin (BOT_RUTIN=ya): market kripto 5m/15m/1h membeli taruhan TETAP (routine_stake) saat harga app +
-    # biaya >= routine_gap di bawah peluang GABUNGAN (model dan harga app bersama-sama, lihat routine.py). Uang
-    # asli hanya untuk mode ini; saham & komoditas tetap Edge scan di simulasi. Tanpa Kelly, uji stres, jeda
-    # setelah kalah, rekor/rapor/masa uji. Diuji di 182 jam harga app ASLI (transaksi Predict.fun di blockchain,
-    # 15-25 Des), uji silang: BNB 5m untung +7,6% ±2,0 per dolar, ±107 pembelian per hari. Di BTC & ETH 5m harga
-    # app sudah pas, jadi aturan ini hampir tidak pernah membeli di sana.
+    # Mode Rutin (BOT_RUTIN=ya): market kripto 5m/15m/1h membeli taruhan TETAP (routine_stake) saat peluang
+    # GABUNGAN (model dan harga app bersama-sama, lihat routine.py) >= routine_sure dan harga app + biaya >=
+    # routine_gap di bawahnya. Tujuannya sering menang (minimal ±10 menang : 1 kalah) dengan untung kecil per
+    # pembelian. Uang asli hanya untuk mode ini; saham & komoditas tetap Edge scan di simulasi. Tanpa Kelly, uji
+    # stres, jeda setelah kalah, rekor/rapor/masa uji. Diuji di 182 jam harga app ASLI (transaksi Predict.fun di
+    # blockchain, 15-25 Des): BNB 5m 40-60 pembelian per hari di harga rata-rata 86 sen, 92% menang, 2% seri,
+    # 5,5% kalah (±16 : 1), +8-9% per dolar. Di BTC & ETH 5m harga app sudah pas: hampir tidak pernah membeli.
     routine_mode: bool = False
     routine_stake: float = 5.0
     routine_start: float = 285.0           # mulai membeli saat sisa <= ini; for_duration memilih per durasi
     routine_start_15m: float = 600.0
     routine_start_1h: float = 600.0
-    routine_end: float = 30.0              # berhenti membeli saat sisa < ini
+    routine_end: float = 45.0              # berhenti membeli saat sisa < ini (di akhir ronde seri lebih sering)
     routine_prob: float = 0.60             # peluang model minimal: di bawah ini harga app tidak dibaca
-    routine_gap: float = 0.05              # peluang gabungan - (harga + biaya), BOT_RUTIN_SELISIH dalam poin
+    routine_sure: float = 0.90             # peluang gabungan minimal, BOT_RUTIN_PELUANG dalam persen
+    routine_gap: float = 0.04              # peluang gabungan - (harga + biaya), BOT_RUTIN_SELISIH dalam poin
     routine_slip: float = 0.02             # order boleh terisi paling jauh segini di atas harga yang dilihat
     routine_give: float = 0.015            # dan paling banyak segini dari routine_gap boleh habis karenanya
     routine_spread: float = 0.10           # jarak jual-beli di app lebih lebar dari ini: harga app belum jelas
     routine_drop: float = 0.03             # peluang turun lebih dari ini sebelum order dikirim -> batal
-    routine_gain_min: float = 0.20         # untung bila menang (BOT_RUTIN_UNTUNG=20-90 persen)
-    routine_gain_max: float = 0.90
+    routine_gain_min: float = 0.05         # untung bila menang (BOT_RUTIN_UNTUNG=5-50 persen)
+    routine_gain_max: float = 0.50
     routine_digest: bool = False           # Telegram: ringkasan tiap jam, bukan pesan tiap pembelian & hasil
 
     @classmethod
@@ -203,6 +206,7 @@ class EdgeSettings:
             target_continue=(os.environ.get("BOT_TARGET_LANJUT", "") or "").strip().lower() in TRUE_WORDS,
             routine_mode=(os.environ.get("BOT_RUTIN", "") or "").strip().lower() in TRUE_WORDS,
             routine_stake=max(1.0, num("BOT_RUTIN_TARUHAN", d.routine_stake)),
+            routine_sure=min(0.99, max(0.0, _fraction(num("BOT_RUTIN_PELUANG", d.routine_sure)))),
             routine_gap=min(0.2, max(0.01, num("BOT_RUTIN_SELISIH", d.routine_gap * 100) / 100)),
             routine_digest=(os.environ.get("BOT_RUTIN_TELEGRAM", "") or "semua").strip().lower() == "ringkas",
             **dict(zip(("routine_gain_min", "routine_gain_max"), _gain_range(os.environ.get("BOT_RUTIN_UNTUNG")))),
@@ -232,8 +236,13 @@ class EdgeSettings:
         return data
 
 
+def _fraction(value: float) -> float:
+    """90 atau 0.9 -> 0.9."""
+    return value / 100 if value > 1.0 else value
+
+
 def _gain_range(text: str | None) -> tuple[float, float]:
-    """'20-90' -> (0.20, 0.90). Dibatasi 5-200% (harga 33-95¢); teks yang tidak terbaca = bawaan."""
+    """'5-50' -> (0.05, 0.50). Dibatasi 5-200% (harga 33-95¢); teks yang tidak terbaca = bawaan."""
     try:
         low, high = sorted(min(max(float(p.strip().rstrip("%")) / 100, 0.05), 2.0)
                            for p in (text or "").replace("–", "-").split("-"))
@@ -362,10 +371,10 @@ def precheck_routine(view: EdgeView, s: EdgeSettings) -> str | None:
 
 def assess_routine(view: EdgeView, ask: float | None, q: float | None, s: EdgeSettings,
                    fee_bps: float | None = None, proven: float | None = None) -> Assessment:
-    """Mode Rutin: beli bila harga + biaya >= ``routine_gap`` di bawah peluang gabungan ``q`` dan untungnya bila
-    menang di dalam batas. ``proven``: ``q`` setelah dikoreksi hasil pembelian sendiri (routine.py); pembelian
-    yang menurut itu tidak menguntungkan ditahan. ``limit_price`` = harga efektif (termasuk biaya & slippage)
-    termahal yang masih layak."""
+    """Mode Rutin: beli bila peluang gabungan ``q`` >= ``routine_sure``, harga + biaya >= ``routine_gap`` di
+    bawahnya, dan untungnya bila menang di dalam batas. ``proven``: ``q`` setelah dikoreksi hasil pembelian
+    sendiri (routine.py); pembelian yang menurut itu tidak menguntungkan ditahan. ``limit_price`` = harga efektif
+    (termasuk biaya & slippage) termahal yang masih layak."""
     early = precheck_routine(view, s)
     if early:
         return Assessment(False, early)
@@ -381,6 +390,8 @@ def assess_routine(view: EdgeView, ask: float | None, q: float | None, s: EdgeSe
     if view.p_side - cost > s.max_edge:
         return Assessment(False, f"{price} {(view.p_side - cost) * 100:.0f} poin di bawah model: tidak wajar, "
                                  "kemungkinan data tertinggal", edge)
+    if q < s.routine_sure - 1e-9:
+        return Assessment(False, f"belum cukup pasti: peluang {q:.1%} < {s.routine_sure:.0%}", edge)
     if edge < s.routine_gap:
         return Assessment(False, f"{price} belum {s.routine_gap * 100:g} poin di bawah peluang {q:.1%}", edge)
     if gain < s.routine_gain_min - 1e-9:

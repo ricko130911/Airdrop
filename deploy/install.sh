@@ -299,9 +299,9 @@ if ! grep -q 'BOT_BELAJAR' "$ENV_FILE"; then
 BOT_BELAJAR=ya
 ENVBELAJAR
 fi
-# Sekali saja (permintaan pemilik 25 Des malam): uang asli membeli seperti riwayat simulasi BTC + ETH di market
-# 5m, 15m & 1h, maksimal $5 per pembelian, untung bisa sampai 50-90%, lebih sering, dan Telegram untuk setiap
-# pembelian. Menggantikan Mode Rutin $2. Uang asli atau simulasi tetap mengikuti BOT_EDGE_NYATA.
+# Sekali saja (permintaan pemilik 25 Des malam): Mode Rutin dengan taruhan tetap maksimal $5 per pembelian di market
+# 5m, 15m & 1h, dan Telegram untuk setiap pembelian. Menggantikan Mode Rutin $2. Uang asli atau simulasi tetap
+# mengikuti BOT_EDGE_NYATA.
 if ! grep -q '^BOT_RUTIN_SELISIH=' "$ENV_FILE"; then
   # Yang dihapus hanya baris BOT_RUTIN* dan komentar blok lama; pengaturan lain tidak tersentuh.
   sed -i -e '/^# --- Mode Rutin (market 5 menit kripto) ---$/,/^BOT_RUTIN_TELEGRAM=/{/^#/d}' \
@@ -311,16 +311,18 @@ if ! grep -q '^BOT_RUTIN_SELISIH=' "$ENV_FILE"; then
 
 # --- Mode Rutin (market kripto 5m, 15m, 1h) ---
 # Taruhan TETAP (BOT_RUTIN_TARUHAN dolar), dibeli begitu tiga syarat ini terpenuhi:
-#   1. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawah peluang model (lebih kecil = lebih sering);
-#   2. harga koin sedang bergerak ke arah taruhan;
-#   3. untung bila menang di antara BOT_RUTIN_UNTUNG persen (20-90 = harga 53-83 sen).
+#   1. peluang gabungannya minimal BOT_RUTIN_PELUANG persen (lebih tinggi = lebih sering menang, lebih jarang beli);
+#      peluang gabungan = model + harga app, bobotnya dipelajari dari hasil tiap ronde;
+#   2. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawahnya;
+#   3. untung bila menang di antara BOT_RUTIN_UNTUNG persen (5-50 = harga 67-95 sen).
 # Satu pembelian per koin per waktu selesai. Batas rugi & target harian tetap berlaku. Rem otomatis: bila 60
 # taruhan terakhir atau lebih jelas rugi, uang asli istirahat dan lanjut di simulasi sampai pulih.
 # Lihat hasilnya: btc5m-rutin. Kembali ke cara lama: BOT_RUTIN=tidak
 BOT_RUTIN=ya
 BOT_RUTIN_TARUHAN=5
-BOT_RUTIN_SELISIH=5
-BOT_RUTIN_UNTUNG=20-90
+BOT_RUTIN_PELUANG=90
+BOT_RUTIN_SELISIH=4
+BOT_RUTIN_UNTUNG=5-50
 # Telegram order uang asli: semua = tiap pembelian & hasil, ringkas = satu pesan per jam
 BOT_RUTIN_TELEGRAM=semua
 ENVRUTIN
@@ -334,7 +336,7 @@ if led.settings.taruhan_maks > 5:
     print("Taruhan maksimal diubah ke $5 (bisa diubah lagi di dashboard).")
 PYMIG
   fi
-  echo "Aturan beli baru: \$5 per pembelian, market 5m/15m/1h, untung 20-90% bila menang, Telegram tiap pembelian."
+  echo "Aturan beli baru: \$5 per pembelian, market 5m/15m/1h, Telegram tiap pembelian."
   echo "Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-)"
 fi
 # Sekali saja (permintaan pemilik 25 Des malam: bot yang lebih pintar dan menguntungkan). Aturan Mode Rutin kini
@@ -343,17 +345,27 @@ fi
 # yang sudah diatur tetap dipakai, dan uang asli atau simulasi tetap mengikuti BOT_EDGE_NYATA.
 if ! grep -q '^BOT_MIGRASI_CELAH=' "$ENV_FILE"; then
   OLD_LIVE="$(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2- || true)"
-  # Penjelasan syarat beli di file pengaturan ikut disesuaikan.
-  sed -i -e 's/dibeli begitu tiga syarat ini terpenuhi:$/dibeli begitu dua syarat ini terpenuhi:/' \
-         -e 's/^#   1\. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawah peluang model .*/#   1. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawah peluang gabungan (lebih kecil = lebih sering);/' \
-         -e 's/^#   2\. harga koin sedang bergerak ke arah taruhan;$/#      peluang gabungan = model + harga app, bobotnya dipelajari dari hasil tiap ronde;/' \
-         -e 's/^#   3\. untung bila menang di antara/#   2. untung bila menang di antara/' "$ENV_FILE"
   if grep -q '^BOT_RUTIN=ya' "$ENV_FILE"; then
     sed -i 's/^BOT_EDGE_NYATA_ASET=.*/BOT_EDGE_NYATA_ASET=BNB-5M/' "$ENV_FILE"
     echo "Aturan beli baru: harga app harus di bawah peluang gabungan (model + harga app, belajar dari tiap ronde)."
     echo "Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-) (sebelumnya ${OLD_LIVE:-tidak ada}). Market lain di simulasi."
   fi
   echo "BOT_MIGRASI_CELAH=selesai" >> "$ENV_FILE"
+fi
+# Sekali saja (permintaan pemilik 25 Des malam: ±10 menang untuk 1 kalah). Bot hanya membeli saat peluangnya minimal
+# 90%, jadi untung per pembelian lebih kecil daripada batas 20-90% yang lama. Taruhan, market uang asli dan uang asli
+# atau simulasi tidak berubah.
+if ! grep -q '^BOT_RUTIN_PELUANG=' "$ENV_FILE"; then
+  sed -i -e '/^# Taruhan TETAP (BOT_RUTIN_TARUHAN dolar), dibeli begitu/s/begitu .* syarat ini terpenuhi:$/begitu tiga syarat ini terpenuhi:/' \
+         -e '/^#   1\. harga app + biaya minimal BOT_RUTIN_SELISIH poin/c\#   1. peluang gabungannya minimal BOT_RUTIN_PELUANG persen (lebih tinggi = lebih sering menang, lebih jarang beli);' \
+         -e '/^#   2\. harga koin sedang bergerak ke arah taruhan;$/d' \
+         -e '/^#   [23]\. untung bila menang di antara BOT_RUTIN_UNTUNG persen/c\#   2. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawahnya;\n#   3. untung bila menang di antara BOT_RUTIN_UNTUNG persen (5-50 = harga 67-95 sen).' \
+         -e 's/^BOT_RUTIN_SELISIH=.*/BOT_RUTIN_PELUANG=90\nBOT_RUTIN_SELISIH=4/' \
+         -e 's/^BOT_RUTIN_UNTUNG=.*/BOT_RUTIN_UNTUNG=5-50/' "$ENV_FILE"
+  if grep -q '^BOT_RUTIN=ya' "$ENV_FILE"; then
+    echo "Aturan beli baru: peluang minimal 90% dan harga app 4 poin di bawahnya (tujuan ±10 menang : 1 kalah)."
+    echo "Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-)"
+  fi
 fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering

@@ -12,7 +12,7 @@ import pytest
 from btc5m_bot.binance import PriceFeed
 from btc5m_bot.config import Settings
 from btc5m_bot.engine import BotEngine
-from btc5m_bot.model import PriceHistory, max_move
+from btc5m_bot.model import PriceHistory, max_move, prob_up
 from btc5m_bot.web import Dashboard
 
 ROUND = 1796190300  # ronde screenshot: 12:45:00 WIB
@@ -42,7 +42,7 @@ class FakeFeed:
     def price(self, max_age=1.5):
         return self.path(self.clock.t), "ws"
 
-    def bid_before(self, boundary_ms):
+    def price_before(self, boundary_ms):
         return None
 
     def start(self):
@@ -63,6 +63,8 @@ class FakeRest:
 
     def klines_1s(self, symbol, start_s, end_s):
         return [(s, self._close(s)) for s in range(start_s, end_s) if s + 1 <= self.clock.t]
+
+    mids_1s = klines_1s
 
     def klines_1m(self, symbol, limit=1000):
         now = int(self.clock.t) // 60 * 60
@@ -182,13 +184,13 @@ def test_strike_confirmed_by_two_sources(tmp_path):
     path = lambda t: 60000 + wiggle(t)  # noqa: E731
     eng, clock = make_engine(path, ROUND - 3, tmp_path)
     # WebSocket langsung tahu transaksi terakhir sebelum batas ronde
-    eng.feed.bid_before = lambda ms: path(ms / 1000 - 0.001) if clock.t * 1000 >= ms else None
+    eng.feed.price_before = lambda ms: path(ms / 1000 - 0.001) if clock.t * 1000 >= ms else None
     events = []
     eng.add_listener(events.append)
     eng.bootstrap()
     run_until(eng, clock, ROUND + 3)
     msgs = [e for e in events if e["type"] == "strike" and e["time"] >= ROUND]
-    assert msgs[0]["check"] == "satu sumber" and msgs[0]["source"] == "BID order book"
+    assert msgs[0]["check"] == "satu sumber" and msgs[0]["source"] == "order book Binance"
     assert msgs[1]["check"] == "cocok" and "terkonfirmasi" in msgs[1]["message"]
     assert eng.snapshot()["strike_check"] == "cocok"
 
@@ -197,14 +199,14 @@ def test_manual_strike_override(tmp_path):
     eng, clock = make_engine(lambda t: 60000 + wiggle(t), ROUND + 5, tmp_path)
     eng.bootstrap()
     eng.step()
-    assert eng.snapshot()["strike_source"] == "BID dari transaksi"
+    assert eng.snapshot()["strike_source"] == "transaksi Binance"
     eng.set_manual_strike(60100.0)
     eng.step()
     snap = eng.snapshot()
     assert snap["strike"] == 60100.0 and snap["strike_source"] == "manual"
     eng.set_manual_strike(None)
     eng.step()
-    assert eng.snapshot()["strike_source"] == "BID dari transaksi"
+    assert eng.snapshot()["strike_source"] == "transaksi Binance"
 
 
 def test_journal_survives_restart(tmp_path):
@@ -238,7 +240,7 @@ def test_price_history_max_move():
     assert len(h) == 11
 
 
-def test_pricefeed_bid_before_requires_continuous_stream(monkeypatch):
+def test_pricefeed_price_before_requires_continuous_stream(monkeypatch):
     import btc5m_bot.binance as bmod
 
     now = {"t": 1_000_000.0}
@@ -252,14 +254,35 @@ def test_pricefeed_bid_before_requires_continuous_stream(monkeypatch):
                                            "data": {"u": 1, "s": "BTCUSDT", "b": str(bid), "a": str(ask)}}))
 
     quote(1.0, 1.01, 1_000_000.5)
-    assert feed.bid_before(boundary) is None            # belum tersambung
+    assert feed.price_before(boundary) is None            # belum tersambung
     feed._on_open()                                     # tersambung pada t = 1_000_000.5
-    quote(59938.99, 59939.00, 1_000_004.2)              # BID sebelum batas
-    assert feed.bid_before(boundary) is None            # belum ada data sesudah batas
-    quote(59939.00, 59939.01, 1_000_005.3)              # BID berubah sesudah batas
-    assert feed.bid_before(boundary) == pytest.approx(59938.99)
+    quote(59938.99, 59939.00, 1_000_004.2)              # harga sebelum batas
+    assert feed.price_before(boundary) is None            # belum ada data sesudah batas
+    quote(59939.00, 59939.01, 1_000_005.3)              # harga berubah sesudah batas
+    assert feed.price_before(boundary) == pytest.approx(59938.99)
     price, source = feed.price()
     assert price == pytest.approx(59939.00) and source == "ws"
+
+
+def test_pricefeed_uses_the_mid_price_like_the_official_target():
+    """BNB (langkah harga 10 sen): target resmi 464.35 = tengah antara 464.30 dan 464.40."""
+    quote = json.dumps({"data": {"b": "464.30", "a": "464.40"}})
+    coin, token = PriceFeed("BNBUSDT", rest=None, use_ws=False), PriceFeed("NVDABUSDT", rest=None, use_ws=False, quiet=True)
+    for feed in (coin, token):
+        feed._on_open()
+        feed._on_message(None, quote)
+    assert coin.price() == (464.35, "ws") and prob_up(coin.price()[0], 464.35, 60, 5e-5) == pytest.approx(0.5)
+    assert token.price() == (464.30, "ws")                                # saham/emas: BID, hanya geraknya yang dipakai
+
+
+def test_bnb_quiet_market_leans_to_neither_side(tmp_path):
+    """Harga diam tepat di target: peluang 50%, dan hasil rondenya seri."""
+    eng, clock = make_engine(lambda t: 464.35, ROUND + 5, tmp_path)
+    eng.bootstrap()
+    eng.step()
+    assert eng.snapshot()["p_up"] == pytest.approx(0.5)
+    run_until(eng, clock, ROUND + 304)
+    assert eng.history[-1]["outcome"] == "SERI"
 
 
 def test_pricefeed_latency_shifts_quote_time(monkeypatch):
@@ -278,7 +301,7 @@ def test_pricefeed_latency_shifts_quote_time(monkeypatch):
     feed._on_message(None, json.dumps({"data": {"b": "100.00", "a": "100.01"}}))
     now["t"] = 2_000_004.500
     feed._on_message(None, json.dumps({"data": {"b": "101.00", "a": "101.01"}}))
-    assert feed.bid_before(boundary) == pytest.approx(100.00)
+    assert feed.price_before(boundary) == pytest.approx(100.00)
 
 
 # ------------------------------------------------------------------ web
@@ -335,7 +358,7 @@ def test_web_manual_strike(dashboard):
     assert exc.value.code == 400
     _req(base + "/api/strike", "rahasia", json.dumps({"value": None}).encode())
     eng.step()
-    assert eng.snapshot()["strike_source"] == "BID dari transaksi"
+    assert eng.snapshot()["strike_source"] == "transaksi Binance"
 
 
 def test_web_stream_sends_snapshot(dashboard):

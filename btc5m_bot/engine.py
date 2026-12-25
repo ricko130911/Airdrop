@@ -77,7 +77,7 @@ class RoundState:
 
     @property
     def strike(self) -> float | None:
-        """Target dipakai: manual > resmi API > BID order book live > perkiraan BID (REST)."""
+        """Target dipakai: manual > resmi API > order book live > perkiraan dari transaksi (REST)."""
         for value in (self.strike_manual, self.strike_api, self.strike_ws, self.strike_rest):
             if value is not None:
                 return value
@@ -90,7 +90,7 @@ class RoundState:
 
     @property
     def proxy_start(self) -> float | None:
-        """Harga sumber live (BID Binance) saat ronde mulai."""
+        """Harga sumber live (Binance spot) saat ronde mulai."""
         return self.strike_ws if self.strike_ws is not None else self.strike_rest
 
     @property
@@ -107,11 +107,11 @@ class RoundState:
         if self.strike_api is not None:
             return "resmi API Binance"
         if self.strike_rest is not None and self.strike_ws is not None:
-            return "BID order book + cek transaksi"
+            return "order book + cek transaksi"
         if self.strike_ws is not None:
-            return "BID order book"
+            return "order book Binance"
         if self.strike_rest is not None:
-            return "BID dari transaksi"
+            return "transaksi Binance"
         return "-"
 
     @property
@@ -237,7 +237,7 @@ class BotEngine:
         self._miss_seen: set[tuple[int, str]] = set()
         self.edge_view: EdgeView | None = None
         self.edge_status: dict = {}
-        # Selisih harga resmi (Chainlink) - BID Binance di awal ronde, 2 jam terakhir.
+        # Selisih harga resmi - harga Binance (tengah BID & ASK) di awal ronde, 2 jam terakhir.
         self.basis: deque[tuple[int, float]] = deque(maxlen=24)
         # (awal ronde, harga resmi, harga sumber live) tiap ronde: untuk mengukur seberapa cocok
         # gerak harga sumber live (token Binance) dengan gerak harga resmi market.
@@ -295,8 +295,8 @@ class BotEngine:
         now_s = int(self.clock.now())
         start, _ = round_bounds(now_s, self.cfg.round_seconds)
         try:
-            rows = self.rest.klines_1s(self.cfg.symbol,
-                                       min(now_s - self.cfg.guard_lookback - 300, start - 5), now_s)
+            since = min(now_s - self.cfg.guard_lookback - 300, start - 5)
+            rows = (self.rest.klines_1s if self.relative else self.rest.mids_1s)(self.cfg.symbol, since, now_s)
         except BinanceError as exc:
             rows = []
             self.emit("warning", f"Gagal ambil data awal: {exc}")
@@ -1844,7 +1844,7 @@ class BotEngine:
 
     def _resolve_strike(self, rs: RoundState, now: float) -> None:
         if rs.strike_ws is None and now >= rs.start:
-            rs.strike_ws = self.feed.bid_before(rs.start * 1000)
+            rs.strike_ws = self.feed.price_before(rs.start * 1000)
         if rs.strike_rest is None and now >= rs.start + 1.2 and now - rs.last_strike_try >= 1.0:
             rs.last_strike_try = now
             try:
@@ -1885,7 +1885,7 @@ class BotEngine:
     @staticmethod
     def _strike_diff_text(rs: RoundState) -> str:
         parts = []
-        for label, value in (("resmi API", rs.strike_api), ("BID order book", rs.strike_ws),
+        for label, value in (("resmi API", rs.strike_api), ("order book Binance", rs.strike_ws),
                              ("perkiraan dari transaksi", rs.strike_rest)):
             if value is not None:
                 parts.append(f"{label} {value:,.2f}")
@@ -1939,7 +1939,7 @@ class BotEngine:
                 continue  # tunggu harga akhir resmi dari API (diambil di thread auto-tembak)
             nxt = self.current
             if nxt is not None and nxt.start == rs.end and nxt.strike_ws is not None:
-                final = nxt.strike_ws  # BID order book tepat saat ronde berakhir
+                final = nxt.strike_ws  # harga order book tepat saat ronde berakhir
             else:
                 try:
                     final = self.rest.final_for_round(self.cfg.symbol, rs.end)

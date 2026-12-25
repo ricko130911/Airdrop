@@ -337,14 +337,14 @@ def test_quiet_feed_keeps_ws_price_and_limits_rest():
     for feed in (quiet, loud):
         feed._price, feed._recv_time, feed._source, feed._connected = 134.1, time.time() - 30, "ws", True
     assert quiet.price() == (134.1, "ws") and rest.calls == 0     # order book diam 30 dtk: tetap berlaku
-    assert loud.price() == (134.0, "rest") and rest.calls == 1
+    assert loud.price() == (134.02, "rest") and rest.calls == 1
     quiet._connected, quiet._recv_time = False, time.time() - 30
     assert quiet.price()[1] == "rest" and rest.calls == 2
     quiet._recv_time = time.time() - 30
     assert quiet.price()[1] == "rest" and rest.calls == 2         # REST paling sering tiap 5 dtk
 
 
-def test_quiet_feed_bid_at_boundary():
+def test_quiet_feed_price_at_boundary():
     from btc5m_bot.binance import PriceFeed
 
     for quiet, expected in ((True, 134.2), (False, None)):
@@ -354,7 +354,7 @@ def test_quiet_feed_bid_at_boundary():
         feed._connected, feed._connected_since_ms = True, boundary - 60_000
         feed._quotes.append((boundary - 20_000, 134.2))
         feed._last_quote_ms = boundary - 20_000
-        assert feed.bid_before(boundary) == expected
+        assert feed.price_before(boundary) == expected
 
 
 # ---------------------------------------------------------------------------------- tampilan

@@ -14,7 +14,7 @@ import urllib.request
 
 from .ledger import fmt_uptime
 from .rounds import tf_of
-from .routine import learn_text, score
+from .routine import learn_text, odds, score
 
 MODE_TXT = {"nyata": "💰 ASLI", "simulasi": "🧪 SIM", "off": "⏹ OFF"}
 
@@ -63,8 +63,8 @@ MISS_TXT = {"dikirim": "order dikirim", "kecil": "tembakan kecil dikirim", "liku
 
 def _routine_lines(edge: dict, assets: list[dict]) -> list[str]:
     """Mode Rutin: aturannya dan hasil 24 jam terakhir tiap market."""
-    lines = [f"🔁 Mode Rutin: beli {_money(edge['routine_stake'])} begitu harga app ≥ {edge['routine_gap'] * 100:g} "
-             f"poin di bawah peluang gabungan (model + harga app) · untung {edge['gain_text']} bila menang"]
+    lines = [f"🔁 Mode Rutin: beli {_money(edge['routine_stake'])} hanya bila peluangnya ≥ {edge['routine_sure'] * 100:g}% "
+             f"(model + harga app) dan harga app ≥ {edge['routine_gap'] * 100:g} poin di bawahnya"]
     learn, none = [], []
     for a in assets:
         r = a.get("routine")
@@ -77,8 +77,8 @@ def _routine_lines(edge: dict, assets: list[dict]) -> list[str]:
             none.append(str(a.get("label")))
             continue
         lines.append(f"  {a.get('label')} {'🧪' if t is r['sim'] else '💰'} 24 jam: {t['bought']} beli"
-                     + (f" · {score(t)} {_money(t['pnl'], True)} · menang {t['rate']:.0%}, impas {t['price']:.0%}"
-                        if t["price"] else "")
+                     + (f" · {score(t)}{f' ({odds(t)})' if odds(t) else ''} {_money(t['pnl'], True)} · "
+                        f"menang {t['rate']:.0%}, impas {t['price']:.0%}" if t["price"] else "")
                      + (f" · order gagal {r['failed']}" if r["failed"] else ""))
     if none:
         lines.append(f"  belum membeli dalam 24 jam: {', '.join(none)}")

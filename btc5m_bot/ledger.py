@@ -4,7 +4,7 @@ Pengguna mencatat dua angka dari aplikasi sebelum/ sesudah membeli:
   * Jumlah USDT       (modal taruhan)
   * Untuk Dimenangkan (uang yang diterima bila menang, sudah termasuk biaya)
 Harga efektif = Jumlah / Untuk Dimenangkan. Untung bila menang = Untuk Dimenangkan - Jumlah;
-rugi bila kalah = -Jumlah. Hasil ronde diambil dari bot (BID akhir vs target).
+rugi bila kalah = -Jumlah. Hasil ronde diambil dari bot (harga akhir vs target).
 """
 
 from __future__ import annotations

@@ -490,7 +490,7 @@
             animation: packet 2.2s linear infinite; }
   .link i:nth-of-type(2) { animation-delay: 1.1s; background: var(--nm); box-shadow: 0 0 8px var(--nm), 0 0 2px #fff; }
   @keyframes packet { 0% { left: 0; opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { left: calc(100% - 6px); opacity: 0; } }
-  @media (max-width: 520px) { .link span { display: none; } .node { width: 58px; } .node small { max-width: 58px; } }
+  @media (max-width: 520px) { .link span { display: none; } .link { min-width: 8px; } .node { flex: 0 1 58px; width: auto; min-width: 0; } .node small { max-width: 100%; } }
 
   /* meja market */
   .desk { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; }
@@ -701,7 +701,7 @@
           <div class="center"><div><div class="time num" id="countdown">--:--</div><div class="lbl">hitung mundur</div></div></div>
         </div>
         <div style="min-width:0">
-          <div class="price-label"><span id="priceLabel">Referensi <span class="assetName">BTC</span> sekarang (BID)</span> <span class="badge" id="srcBadge">–</span></div>
+          <div class="price-label"><span id="priceLabel">Referensi <span class="assetName">BTC</span> sekarang</span> <span class="badge" id="srcBadge">–</span></div>
           <div class="hero-price" id="price">–</div>
           <div class="kv">
             <div><span>Harga yang perlu dikalahkan</span><b class="num" id="strike">–</b></div>
@@ -758,7 +758,7 @@
 
     <!-- chart -->
     <section class="card span-7" aria-label="Grafik harga ronde ini">
-      <h2>Harga <span class="assetName">BTC</span> (BID) ronde ini <span class="sub">garis target, kerucut gerak wajar, jendela tembak</span></h2>
+      <h2>Harga <span class="assetName">BTC</span> ronde ini <span class="sub">garis target, kerucut gerak wajar, jendela tembak</span></h2>
       <div class="chart-box" id="chartBox">
         <canvas id="chart" role="img" aria-label="Grafik harga dalam ronde berjalan"></canvas>
         <div class="tip" id="tip"></div>
@@ -1472,7 +1472,7 @@ function applyState(d) {
   $("srcBadge").textContent = d.source === "ws" ? "WebSocket" : "REST";
   $("priceLabel").textContent = d.relative
     ? `Perkiraan harga resmi ${d.asset} (gerak token ${d.symbol}${d.proxy_price != null ? " " + usd(d.proxy_price) : ""})`
-    : `Referensi ${d.asset} sekarang (BID)`;
+    : `Referensi ${d.asset} sekarang`;
   $("strike").textContent = usd(d.strike);
   $("diff").textContent = signed(d.diff);
   $("diff").className = "num " + (d.diff == null ? "" : d.diff >= 0 ? "c-up" : "c-down");
@@ -1697,10 +1697,10 @@ function renderEdge(e) {
   line.hidden = false;
   const adv = $("advice");
   const cfg = e.settings || {}, routine = !!cfg.routine_mode && !(e.basis || {}).relative;
-  const gap = Math.round((cfg.routine_gap || 0) * 1000) / 10;
+  const gap = Math.round((cfg.routine_gap || 0) * 1000) / 10, sure = Math.round((cfg.routine_sure || 0) * 1000) / 10;
   const edgeTxt = routine
-    ? `Mode Rutin: bot membeli ${money(cfg.routine_stake)} begitu harga di app minimal ${gap} poin lebih murah dari peluang gabungan `
-      + `(model + harga app, dipelajari dari hasil tiap ronde), untung ${cfg.gain_text} bila menang. Kartu TEMBAK di atas tetap tampil sebagai info.`
+    ? `Mode Rutin: bot membeli ${money(cfg.routine_stake)} hanya saat peluang gabungannya (model + harga app, dipelajari dari hasil `
+      + `tiap ronde) minimal ${sure}% dan harga di app minimal ${gap} poin lebih murah dari itu. Kartu TEMBAK di atas tetap tampil sebagai info.`
     : "Strategi Edge scan: 3 menit terakhir tiap ronde, bot membandingkan harga jual di app dengan peluang model "
       + "dan hanya membeli saat app jelas lebih murah (selisih ≥ 3 poin, lolos uji stres). Kartu TEMBAK di atas tetap tampil sebagai info.";
   if (adv.dataset.default !== edgeTxt) { adv.dataset.default = edgeTxt; if (!(S.state && S.state.signal)) adv.textContent = edgeTxt; }
@@ -1727,11 +1727,11 @@ function renderEdge(e) {
   }
   if (routine) {
     $("edgeRules").textContent = `Aturan Mode Rutin: taruhan tetap ${money(cfg.routine_stake)}, dibeli saat sisa `
-      + `${cfg.routine_start}–${cfg.routine_end} dtk bila (1) harga app + biaya minimal ${gap} poin di bawah peluang gabungan, dan `
-      + `(2) untung bila menang ${cfg.gain_text}. Peluang gabungan dihitung dari model dan harga app; bobotnya dipelajari per market dari `
+      + `${cfg.routine_start}–${cfg.routine_end} dtk bila (1) peluang gabungannya minimal ${sure}%, (2) harga app + biaya minimal `
+      + `${gap} poin di bawahnya, dan (3) untung bila menang ${cfg.gain_text}. Peluang gabungan dihitung dari model dan harga app; bobotnya dipelajari per market dari `
       + `hasil semua ronde dan dari pembelian bot sendiri. Di market yang harganya sudah pas (mis. BTC & ETH 5m) bot hampir tidak pernah membeli. `
-      + `Paling banyak satu pembelian per koin per waktu selesai. Tidak ada yang pasti menang: di harga 75¢ bot harus menang 75% hanya `
-      + `untuk impas. Rem otomatis: bila 60+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di simulasi sampai pulih. `
+      + `Paling banyak satu pembelian per koin per waktu selesai. Tidak ada yang pasti menang: di harga 86¢ satu kekalahan baru `
+      + `tertutup oleh ±6 kemenangan. Rem otomatis: bila 60+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di simulasi sampai pulih. `
       + `Batas rugi harian dan target harian tetap berlaku; tidak ada jeda setelah kalah.`;
     renderRoutine();
     return;
@@ -1785,7 +1785,7 @@ function renderRoutine() {
     if (r.live) learn.push(r.learn);
     if (!t.bought && !r.failed) { none.push(a.label); continue; }
     lines.push(`${sim ? "🧪" : "💰"} ${a.label}: ${t.bought} beli`
-      + (t.price ? ` · ${t.wins}/${t.losses}${t.draws ? "/" + t.draws + " seri" : ""} ${smoney(t.pnl)} · menang ${pct(t.rate, 0)}, impas ${pct(t.price, 0)}` : "") + (r.failed ? ` · order gagal ${r.failed}` : ""));
+      + (t.price ? ` · ${t.wins}/${t.losses}${t.draws ? "/" + t.draws + " seri" : ""}${t.losses ? ` (${(t.wins / t.losses).toFixed(1)}:1)` : ""} ${smoney(t.pnl)} · menang ${pct(t.rate, 0)}, impas ${pct(t.price, 0)}` : "") + (r.failed ? ` · order gagal ${r.failed}` : ""));
   }
   if (none.length) lines.push(`Belum membeli: ${none.join(", ")}`);
   for (const l of learn) lines.push(`🧠 Belajar ${l.market}: ${l.count} catatan ronde · percaya model ${pct(l.model_weight, 0)}, app ${pct(1 - l.model_weight, 0)}`

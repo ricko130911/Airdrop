@@ -1,25 +1,27 @@
 """Mode Rutin (BOT_RUTIN=ya): taruhan kecil yang tetap, mis. $5, di market kripto 5m/15m/1h.
 
-Aturan belinya di ``edge.assess_routine``: harga app + biaya minimal 5 poin di bawah PELUANG GABUNGAN. Paling
-banyak satu pembelian per koin per waktu selesai (5m/15m/1h yang selesai bersamaan memakai harga akhir yang
-sama). Modul ini menghitung peluang itu, belajar dari hasilnya, dan menjaga:
+Aturan belinya di ``edge.assess_routine``: PELUANG GABUNGAN minimal 90% dan harga app + biaya minimal 4 poin di
+bawahnya, supaya sekitar 10 menang untuk 1 kalah dan tetap untung. Paling banyak satu pembelian per koin per waktu
+selesai (5m/15m/1h yang selesai bersamaan memakai harga akhir yang sama). Modul ini menghitung peluang itu, belajar
+dari hasilnya, dan menjaga:
 
   1. PELUANG GABUNGAN. Harga app adalah penebak terbaik, tetapi tidak di semua market sempurna. Di BNB 5m
      favorit menang lebih sering daripada harganya, dan model masih menambah informasi:
          logit(q) = a + m * (logit(model) - logit(app)) + s * logit(app)
      m = seberapa jauh ikut model saat berbeda dari app; s > 1 = favorit terlalu murah di app. Titik awalnya
-     (``START``) dari 182 jam transaksi asli Predict.fun di blockchain (15-25 Des 2026), per market.
+     (``START``) dari 182 jam transaksi asli Predict.fun di blockchain (15-25 Des 2026), per market, dengan harga
+     koin yang sama seperti yang dibaca bot (harga tengah order book, lihat binance.py).
   2. BELAJAR DARI SEMUA RONDE. Di sisa waktu tertentu (``MARKS``) model, harga app dan hasil akhirnya dicatat
-     di ``data/celah.csv``, dibeli atau tidak. Tiap jam bobot tiap market dihitung ulang dari catatannya; data
+     di ``data/peluang.csv``, dibeli atau tidak. Tiap jam bobot tiap market dihitung ulang dari catatannya; data
      lama pelan-pelan dilupakan. Bila celahnya menutup, bot berhenti membeli sendiri; bila celah baru muncul
      di market lain, market itu mulai membeli (uang asli tetap hanya market di BOT_EDGE_NYATA_ASET).
   3. BELAJAR DARI PEMBELIAN SENDIRI. Bot memilih saat peluangnya terlihat paling bagus, dan di saat seperti itu
-     hitungannya sedikit terlalu optimis (di uji: dikira 79%, menang 76%). Geseran ini mulai dari hasil uji
-     lalu mengikuti pembelian yang terisi; pembelian yang jadinya tidak menguntungkan ditahan.
+     hitungannya bisa terlalu optimis. Geseran ini mulai sedikit di bawah hitungan (di uji: dikira 92%, menang
+     92%) lalu mengikuti pembelian yang terisi; pembelian yang jadinya tidak menguntungkan ditahan.
   4. REM. Bila hasil taruhan terakhir (semua market uang asli) jelas merugi, uang asli istirahat, aturan yang
      sama lanjut di simulasi, dan uang asli jalan lagi sendiri setelah hasilnya pulih.
-  5. ADU ATURAN. Dicatat juga, tanpa uang, apa hasilnya bila aturannya lain (selisih 4 atau 7 poin, tanpa
-     belajar, atau aturan lama: harga koin searah).
+  5. ADU ATURAN. Dicatat juga, tanpa uang, apa hasilnya bila aturannya lain (peluang minimal 85% atau 93%,
+     tanpa belajar, atau aturan lama: selisih 5 poin tanpa peluang minimal).
 """
 
 from __future__ import annotations
@@ -36,9 +38,10 @@ from .learning import HALF_LIFE, expit, fit, logit
 from .ledger import DRAW, OPEN, WIN
 from .rounds import DURATIONS, tf_of
 
-FILE = "celah.csv"                       # catatan di folder data (rutin.csv = aturan sebelumnya, tidak dipakai lagi)
+# Catatan di folder data. Tidak dipakai lagi: rutin.csv (aturan sebelumnya) dan celah.csv (harga BNB-nya BID).
+FILE = "peluang.csv"
 SOURCE = "edge-rutin"                    # semua taruhan Mode Rutin di buku taruhan (juga aturan-aturan sebelumnya)
-RULE_SOURCE = "edge-rutin-celah"         # aturan yang dipakai sekarang (simulasi: "simulasi-edge-rutin-celah")
+RULE_SOURCE = "edge-rutin-pasti90"       # aturan yang dipakai sekarang (simulasi: "simulasi-edge-rutin-pasti90")
 FIELDS = ["waktu", "ronde", "market", "sisi", "sisa_detik", "p_model", "harga", "app", "p_gabungan", "belajar",
           "lolos", "beli", "hasil"]
 REF, ORDER = "acuan", "order"            # kolom belajar: catatan di MARKS; saat membeli
@@ -48,11 +51,12 @@ MARK_LATE = 10.0                         # paling lambat segini setelahnya
 NOTE_WEIGHT = 0.6                        # catatan di ronde yang sama saling terkait: tidak dihitung penuh
 # Bobot awal (a, m, s) per market. Yang tidak disebut: harga app dianggap sudah pas.
 FAIR = (0.0, 0.0, 1.0)
-START = {"BNB": (0.0, 0.35, 1.30), "BNB 15m": (0.0, 0.40, 1.35), "BNB 1h": (0.0, 0.35, 1.30),
+START = {"BNB": (0.0, 0.59, 1.12), "BNB 15m": (0.0, 0.45, 1.40), "BNB 1h": (0.0, 0.45, 1.20),
          "ETH": (0.0, 0.05, 1.05), "ETH 15m": (0.0, 0.20, 1.05), "ETH 1h": (0.0, 0.10, 1.0)}
 START_SD = {300: (0.05, 0.10, 0.05)}     # ketelitian titik awal (simpangan baku) = laju belajar, per durasi
 OTHER_SD = (0.12, 0.20, 0.15)
-SHIFT, SHIFT_SD = -0.18, 0.10            # geseran awal dari pembelian sendiri (logit): 79% -> 76%
+SHIFT, SHIFT_SD = -0.10, 0.10            # geseran awal dari pembelian sendiri (logit): 92% -> 91,2%
+TYPICAL = 0.92                           # peluang gabungan rata-rata saat membeli
 REFIT_EVERY = 3600.0
 KEEP, FILE_MAX = 60_000, 120_000
 PENDING_MAX = 2 * 3600.0
@@ -60,8 +64,10 @@ PENDING_MAX = 2 * 3600.0
 BRAKE_WINDOW, BRAKE_LAST, BRAKE_MIN = 4 * 86400.0, 150, 60
 REST_Z, RESUME_Z = -1.5, -0.8
 # Adu aturan: tanda di kolom lolos -> nama di laporan.
-TRIALS = {"pakai": "dipakai", "awal": "tanpa belajar", "4": "beda 4 poin", "7": "beda 7 poin",
+TRIALS = {"pakai": "dipakai", "awal": "tanpa belajar", "85": "peluang ≥85%", "93": "peluang ≥93%",
           "lama": "aturan lama"}
+OLD_RULE = {"routine_sure": 0.0, "routine_gap": 0.05, "routine_gain_min": 0.20, "routine_gain_max": 0.90,
+            "routine_end": 30.0}         # aturan 25 Des ("celah")
 
 
 def market_key(asset: str, seconds: int) -> str:
@@ -109,22 +115,13 @@ def fit_shift(points: list[tuple[float, float, float]]) -> float:
     return d
 
 
-def _old_rule(view: EdgeView, ask: float, s: EdgeSettings, fee_bps: float | None) -> bool:
-    """Aturan 25 Des ("searah"): harga 5 poin di bawah peluang MODEL saat harga koin bergerak ke arah taruhan."""
-    cost = with_fee(ask, fee_bps)
-    return (view.p_side >= 0.70 and 0.05 <= view.p_side - cost <= s.max_edge and view.momentum_z >= 1.0
-            and s.routine_gain_min <= 1 / cost - 1 <= s.routine_gain_max
-            and 60.0 <= view.left <= min(s.routine_start, 240.0 if s.routine_start < 300.0 else 600.0))
-
-
 def trial_marks(view: EdgeView, ask: float, app: float, q: float, market: str, s: EdgeSettings,
                 fee_bps: float | None, bought: bool) -> set[str]:
     """Aturan mana saja yang akan membeli saat ini. ``bought``: aturan yang dipakai."""
     first = blend(START.get(market, FAIR), view.p_side, app)
-    marks = {name for name, prob, rule in (("4", q, replace(s, routine_gap=0.04)), ("7", q, replace(s, routine_gap=0.07)),
-                                           ("awal", first, s)) if assess_routine(view, ask, prob, rule, fee_bps).ok}
-    if _old_rule(view, ask, s, fee_bps):
-        marks.add("lama")
+    marks = {name for name, prob, rule in (("85", q, replace(s, routine_sure=0.85)), ("93", q, replace(s, routine_sure=0.93)),
+                                           ("awal", first, s), ("lama", q, replace(s, **OLD_RULE)))
+             if assess_routine(view, ask, prob, rule, fee_bps).ok}
     return marks | ({"pakai"} if bought else set())
 
 
@@ -223,13 +220,13 @@ class RoutineBook:
 
     def state(self, market: str) -> dict:
         """Apa yang sudah dipelajari di satu market. ``model_weight``: porsi kepercayaan ke model (sisanya harga
-        app); ``correction``: koreksi dari pembelian sendiri di peluang 79%, dalam poin persen."""
+        app); ``correction``: koreksi dari pembelian sendiri di peluang ``TYPICAL``, dalam poin persen."""
         _, m, s = self.weights.get(market) or START.get(market, FAIR)
         model, app = max(m, 0.0), max(s - m, 0.0)
         notes, bought = self.count.get(market, (0, 0))
         return {"market": label_of(market), "count": notes, "bought": bought,
                 "model_weight": model / (model + app) if model + app > 0 else 0.0,
-                "correction": round((self.proven(market, 0.79) - 0.79) * 100, 1)}
+                "correction": round((self.proven(market, TYPICAL) - TYPICAL) * 100, 1)}
 
     def see(self, market: str, start: int, side: str, left: float, p: float, ask: float, app: float, q: float,
             passed: set[str], now: float) -> None:
@@ -369,6 +366,11 @@ def score(t: dict) -> str:
     return f"{t['wins']}/{t['losses']}" + (f"/{t['draws']}" if t["draws"] else "")
 
 
+def odds(t: dict) -> str:
+    """Kemenangan tiap satu kekalahan, mis. "16.7:1" (tujuan aturan ini: minimal ±10:1); "" bila belum pernah kalah."""
+    return f"{t['wins'] / t['losses']:.1f}:1" if t["losses"] else ""
+
+
 def trial_table(rows: list[Row], stake: float) -> list[dict]:
     """Adu aturan: hasil bila tiap aturan membeli ``stake`` di saat pertama lolos, satu kali per koin per waktu
     selesai (sama seperti bot). ``rows`` urut waktu."""
@@ -430,6 +432,7 @@ def format_routine(r: dict, when: str) -> str:
         done = t["wins"] + t["losses"] + t["draws"]
         if done:
             lines += [f"  {t['wins']} menang / {t['losses']} kalah" + (f" / {t['draws']} seri" if t["draws"] else ""),
+                      *([f"  menang : kalah = {odds(t)}"] if odds(t) else []),
                       f"  hasil {_money(t['pnl'])}",
                       f"  menang {t['rate']:.0%}{' (seri = ½)' if t['draws'] else ''} · impas di {t['price']:.0%}"]
         if name != "💰 UANG ASLI":
