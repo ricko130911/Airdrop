@@ -24,10 +24,10 @@ Di VPS Ubuntu, jalankan di dalam `tmux` supaya tetap hidup saat Termux ditutup:
 apt install -y git tmux
 git clone https://github.com/ricko130911/Airdrop
 cd Airdrop/mexc-updown-bot
-tmux new -A -s updown python3 bot.py
+tmux -u new -A -s updown python3 bot.py
 ```
 
-Keluar tanpa mematikan bot: `Ctrl+B` lalu `D`. Membuka lagi: `tmux attach -t updown`.
+Keluar tanpa mematikan bot: `Ctrl+B` lalu `D`. Membuka lagi: `tmux -u attach -t updown`.
 
 ## Cara pakai
 
