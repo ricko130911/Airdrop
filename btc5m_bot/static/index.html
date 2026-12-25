@@ -770,7 +770,7 @@
       <h2>Live per market <span class="sub">meja market · hasil uang asli tiap aset &amp; durasi · ketuk kartu untuk membuka</span></h2>
       <div class="desk" id="liveGrid"></div>
       <div class="small" id="orderStats" style="margin-top:10px"></div>
-      <div class="small" id="routineStats" style="margin-top:6px"></div>
+      <div class="small" id="routineStats" style="margin-top:6px;white-space:pre-line"></div>
       <div class="small" id="missStats" style="margin-top:6px"></div>
       <div class="small" id="simStats" style="margin-top:6px"></div>
       <div class="small" id="learnStats" style="margin-top:6px"></div>
@@ -1696,13 +1696,11 @@ function renderEdge(e) {
   if (!e || !e.enabled) { line.hidden = true; return; }
   line.hidden = false;
   const adv = $("advice");
-  const cfg = e.settings || {}, five = S.state && (S.state.tf || "5m") === "5m" && !(e.basis || {}).relative;
-  const routine = !!cfg.routine_mode && five;
+  const cfg = e.settings || {}, routine = !!cfg.routine_mode && !(e.basis || {}).relative;
+  const gap = Math.round((cfg.routine_gap || 0) * 1000) / 10;
   const edgeTxt = routine
-    ? `Mode Rutin: 3 menit terakhir tiap ronde, bot membeli satu taruhan ${money(cfg.routine_stake)} di sisi yang hampir pasti menang `
-      + `(peluang ≥ ${pct(cfg.routine_prob, 0)}), asal harganya di app tidak di atas peluang itu`
-      + (cfg.gain_text ? `, atau di harga yang untungnya ${cfg.gain_text} bila peluangnya jelas di atas harga` : "")
-      + ". Kartu TEMBAK di atas tetap tampil sebagai info."
+    ? `Mode Rutin: bot membeli ${money(cfg.routine_stake)} begitu harga di app minimal ${gap} poin lebih murah dari peluang model `
+      + `dan harga ${S.asset || "koin"} sedang bergerak searah (untung ${cfg.gain_text} bila menang). Kartu TEMBAK di atas tetap tampil sebagai info.`
     : "Strategi Edge scan: 3 menit terakhir tiap ronde, bot membandingkan harga jual di app dengan peluang model "
       + "dan hanya membeli saat app jelas lebih murah (selisih ≥ 3 poin, lolos uji stres). Kartu TEMBAK di atas tetap tampil sebagai info.";
   if (adv.dataset.default !== edgeTxt) { adv.dataset.default = edgeTxt; if (!(S.state && S.state.signal)) adv.textContent = edgeTxt; }
@@ -1712,7 +1710,7 @@ function renderEdge(e) {
   if (st.side && st.ask != null) {
     const parts = [document.createTextNode(`${st.side === "NAIK" ? "▲" : "▼"} ${st.side}: app `),
       el("b", "num", pct(st.ask, 0)), document.createTextNode(" vs model "), el("b", "num", pct(st.p, 1)),
-      document.createTextNode(st.q != null ? " → peluang " : ` (stres ${pct(st.p_stress, 1)})`)];
+      document.createTextNode(st.q != null ? " → hasil belajar " : routine ? "" : ` (stres ${pct(st.p_stress, 1)})`)];
     if (st.q != null) parts.push(el("b", "num", pct(st.q, 1)));
     const reason = st.reason || "";
     if (st.edge != null && !reason.startsWith("selisih")) parts.push(document.createTextNode(" · selisih "), el("b", "num", `${(st.edge * 100).toFixed(1)} poin`));
@@ -1728,14 +1726,13 @@ function renderEdge(e) {
     ne.classList.toggle("hot", !!st.ok); ne.classList.toggle("on", e.mode === "nyata" || e.mode === "simulasi");
   }
   if (routine) {
-    $("edgeRules").textContent = `Aturan Mode Rutin: satu taruhan tetap ${money(cfg.routine_stake)} per ronde, dibeli saat sisa `
-      + `${cfg.start_left}–${cfg.end_left} dtk begitu peluang ≥ ${pct(cfg.routine_prob, 0)} dan harga app `
-      + `${Math.round(cfg.routine_min_price * 100)}–${Math.round(cfg.routine_max_price * 100)}¢ (termasuk biaya) tidak di atas peluang itu. `
-      + (cfg.gain_text ? `Jalur untung besar: harga yang untungnya ${cfg.gain_text} bila menang, hanya bila peluang ≥ harga + `
-        + `${Math.round(cfg.routine_gain_edge * 100)} poin dan bot sudah cukup belajar; di harga itu sekitar 1 dari 3 kalah. ` : "")
-      + `Peluang = gabungan model bot dan harga app; bobotnya dipelajari dari hasil tiap ronde. Di jalur hampir pasti, sekali kalah `
-      + `setara puluhan kali menang, jadi tidak ada yang pasti. Rem otomatis: bila 100+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di simulasi `
-      + `sampai pulih. Batas rugi harian dan target harian tetap berlaku; tidak ada jeda setelah kalah.`;
+    $("edgeRules").textContent = `Aturan Mode Rutin: taruhan tetap ${money(cfg.routine_stake)}, dibeli saat sisa `
+      + `${cfg.routine_start}–${cfg.routine_end} dtk bila (1) harga app + biaya minimal ${gap} poin di bawah peluang model, `
+      + `(2) harga koin dalam 5 detik terakhir bergerak ke arah taruhan, dan (3) untung bila menang ${cfg.gain_text}. `
+      + `Paling banyak satu pembelian per koin per waktu selesai (5m/15m/1h yang selesai bersamaan memakai harga akhir yang sama). `
+      + `Hasil tiap ronde dipelajari dan ikut menahan pembelian setelah cukup catatan. Tidak ada yang pasti menang: di harga 75¢ bot `
+      + `harus menang 75% hanya untuk impas. Rem otomatis: bila 60+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di `
+      + `simulasi sampai pulih. Batas rugi harian dan target harian tetap berlaku; tidak ada jeda setelah kalah.`;
     renderRoutine();
     return;
   }
@@ -1746,7 +1743,7 @@ function renderEdge(e) {
     ? `selisih gerak token Binance vs harga resmi, cadangan ${usd(bs.buffer)}` + (tr && tr.clear ? `, arah cocok ${tr.agree}/${tr.clear} ronde` : ", belum terukur")
     : bs.last == null ? "selisih Chainlink−Binance belum terukur"
     : `selisih Chainlink−Binance terakhir ${bs.last >= 0 ? "+" : "−"}$${Math.abs(bs.last).toFixed(2)}, terbesar 2 jam $${Number(bs.buffer).toFixed(2)}`;
-  $("edgeRules").textContent = (cfg.routine_mode ? "Mode Rutin aktif: uang asli hanya untuk market kripto 5 menit, market ini hanya simulasi. " : "")
+  $("edgeRules").textContent = (cfg.routine_mode ? "Mode Rutin aktif: uang asli hanya untuk market kripto, market ini hanya simulasi. " : "")
     + `Aturan Edge scan: pindai sisa ${cfg.start_left}–${cfg.end_left} dtk · peluang ≥ ${pct(cfg.min_prob, 0)} · `
     + `selisih ${Math.round(cfg.min_edge * 100)}–${Math.round(cfg.max_edge * 100)} poin · uji stres ×${cfg.stress} `
     + `+ geser harga (${basisTxt}) · `
@@ -1782,14 +1779,17 @@ function renderEdge(e) {
 
 function renderRoutine() {
   const box = $("routineStats"); if (!box) return;
-  const rows = (S.assets || []).filter((a) => a.routine).map((a) => {
+  const mine = (S.assets || []).filter((a) => a.routine), lines = [], none = [], learn = {};
+  for (const a of mine) {
     const r = a.routine, sim = !r.live || !!r.rest, t = sim ? r.sim : r.real;
-    return `${a.label} ${sim ? "🧪" : "💰"} dibeli ${t.bought} dari ${r.rounds} ronde, ${t.wins}/${t.losses} ${smoney(t.pnl)}`
-      + (t.price ? `, harga ${pct(t.price, 0)}` : "") + (r.failed ? `, order gagal ${r.failed}` : "");
-  });
-  const gain = (S.assets || []).filter((a) => a.routine && a.routine.gain_text).map((a) => `${a.label} ${a.routine.gain_text}`);
-  box.textContent = rows.length ? "🔁 Mode Rutin 24 jam · " + rows.join(" · ")
-    + (gain.length ? ` · Jalur untung besar: ${gain.join(", ")}` : "") : "";
+    if (r.live) learn[r.learn.group] = r.learn;
+    if (!t.bought && !r.failed) { none.push(a.label); continue; }
+    lines.push(`${sim ? "🧪" : "💰"} ${a.label}: ${t.bought} beli`
+      + (t.price ? ` · ${t.wins}/${t.losses} ${smoney(t.pnl)} · impas ${pct(t.price, 0)}` : "") + (r.failed ? ` · order gagal ${r.failed}` : ""));
+  }
+  if (none.length) lines.push(`Belum membeli: ${none.join(", ")}`);
+  for (const l of Object.values(learn)) lines.push(`🧠 Belajar ${l.group}: ` + (l.active ? `${l.count} catatan, ikut menahan` : `${l.count}/${l.need} catatan`));
+  box.textContent = lines.length ? ["🔁 Mode Rutin 24 jam", ...lines].join("\n") : "";
 }
 
 // ---------- uang asli ----------

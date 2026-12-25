@@ -37,7 +37,7 @@ saat update password tidak dicetak lagi, jadi output update aman untuk dibagikan
 | **Cek VPS & bot sehat?** | `btc5m-cek` (server, layanan, dashboard, data tiap aset, auto-tembak, Telegram, log 1 jam) |
 | **Cek LIVE uang asli** | `btc5m-live` (sekali) atau `btc5m-live --pantau` (diperbarui tiap 5 detik, Ctrl+C keluar) |
 | **Riwayat simulasi** | `btc5m-sim` (24 jam terakhir), `btc5m-sim --jam 0` (semua), `--baris 100` (riwayat lebih panjang). Di dashboard: kartu **🧪 Riwayat simulasi** (24 jam / Semua), terpisah dari buku uang asli |
-| **Mode Rutin** | `btc5m-rutin` (24 jam terakhir), `--jam 6`, `--jam 0` (semua): berapa ronde dibeli, menang/kalah, dan adu aturan beli |
+| **Mode Rutin** | `btc5m-rutin` (24 jam terakhir), `--jam 6`, `--jam 0` (semua): berapa kali beli, menang/kalah tiap market, dan adu aturan beli |
 | **Bot belajar** | `btc5m-belajar`: berapa ronde yang sudah dicatat, apa yang dipelajari, dan apakah sudah dipakai |
 | Lihat log bot (order, hasil, peringatan) | `journalctl -u btc5m-bot -f` |
 | Restart bot | `systemctl restart btc5m-bot` |
@@ -278,40 +278,50 @@ Ini belum terbukti menguntungkan. Model bisa salah, dan pemain lain di market in
 Selisih harga yang muncul bisa berarti pasar tahu sesuatu yang tidak dilihat model. Itulah alasan
 simulasi dijalankan dulu.
 
-### Mode Rutin: taruhan tetap $2 di market 5 menit (aktif sejak 25 Des)
+### Mode Rutin: taruhan tetap $5 di BTC & ETH 5m, 15m, 1h (aktif sejak 25 Des malam)
 
-Permintaan pemilik: "membeli lebih sering setiap round 5 menit, amount maksimal $2" dan "untung per
-pembelian 40-60%". Di market 5 menit kripto bot membeli paling banyak **satu taruhan tetap** per ronde, begitu
-salah satu jalur ini terpenuhi:
+Permintaan pemilik: uang asli membeli seperti riwayat simulasi BTC + ETH, maksimal $5 per pembelian, untung bisa
+sampai 50–90%, lebih sering, dan Telegram untuk setiap pembelian. Bot membeli **taruhan tetap** begitu semua
+syarat ini terpenuhi:
 
-| Jalur | Harga app | Untung bila menang ($2) | Syarat |
-|---|---|---|---|
-| Hampir pasti | 85–98¢ | $0,04–$0,34 | peluang ≥ 94% dan di atas harga (2 poin saat sisa 180 detik, turun sampai 0 saat sisa 60 detik) |
-| Untung besar | ±63–71¢ | $0,80–$1,20 | peluang minimal 3 poin di atas harga; mulai membeli setelah 400 catatan belajar (sekitar 1 hari) |
+| Syarat | Nilai | Alasannya |
+|---|---|---|
+| Harga app tertinggal | harga + biaya minimal 5 poin (maks 25) di bawah peluang model | selisih inilah sumber untungnya |
+| Harga koin bergerak searah | gerak 5 detik terakhir ke arah taruhan, cukup kuat (z ≥ 1) | syarat yang paling menentukan: tanpa ini, yang murah sering memang pantas murah |
+| Untung bila menang | 20–90% (harga 53–83¢ termasuk biaya) | rata-rata ±38%; kira-kira 1 dari 6 pembelian untungnya 50% ke atas |
+| Peluang model | ≥ 70% | arah yang belum jelas dilewati |
+| Sisa waktu | 5m: 240–60 detik, 15m & 1h: 600–60 detik | membeli di 60 detik terakhir merugi di uji |
 
-- **Peluang** adalah gabungan model dan harga app. Bobotnya dihitung ulang tiap jam dari hasil semua ronde yang
-  dipantau (`data/rutin.csv`), termasuk yang tidak dibeli, dan khusus untuk order yang benar-benar terisi.
-- **Tidak ada yang pasti menang.** Di harga 95¢ satu kekalahan menghapus ±20 kemenangan. Di harga 63–71¢ bot
-  harus menang 63–71% hanya untuk impas.
-- **Kenapa untung 40–60% tidak dibeli di setiap ronde?** Uji 45 hari harga BTC & ETH asli (harga app tiruan):
-  tanpa pilih-pilih menangnya 61–64% padahal perlu ±65%, jadi rugi $9–$17 per hari per koin di sebagian besar
-  skenario. Hasil di harga app yang asli dicatat tanpa uang, lihat baris `untung*` di `btc5m-rutin`.
-- **Pengaman:** batas rugi harian dan target harian tetap berlaku. Rem otomatis: bila hasil 100–400 taruhan
-  terakhir jelas merugi, uang asli istirahat, aturan yang sama lanjut di simulasi, dan uang asli jalan lagi
-  sendiri setelah hasilnya pulih. Tidak dipakai di mode ini: Kelly, jeda setelah kalah, rekor/rapor, balik arah.
-- **Uang asli** mengikuti `BOT_EDGE_NYATA` dan `BOT_EDGE_NYATA_ASET`; koin lain memakai aturan yang sama di
-  simulasi. Market 15 menit, 1 jam dan saham hanya simulasi selama mode ini menyala.
-- **Telegram** (uang asli saja): satu ringkasan per jam. Pesan langsung hanya untuk status order yang tidak
-  jelas, batas rugi/target tercapai, order gagal (maksimal 1 per jam) dan rem.
+- **Satu pembelian per koin per waktu selesai.** Ronde 5m, 15m, dan 1h yang selesai bersamaan memakai harga akhir
+  yang sama, jadi dua pembelian di sana sama saja dengan satu taruhan $10.
+- **Hasil uji** (45 hari harga BTC & ETH asli per detik, harga app tiruan dengan 9 cara berbeda, alur order persis
+  seperti bot): 25–100 pembelian per hari dan rata-rata +$6 sampai +$29 per hari. Aturan simulasi lama di uji yang
+  sama membeli ±2,6 kali lebih jarang dan hasilnya −$4 sampai +$12. Hari terburuk −$25 sampai −$39, dan saldo
+  sempat turun $47–$162 dari puncaknya. **Harga app di uji ini tiruan, jadi hasil di app asli belum terbukti.**
+- **Tidak ada yang pasti menang.** Kira-kira 1 dari 4 pembelian kalah. Di harga 73¢ bot harus menang 73% hanya
+  untuk impas.
+- **Belajar:** hasil semua ronde yang memenuhi syarat dicatat di `data/rutin.csv`. Setelah 200 catatan, bot memakai
+  peluang hasil belajar untuk **menahan** pembelian yang ternyata tidak semurah kelihatannya (tidak pernah
+  melonggarkan). BTC & ETH belajar bersama, koin lain sendiri-sendiri, dan order yang benar-benar terisi dihitung khusus.
+- **Pengaman:** batas rugi harian dan target harian tetap berlaku. Order batal bila peluang turun lebih dari 3 poin
+  sebelum dikirim. Rem otomatis: bila 60 taruhan terakhir atau lebih (maks 150, 4 hari) jelas merugi, semua market
+  uang asli istirahat, aturan yang sama lanjut di simulasi, dan uang asli jalan lagi sendiri setelah hasilnya pulih.
+  Tidak dipakai di mode ini: Kelly, jeda setelah kalah, rekor/rapor, balik arah.
+- **Uang asli** mengikuti `BOT_EDGE_NYATA` dan `BOT_EDGE_NYATA_ASET`. BNB memakai aturan yang sama di simulasi; saham
+  dan emas tetap Edge scan di simulasi.
+- **Telegram** (uang asli saja): satu pesan tiap pembelian yang terisi dan satu pesan tiap hasilnya, dicoba ulang
+  ±2 menit bila jaringan terganggu. Order yang tidak terisi bukan pembelian, jadi tidak dikabarkan (jumlahnya ada di
+  `btc5m-rutin`). Penolakan dari API, mis. saldo habis, dikabarkan paling banyak sekali per jam.
+- **`btc5m-rutin`** juga mengadu aturan yang dipakai dengan aturan lain di ronde yang sama tanpa uang, termasuk
+  aturan simulasi lama.
 
 ```bash
 BOT_RUTIN=ya                  # tidak = kembali ke Edge scan biasa
-BOT_RUTIN_TARUHAN=2           # jumlah tetap per pembelian
-BOT_RUTIN_PELUANG=0.94        # jalur hampir pasti: lebih rendah = lebih sering, lebih sering kalah
-BOT_RUTIN_HARGA_MAKS=0.98
-BOT_RUTIN_UNTUNG=40-60        # untung (%) bila menang di jalur untung besar; tidak = matikan
-BOT_RUTIN_TELEGRAM=ringkas    # semua = pesan tiap pembelian & hasil
-# lanjutan: BOT_MODEL_KOREKSI=tidak mematikan koreksi volatilitas model 5 menit
+BOT_RUTIN_TARUHAN=5           # jumlah tetap per pembelian (tidak pernah di atas taruhan maks di dashboard)
+BOT_RUTIN_SELISIH=5           # poin di bawah peluang model; 4 = lebih sering, untung per beli lebih tipis
+BOT_RUTIN_UNTUNG=20-90        # untung (%) bila menang
+BOT_RUTIN_TELEGRAM=semua      # ringkas = satu ringkasan per jam
+# lanjutan: BOT_MODEL_KOREKSI=tidak mematikan koreksi volatilitas model 5 & 15 menit
 ```
 
 ### Bot belajar dari hasil (bawaan aktif sejak 24 Des)

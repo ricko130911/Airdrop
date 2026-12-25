@@ -22,9 +22,8 @@ membeli sebesar taruhan minimal (mis. $2) dengan semua pemeriksaan lain tetap sa
 momentum, harga terburuk dari quote). Bila kemudian di ronde yang sama selisihnya membesar (>= 3 poin),
 bot MENAMBAH taruhan ukuran Kelly di sisi yang sama.
 
-"Mode Rutin" (``assess_routine``, BOT_RUTIN=ya) memakai aturan lain khusus market kripto 5 menit: satu
-taruhan kecil yang tetap per ronde, di sisi yang hampir pasti menang atau yang untungnya besar tetapi
-peluangnya terbukti di atas harganya. Lihat routine.py.
+"Mode Rutin" (``assess_routine``, BOT_RUTIN=ya) memakai aturan lain untuk market kripto 5m/15m/1h: taruhan
+kecil yang tetap, sering, saat harga app tertinggal dari gerakan harga. Lihat routine.py.
 """
 
 from __future__ import annotations
@@ -126,30 +125,26 @@ class EdgeSettings:
     # Setelah target untung harian (dashboard) tercapai: berhenti beli uang asli sampai besok, atau
     # tetap jalan bila BOT_TARGET_LANJUT=ya (target hanya ditampilkan).
     target_continue: bool = False
-    # Mode Rutin (BOT_RUTIN=ya): market kripto 5 menit membeli satu taruhan TETAP (routine_stake) per
-    # ronde di sisi unggul. Uang asli hanya untuk market ini; market lain tetap Edge scan di simulasi.
-    # Tanpa Kelly, uji stres, jeda setelah kalah, rekor/rapor/masa uji. Dua jalur, mana yang lebih dulu:
-    #   HAMPIR PASTI: peluang akhir (model + harga app, routine.py) >= routine_prob dan harga termasuk biaya
-    #     tidak di atas peluang itu. Diuji di 45 hari harga BTC & ETH per detik: ambang 94% dan harga maks
-    #     98¢ paling seimbang, dan kekalahan tidak datang beruntun (menang 92,1% setelah kalah, 92,7%
-    #     setelah menang) sehingga jeda tidak menolong.
-    #   UNTUNG BESAR: harga yang untungnya routine_gain_min-routine_gain_max bila menang (40-60% = ±63-71¢),
-    #     hanya bila peluang akhir >= harga + routine_gain_edge dan bobotnya sudah dipelajari dari cukup
-    #     banyak ronde. Dibeli tanpa pilih-pilih jalur ini merugi di uji yang sama: menang 61-64%, butuh ±65%.
+    # Mode Rutin (BOT_RUTIN=ya): market kripto 5m/15m/1h membeli taruhan TETAP (routine_stake) saat harga app
+    # tertinggal: harga + biaya >= routine_gap di bawah peluang model DAN harga koin sedang bergerak ke arah
+    # taruhan. Uang asli hanya untuk mode ini; saham & komoditas tetap Edge scan di simulasi. Tanpa Kelly, uji
+    # stres, jeda setelah kalah, rekor/rapor/masa uji. Diuji di 45 hari harga BTC & ETH per detik dengan 9 cara
+    # harga app terbentuk: dibanding aturan Edge scan (selisih >= 3 poin) membeli ±2,5x lebih sering dan
+    # hasilnya lebih baik di semuanya. Syarat searah yang paling menentukan: tanpa itu yang murah sering
+    # memang pantas murah. 60 detik terakhir merugi, jadi berhenti sebelum itu.
     routine_mode: bool = False
-    routine_stake: float = 2.0
-    routine_prob: float = 0.94
-    routine_min_price: float = 0.85        # harga app dan peluang model minimal
-    routine_max_price: float = 0.98
-    # Selisih peluang - harga yang diminta: sebesar ini di awal jendela, turun lurus menjadi 0 saat sisa
-    # 60 detik (di awal ronde harga masih bisa berubah banyak, dan masih ada waktu menunggu yang lebih murah).
-    routine_edge_start: float = 0.02
-    routine_drop: float = 0.015            # peluang turun lebih dari ini sebelum order dikirim -> batal
-    routine_gain_min: float = 0.40         # jalur untung besar (BOT_RUTIN_UNTUNG=40-60; "tidak" = mati)
-    routine_gain_max: float = 0.60
-    routine_gain_edge: float = 0.03
-    routine_gain_prob: float = 0.60        # peluang model minimal di jalur ini
-    routine_digest: bool = True            # Telegram: ringkasan tiap jam, bukan dua pesan per taruhan
+    routine_stake: float = 5.0
+    routine_start: float = 240.0           # mulai membeli saat sisa <= ini; for_duration memilih per durasi
+    routine_start_15m: float = 600.0
+    routine_start_1h: float = 600.0
+    routine_end: float = 60.0              # berhenti membeli saat sisa < ini
+    routine_prob: float = 0.70             # peluang model minimal
+    routine_gap: float = 0.05              # selisih peluang model - (harga + biaya), BOT_RUTIN_SELISIH dalam poin
+    routine_z: float = 1.0                 # gerak 5 detik ke arah taruhan, dalam simpangan baku
+    routine_drop: float = 0.03             # peluang turun lebih dari ini sebelum order dikirim -> batal
+    routine_gain_min: float = 0.20         # untung bila menang (BOT_RUTIN_UNTUNG=20-90 persen)
+    routine_gain_max: float = 0.90
+    routine_digest: bool = False           # Telegram: ringkasan tiap jam, bukan pesan tiap pembelian & hasil
 
     @classmethod
     def from_env(cls) -> "EdgeSettings":
@@ -207,21 +202,23 @@ class EdgeSettings:
             target_continue=(os.environ.get("BOT_TARGET_LANJUT", "") or "").strip().lower() in TRUE_WORDS,
             routine_mode=(os.environ.get("BOT_RUTIN", "") or "").strip().lower() in TRUE_WORDS,
             routine_stake=max(1.0, num("BOT_RUTIN_TARUHAN", d.routine_stake)),
-            routine_prob=min(0.99, max(0.8, num("BOT_RUTIN_PELUANG", d.routine_prob))),
-            routine_max_price=min(0.99, max(0.86, num("BOT_RUTIN_HARGA_MAKS", d.routine_max_price))),
-            routine_digest=(os.environ.get("BOT_RUTIN_TELEGRAM", "") or "ringkas").strip().lower() != "semua",
+            routine_gap=min(0.2, max(0.01, num("BOT_RUTIN_SELISIH", d.routine_gap * 100) / 100)),
+            routine_digest=(os.environ.get("BOT_RUTIN_TELEGRAM", "") or "semua").strip().lower() == "ringkas",
             **dict(zip(("routine_gain_min", "routine_gain_max"), _gain_range(os.environ.get("BOT_RUTIN_UNTUNG")))),
         )
 
     def for_duration(self, round_seconds: int) -> "EdgeSettings":
         """Pengaturan untuk market berdurasi ``round_seconds`` (jendela pindai menyesuaikan)."""
-        start = {900: self.start_left_15m, 3600: self.start_left_1h}.get(int(round_seconds), self.start_left)
-        return replace(self, start_left=min(float(start), float(round_seconds) - 1.0))
+        start, routine = {900: (self.start_left_15m, self.routine_start_15m),
+                          3600: (self.start_left_1h, self.routine_start_1h)}.get(
+            int(round_seconds), (self.start_left, self.routine_start))
+        most = float(round_seconds) - 1.0
+        return replace(self, start_left=min(float(start), most), routine_start=min(float(routine), most))
 
     @property
     def gain_text(self) -> str:
-        """Untung jalur "untung besar" Mode Rutin, mis. "40–60%" ("" = jalurnya mati)."""
-        return f"{self.routine_gain_min * 100:.0f}–{self.routine_gain_max * 100:.0f}%" if self.routine_gain_max > 0 else ""
+        """Untung per pembelian Mode Rutin bila menang, mis. "20–90%"."""
+        return f"{self.routine_gain_min * 100:.0f}–{self.routine_gain_max * 100:.0f}%"
 
     def wants_real(self, asset: str, market: str, group: str) -> bool:
         """BOT_EDGE_NYATA_ASET menyebut market ini: nama aset, market (mis. BTC-5m), grup, atau SEMUA."""
@@ -235,17 +232,15 @@ class EdgeSettings:
 
 
 def _gain_range(text: str | None) -> tuple[float, float]:
-    """'40-60' -> (0.40, 0.60). Dibatasi 35-100% (harga 50-74¢); 'tidak' -> (0, 0) = jalur ini mati."""
-    text = (text or "40-60").strip().lower()
-    parts = [p.strip().rstrip("%") for p in text.replace("–", "-").split("-")]
+    """'20-90' -> (0.20, 0.90). Dibatasi 5-200% (harga 33-95¢); teks yang tidak terbaca = bawaan."""
     try:
-        low, high = sorted(min(max(float(p) / 100, 0.35), 1.0) for p in parts)
+        low, high = sorted(min(max(float(p.strip().rstrip("%")) / 100, 0.05), 2.0)
+                           for p in (text or "").replace("–", "-").split("-"))
         if high - low >= 0.05:
             return low, high
     except ValueError:
-        if text in ("tidak", "no", "off", "false", "0"):
-            return 0.0, 0.0
-    return 0.40, 0.60
+        pass
+    return EdgeSettings.routine_gain_min, EdgeSettings.routine_gain_max
 
 
 @dataclass
@@ -345,62 +340,52 @@ def with_fee(price: float, fee_bps: float | None = None) -> float:
     return min(price + 2 * rate / 10_000 * price * (1 - price), 0.999)
 
 
-def is_gain_price(cost: float, s: EdgeSettings) -> bool:
-    """Harga (termasuk biaya) yang untungnya sebesar jalur "untung besar" bila menang."""
-    return s.routine_gain_max > 0 and 1 / (1 + s.routine_gain_max) <= cost <= 1 / (1 + s.routine_gain_min)
-
-
 def precheck_routine(view: EdgeView, s: EdgeSettings) -> str | None:
     """Mode Rutin: alasan tidak perlu membaca order book (None = lanjut)."""
-    if view.left > s.start_left or view.left < s.end_left:
-        return f"di luar jendela pindai ({s.end_left:.0f}-{s.start_left:.0f} dtk)"
     if not view.official_strike:
         return "menunggu target resmi dari API"
     if not view.live_price:
         return "harga live WebSocket tidak tersedia"
-    need = s.routine_gain_prob if s.routine_gain_max > 0 else s.routine_min_price
-    if view.p_side < need:
-        return f"arah belum jelas: peluang model {view.p_side:.0%} < {need:.0%}"
+    if view.p_side < s.routine_prob:
+        return f"arah belum jelas: peluang model {view.p_side:.0%} < {s.routine_prob:.0%}"
     return None
 
 
-def assess_routine(view: EdgeView, ask: float | None, q: float, s: EdgeSettings,
-                   fee_bps: float | None = None, gain_wait: str = "") -> Assessment:
-    """Mode Rutin: beli bila peluang akhir ``q`` >= ``routine_prob`` dan harga + biaya <= q - selisih yang
-    diminta, atau (jalur untung besar) harga + biaya <= q - ``routine_gain_edge``. ``gain_wait``: alasan
-    jalur untung besar belum boleh dipakai. ``limit_price`` = harga efektif (termasuk biaya & slippage)
-    termahal yang masih layak."""
+def assess_routine(view: EdgeView, ask: float | None, s: EdgeSettings, fee_bps: float | None = None,
+                   learned: float | None = None) -> Assessment:
+    """Mode Rutin: beli bila harga + biaya >= ``routine_gap`` di bawah peluang model, untungnya bila menang
+    di dalam batas, dan harga koin sedang bergerak ke arah taruhan. ``learned``: peluang hasil belajar
+    (routine.py); hanya menahan, tidak pernah melonggarkan. ``limit_price`` = harga efektif (termasuk biaya
+    & slippage) termahal yang masih layak."""
     early = precheck_routine(view, s)
     if early:
         return Assessment(False, early)
+    if view.left > s.routine_start or view.left < s.routine_end:
+        return Assessment(False, f"di luar jendela beli ({s.routine_end:.0f}-{s.routine_start:.0f} dtk)")
     if ask is None:
         return Assessment(False, f"tidak ada penjual {view.side}")
-    edge, cost = q - ask, with_fee(ask, fee_bps)
-    fast = view.momentum_z < -s.max_adverse_z
-    against = f"harga sedang bergerak cepat ke arah target (z {view.momentum_z:.1f}); tunggu"
-    if is_gain_price(cost, s):
-        what = f"untung {1 / cost - 1:.0%} bila menang"
-        limit = min(q - s.routine_gain_edge, 1 / (1 + s.routine_gain_min))
-        if gain_wait or cost > limit or fast:
-            return Assessment(False, f"{what}: " + (gain_wait or (against if fast else
-                              f"peluang {q:.0%} belum {s.routine_gain_edge * 100:.0f} poin di atas harga {cost:.0%}")), edge)
-        return Assessment(True, f"peluang {q:.1%}, harga app {ask:.1%}, {what}", edge, limit)
-    if view.p_side < s.routine_min_price:
-        return Assessment(False, f"arah belum jelas: peluang model {view.p_side:.0%} < {s.routine_min_price:.0%}", edge)
-    if ask < s.routine_min_price:
-        return Assessment(False, f"harga app {ask:.0%} < {s.routine_min_price:.0%}: pasar belum seyakin model", edge)
-    if q < s.routine_prob:
-        return Assessment(False, f"belum cukup yakin: peluang {q:.1%} < {s.routine_prob:.0%}", edge)
-    if ask > s.routine_max_price:
-        return Assessment(False, f"harga app {ask:.1%} > {s.routine_max_price:.0%}: untungnya terlalu tipis", edge)
-    span = max(s.start_left - 60.0, 1.0)
-    limit = q - s.routine_edge_start * min(max((view.left - 60.0) / span, 0.0), 1.0)
-    if cost > limit:
-        return Assessment(False, f"harga app {ask:.1%} (+biaya {cost:.1%}) kemahalan: peluang {q:.1%}, "
-                                 f"batas {limit:.1%}", edge)
-    if fast:
-        return Assessment(False, against, edge)
-    return Assessment(True, f"peluang {q:.1%}, harga app {ask:.1%}", edge, limit)
+    cost = with_fee(ask, fee_bps)
+    edge, gain = view.p_side - cost, 1 / cost - 1
+    price = f"harga app {ask:.0%} (+biaya {cost:.1%})"
+    if edge > s.max_edge:
+        return Assessment(False, f"{price} {edge * 100:.0f} poin di bawah model: tidak wajar, kemungkinan data "
+                                 "tertinggal", edge)
+    if gain < s.routine_gain_min - 1e-9:
+        return Assessment(False, f"{price}: untungnya hanya {gain:.0%} bila menang (< {s.routine_gain_min:.0%})", edge)
+    if gain > s.routine_gain_max + 1e-9:
+        return Assessment(False, f"{price}: terlalu murah, untung {gain:.0%} (> {s.routine_gain_max:.0%})", edge)
+    if edge < s.routine_gap:
+        return Assessment(False, f"{price} belum {s.routine_gap * 100:g} poin di bawah peluang model "
+                                 f"{view.p_side:.1%}", edge)
+    if view.momentum_z < s.routine_z:
+        return Assessment(False, f"menunggu harga bergerak ke arah {view.side} (z {view.momentum_z:+.1f}, butuh "
+                                 f"{s.routine_z:+.1f})", edge)
+    limit = min(view.p_side - s.routine_gap, 1 / (1 + s.routine_gain_min))
+    if learned is not None and cost > learned:
+        return Assessment(False, f"ditahan hasil belajar: {price} di atas peluang {learned:.1%}", edge)
+    if learned is not None:
+        limit = min(limit, learned)
+    return Assessment(True, f"{price}, model {view.p_side:.1%}, untung {gain:.0%} bila menang", edge, limit)
 
 
 def kelly_fraction_binary(p: float, price: float) -> float:

@@ -1,6 +1,7 @@
 """Notifikasi Telegram KHUSUS order live uang asli: beli (terisi), menang/kalah, order gagal.
 
-Mode Rutin membeli ratusan taruhan kecil per hari: kabarnya diringkas satu pesan per jam (``fmt_routine``).
+Mode Rutin: satu pesan tiap pembelian yang terisi dan tiap hasilnya, atau satu ringkasan per jam
+(``fmt_routine``) bila BOT_RUTIN_TELEGRAM=ringkas. Order yang tidak terisi bukan pembelian: tidak dikabarkan.
 
 Aktif otomatis bila TELEGRAM_BOT_TOKEN dan TELEGRAM_CHAT_ID terisi (di VPS: /etc/btc5m-bot.env).
 Simulasi, sinyal, dan pesan "bot aktif" tidak dikirim. Setiap pesan diberi judul (TELEGRAM_JUDUL,
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import html
 import os
+import queue
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -20,11 +22,11 @@ from typing import Callable
 import requests
 
 from .ledger import fmt_uptime, official_ratio
-from .routine import is_gain
 
 LINE = "━━━━━━━━━━━━━━━━━━"
 TITLE = "BINANCE PREDICT"
 TABLE_WIDTH = 32                 # lebar tabel koin (huruf monospace): muat di layar HP
+RETRY_WAITS = (2, 5, 15, 30, 60)  # detik antar percobaan ulang: kabar pembelian tidak boleh hilang
 
 
 def tf_label(seconds: int) -> str:
@@ -120,6 +122,9 @@ class Telegram:
         self.failed = 0
         self.last_error = ""
         self.last_sent = 0.0
+        self._queue: "queue.Queue[str]" = queue.Queue()
+        self._worker: threading.Thread | None = None
+        self._lock = threading.Lock()
 
     @classmethod
     def from_env(cls, zone_offset_minutes: int | None = None,
@@ -134,6 +139,11 @@ class Telegram:
 
     # ------------------------------------------------------------------ kirim
     def send_sync(self, text: str) -> tuple[bool, str]:
+        return self._post(text)[:2]
+
+    def _post(self, text: str) -> tuple[bool, str, float]:
+        """-> (terkirim, pesan error, detik yang diminta Telegram untuk menunggu; < 0 = percuma diulang)."""
+        wait = 0.0
         try:
             resp = self.session.post(
                 f"https://api.telegram.org/bot{self.token}/sendMessage",
@@ -145,28 +155,44 @@ class Telegram:
             if resp.status_code == 200 and data.get("ok", True):
                 self.sent += 1
                 self.last_sent = time.time()
-                return True, ""
+                return True, "", 0.0
             err = f"HTTP {resp.status_code}: {data.get('description') or resp.text[:120]}"
-        except requests.RequestException as exc:
+            if resp.status_code == 429:          # terlalu sering
+                wait = float((data.get("parameters") or {}).get("retry_after") or 0)
+            elif 400 <= resp.status_code < 500:  # token/chat salah atau isi pesan ditolak
+                wait = -1.0
+        except Exception as exc:  # noqa: BLE001 - jaringan putus, jawaban rusak: jangan matikan pengirim
             err = f"{exc.__class__.__name__}"
         self.failed += 1
         self.last_error = err
-        return False, err
+        return False, err, wait
+
+    def send(self, text: str) -> None:
+        """Kirim di latar belakang (tidak menghambat bot), berurutan; gangguan jaringan dicoba ulang ±2 menit."""
+        with self._lock:
+            self._queue.put(text)
+            if self._worker is None or not self._worker.is_alive():
+                self._worker = threading.Thread(target=self._work, name="telegram", daemon=True)
+                self._worker.start()
+
+    def _work(self) -> None:
+        while True:
+            text = self._queue.get()
+            for pause in (*RETRY_WAITS, None):
+                ok, err, wait = self._post(text)
+                if ok or wait < 0 or pause is None:
+                    break
+                time.sleep(max(pause, min(wait, 120.0)))
+            if not ok and self.on_error:
+                self.on_error(f"Telegram gagal terkirim: {err}")
+            with self._lock:
+                if self._queue.empty():
+                    self._worker = None
+                    return
 
     def status(self) -> dict:
         return {"enabled": True, "sent": self.sent, "failed": self.failed, "last_error": self.last_error,
                 "last_sent": self.last_sent, "send_sim": self.send_sim}
-
-    def send(self, text: str) -> None:
-        """Kirim di thread terpisah (tidak menghambat bot); coba ulang sekali bila gagal."""
-        def worker() -> None:
-            ok, err = self.send_sync(text)
-            if not ok:
-                time.sleep(2)
-                ok, err = self.send_sync(text)
-            if not ok and self.on_error:
-                self.on_error(f"Telegram gagal terkirim: {err}")
-        threading.Thread(target=worker, name="telegram", daemon=True).start()
 
     # ------------------------------------------------------------------ format
     def _time(self, ts: float, with_seconds: bool = False) -> str:
@@ -241,7 +267,8 @@ class Telegram:
                     + ")" if p_model is not None else "")]
         if edge is not None:
             lines.append(f"📈 Selisih    <code>{edge * 100:+.1f} poin</code>")
-        lines.append(f"🏆 Jika menang <code>{money(payout)}</code>  (<b>{money(payout - amount, True)}</b>)")
+        lines.append(f"🏆 Jika menang <code>{money(payout)}</code>  (<b>{money(payout - amount, True)}"
+                     + (f" · {(payout / amount - 1) * 100:+.0f}%" if amount else "") + "</b>)")
         if price is not None and strike is not None:
             lines.append(f"📍 {asset} <code>{price:,.2f}</code> vs target <code>{strike:,.2f}</code> "
                          f"({price - strike:+,.2f})")
@@ -310,11 +337,6 @@ class Telegram:
         if done:
             lines += [f"🏆 {len(done) - len(lost)} menang / {len(lost)} kalah dari {len(bets)} taruhan",
                       f"{'💰' if pnl >= 0 else '💸'} Hasil <b>{money(pnl, True)}</b>"]
-        best = [b for b in done if is_gain(b)]
-        if best:
-            wins = sum(1 for b in best if float(b["pnl"]) > 0)
-            lines.append(f"⭐ Termasuk jalur untung besar: {wins}/{len(best) - wins} "
-                         f"<b>{money(sum(float(b['pnl']) for b in best), True)}</b>")
         for b in lost[:8]:
             lines.append(f"🔴 {self._time(b['ronde_mulai_epoch']).split(' ')[0]} {_e(b.get('aset') or 'BTC')} "
                          f"{self._arrow(str(b['sisi']))} {_e(b['sisi'])} "

@@ -14,7 +14,7 @@ import urllib.request
 
 from .ledger import fmt_uptime
 from .rounds import tf_of
-from .routine import gain_state
+from .routine import learn_text
 
 MODE_TXT = {"nyata": "💰 ASLI", "simulasi": "🧪 SIM", "off": "⏹ OFF"}
 
@@ -63,22 +63,27 @@ MISS_TXT = {"dikirim": "order dikirim", "kecil": "tembakan kecil dikirim", "liku
 
 def _routine_lines(edge: dict, assets: list[dict]) -> list[str]:
     """Mode Rutin: aturannya dan hasil 24 jam terakhir tiap market."""
-    gain = edge.get("gain_text") or ""
-    lines = [f"🔁 Mode Rutin: beli {_money(edge['routine_stake'])} per ronde 5 menit kripto begitu peluang ≥ "
-             f"{edge['routine_prob']:.0%} dan harga tidak di atas peluang itu (maks {edge['routine_max_price'] * 100:.0f}¢)"
-             + (f", atau untung {gain} bila peluang ≥ harga + {edge['routine_gain_edge'] * 100:.0f} poin" if gain else "")
-             + " · market lain hanya simulasi"]
+    lines = [f"🔁 Mode Rutin: beli {_money(edge['routine_stake'])} (kripto 5m/15m/1h) begitu harga app ≥ "
+             f"{edge['routine_gap'] * 100:g} poin di bawah peluang model dan harganya bergerak searah · untung "
+             f"{edge['gain_text']} bila menang"]
+    learn, none = {}, []
     for a in assets:
         r = a.get("routine")
         if not r:
             continue
+        if r["live"]:
+            learn[r["learn"]["group"]] = r["learn"]
         t = r["real"] if r["live"] and not r.get("rest") else r["sim"]
-        lines.append(f"  {a.get('label')} {'🧪' if t is r['sim'] else '💰'} 24 jam: dibeli {t['bought']} dari "
-                     f"{r['rounds']} ronde · {t['wins']}/{t['losses']} {_money(t['pnl'], True)}"
-                     + (f" · harga rata-rata {t['price']:.0%}" if t["price"] else "")
-                     + (f" · order gagal {r['failed']}" if r["failed"] else "")
-                     + (f" · jalur untung {gain}: {gain_state(r)}" if gain else ""))
-    return lines
+        if not t["bought"] and not r["failed"]:
+            none.append(str(a.get("label")))
+            continue
+        lines.append(f"  {a.get('label')} {'🧪' if t is r['sim'] else '💰'} 24 jam: {t['bought']} beli"
+                     + (f" · {t['wins']}/{t['losses']} {_money(t['pnl'], True)} · impas {t['price']:.0%}"
+                        if t["price"] else "")
+                     + (f" · order gagal {r['failed']}" if r["failed"] else ""))
+    if none:
+        lines.append(f"  belum membeli dalam 24 jam: {', '.join(none)}")
+    return lines + [f"  🧠 Belajar {name}: {learn_text(state)}" for name, state in learn.items()]
 
 
 def format_status(data: dict, now: float | None = None) -> str:

@@ -1,4 +1,4 @@
-"""Mode Rutin (BOT_RUTIN): taruhan kecil tetap di hampir setiap ronde 5 menit kripto, dua jalur harga."""
+"""Mode Rutin (BOT_RUTIN): taruhan kecil tetap di market kripto 5m/15m/1h saat harga app tertinggal."""
 import csv
 import random
 from dataclasses import replace
@@ -6,22 +6,24 @@ from dataclasses import replace
 import pytest
 
 from btc5m_bot import routine as R
+from btc5m_bot import telegram as T
 from btc5m_bot.cli import main
 from btc5m_bot.edge import EdgeSettings, EdgeView, assess_routine, precheck_routine, with_fee
 from btc5m_bot.learning import expit, logit
 from btc5m_bot.ledger import Ledger
 from btc5m_bot.model import MinuteVol, calibrated_sigma, prob_up
-from btc5m_bot.routine import RoutineBook, Row, brake, format_routine, market_report, trial_table
+from btc5m_bot.routine import RoutineBook, Row, brake, format_routine, routine_report, trial_marks, trial_table
 from btc5m_bot.simlog import sim_report
 from btc5m_bot.status import format_status
 
 ROUND = 1796190300
-MODE = EdgeSettings(live=True, routine_mode=True)
+MODE = EdgeSettings(live=True, live_assets=("BTC", "ETH"), routine_mode=True)
+RULE = "edge-rutin-searah"
 
 
-def _view(p=0.97, left=50.0, **kw):
-    base = dict(round_start=ROUND, round_end=ROUND + 300, left=left, side="NAIK", p_side=p, p_stress=0.9,
-                momentum_z=0.0, price=60100.0, strike=60000.0, official_strike=True, live_price=True)
+def _view(p=0.80, left=150.0, z=1.5, **kw):
+    base = dict(round_start=ROUND, round_end=ROUND + 300, left=left, side="NAIK", p_side=p, p_stress=0.7,
+                momentum_z=z, price=60100.0, strike=60000.0, official_strike=True, live_price=True)
     return EdgeView(**{**base, **kw})
 
 
@@ -56,49 +58,41 @@ def test_minute_vol_matches_formula_and_tolerates_gaps():
 
 
 # ---------------------------------------------------------------------- aturan beli
-def test_rule_buys_only_likely_side_at_fair_price():
-    ok = assess_routine(_view(), 0.95, 0.965, MODE)
-    assert ok.ok and ok.limit_price == pytest.approx(0.965)             # sisa < 60 detik: tanpa selisih
-    assert "belum cukup yakin" in assess_routine(_view(), 0.90, 0.939, MODE).reason
-    assert "kemahalan" in assess_routine(_view(), 0.965, 0.965, MODE).reason    # biaya membuatnya rugi
-    assert "terlalu tipis" in assess_routine(_view(), 0.985, 0.995, MODE).reason
-    assert "belum seyakin model" in assess_routine(_view(), 0.80, 0.95, MODE).reason
-    assert "arah belum jelas" in assess_routine(_view(p=0.80), 0.90, 0.95, MODE).reason
-    assert "tidak ada penjual" in assess_routine(_view(), None, 0.0, MODE).reason
-    assert "bergerak cepat" in assess_routine(_view(momentum_z=-3.0), 0.95, 0.97, MODE).reason
-    # awal jendela: diminta selisih 2 poin, turun lurus sampai sisa 60 detik
-    assert assess_routine(_view(left=179), 0.945, 0.965, MODE).ok is False
-    assert assess_routine(_view(left=179), 0.94, 0.965, MODE).limit_price == pytest.approx(0.945, abs=2e-4)
-    assert assess_routine(_view(left=120), 0.94, 0.965, MODE).limit_price == pytest.approx(0.955)
+def test_rule_buys_when_app_lags_behind_the_move():
+    ok = assess_routine(_view(), 0.70, MODE)
+    assert ok.ok and "untung 41% bila menang" in ok.reason
+    assert ok.edge == pytest.approx(0.80 - with_fee(0.70)) and ok.limit_price == pytest.approx(0.75)
+    assert "belum 5 poin di bawah" in assess_routine(_view(), 0.75, MODE).reason        # selisih habis oleh biaya
+    assert "menunggu harga bergerak ke arah NAIK" in assess_routine(_view(z=0.9), 0.70, MODE).reason
+    assert "menunggu harga bergerak" in assess_routine(_view(z=-2), 0.70, MODE).reason
+    assert "arah belum jelas" in assess_routine(_view(p=0.69), 0.55, MODE).reason
+    assert "tidak wajar" in assess_routine(_view(p=0.95), 0.60, MODE).reason
+    assert "tidak ada penjual" in assess_routine(_view(), None, MODE).reason
+    # untung per kemenangan 20-90%: harga (termasuk biaya) 53-83 sen
+    assert "untungnya hanya 19%" in assess_routine(_view(p=0.95), 0.834, MODE).reason
+    assert assess_routine(_view(p=0.95), 0.82, MODE).limit_price == pytest.approx(1 / 1.2)
+    assert "terlalu murah" in assess_routine(_view(p=0.72), 0.50, MODE).reason
+    assert assess_routine(_view(p=0.72), 0.53, MODE).ok
 
 
-def test_rule_gain_path_needs_proven_margin():
-    """Harga yang untungnya 40-60% bila menang: dibeli hanya bila peluangnya jelas di atas harga."""
-    view = _view(p=0.70)
-    assert with_fee(0.66) == pytest.approx(0.669, abs=1e-3)               # untung ±49% bila menang
-    ok = assess_routine(view, 0.66, 0.72, MODE)
-    assert ok.ok and "untung 49% bila menang" in ok.reason and ok.limit_price == pytest.approx(0.69)
-    assert assess_routine(view, 0.66, 0.90, MODE).limit_price == pytest.approx(1 / 1.4)     # untung tetap >= 40%
-    assert "belum 3 poin di atas harga" in assess_routine(view, 0.66, 0.69, MODE).reason
-    assert "masih belajar" in assess_routine(view, 0.66, 0.90, MODE, gain_wait="masih belajar (1/400)").reason
-    assert "bergerak cepat" in assess_routine(_view(p=0.70, momentum_z=-3), 0.66, 0.90, MODE).reason
-    for ask in (0.60, 0.72, 0.80):                                        # untung di luar 40-60%
-        assert not assess_routine(view, ask, 0.99, MODE).ok
-    assert "arah belum jelas" in assess_routine(_view(p=0.59), 0.66, 0.90, MODE).reason
-    off = replace(MODE, routine_gain_min=0.0, routine_gain_max=0.0)
-    assert not assess_routine(_view(), 0.66, 0.99, off).ok and off.gain_text == ""
-    assert MODE.gain_text == "40–60%"
+def test_rule_window_and_learned_veto():
+    assert "di luar jendela beli" in assess_routine(_view(left=241), 0.70, MODE).reason
+    assert "di luar jendela beli" in assess_routine(_view(left=59), 0.70, MODE).reason
+    assert assess_routine(_view(left=60), 0.70, MODE).ok and assess_routine(_view(left=240), 0.70, MODE).ok
+    long = {d: MODE.for_duration(d) for d in (300, 900, 3600)}
+    assert [long[d].routine_start for d in long] == [240, 600, 600]
+    assert assess_routine(_view(left=600), 0.70, long[900]).ok
+    # hasil belajar hanya menahan: batas harga turun ke peluangnya, tidak pernah naik
+    assert "ditahan hasil belajar" in assess_routine(_view(), 0.70, MODE, learned=0.70).reason
+    assert assess_routine(_view(), 0.70, MODE, learned=0.72).limit_price == pytest.approx(0.72)
+    assert assess_routine(_view(), 0.70, MODE, learned=0.99).limit_price == pytest.approx(0.75)
 
 
 def test_precheck_saves_order_book_reads():
     assert precheck_routine(_view(), MODE) is None
-    assert "di luar jendela" in precheck_routine(_view(left=200), MODE)
-    assert "di luar jendela" in precheck_routine(_view(left=5), MODE)
     assert "target resmi" in precheck_routine(_view(official_strike=False), MODE)
     assert "WebSocket" in precheck_routine(_view(live_price=False), MODE)
-    assert precheck_routine(_view(p=0.65), MODE) is None
     assert "arah belum jelas" in precheck_routine(_view(p=0.55), MODE)
-    assert "arah belum jelas" in precheck_routine(_view(p=0.80), replace(MODE, routine_gain_max=0.0))
 
 
 def test_fee_default_is_two_percent():
@@ -107,106 +101,108 @@ def test_fee_default_is_two_percent():
 
 
 def test_env(monkeypatch):
-    for k in ("BOT_RUTIN", "BOT_RUTIN_TARUHAN", "BOT_RUTIN_PELUANG", "BOT_RUTIN_HARGA_MAKS", "BOT_RUTIN_TELEGRAM",
-              "BOT_RUTIN_UNTUNG"):
+    for k in ("BOT_RUTIN", "BOT_RUTIN_TARUHAN", "BOT_RUTIN_SELISIH", "BOT_RUTIN_TELEGRAM", "BOT_RUTIN_UNTUNG"):
         monkeypatch.delenv(k, raising=False)
     s = EdgeSettings.from_env()
-    assert (s.routine_mode, s.routine_stake, s.routine_prob, s.routine_max_price, s.routine_digest) == \
-        (False, 2.0, 0.94, 0.98, True)
-    for k, v in {"BOT_RUTIN": "ya", "BOT_RUTIN_TARUHAN": "3", "BOT_RUTIN_PELUANG": "0.96",
-                 "BOT_RUTIN_HARGA_MAKS": "0.97", "BOT_RUTIN_TELEGRAM": "semua"}.items():
+    assert (s.routine_mode, s.routine_stake, s.routine_gap, s.routine_digest, s.gain_text) == \
+        (False, 5.0, 0.05, False, "20–90%")
+    for k, v in {"BOT_RUTIN": "ya", "BOT_RUTIN_TARUHAN": "3", "BOT_RUTIN_SELISIH": "4",
+                 "BOT_RUTIN_TELEGRAM": "ringkas", "BOT_RUTIN_PELUANG": "0.94"}.items():   # yang terakhir: aturan lama
         monkeypatch.setenv(k, v)
     s = EdgeSettings.from_env()
-    assert (s.routine_mode, s.routine_stake, s.routine_prob, s.routine_max_price, s.routine_digest) == \
-        (True, 3.0, 0.96, 0.97, False)
-    for text, want in {"40-60": (0.4, 0.6), "50–80%": (0.5, 0.8), "80-50": (0.5, 0.8), "tidak": (0.0, 0.0),
-                       "ngawur": (0.4, 0.6), "50": (0.4, 0.6), "1-2": (0.4, 0.6), "10-500": (0.35, 1.0)}.items():
+    assert (s.routine_mode, s.routine_stake, s.routine_gap, s.routine_digest, s.routine_prob) == \
+        (True, 3.0, 0.04, True, 0.70)
+    for text, want in {"20-90": (0.2, 0.9), "50–80%": (0.5, 0.8), "80-50": (0.5, 0.8), "ngawur": (0.2, 0.9),
+                       "50": (0.2, 0.9), "1-2": (0.2, 0.9), "10-500": (0.1, 2.0)}.items():
         monkeypatch.setenv("BOT_RUTIN_UNTUNG", text)
         s = EdgeSettings.from_env()
         assert (s.routine_gain_min, s.routine_gain_max) == want, text
 
 
 # ---------------------------------------------------------------------- catatan & belajar
-def _learn(book, model, market, rounds=2500, asset="BTC", buy=False, seed=3, gain=False):
-    """Pasar buatan: peluang nyata = campuran model & harga app. ``buy``: ronde yang kalah lebih sering terisi.
-    ``gain``: di harga jalur untung besar."""
+def _learn(book, model, market, rounds=2500, name="BTC", fill=None, seed=3):
+    """Pasar buatan: peluang nyata = campuran model & harga app. ``fill`` (menang, kalah): peluang ordernya terisi."""
     rnd = random.Random(seed)
     for i in range(rounds):
         start = ROUND + i * 300
-        p, ask = ((rnd.uniform(0.60, 0.80), rnd.uniform(0.62, 0.70)) if gain
-                  else (rnd.uniform(0.88, 0.99), rnd.uniform(0.86, 0.98)))
+        p, ask = rnd.uniform(0.70, 0.95), rnd.uniform(0.55, 0.82)
         won = rnd.random() < expit(model * logit(p) + market * logit(ask))
-        book.see(asset, start, "NAIK", 100, p, ask, book.prob(asset, p, ask), {"90"}, start + 200, gain)
-        if buy and rnd.random() < (0.5 if won else 1.0):
-            book.order(asset, start, "NAIK", 100, p, ask, book.prob(asset, p, ask, real=True), "asli", start + 200)
+        book.see(name, start, "NAIK", 100, p, ask, None, True, {"pakai"}, start + 200)
+        if fill and rnd.random() < fill[0 if won else 1]:
+            book.order(name, start, "NAIK", 100, p, ask, None, "asli", start + 200)
         book.last_fit = start + 1e9                       # belajar dipanggil sendiri di bawah
-        book.settle(asset, start, "NAIK" if won else "TURUN", start + 300)
+        book.settle(name, start, "NAIK" if won else "TURUN", start + 300)
     book.refit(ROUND + rounds * 300)
 
 
 def test_learns_who_knows_more_model_or_app():
-    fresh = RoutineBook()
-    assert fresh.prob("BTC", 0.97, 0.93) == pytest.approx(expit((logit(0.97) + logit(0.93)) / 2))
+    assert RoutineBook().prob("BTC", 0.85, 0.70) is None                  # belum cukup catatan: tidak menahan
     smart_app, smart_model = RoutineBook(), RoutineBook()
     _learn(smart_app, 0.0, 1.0)
     _learn(smart_model, 1.0, 0.0)
-    # model yakin 98% tapi harga app 90%: bot percaya yang terbukti lebih tahu
-    assert smart_app.prob("BTC", 0.98, 0.90) < 0.93 < fresh.prob("BTC", 0.98, 0.90) \
-        < smart_model.prob("BTC", 0.98, 0.90)
-    assert smart_app.prob("ETH", 0.98, 0.90) == pytest.approx(smart_app.prob("BTC", 0.98, 0.90), abs=0.02)
+    assert smart_app.prob("BTC", 0.85, 0.70) == pytest.approx(0.70, abs=0.03)
+    assert smart_model.prob("BTC", 0.85, 0.70) == pytest.approx(0.85, abs=0.03)
+    assert smart_app.state()["market_weight"] > 0.75 > 0.25 > smart_model.state()["market_weight"]
 
 
-def test_each_path_learns_on_its_own_and_waits_for_enough_rows():
+def test_btc_and_eth_learn_together_other_coins_alone():
     book = RoutineBook()
-    even = expit((logit(0.80) + logit(0.66)) / 2)
-    _learn(book, 1.0, 0.0, rounds=R.MIN_FIT // 2 - 50, gain=True)         # 1-2 catatan per ronde
-    assert book.params == {} and book.prob("BTC", 0.80, 0.66) == pytest.approx(even)
-    assert f"/{R.MIN_FIT} catatan" in book.gain_wait() and book.count[R.GAIN] < R.MIN_FIT
-    _learn(book, 1.0, 0.0, rounds=2500, gain=True)
-    assert book.gain_wait() == "" and book.prob("BTC", 0.80, 0.66) > even + 0.03
-    # jalur hampir pasti belum punya catatan: tetap titik awalnya
-    assert book.prob("BTC", 0.97, 0.93) == pytest.approx(expit((logit(0.97) + logit(0.93)) / 2))
-    assert (R.SURE, "BTC") not in book.params
+    _learn(book, 0.0, 1.0, rounds=R.MIN_FIT // 2, name="BTC 15m")
+    assert book.prob("BTC", 0.85, 0.70) is None and R.learn_text(book.state()) == "100/200 catatan"
+    _learn(book, 0.0, 1.0, rounds=R.MIN_FIT // 2, name="ETH 1h", seed=4)
+    q = book.prob("ETH", 0.85, 0.70)
+    assert q is not None and q == book.prob("BTC 15m", 0.85, 0.70) and "ikut menahan" in R.learn_text(book.state())
+    assert book.prob("BNB", 0.85, 0.70) is None and book.state("BNB")["count"] == 0
 
 
 def test_real_orders_learn_from_filled_orders():
     book = RoutineBook()
-    _learn(book, 0.5, 0.5, rounds=1000, buy=True)
-    assert book.prob("BTC", 0.96, 0.95, real=True) < book.prob("BTC", 0.96, 0.95) - 0.01
-    assert book.prob("ETH", 0.96, 0.95, real=True) == book.prob("ETH", 0.96, 0.95)     # belum pernah beli
+    _learn(book, 0.5, 0.5, rounds=1000, fill=(0.5, 1.0))                  # ronde yang kalah lebih sering terisi
+    assert book.prob("BTC", 0.85, 0.75, real=True) < book.prob("BTC", 0.85, 0.75) - 0.03
 
 
-def test_rows_once_per_threshold_saved_and_loaded(tmp_path, monkeypatch):
+def test_rows_once_per_rule_saved_and_loaded(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "MIN_FIT", 1)
     path = str(tmp_path / "rutin.csv")
     book = RoutineBook(path)
-    book.see("BTC", ROUND, "NAIK", 170, 0.68, 0.66, 0.67, set(), ROUND + 130, gain=True)
-    book.see("BTC", ROUND, "NAIK", 169, 0.68, 0.66, 0.67, set(), ROUND + 131, gain=True)   # sudah tercatat
-    book.see("BTC", ROUND, "NAIK", 165, 0.80, 0.66, 0.73, {"u"}, ROUND + 135, gain=True)
-    book.see("BTC", ROUND, "NAIK", 150, 0.93, 0.90, 0.916, {"90"}, ROUND + 150)
-    book.see("BTC", ROUND, "NAIK", 149, 0.93, 0.90, 0.916, {"90"}, ROUND + 151)            # sudah tercatat
-    book.see("BTC", ROUND, "NAIK", 100, 0.97, 0.95, 0.961, {"90", "94"}, ROUND + 200)
-    row = book.order("BTC", ROUND, "NAIK", 100, 0.97, 0.95, 0.961, "asli", ROUND + 200)
+    book.see("BTC", ROUND, "NAIK", 170, 0.78, 0.72, None, False, {"4", "diam"}, ROUND + 130)
+    book.see("BTC", ROUND, "NAIK", 169, 0.78, 0.72, None, False, {"4"}, ROUND + 131)               # sudah tercatat
+    book.see("BTC", ROUND, "NAIK", 160, 0.80, 0.72, None, True, {"4", "diam", "pakai"}, ROUND + 140)
+    book.see("BTC 15m", ROUND, "NAIK", 160, 0.80, 0.72, 0.7, True, set(), ROUND + 140)             # market lain
+    row = book.order("BTC", ROUND, "NAIK", 160, 0.80, 0.72, None, "asli", ROUND + 140)
     row.buy = "gagal"                                                                # order tidak terisi
-    book.order("BTC", ROUND, "NAIK", 90, 0.97, 0.95, 0.961, "asli", ROUND + 210)
+    book.order("BTC", ROUND, "NAIK", 150, 0.80, 0.72, None, "asli", ROUND + 150)
     book.settle("BTC", ROUND, "NAIK", ROUND + 300)
-    book.see("BTC", ROUND + 300, "TURUN", 100, 0.97, 0.95, 0.96, {"94"}, ROUND + 500)
+    book.settle("BTC 15m", ROUND, "TURUN", ROUND + 900)
+    book.see("BTC", ROUND + 300, "TURUN", 100, 0.80, 0.72, None, True, set(), ROUND + 500)
     book.settle("BTC", ROUND + 300, None, ROUND + 600)                               # seri: dibuang
     again = RoutineBook(path)
-    assert [(r.learn, r.passed, r.buy, r.won) for r in again.rows] == [
-        (("u",), (), "", True), (("u3",), ("u",), "", True), (("90",), ("90",), "", True),
-        (("95",), ("94",), "", True), ((), (), "gagal", True), ((), (), "asli", True)]
-    assert again.failed(ROUND, ROUND + 300) == 1 and again.failed(ROUND + 300, ROUND + 600) == 0
-    assert again.params.keys() == {("pasti", "semua"), ("pasti", "BTC"), ("pasti", "BTC:asli"),
-                                   ("untung", "semua"), ("untung", "BTC")}
-    assert again.count == {"pasti": 2, "untung": 2}
+    assert [(r.asset, r.learn, r.passed, r.buy, r.won) for r in again.rows] == [
+        ("BTC", (), ("4", "diam"), "", True), ("BTC", ("aturan",), ("pakai",), "", True),
+        ("BTC", ("order",), (), "gagal", True), ("BTC", ("order",), (), "asli", True),
+        ("BTC 15m", ("aturan",), (), "", False)]
+    assert again.failed(ROUND, ROUND + 300) == 1 == again.failed(0, market="BTC")
+    assert again.failed(ROUND + 300, ROUND + 600) == 0 == again.failed(0, market="ETH")
+    assert again.params.keys() == {"BTC+ETH", "BTC+ETH:asli"} and again.count == {"BTC+ETH": 2}
+
+
+def test_old_rule_rows_do_not_teach_the_new_rule(tmp_path, monkeypatch):
+    monkeypatch.setattr(R, "MIN_FIT", 1)
+    path = tmp_path / "rutin.csv"                          # berkas dari versi 25 Des (jalur pasti & untung besar)
+    path.write_text("waktu,ronde,aset,sisi,sisa_detik,p_model,harga,p_akhir,belajar,lolos,beli,menang\n"
+                    f"{ROUND + 200},{ROUND},BTC,NAIK,100,0.9700,0.9500,0.9610,90;95,90;92;94,,1\n"
+                    f"{ROUND + 200},{ROUND},BTC,NAIK,100,0.7000,0.6600,0.6800,u;u3,u,,0\n"
+                    f"{ROUND + 200},{ROUND},BTC,NAIK,100,0.9700,0.9500,0.9610,,,asli,1\n")
+    book = RoutineBook(str(path))
+    assert len(book.rows) == 3 and book.params == {} and book.state()["count"] == 0
+    assert all(t["rounds"] == 0 for t in trial_table(book.since(0), 5.0))
 
 
 def test_broken_lines_skipped_and_big_file_trimmed_only_by_bot(tmp_path, monkeypatch):
     path = tmp_path / "rutin.csv"
     book = RoutineBook(str(path))
     for i in range(30):
-        book.order("BTC", ROUND + i * 300, "NAIK", 60, 0.97, 0.95, 0.96, "simulasi", ROUND + i * 300)
+        book.order("BTC", ROUND + i * 300, "NAIK", 60, 0.80, 0.70, None, "simulasi", ROUND + i * 300)
         book.settle("BTC", ROUND + i * 300, "NAIK", ROUND + i * 300 + 300)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write("1796190300,17961")                       # VPS mati saat menulis
@@ -219,69 +215,109 @@ def test_broken_lines_skipped_and_big_file_trimmed_only_by_bot(tmp_path, monkeyp
         assert len(list(csv.DictReader(fh))) == 10
 
 
-def _bets(wins, losses, price=0.95, start=ROUND, source="edge-rutin", order=None):
-    rnd = random.Random(1)
-    results = order if order is not None else [True] * wins + [False] * losses
-    if order is None:
-        rnd.shuffle(results)
-    return [{"id": i, "waktu": start + i * 300, "ronde_mulai_epoch": start + i * 300, "sisi": "NAIK", "jumlah": 2.0,
-             "untuk_dimenangkan": round(2 / price, 2), "status": "MENANG" if w else "KALAH", "aset": "BTC",
-             "pnl": round(2 / price - 2, 2) if w else -2.0, "durasi": 300, "sumber": source}
+def _bets(wins, losses, price=0.75, start=ROUND, source=RULE, asset="BTC", duration=300, stake=5.0):
+    results = [True] * wins + [False] * losses
+    random.Random(1).shuffle(results)
+    payout = round(stake / price, 2)
+    return [{"id": i, "waktu": start + i * 300, "ronde_mulai_epoch": start + i * 300, "sisi": "NAIK",
+             "jumlah": stake, "untuk_dimenangkan": payout, "status": "MENANG" if w else "KALAH", "aset": asset,
+             "pnl": round(payout - stake, 2) if w else -stake, "durasi": duration, "sumber": source}
             for i, w in enumerate(results)]
 
 
 def test_brake_only_on_clear_losses_with_hysteresis():
-    assert brake(_bets(80, 15), False) == ""                       # belum 100 taruhan
-    assert brake(_bets(190, 10), False) == ""                      # impas
-    bad = brake(_bets(180, 20), False)                             # menang 90% di harga 95¢
-    assert "180/20" in bad and "istirahat" in bad
-    between = _bets(185, 15)                                       # z antara -1,5 dan -1
-    assert brake(between, False) == "" and brake(between, True) != ""
-    assert brake(_bets(200, 0), True) == ""
+    assert brake([]) == "" == brake(_bets(30, 29))                 # belum 60 taruhan
+    assert brake(_bets(74, 26)) == ""                              # sekitar impas
+    bad = brake(_bets(65, 35))                                     # menang 65% di harga 75¢
+    assert "100 taruhan terakhir 65/35" in bad and "istirahat" in bad
+    between = _bets(70, 30)                                        # z antara -1,5 dan -0,8
+    assert brake(between) == ""
+    resting = [{**b, "sumber": f"simulasi-{RULE}"} for b in between[-1:]]
+    assert "istirahat" in brake(between[:-1] + resting)            # sedang istirahat: harus pulih lebih jauh
+    assert brake(between[:-1] + [{**b, "sumber": f"simulasi-{RULE}"} for b in _bets(100, 25, start=ROUND + 99_000)]) == ""
 
 
-def test_trial_table_and_report():
-    rows = [Row(ROUND + i * 300, ROUND + i * 300, "BTC", "NAIK", 60, 0.97, 0.95, 0.96, passed=("90", "94"),
-                buy="simulasi", won=i % 20 != 0) for i in range(40)]
-    rows += [Row(ROUND + i * 300, ROUND + i * 300, "BTC", "NAIK", 160, 0.70, 0.66, 0.70, learn=("u",),
-                 passed=("u",) if i < 3 else (), won=i % 2 == 0) for i in range(10)]
-    table = {t["at"]: t for t in trial_table(rows, 2.0)}
-    assert table["90"]["rounds"] == 40 and table["90"]["wins"] == 38 and table["96"]["rounds"] == 0
-    assert table["94"]["pnl"] == pytest.approx(38 * (2 / with_fee(0.95) - 2) - 4, abs=0.01)
-    assert (table["u"]["rounds"], table["u"]["wins"]) == (3, 2)
-    assert (table["semua u"]["rounds"], table["semua u"]["wins"]) == (10, 5)
+def test_trials_count_one_buy_per_coin_per_end_time():
+    marks = trial_marks(_view(), 0.70, MODE, None, True)
+    assert marks == {"pakai", "4", "7", "diam"}                    # uji stres 70%: aturan simulasi lama menolak
+    assert trial_marks(_view(p_stress=0.75, z=-1), 0.70, MODE, None, False) == {"diam", "sim"}
+    assert trial_marks(_view(), 0.755, MODE, None, False) == set()
+    rows = [Row(ROUND + 900 - left, end - seconds, key, "NAIK", left, 0.80, ask, 0.0, ("aturan",), passed, won=won)
+            for key, seconds, end, left, ask, passed, won in (
+                ("BTC 15m", 900, ROUND + 900, 400, 0.70, ("pakai",), True),
+                ("BTC", 300, ROUND + 900, 200, 0.60, ("pakai", "sim"), True),     # koin & waktu selesai sama
+                ("ETH", 300, ROUND + 900, 200, 0.70, ("pakai",), False))]
+    table = {t["at"]: t for t in trial_table(rows, 5.0)}
+    assert (table["pakai"]["rounds"], table["pakai"]["wins"]) == (2, 1) and table["sim"]["rounds"] == 1
+    assert table["pakai"]["pnl"] == pytest.approx(5 / with_fee(0.70) - 10, abs=0.01)
+    assert table["pakai"]["price"] == pytest.approx(with_fee(0.70)) and table["7"]["price"] is None
+
+
+def test_report_text_fits_phone_screen():
     book = RoutineBook()
-    book.rows = rows
-    sim = _bets(38, 2)
-    rep = market_report(book, "BTC", [], sim, ROUND + 40 * 300, 24, 2.0, False)
-    assert rep["rounds"] == 40 and rep["sim"]["bought"] == 40 and rep["sim"]["losses"] == 2
-    assert rep["expected"] == pytest.approx(0.96) and rep["actual"] == pytest.approx(0.95)
-    text = format_routine([rep], 0.94, "25-12 13:00", "40–60%")
-    assert "dibeli 40 dari 40 ronde (100%)" in text and "38 menang / 2 kalah" in text and "≥ 94%" in text
-    assert "masih belajar (0/400 catatan)" in " ".join(text.split()) and "untung*" in text
+    _learn(book, 0.0, 1.0, rounds=400)
+    now = ROUND + 400 * 300
+    real = _bets(80, 20) + _bets(3, 1, asset="ETH", duration=900) + _bets(4, 0, source="edge-rutin", price=0.95, stake=2)
+    real[0].update(status="TERBUKA", pnl=None)
+    sim = _bets(10, 14, asset="BNB", source=f"simulasi-{RULE}")
+    book.rows[0].buy = "gagal"
+    rep = routine_report(book, real, sim, now, 0, 5.0, ["BTC", "ETH"])
+    assert (rep["real"]["bought"], rep["sim"]["bought"], rep["old"]["bought"], rep["failed"]) == (104, 24, 4, 1)
+    assert [(m["label"], m["sim"]) for m in rep["markets"]] == [("BTC 5m", False), ("ETH 15m", False), ("BNB 5m", True)]
+    text = format_routine(rep, "26-12 09:00")
+    for part in ("💰 UANG ASLI: 104 pembelian", "impas di 75%", "⏳ 1 menunggu hasil", "order gagal 1",
+                 "aturan $2 lama: 4/0", "🧪 SIMULASI: 24 pembelian", "💰 ETH 15m", "🧪 BNB 5m", "Belajar BTC+ETH:",
+                 "400 catatan, ikut menahan", "Adu aturan BTC+ETH (tanpa uang, $5):", "dipakai ◀", "simulasi lama"):
+        assert part in text, part
     assert max(len(line) for line in text.splitlines()) <= 44
-    assert "untung" not in format_routine([rep], 0.94, "25-12 13:00")              # jalurnya mati
-    book.params["untung", "semua"] = (0.0, 0.5, 0.5)
-    sim[0]["sumber"] = sim[1]["sumber"] = "simulasi-edge-rutin-untung"
-    rep = market_report(book, "BTC", [], sim, ROUND + 40 * 300, 24, 2.0, False)
-    assert rep["gain"]["bought"] == 2 and "jalur untung 40–60%: 2 taruhan" in format_routine([rep], .94, "", "40–60%")
+    empty = format_routine(routine_report(RoutineBook(), [], sim, now, 24, 5.0, [], "rem"), "26-12 09:00")
+    assert "0/200 catatan" in empty and "rem otomatis" in empty and "tidak dipakai" in empty and "Adu" not in empty
 
 
 # ---------------------------------------------------------------------- engine + API tiruan
-def _engine(fake_api, tmp_path, mode="nyata", live=True, price=0.95, **kw):
+def _engine(fake_api, tmp_path, mode="nyata", live=True, price=0.70, p=0.80, z=1.5, **kw):
     from test_autotrade import CaptureTelegram, _edge_engine
 
     eng, clock = _edge_engine(fake_api, tmp_path, mode=mode, live=live)
     eng.edge = replace(MODE, live=live, **kw)
-    # seperti akun di VPS: taruhan $2-$10, untung minimal $2, batas rugi harian $40, target $50
-    eng.ledger.settings = replace(eng.ledger.settings, taruhan_min=2.0, taruhan_maks=10.0, untung_min=2.0,
-                                  batas_rugi_harian=40.0, target_harian=50.0)
+    # seperti akun di VPS setelah update: taruhan $2-$5, batas rugi harian $40, target $200
+    eng.ledger.settings = replace(eng.ledger.settings, taruhan_min=2.0, taruhan_maks=5.0, untung_min=2.0,
+                                  batas_rugi_harian=40.0, target_harian=200.0)
     eng.sim_ledger.settings = eng.ledger.settings
     eng.telegram = CaptureTelegram()
+    _look(eng, p, z)
     fake_api.price = price
     fake_api.orders.clear()
     fake_api.quotes.clear()
     return eng, clock
+
+
+def _look(eng, p=0.80, z=1.5, **kw):
+    eng.edge_view = replace(eng.edge_view, p_side=p, momentum_z=z, **kw)
+
+
+def _peer(eng, fake_api, tmp_path, asset="BTC", seconds=900):
+    """Engine market lain yang memakai buku uang asli yang sama dan selesai di waktu yang sama."""
+    other, _ = _engine(fake_api, tmp_path)
+    market = other.trader.market_for_round(ROUND, ROUND + 300)
+    other.asset, other.cfg = asset, replace(other.cfg, round_seconds=seconds)
+    other.tf = R.tf_of(seconds)
+    other.label = f"{asset} {other.tf}"
+    start = ROUND + 300 - seconds
+    other.current = replace(other.current, start=start)
+    other.trader.markets[start] = market
+    _look(other, round_start=start)
+    other.ledger, other.routine, other.telegram = eng.ledger, eng.routine, eng.telegram
+    peers = [*eng.peers, other]
+    for e in peers:
+        e.peers = peers
+    return other
+
+
+def _fill(eng, checks, usdt=5.0, shares=7.0):
+    """Order terisi menurut API."""
+    eng.trader.order_status = lambda order_id: {"state": "TERISI", "raw_status": "FILLED", "usdt": usdt, "shares": shares}
+    eng._check_order(checks[0], checks)
 
 
 def _finish(eng, clock, final=60088.99):
@@ -294,206 +330,268 @@ def _finish(eng, clock, final=60088.99):
     eng.step()
 
 
-def test_buys_fixed_two_dollars_once_per_round(fake_api, tmp_path):
+def test_every_real_purchase_and_result_reaches_telegram(fake_api, tmp_path):
     eng, clock = _engine(fake_api, tmp_path)
     assert eng.routine_on and eng.edge_mode() == "nyata" and eng.mode_note() == ""
     checks, events = [], []
     eng.add_listener(events.append)
     eng._edge_scan(checks=checks)
     bet = eng.ledger.bets[0]
-    assert (bet["sumber"], bet["jumlah"], bet["sisi"]) == ("edge-rutin", 2.0, "NAIK")
+    assert (bet["sumber"], bet["jumlah"], bet["sisi"]) == (RULE, 5.0, "NAIK")
     assert len(fake_api.orders) == 1 and len(fake_api.quotes) == 1        # satu quote: order lebih cepat
-    assert fake_api.quotes[0] > 100                                      # toleransi selebar ruang ke batas
     assert checks[0][4]["tier"] == "rutin" and eng.current.edge_done
-    assert any("ORDER DIKIRIM RUTIN BTC 5m NAIK $2.00" in e["message"] for e in events)
-    eng._edge_scan(checks=checks)                                        # tetap satu taruhan per ronde
+    assert any("ORDER DIKIRIM RUTIN BTC 5m NAIK $5.00" in e["message"] for e in events)
+    assert eng.telegram.msgs == []                                        # belum tentu terisi
+    eng._edge_scan(checks=checks)                                         # satu pembelian per ronde
     assert len(fake_api.orders) == 1 and eng.edge_status["reason"] == "sudah membeli di ronde ini"
-    # terisi: tidak ada pesan per taruhan (masuk ringkasan tiap jam)
-    checks[0][3] = 0
-    eng._check_order(checks[0], checks)
+    _fill(eng, checks)
+    assert len(eng.telegram.msgs) == 1 and checks == []
+    buy = eng.telegram.msgs[0]
+    for part in ("🟢 <b>BELI</b> ▲ <b>NAIK</b> · BTC 5 Menit", "<code>$5.00</code>", "71.4%", "model 80.0%",
+                 "<code>$7.00</code>", "+$2.00 · +40%", "Saldo"):
+        assert part in buy, part
     _finish(eng, clock)
-    assert eng.ledger.bets[0]["status"] == "MENANG" and eng.telegram.msgs == []
-    kinds = {(r.buy, r.won) for r in eng.routine.rows}
-    assert ("asli", True) in kinds and any(r.learn for r in eng.routine.rows)
+    assert eng.ledger.bets[0]["status"] == "MENANG" and len(eng.telegram.msgs) == 2
+    assert "MENANG!" in eng.telegram.msgs[1] and "+$2.00" in eng.telegram.msgs[1]
+    assert "Jeda" not in eng.telegram.msgs[1]
+    assert [(r.learn, r.buy, r.won) for r in eng.routine.rows] == [(("aturan",), "", True), (("order",), "asli", True)]
     text = format_status({**eng.snapshot(full=True), "assets": [{"label": eng.label, "routine": eng.routine_info()}]})
-    assert "🔁 Mode Rutin: beli $2.00" in text and "BTC 5m 💰 24 jam: dibeli 1 dari 1 ronde · 1/0" in text
-    assert "atau untung 40–60% bila peluang ≥ harga + 3 poin" in text and "masih belajar (0/400 catatan)" in text
-    assert "Pengaturan: taruhan $2.00 tetap" in text
+    assert "🔁 Mode Rutin: beli $5.00" in text and "5 poin di bawah peluang model" in text and "20–90%" in text
+    assert "BTC 5m 💰 24 jam: 1 beli · 1/0 +$2.00 · impas 71%" in text and "Belajar BTC+ETH: 1/200 catatan" in text
+    assert "Pengaturan: taruhan $5.00 tetap" in text
 
 
-def test_gain_path_buys_only_after_learning(fake_api, tmp_path):
-    eng, clock = _engine(fake_api, tmp_path, price=0.66)
-    eng.edge_view = replace(eng.edge_view, p_side=0.85)
-    eng._edge_scan(checks=[])                                            # untung ±49%, tapi belum cukup belajar
-    assert fake_api.orders == [] and "masih belajar (0/400 catatan)" in eng.edge_status["reason"]
-    assert [r.learn for r in eng.routine.pending["BTC", eng.current.start]] == [("u", "u3")]
-    eng.routine.params["untung", "semua"] = (0.0, 0.0, 1.0)              # terbukti harga app yang benar
-    eng._edge_scan(checks=[])
-    assert fake_api.orders == [] and "belum 3 poin di atas harga" in eng.edge_status["reason"]
-    eng.routine.params["untung", "semua"] = (0.0, 0.5, 0.5)
+def test_loss_message_and_buying_continues(fake_api, tmp_path):
+    eng, clock = _engine(fake_api, tmp_path)
     checks = []
     eng._edge_scan(checks=checks)
-    bet = eng.ledger.bets[0]
-    assert (bet["sumber"], bet["jumlah"]) == ("edge-rutin-untung", 2.0) and len(fake_api.orders) == 1
-    assert 0.40 <= bet["untuk_dimenangkan"] / bet["jumlah"] - 1 <= 0.60
-    checks[0][3] = 0
-    eng._check_order(checks[0], checks)
-    fake_api.price = 0.95                                                # satu taruhan per ronde, jalur mana pun
-    eng.edge_view = replace(eng.edge_view, p_side=0.98)
-    eng._edge_scan(checks=[])
-    assert len(fake_api.orders) == 1
-    _finish(eng, clock)
-    assert eng.telegram.msgs == [] and eng.routine_info()["gain"]["wins"] == 1
-    assert eng.routine_info()["gain_text"].startswith("1 taruhan, 1/0 +$")
-    assert eng.ledger.recent_bets("edge-rutin", "BTC", 300, 0)[0]["sumber"] == "edge-rutin-untung"
-
-
-def test_gain_path_tolerates_a_bit_more_movement(fake_api, tmp_path):
-    eng, _ = _engine(fake_api, tmp_path, price=0.66)
-    eng.edge_view = replace(eng.edge_view, p_side=0.85)
-    eng.routine.params["untung", "semua"] = (0.0, 0.5, 0.5)
-    real_quote, drop = eng.trader.api.quote, 0.05
-
-    def quote(*a, **kw):
-        eng.edge_view = replace(eng.edge_view, p_side=0.85 - drop)
-        return real_quote(*a, **kw)
-
-    eng.trader.api.quote = quote
-    eng._edge_scan(checks=[])
-    assert fake_api.orders == [] and "sebelum order dikirim" in eng.edge_status["reason"]
-    eng.edge_view, drop = replace(eng.edge_view, p_side=0.85), 0.02
-    eng._edge_scan(checks=[])
-    assert len(fake_api.orders) == 1
-
-
-def test_old_learner_only_gets_likely_sides(fake_api, tmp_path):
-    from btc5m_bot.learning import Learner
-
-    eng, _ = _engine(fake_api, tmp_path, price=0.66)
-    eng.learner = Learner(None)
-    eng.edge_view = replace(eng.edge_view, p_side=0.70)
-    eng._edge_scan(checks=[])
-    assert eng.learner.pending == {} and eng.routine.pending
-    eng.edge_view = replace(eng.edge_view, p_side=0.85)
-    eng._edge_scan(checks=[])
-    assert len(eng.learner.pending) == 1
-
-
-def test_keeps_buying_after_loss_until_daily_limit(fake_api, tmp_path):
-    eng, clock = _engine(fake_api, tmp_path)
-    lost = eng.ledger.add_bet(ROUND - 300, "NAIK", 2.0, 2.1, now=clock.t - 300, source="edge-rutin", order_id="x")
+    _fill(eng, checks)
+    _finish(eng, clock, final=50000.0)
+    assert "KALAH" in eng.telegram.msgs[1] and "Jeda" not in eng.telegram.msgs[1]
+    assert eng._target_reason(eng.ledger, "nyata") == ""
+    eng, clock = _engine(fake_api, tmp_path / "lagi")
+    eng.ledger.add_bet(ROUND - 300, "NAIK", 5.0, 7.0, now=clock.t - 300, source=RULE, order_id="x")
     eng.ledger.settle_round(ROUND - 300, 100.0, 99.0)
-    assert eng.ledger.get(lost["id"])["status"] == "KALAH"
     eng._edge_scan(checks=[])                                            # tidak ada jeda setelah kalah
     assert len(fake_api.orders) == 1
 
-    eng, clock = _engine(fake_api, tmp_path / "batas")
-    eng.ledger.settings = replace(eng.ledger.settings, batas_rugi_harian=3.0)
-    eng.ledger.add_bet(ROUND - 300, "NAIK", 2.0, 2.1, now=clock.t - 300, source="edge-rutin", order_id="x")
-    eng.ledger.settle_round(ROUND - 300, 100.0, 99.0)                    # sisa batas rugi $1 < $2
+
+def test_waits_for_window_momentum_and_price(fake_api, tmp_path):
+    eng, clock = _engine(fake_api, tmp_path)
+    for change, why in ((dict(z=0.5), "menunggu harga bergerak"), (dict(p=0.74), "belum 5 poin"),
+                        (dict(p=0.65), "arah belum jelas"), (dict(left=250.0), "di luar jendela beli")):
+        _look(eng, **change)
+        eng._edge_scan(checks=[])
+        assert fake_api.orders == [] and why in eng.edge_status["reason"], change
+    _look(eng)
+    clock.t = ROUND + 50                                                 # sisa 250 detik: harga app belum dibaca
+    before = len(fake_api.calls)
     eng._edge_scan(checks=[])
-    assert fake_api.orders == [] and "sisa batas rugi harian $1.00" in eng.edge_status["reason"]
+    assert "menunggu jendela beli" in eng.edge_status["reason"] and len(fake_api.calls) == before
+    # 60 detik terakhir: tidak membeli, tapi harga app tetap dibaca untuk adu aturan
+    clock.t = ROUND + 260
+    _look(eng, p=0.90, left=40.0, p_stress=0.85)
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "di luar jendela beli" in eng.edge_status["reason"]
+    assert len(fake_api.calls) > before and "sim" in eng.routine.pending["BTC", ROUND][-1].passed
+
+
+def test_learned_probability_only_holds_back(fake_api, tmp_path):
+    eng, _ = _engine(fake_api, tmp_path)
+    eng.routine.params["BTC+ETH"] = (0.0, 0.0, 1.0)                      # terbukti harga app yang benar
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "ditahan hasil belajar" in eng.edge_status["reason"]
+    marks = [r.passed for r in eng.routine.pending["BTC", ROUND]]
+    assert "pakai" not in marks[0] and "4" in marks[0]                   # adu aturan tetap mencatat yang lain
+    eng.routine.params["BTC+ETH"] = (0.0, 1.0, 0.0)
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1
+    # order asli memakai hasil belajar dari order yang terisi
+    eng, _ = _engine(fake_api, tmp_path / "asli")
+    eng.routine.params.update({"BTC+ETH": (0.0, 1.0, 0.0), "BTC+ETH:asli": (-3.0, 1.0, 0.0)})
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "ditahan hasil belajar" in eng.edge_status["reason"]
+
+
+def test_one_buy_per_coin_per_end_time_across_durations(fake_api, tmp_path):
+    eng, _ = _engine(fake_api, tmp_path)
+    quarter = _peer(eng, fake_api, tmp_path / "15m")
+    eth = _peer(eng, fake_api, tmp_path / "eth", asset="ETH", seconds=300)
+    checks = []
+    quarter._edge_scan(checks=checks)
+    assert eng.ledger.bets[0]["durasi"] == 900 and len(fake_api.orders) == 1
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1 and "BTC sudah membeli di market 15m" in eng.edge_status["reason"]
+    assert not eng.current.edge_done                                     # order 15m masih bisa gagal
+    eth._edge_scan(checks=[])                                            # koin lain boleh
+    assert len(fake_api.orders) == 2 and eng.ledger.bets[1]["aset"] == "ETH"
+    fake_api.history_status = "FAILED"
+    quarter._check_order(checks[0], checks)
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 3 and [b["durasi"] for b in eng.ledger.bets] == [300, 300]
+    assert {k[0] for k in eng.routine.pending} == {"BTC", "BTC 15m", "ETH"}
+
+
+def test_simulated_coin_also_buys_once_per_end_time(fake_api, tmp_path):
+    eng, _ = _engine(fake_api, tmp_path, live=False)
+    quarter = _peer(eng, fake_api, tmp_path / "15m")
+    quarter.edge = eng.edge
+    quarter._edge_scan(checks=[])
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and len(quarter.sim_ledger.bets) == 1 and eng.sim_ledger.bets == []
+    assert quarter.sim_ledger.bets[0]["sumber"] == f"simulasi-{RULE}" and eng.telegram.msgs == []
+
+
+def test_daily_limits_stop_buying(fake_api, tmp_path):
+    eng, clock = _engine(fake_api, tmp_path)
+    eng.ledger.settings = replace(eng.ledger.settings, batas_rugi_harian=9.0)
+    eng.ledger.add_bet(ROUND - 300, "NAIK", 5.0, 7.0, now=clock.t - 300, source=RULE, order_id="x")
+    eng.ledger.settle_round(ROUND - 300, 100.0, 99.0)                    # sisa batas rugi $4 < $5
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "sisa batas rugi harian $4.00" in eng.edge_status["reason"]
 
     eng, clock = _engine(fake_api, tmp_path / "target")
     eng.ledger.settings = replace(eng.ledger.settings, target_harian=1.0)
-    eng.ledger.add_bet(ROUND - 300, "NAIK", 10.0, 12.0, now=clock.t - 300, source="edge", order_id="x")
+    eng.ledger.add_bet(ROUND - 300, "NAIK", 5.0, 7.0, now=clock.t - 300, source=RULE, order_id="x")
     eng.ledger.settle_round(ROUND - 300, 99.0, 100.0)
     eng._edge_scan(checks=[])
     assert fake_api.orders == [] and "target harian $1.00 tercapai" in eng.edge_status["reason"]
 
 
-def test_failed_order_retried_in_same_round(fake_api, tmp_path):
+def test_never_above_maximum_stake(fake_api, tmp_path):
+    eng, _ = _engine(fake_api, tmp_path, routine_stake=50.0)
+    eng._edge_scan(checks=[])
+    assert eng.ledger.bets[0]["jumlah"] == 5.0                           # taruhan maks akun tetap berlaku
+
+
+def test_unfilled_order_is_retried_without_a_message(fake_api, tmp_path):
     eng, clock = _engine(fake_api, tmp_path)
     fake_api.history_status = "FAILED"
     checks = []
     eng._edge_scan(checks=checks)
-    checks[0][3] = 0
     eng._check_order(checks[0], checks)
     assert eng.ledger.bets == [] and not eng.current.edge_done and eng.current.order_retries == 1
     fake_api.history_status = "FILLED"
     eng._edge_scan(checks=checks)
     assert len(fake_api.orders) == 2 and len(eng.ledger.bets) == 1
+    assert eng.telegram.msgs == []                                       # tidak terisi = bukan pembelian
+    _fill(eng, checks)
+    assert len(eng.telegram.msgs) == 1 and "BELI" in eng.telegram.msgs[0]
     _finish(eng, clock)
     assert sorted(r.buy for r in eng.routine.rows if r.buy) == ["asli", "gagal"]
-    assert eng.telegram.msgs == []                                       # jumlah gagal ada di ringkasan
     assert eng.routine_info()["failed"] == 1
+
+
+def test_no_retry_in_the_last_minute(fake_api, tmp_path):
+    eng, clock = _engine(fake_api, tmp_path)
+    fake_api.history_status = "FAILED"
+    checks = []
+    eng._edge_scan(checks=checks)
+    clock.t = ROUND + 245
+    eng._check_order(checks[0], checks)
+    assert eng.current.edge_done and eng.current.order_retries == 0 and eng.telegram.msgs == []
 
 
 def test_cancelled_when_probability_drops_before_sending(fake_api, tmp_path):
     eng, _ = _engine(fake_api, tmp_path)
-    real_quote = eng.trader.api.quote
+    real_quote, drop = eng.trader.api.quote, 0.04
 
     def quote(*a, **kw):                                                 # harga jatuh selama meminta quote
-        eng.edge_view = replace(eng.edge_view, p_side=eng.edge_view.p_side - 0.05)
+        _look(eng, p=0.80 - drop)
         return real_quote(*a, **kw)
 
     eng.trader.api.quote = quote
     eng._edge_scan(checks=[])
     assert fake_api.orders == [] and not eng.current.edge_done
     assert "sebelum order dikirim" in eng.edge_status["reason"] and eng.edge_misses == {"turun": 1}
+    drop = 0.02
+    _look(eng)
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1
 
 
 def test_restart_mid_round_does_not_buy_twice(fake_api, tmp_path):
     eng, clock = _engine(fake_api, tmp_path)
-    eng.ledger.add_bet(ROUND, "NAIK", 2.0, 2.1, now=clock.t - 20, source="edge-rutin", order_id="lama")
+    eng.ledger.add_bet(ROUND, "NAIK", 5.0, 7.0, now=clock.t - 20, source=RULE, order_id="lama")
     eng._edge_scan(checks=[])
     assert fake_api.orders == [] and eng.current.edge_done
 
 
 def test_not_enough_liquidity_is_skipped_not_shrunk(fake_api, tmp_path):
     eng, _ = _engine(fake_api, tmp_path)
-    fake_api.liquidity = 1.5
+    fake_api.liquidity = 4.5
     eng._edge_scan(checks=[])
     assert fake_api.orders == [] and eng.ledger.bets == [] and "likuiditas" in eng.edge_status["reason"]
 
 
-def test_simulation_when_not_allowed_and_other_markets_never_real(fake_api, tmp_path):
-    eng, _ = _engine(fake_api, tmp_path, live=False)
+def test_simulation_is_silent_and_stocks_never_real(fake_api, tmp_path):
+    eng, clock = _engine(fake_api, tmp_path, live=False)
     assert eng.edge_mode() == "simulasi"
     eng._edge_scan(checks=[])
-    assert fake_api.orders == [] and eng.sim_ledger.bets[0]["sumber"] == "simulasi-edge-rutin"
-    assert eng.ledger.bets == [] and eng.routine_info()["live"] is False
+    assert fake_api.orders == [] and eng.sim_ledger.bets[0]["sumber"] == f"simulasi-{RULE}"
+    assert eng.sim_ledger.bets[0]["jumlah"] == 5.0 and eng.ledger.bets == []
+    _finish(eng, clock)
+    assert eng.sim_ledger.bets[0]["status"] == "MENANG" and eng.telegram.msgs == []
+    assert eng.routine_info()["live"] is False and eng.routine_info()["sim"]["wins"] == 1
 
-    eng, _ = _engine(fake_api, tmp_path / "15m")
-    eng.cfg = replace(eng.cfg, round_seconds=900)                         # market lain: Edge scan, simulasi
+    eng, _ = _engine(fake_api, tmp_path / "koin")
+    eng.asset = "BNB"                                                     # tidak ada di BOT_EDGE_NYATA_ASET
+    eng.market = "BNB-5m"
+    assert eng.routine_on and eng.edge_mode() == "simulasi"
+    eng, _ = _engine(fake_api, tmp_path / "saham")
+    eng.relative = True                                                   # saham & emas: Edge scan, simulasi
     assert not eng.routine_on and eng.edge_mode() == "simulasi" and eng.routine_info() is None
-    eng.edge = replace(eng.edge, routine_mode=False)
-    assert eng.edge_mode() == "nyata"                                     # mode mati: seperti sebelumnya
 
 
-def test_brake_moves_to_simulation_and_back(fake_api, tmp_path):
+def test_brake_counts_all_real_markets_and_tells_once(fake_api, tmp_path):
     eng, clock = _engine(fake_api, tmp_path)
-    eng._edge_scan(checks=[])                                             # rem lepas: diketahui
-    eng.current.edge_done = False
+    eth = _peer(eng, fake_api, tmp_path / "eth", asset="ETH", seconds=300)
+    for e in (eng, eth):
+        e._edge_scan(checks=[])                                           # rem lepas: diketahui
+        e.current.edge_done = False
     t0 = clock.t - 86400
-    eng.ledger.bets[:] = _bets(150, 25, start=t0)
+    eng.ledger.bets[:] = sorted(_bets(33, 17, start=t0) + _bets(32, 18, start=t0, asset="ETH"), key=lambda b: b["waktu"])
     eng.ledger.version += 1
-    assert eng.edge_mode() == "simulasi" and "rem otomatis" in eng.mode_note()
+    assert eng.edge_mode() == eth.edge_mode() == "simulasi" and "65/35" in eth.mode_note()
     fake_api.orders.clear()
-    eng._edge_scan(checks=[])
-    assert fake_api.orders == [] and len(eng.sim_ledger.bets) == 1
-    assert len(eng.telegram.msgs) == 1 and "REM OTOMATIS" in eng.telegram.msgs[0]
-    eng._edge_scan(checks=[])
-    assert len(eng.telegram.msgs) == 1                                    # sekali saja
-    # simulasi pulih -> uang asli jalan lagi
-    eng.sim_ledger.bets[:] = _bets(400, 0, start=t0 + 40_000, source="simulasi-edge-rutin")
-    eng.sim_ledger.version += 1
-    assert eng.edge_mode() == "nyata"
-    eng._edge_scan(checks=[])
-    assert "JALAN LAGI" in eng.telegram.msgs[-1]
+    for e in (eng, eth, eng, eth):
+        e._edge_scan(checks=[])
+    assert fake_api.orders == [] and len(eng.sim_ledger.bets) == len(eth.sim_ledger.bets) == 1
+    assert len(eng.telegram.msgs) == 1 and "REM OTOMATIS" in eng.telegram.msgs[0] and "BTC + ETH" in eng.telegram.msgs[0]
+    # simulasi pulih -> uang asli jalan lagi di semua market
+    eth.sim_ledger.bets[:] = _bets(140, 10, start=t0 + 40_000, source=f"simulasi-{RULE}", asset="ETH")
+    eth.sim_ledger.version += 1
+    assert eng.edge_mode() == eth.edge_mode() == "nyata"
+    for e in (eng, eth):
+        e._edge_scan(checks=[])
+    assert len(eng.telegram.msgs) == 2 and "JALAN LAGI" in eng.telegram.msgs[1]
 
 
-def test_hourly_digest(fake_api, tmp_path):
+def test_old_two_dollar_bets_do_not_trigger_the_brake(fake_api, tmp_path):
     eng, clock = _engine(fake_api, tmp_path)
+    eng.ledger.bets[:] = _bets(40, 60, start=clock.t - 86400, source="edge-rutin")
+    eng.ledger.version += 1
+    assert eng.edge_mode() == "nyata" and eng.routine_info()["real"]["bought"] == 0
+
+
+def test_hourly_digest_option(fake_api, tmp_path):
+    eng, clock = _engine(fake_api, tmp_path, routine_digest=True)
+    checks = []
+    eng._edge_scan(checks=checks)
+    _fill(eng, checks)
+    _finish(eng, clock)
+    assert eng.telegram.msgs == []                                        # masuk ringkasan
+    eng.ledger.bets.clear()
     hour = ROUND // 3600 * 3600
     clock.t = hour + 1800
+    eng._digest_hour = None
     eng._routine_digest()                                                 # bot baru menyala: belum ada kabar
     for b in _bets(5, 1, start=hour):
-        eng.ledger.add_bet(b["ronde_mulai_epoch"], b["sisi"], 2.0, b["untuk_dimenangkan"], now=b["waktu"],
-                           source="edge-rutin", order_id="x")
+        eng.ledger.add_bet(b["ronde_mulai_epoch"], b["sisi"], 5.0, b["untuk_dimenangkan"], now=b["waktu"],
+                           source=RULE, order_id="x")
         eng.ledger.settle_round(b["ronde_mulai_epoch"], 100.0, 101.0 if b["status"] == "MENANG" else 99.0)
     eng.ledger.add_bet(hour, "NAIK", 10.0, 12.0, now=hour, source="edge", order_id="lama")   # bukan rutin
-    eng.routine.rows.append(Row(hour, hour, "BTC", "NAIK", 60, 0.97, 0.95, 0.96, buy="gagal", won=True))
+    eng.routine.rows.append(Row(hour, hour, "BTC", "NAIK", 100, 0.80, 0.70, 0.0, ("order",), buy="gagal", won=True))
     clock.t = hour + 3600 + 60
     eng._routine_digest()
     assert eng.telegram.msgs == []                                        # hasil ronde terakhir ditunggu
@@ -503,7 +601,7 @@ def test_hourly_digest(fake_api, tmp_path):
     assert len(eng.telegram.msgs) == 1
     msg = eng.telegram.msgs[0]
     assert "TARUHAN RUTIN" in msg and "5 menang / 1 kalah dari 6 taruhan" in msg and "1 order gagal" in msg
-    assert msg.count("🔴") == 1 and "Total PnL" in msg and "untung besar" not in msg
+    assert msg.count("🔴") == 1 and "Total PnL" in msg
     clock.t = hour + 7200 + 121
     eng._routine_digest()
     assert len(eng.telegram.msgs) == 1                                    # jam tanpa taruhan: diam
@@ -525,15 +623,62 @@ def test_api_error_reported_once_per_hour(fake_api, tmp_path):
     assert eng.ledger.bets == []
 
 
-def test_every_message_option(fake_api, tmp_path):
-    eng, clock = _engine(fake_api, tmp_path, routine_digest=False)
-    checks = []
-    eng._edge_scan(checks=checks)
-    checks[0][3] = 0
-    eng._check_order(checks[0], checks)
-    _finish(eng, clock, final=50000.0)
-    assert ["BELI" in eng.telegram.msgs[0], "KALAH" in eng.telegram.msgs[1]] == [True, True]
-    assert "Jeda" not in eng.telegram.msgs[1]                             # Mode Rutin tidak menjeda
+# ---------------------------------------------------------------------- pengiriman Telegram
+class _Resp:
+    def __init__(self, code, **data):
+        self.status_code, self.text, self._data = code, "", {"ok": code == 200, **data}
+        self.headers = {"Content-Type": "application/json"}
+
+    def json(self):
+        return self._data
+
+
+def _sender(monkeypatch, answers):
+    """Telegram dengan jawaban berurutan (angka = kode HTTP, Exception = jaringan putus)."""
+    sent, waits, errors = [], [], []
+
+    class Session:
+        def post(self, url, json=None, timeout=None):
+            answer = answers.pop(0) if answers else 200
+            if isinstance(answer, Exception):
+                raise answer
+            if answer == 200:
+                sent.append(json["text"])
+            return answer if isinstance(answer, _Resp) else _Resp(answer)
+
+    monkeypatch.setattr(T.time, "sleep", waits.append)
+    return T.Telegram("1:x", "5", session=Session(), on_error=errors.append), sent, waits, errors
+
+
+def _drain(tg):
+    worker = tg._worker
+    if worker is not None:
+        worker.join(5)
+    assert tg._worker is None
+
+
+def test_purchase_messages_survive_network_trouble_in_order(monkeypatch):
+    tg, sent, waits, errors = _sender(monkeypatch, [ConnectionError("putus"), 502,
+                                                    _Resp(429, parameters={"retry_after": 40})])
+    for i in range(5):
+        tg.send(f"beli {i}")
+    _drain(tg)
+    assert sent == [f"beli {i}" for i in range(5)] and waits == [2, 5, 40.0] and errors == []
+    tg.send("lagi")                                                       # pengirim baru setelah antrean kosong
+    _drain(tg)
+    assert sent[-1] == "lagi" and tg.sent == 6 and tg.failed == 3
+
+
+def test_gives_up_only_when_useless(monkeypatch):
+    tg, sent, waits, errors = _sender(monkeypatch, [400, 200])
+    tg.send("rusak")
+    tg.send("baik")
+    _drain(tg)
+    assert sent == ["baik"] and waits == [] and len(errors) == 1 and "HTTP 400" in errors[0]
+    tg, sent, waits, errors = _sender(monkeypatch, [500] * 6)
+    tg.send("server mati")
+    _drain(tg)
+    assert waits == list(T.RETRY_WAITS) and len(errors) == 1 and sent == []
 
 
 # ---------------------------------------------------------------------- laporan & buku taruhan
@@ -557,7 +702,7 @@ def test_ledger_summary_cache_always_fresh(tmp_path):
 
 
 def test_sim_report_keeps_routine_apart(tmp_path):
-    bets = _bets(30, 1, source="simulasi-edge-rutin") + _bets(3, 1, start=ROUND + 90_000, source="simulasi-edge")
+    bets = _bets(30, 1, source=f"simulasi-{RULE}") + _bets(3, 1, start=ROUND + 90_000, source="simulasi-edge")
     rep = sim_report(bets, ROUND + 100_000, 0)
     assert rep["routine"]["rounds"] == 31 and rep["total"]["rounds"] == 4 and rep["count"] == 35
     assert [m["label"] for m in rep["markets"]] == ["BTC 5m", "BTC 5m rutin"]
@@ -566,16 +711,20 @@ def test_sim_report_keeps_routine_apart(tmp_path):
 def test_cli_report(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("BOT_RUTIN", "ya")
     monkeypatch.setenv("BOT_EDGE_NYATA", "ya")
-    monkeypatch.setenv("BOT_EDGE_NYATA_ASET", "BTC")
+    monkeypatch.setenv("BOT_EDGE_NYATA_ASET", "BTC,ETH")
     args = ["rutin", "--data", str(tmp_path), "--env-file", str(tmp_path / "tidak-ada"), "--jam", "0"]
     assert main(args) == 0 and "Belum ada catatan" in capsys.readouterr().out
     led = Ledger(str(tmp_path))
-    led.add_bet(ROUND, "NAIK", 2.0, 2.1, now=ROUND + 200, source="edge-rutin", order_id="x")
-    led.settle_round(ROUND, 100.0, 101.0)
+    led.add_bet(ROUND, "NAIK", 5.0, 7.0, now=ROUND + 200, source=RULE, order_id="x", asset="ETH", duration=900)
+    led.settle_round(ROUND, 100.0, 101.0, asset="ETH", duration=900)
+    sim = Ledger(str(tmp_path / "simulasi-bnb"))
+    sim.add_bet(ROUND, "NAIK", 5.0, 7.0, now=ROUND + 200, source=f"simulasi-{RULE}", asset="BNB")
+    sim.settle_round(ROUND, 100.0, 99.0, asset="BNB", duration=300)
     book = RoutineBook(str(tmp_path / "rutin.csv"))
-    book.see("ETH", ROUND, "NAIK", 100, 0.97, 0.95, 0.96, {"90", "92", "94"}, ROUND + 200)
-    book.settle("ETH", ROUND, "NAIK", ROUND + 300)
+    book.see("ETH 15m", ROUND, "NAIK", 100, 0.80, 0.70, None, True, {"pakai", "sim"}, ROUND + 200)
+    book.settle("ETH 15m", ROUND, "NAIK", ROUND + 900)
     assert main(args) == 0
     out = capsys.readouterr().out
-    assert "BTC 5m · 💰 uang asli" in out and "ETH 5m · 🧪 simulasi" in out and "1 menang / 0 kalah · +$0.10" in out
-    assert "94%" in out and "◀" in out and max(len(x) for x in out.splitlines()) <= 44
+    assert "UANG ASLI: 1 pembelian" in out and "1 menang / 0 kalah · +$2.00" in out and "ETH 15m" in out
+    assert "SIMULASI: 1 pembelian" in out and "BNB 5m" in out and "1/200 catatan" in out and "BTC+ETH" in out
+    assert "dipakai ◀" in out and "rem otomatis" not in out and max(len(x) for x in out.splitlines()) <= 44

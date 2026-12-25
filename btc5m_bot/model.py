@@ -112,19 +112,20 @@ class MinuteVol:
         return math.sqrt(self._sum / self._w)
 
 
-# Koreksi volatilitas ronde 5 menit kripto: konstanta, ln(sisa detik / 60), ln(volatilitas / biasanya).
+# Koreksi volatilitas ronde 5 & 15 menit kripto: konstanta, ln(sisa detik / 60), ln(volatilitas / biasanya).
 # Dari 45 hari data per detik BTC & ETH (25.892 ronde). Tanpa koreksi model terlalu yakin di awal jendela
 # dan saat pasar sepi (nyata 2-3 poin lebih rendah), kurang yakin di 30 detik terakhir dan saat liar.
 # Dilatih di satu koin/30 hari, diuji di koin lain/15 hari sisanya: selisih model vs nyata tinggal < 1 poin.
-CALIBRATION_5M = (0.05, -0.10, 0.22)
+# Angka yang sama juga memperbaiki ronde 15 menit di data uji, tetapi memperburuk ronde 1 jam (tidak dipakai).
+CALIBRATION = (0.05, -0.10, 0.22)
 
 
 def calibrated_sigma(sigma: float, usual: float | None, secs_left: float) -> float:
-    """Volatilitas yang dipakai model di ronde 5 menit kripto. ``usual``: ``MinuteVol.sigma()``;
+    """Volatilitas yang dipakai model di ronde 5 & 15 menit kripto. ``usual``: ``MinuteVol.sigma()``;
     selama belum siap volatilitasnya tidak diubah."""
     if not usual or sigma <= 0 or secs_left <= 0:
         return sigma
-    a, b, c = CALIBRATION_5M
+    a, b, c = CALIBRATION
     left = min(max(secs_left, 10.0), 300.0)          # di bawah 10 detik tidak diuji
     factor = math.exp(a + b * math.log(left / 60.0) + c * math.log(sigma / usual))
     return sigma / min(max(factor, 0.6), 1.7)

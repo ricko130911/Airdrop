@@ -299,29 +299,43 @@ if ! grep -q 'BOT_BELAJAR' "$ENV_FILE"; then
 BOT_BELAJAR=ya
 ENVBELAJAR
 fi
-# Permintaan pemilik 25 Des: "membeli lebih sering setiap round 5 menit, amount maksimal $2" dan "beli $2
-# dengan untung per pembelian 40-60%". Uang asli atau simulasi tetap mengikuti BOT_EDGE_NYATA.
-if ! grep -q '^BOT_RUTIN=' "$ENV_FILE"; then
+# Sekali saja (permintaan pemilik 25 Des malam): uang asli membeli seperti riwayat simulasi BTC + ETH di market
+# 5m, 15m & 1h, maksimal $5 per pembelian, untung bisa sampai 50-90%, lebih sering, dan Telegram untuk setiap
+# pembelian. Menggantikan Mode Rutin $2. Uang asli atau simulasi tetap mengikuti BOT_EDGE_NYATA.
+if ! grep -q '^BOT_RUTIN_SELISIH=' "$ENV_FILE"; then
+  # Yang dihapus hanya baris BOT_RUTIN* dan komentar blok lama; pengaturan lain tidak tersentuh.
+  sed -i -e '/^# --- Mode Rutin (market 5 menit kripto) ---$/,/^BOT_RUTIN_TELEGRAM=/{/^#/d}' \
+         -e '/^BOT_RUTIN/d' \
+         -e 's/^BOT_EDGE_NYATA_ASET=BTC[[:space:]]*$/BOT_EDGE_NYATA_ASET=BTC,ETH/' "$ENV_FILE"
   cat >> "$ENV_FILE" <<'ENVRUTIN'
 
-# --- Mode Rutin (market 5 menit kripto) ---
-# Satu taruhan TETAP (BOT_RUTIN_TARUHAN) per ronde, begitu salah satu jalur ini terpenuhi:
-#   hampir pasti : peluang >= BOT_RUTIN_PELUANG, harga app 85¢ sampai BOT_RUTIN_HARGA_MAKS (untung kecil).
-#   untung besar : untung bila menang BOT_RUTIN_UNTUNG persen (harga 63-71¢), hanya bila peluangnya minimal
-#                  3 poin di atas harga. Mulai membeli setelah 400 catatan belajar (sekitar 1 hari).
-# Market 15m/1h/saham hanya simulasi selama mode ini menyala. Batas rugi & target harian tetap berlaku. Rem
-# otomatis: bila 100-400 taruhan terakhir jelas rugi, uang asli istirahat dan lanjut di simulasi sampai pulih.
+# --- Mode Rutin (market kripto 5m, 15m, 1h) ---
+# Taruhan TETAP (BOT_RUTIN_TARUHAN dolar), dibeli begitu tiga syarat ini terpenuhi:
+#   1. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawah peluang model (lebih kecil = lebih sering);
+#   2. harga koin sedang bergerak ke arah taruhan;
+#   3. untung bila menang di antara BOT_RUTIN_UNTUNG persen (20-90 = harga 53-83 sen).
+# Satu pembelian per koin per waktu selesai. Batas rugi & target harian tetap berlaku. Rem otomatis: bila 60
+# taruhan terakhir atau lebih jelas rugi, uang asli istirahat dan lanjut di simulasi sampai pulih.
 # Lihat hasilnya: btc5m-rutin. Kembali ke cara lama: BOT_RUTIN=tidak
 BOT_RUTIN=ya
-BOT_RUTIN_TARUHAN=2
-BOT_RUTIN_PELUANG=0.94
-BOT_RUTIN_HARGA_MAKS=0.98
-# tidak = matikan jalur untung besar
-BOT_RUTIN_UNTUNG=40-60
-# Telegram order uang asli: ringkas = satu pesan per jam, semua = tiap pembelian & hasil
-BOT_RUTIN_TELEGRAM=ringkas
+BOT_RUTIN_TARUHAN=5
+BOT_RUTIN_SELISIH=5
+BOT_RUTIN_UNTUNG=20-90
+# Telegram order uang asli: semua = tiap pembelian & hasil, ringkas = satu pesan per jam
+BOT_RUTIN_TELEGRAM=semua
 ENVRUTIN
-  echo "Mode Rutin aktif: satu taruhan \$2 per ronde di market 5 menit (lihat hasilnya: btc5m-rutin)."
+  if [ -f "$APP_DIR/data/akun.json" ]; then
+    (cd "$APP_DIR" && runuser -u "$APP_USER" -- "$APP_DIR/.venv/bin/python" - "$APP_DIR/data" <<'PYMIG') || true
+import sys
+from btc5m_bot.ledger import Ledger
+led = Ledger(sys.argv[1])
+if led.settings.taruhan_maks > 5:
+    led.update_settings(taruhan_min=min(led.settings.taruhan_min, 5), taruhan_maks=5)
+    print("Taruhan maksimal diubah ke $5 (bisa diubah lagi di dashboard).")
+PYMIG
+  fi
+  echo "Aturan beli baru: \$5 per pembelian, market 5m/15m/1h, untung 20-90% bila menang, Telegram tiap pembelian."
+  echo "Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-)"
 fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering
@@ -416,7 +430,7 @@ BLJ
 chmod 755 /usr/local/bin/btc5m-belajar
 cat > /usr/local/bin/btc5m-rutin <<RTN
 #!/usr/bin/env bash
-# Hasil Mode Rutin (taruhan tetap tiap ronde 5 menit) dan adu aturannya. Opsi: --jam 6, --jam 0 (semua)
+# Hasil Mode Rutin (taruhan tetap di market 5m/15m/1h) dan adu aturannya. Opsi: --jam 6, --jam 0 (semua)
 cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -B -m btc5m_bot rutin --zona "$ZONA" --env-file "$ENV_FILE" "\$@"
 RTN
 chmod 755 /usr/local/bin/btc5m-rutin
@@ -509,7 +523,7 @@ cat <<DONE
   Auto-tembak: isi API key di $ENV_FILE, cek dengan: btc5m-api-cek
   Cek live  : btc5m-live   ·   Analisis order gagal: btc5m-order
   Simulasi  : btc5m-sim (riwayat & hasil taruhan simulasi)
-  Mode Rutin: btc5m-rutin (hasil taruhan tetap tiap ronde 5 menit)
+  Mode Rutin: btc5m-rutin (hasil taruhan tetap di market 5m/15m/1h)
   Belajar   : btc5m-belajar (apa yang sudah dipelajari bot)
   Hasil resmi: btc5m-hasil (ronde Seri / tidak sesuai aturan, bukti untuk CS)
 

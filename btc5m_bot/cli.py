@@ -175,7 +175,7 @@ def build_parser() -> argparse.ArgumentParser:
     bl = sub.add_parser("belajar", help="apa yang sudah dipelajari bot dari hasil ronde, dan apakah sudah dipakai")
     bl.add_argument("--data", default="data", help="folder data bot (bawaan data)")
 
-    rt = sub.add_parser("rutin", help="hasil Mode Rutin: berapa ronde dibeli, menang/kalah, adu aturan beli")
+    rt = sub.add_parser("rutin", help="hasil Mode Rutin: berapa kali beli, menang/kalah, adu aturan beli")
     rt.add_argument("--jam", type=float, default=24.0, help="periode ke belakang dalam jam (bawaan 24; 0 = semua)")
     rt.add_argument("--data", default="data", help="folder data bot (bawaan data)")
     rt.add_argument("--zona", default="+7", help="zona waktu, mis. +7 untuk WIB")
@@ -383,6 +383,8 @@ def main(argv: list[str] | None = None) -> int:
                 eng.primary = not engines
                 eng.primary_engine = next(iter(engines.values()), None)
                 engines[eng.market] = eng
+        for eng in engines.values():
+            eng.peers = list(engines.values())
         primary = next(iter(engines.values()))
         if telegram is not None:
             telegram.on_error = lambda msg: primary.emit("warning", msg)
@@ -605,8 +607,10 @@ def _routine(args: argparse.Namespace, zone) -> int:
     import os
     import time
 
+    from .assets import CRYPTO, group
     from .edge import EdgeSettings
-    from .routine import BRAKE_WINDOW, RoutineBook, brake, format_routine, is_routine, market_report
+    from .routine import (BRAKE_WINDOW, MAIN, RoutineBook, brake, format_routine, is_routine, is_rule,
+                          routine_report, split_key)
     from .simlog import read_real_bets, read_sim_bets
     from .status import _clock
 
@@ -617,24 +621,18 @@ def _routine(args: argparse.Namespace, zone) -> int:
     book = RoutineBook(os.path.join(args.data, "rutin.csv"))
     real = [b for b in read_real_bets(args.data) if is_routine(b)]
     sim = [b for b in read_sim_bets(args.data) if is_routine(b)]
-    coins = {r.asset for r in book.rows} | {b["aset"] for b in real + sim}
-    if not coins:
+    if not book.rows and not real and not sim:
         print("Belum ada catatan Mode Rutin. Tunggu beberapa ronde\nsetelah bot diperbarui.")
         return 0
-    since = now - args.jam * 3600 if args.jam > 0 else 0.0
-    order = ["BTC", "ETH", "BNB"]
-    reports = []
-    for coin in sorted(coins, key=lambda c: (order.index(c) if c in order else len(order), c)):
-        mine, test = ([b for b in bets if b["aset"] == coin] for bets in (real, sim))
-        live = s.live and s.wants_real(coin, f"{coin}-5m", "kripto")
-        rep = market_report(book, coin, [b for b in mine if b["waktu"] >= since],
-                            [b for b in test if b["waktu"] >= since], now, args.jam, s.routine_stake, live)
-        last = sorted((b for b in mine + test if b["waktu"] >= now - BRAKE_WINDOW), key=lambda b: b["waktu"])
-        rep["rest"] = brake(last, bool(last) and str(last[-1]["sumber"]).startswith("simulasi")) if live else ""
-        reports.append(rep)
+    coins = dict.fromkeys((*MAIN, *(split_key(r.asset)[0] for r in book.rows), *(b["aset"] for b in real + sim)))
+    live = [c for c in coins if group(c) == CRYPTO
+            and any(s.wants_real(c, f"{c}-{tf}", CRYPTO) for tf in ("5m", "15m", "1h"))] if s.live else []
+    last = sorted((b for b in real + sim if is_rule(b) and b["aset"] in live and b["waktu"] >= now - BRAKE_WINDOW),
+                  key=lambda b: b["waktu"])
     delta = zone.utcoffset(None) if zone else None
     offset = int(delta.total_seconds() // 60) if delta is not None else None
-    print(format_routine(reports, s.routine_prob, _clock(now, offset, "%d-%m %H:%M"), s.gain_text))
+    print(format_routine(routine_report(book, real, sim, now, args.jam, s.routine_stake, live, brake(last)),
+                         _clock(now, offset, "%d-%m %H:%M")))
     return 0
 
 
