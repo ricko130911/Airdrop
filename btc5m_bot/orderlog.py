@@ -13,8 +13,13 @@ import time
 
 FIELDS = ["waktu", "market", "sisi", "jumlah", "harga_quote", "harga_terburuk", "harga_batas",
           "slippage_bps", "sisa_detik", "percobaan", "order_id", "hasil", "status_binance", "detik_proses",
-          "detail", "likuiditas", "ask_terbaik", "catatan"]
+          "detail", "likuiditas", "ask_terbaik", "catatan", "jenis"]
 RESULTS = ("TERISI", "GAGAL", "TIDAK JELAS")
+SALE = "jual"                    # kolom jenis: order jual (selain itu pembelian; "murah" = Mode Rutin beli murah)
+
+
+def is_sale(row: dict) -> bool:
+    return row.get("jenis") == SALE
 
 
 class OrderLog:
@@ -68,8 +73,10 @@ class OrderLog:
         return dict(row)
 
     def summary(self, recent: int = 5) -> dict:
+        """Hitungan order beli (total & per market) dan, terpisah, order jual (``sales``)."""
         with self.lock:
-            rows = list(self.rows)
+            rows = [r for r in self.rows if not is_sale(r)]
+            sales = [r for r in self.rows if is_sale(r)]
 
         def count(items: list[dict]) -> dict:
             out = {"total": len(items), "filled": 0, "failed": 0, "unclear": 0}
@@ -84,6 +91,7 @@ class OrderLog:
             by_market.setdefault(r.get("market") or "?", []).append(r)
         data = count(rows)
         data["by_market"] = {m: count(items) for m, items in by_market.items()}
+        data["sales"] = count(sales)
         data["recent_failed"] = [r for r in rows if r.get("hasil") == "GAGAL"][-recent:][::-1]
         return data
 
@@ -143,13 +151,16 @@ def _share(row: dict) -> float | None:
 
 
 def analyze(rows: list[dict], min_rows: int = 5) -> dict:
-    """Pecah order uang asli per kelompok (sisa waktu, ruang harga, slippage, harga, ukuran, ...)
-    dan tandai kelompok yang gagalnya jauh di atas rata-rata."""
+    """Pecah order beli uang asli per kelompok (sisa waktu, ruang harga, slippage, harga, ukuran, ...)
+    dan tandai kelompok yang gagalnya jauh di atas rata-rata. Order jual (jual cepat) hanya dihitung (``sales``)."""
+    sales, rows = [r for r in rows if is_sale(r)], [r for r in rows if not is_sale(r)]
     done = [r for r in rows if r.get("hasil") in ("TERISI", "GAGAL")]
     failed = sum(1 for r in done if r["hasil"] == "GAGAL")
     overall = failed / len(done) if done else None
     out = {"total": len(rows), "decided": len(done), "failed": failed, "fail_rate": overall,
-           "unclear": len(rows) - len(done), "dimensions": [], "warnings": [], "good": []}
+           "unclear": len(rows) - len(done), "dimensions": [], "warnings": [], "good": [],
+           "sales": {"total": len(sales), "filled": sum(1 for r in sales if r.get("hasil") == "TERISI"),
+                     "failed": [r for r in sales if r.get("hasil") == "GAGAL"][-3:]}}
     for title, order, key in DIMENSIONS:
         groups: dict[str, list[int]] = {}
         for r in done:
@@ -185,6 +196,12 @@ def format_analysis(data: dict, recent: list[dict] | None = None) -> str:
         return "█" * n + "·" * (10 - n)
 
     lines = ["ANALISIS ORDER UANG ASLI (data/order_live.csv)"]
+    sales = data["sales"]
+    if sales["total"]:
+        lines.append(f"Order JUAL: {sales['total']} · {sales['filled']} terjual")
+        lines += [f"  gagal: {r.get('market', '?')} {r.get('sisi', '')} {r.get('status_binance') or ''} "
+                  f"{r.get('detail') or r.get('catatan') or ''}".rstrip() for r in sales["failed"]]
+        lines.append("Order BELI:")
     if not data["total"]:
         return "\n".join(lines + ["Belum ada order uang asli yang tercatat."])
     rate = data["fail_rate"]

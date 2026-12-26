@@ -1040,17 +1040,18 @@ function betMark(b) {
   const m = b.status === "MENANG" ? { cls: "res-win", icon: "✓", word: "MENANG" }
     : b.status === "KALAH" ? { cls: "res-loss", icon: "✗", word: "KALAH" }
     : b.status === "SERI" ? { cls: b.pnl > 0 ? "res-win" : "res-loss", icon: "½", word: "SERI" }
+    : b.status === "DIJUAL" ? { cls: b.pnl > 0 ? "res-win" : "res-loss", icon: "⚡", word: "TERJUAL" }   // sebelum ronde selesai
     : { cls: null, icon: "⏳", word: "terbuka" };
   return { ...m, word: m.word + (fixed ? "*" : ""), fixed };
 }
 function celebrate(a) {
-  const prev = FX.lastAcc; FX.lastAcc = { wins: a.wins, losses: a.losses, pnl: a.pnl_total, hit: a.target_hit };
+  const prev = FX.lastAcc; FX.lastAcc = { wins: a.wins, losses: a.losses, pnl: a.pnl_total, hit: a.target_hit, sold: a.sold || 0 };
   if (!prev) return;
   const tile = $("acToday") && $("acToday").closest(".tile");
   const delta = (a.pnl_total ?? 0) - (prev.pnl ?? 0);
   if (a.wins > prev.wins) {
     confetti(a.wins - prev.wins > 1 ? 200 : 130); floatText(tile, delta > 0 ? smoney(delta) : "MENANG!", "#7ee787");
-    winPopup(delta, a); pulseNode("nDone", "win"); pokeCursor("klaim", ".book");
+    winPopup(delta, a, (a.sold || 0) > prev.sold); pulseNode("nDone", "win"); pokeCursor("klaim", ".book");
   }
   else if (a.losses > prev.losses && tile) {
     tile.classList.remove("shake"); void tile.offsetWidth; tile.classList.add("shake"); setTimeout(() => tile.classList.remove("shake"), 1100);
@@ -1106,8 +1107,9 @@ function pulseNode(id, cls) {
   n.classList.remove(cls); void n.offsetWidth; n.classList.add(cls);
   clearTimeout(n["_t" + cls]); n["_t" + cls] = setTimeout(() => n.classList.remove(cls), 2600);
 }
-function winPopup(delta, a) {
+function winPopup(delta, a, sold) {
   const w = $("winPop"); if (!w) return;
+  $("winPopTag").textContent = `UANG ASLI · ${sold ? "TERJUAL" : "MENANG"}`;
   $("winPopNum").textContent = delta > 0 ? smoney(delta) : "MENANG!";
   $("winPopSub").textContent = `saldo ${money(a.balance)} · hari ini ${smoney(a.pnl_today)}`;
   w.classList.remove("show"); void w.offsetWidth; w.classList.add("show");
@@ -1613,7 +1615,7 @@ function renderFeed(events, reset) {
   if (reset) feed.replaceChildren();
   for (const e of (reset ? events.slice().reverse() : events)) {
     if (e.type === "round") continue;
-    const cls = e.type === "bet" ? (/MENANG/.test(e.message) ? "t-win" : /KALAH/.test(e.message) ? "t-loss" : "t-bet") : "t-" + e.type;
+    const cls = e.type === "bet" ? (/MENANG|DIJUAL.*\(\+/.test(e.message) ? "t-win" : /KALAH/.test(e.message) ? "t-loss" : "t-bet") : "t-" + e.type;
     const li = el("li", (reset ? "" : "in ") + cls), msg = el("span", null, e.message);
     li.append(el("time", "num", hms(e.time)), el("span", "ic", ICONS[e.type] || "•"), msg);
     if (!reset) typeInto(msg, e.message);
@@ -1678,7 +1680,8 @@ function renderAuto(a) {
     : `${a.enabled ? "ON" : "OFF"} · wallet ${a.wallet || "–"} · slippage ${(a.slippage_bps / 100).toFixed(2)}% · dana ${a.funding_source}`
       + (a.last_error ? ` · error terakhir: ${a.last_error}` : "");
   const r = a.last_result;
-  last.textContent = r ? `Terakhir: ${r.status} ${r.side} $${Number(r.stake).toFixed(0)}${r.price ? " @" + pct(r.price, 2) : ""} — ${r.reason}` : "";
+  const what = r && (r.stake != null ? `${r.side} $${Number(r.stake).toFixed(0)}` : `JUAL ${r.side} ${r.shares} lembar`);
+  last.textContent = r ? `Terakhir: ${r.status} ${what}${r.price ? " @" + pct(r.price, 2) : ""} — ${r.reason}` : "";
 }
 $("autoToggle").onclick = async () => {
   const a = S.auto; if (!a || a.mode === "off") return;
@@ -1725,17 +1728,22 @@ function renderEdge(e) {
     ne.classList.toggle("hot", !!st.ok); ne.classList.toggle("on", e.mode === "nyata" || e.mode === "simulasi");
   }
   if (routine) {
-    const common = "Paling banyak satu pembelian per koin per waktu selesai; market 1 jam punya jatah sendiri. ",
-      tail = "Rem otomatis: bila 60+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di simulasi sampai pulih. "
+    const sell = cfg.routine_sell > 0 ? Math.round(cfg.routine_sell * 1000) / 10 : 0;      // jual cepat, persen
+    const common = "Paling banyak satu posisi per koin per waktu selesai; market 1 jam punya jatah sendiri. "
+        + (sell ? `Setelah dibeli, tiap detik dihitung berapa yang diterima bila lembarnya dijual sekarang (setelah biaya), dan dijual begitu untung ≥ ${sell}%. `
+          + `Yang tidak pernah sampai ke situ ditahan sampai ronde selesai, tidak dijual rugi. Setelah terjual koin itu boleh dibeli lagi, maks ${cfg.routine_again}x per waktu selesai. ` : ""),
+      sure = sell ? `Tidak ada yang pasti untung: satu kekalahan penuh setara ±${Math.round(100 / sell)} penjualan. ` : "",
+      tail = "Rem otomatis: bila 60+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di simulasi sampai pulih"
+        + (cfg.routine_cheap && strong ? " (beli murah punya rem sendiri). " : ". ")
         + "Batas rugi harian dan target harian tetap berlaku; tidak ada jeda setelah kalah.";
     $("edgeRules").textContent = strong
       ? `Aturan Mode Rutin (arah kuat): beli taruhan tetap ${money(cfg.routine_stake)} ${cfg.rule_text}. Berhenti ${cfg.end_left} detik sebelum ronde selesai. `
         + `Order batal bila harga app naik lebih dari ${(cfg.routine_slip * 100).toFixed(0)}¢ atau peluangnya turun ke bawah harga itu; yang tidak terisi dicoba lagi. `
-        + common + `Tidak ada yang pasti menang: di harga 78¢ satu kekalahan tertutup oleh ±4 kemenangan. ` + tail
+        + common + (sure || `Tidak ada yang pasti menang: di harga 78¢ satu kekalahan tertutup oleh ±4 kemenangan. `) + tail
       : `Aturan Mode Rutin (selisih harga): taruhan tetap ${money(cfg.routine_stake)}, dibeli saat sisa ${cfg.routine_start}–${cfg.routine_end} dtk ${cfg.rule_text}. `
         + `Selisihnya dihitung setelah biaya. Peluang gabungan dihitung dari model dan harga app; bobotnya dipelajari per market dari hasil semua ronde dan dari pembelian bot sendiri. `
         + (cfg.routine_tie > 0 ? "Seri (harga akhir sama dengan target) hanya dibayar 50¢, jadi pembelian yang peluang serinya besar dilewati. " : "")
-        + common + `Tidak ada yang pasti menang: di harga 47¢ satu kekalahan tertutup oleh ±1 kemenangan, di 68¢ oleh ±2, di 83¢ oleh ±5. ` + tail;
+        + common + (sure || `Tidak ada yang pasti menang: di harga 47¢ satu kekalahan tertutup oleh ±1 kemenangan, di 68¢ oleh ±2, di 83¢ oleh ±5. `) + tail;
     renderRoutine();
     return;
   }
@@ -1784,11 +1792,15 @@ function renderRoutine() {
   const box = $("routineStats"); if (!box) return;
   const mine = (S.assets || []).filter((a) => a.routine), lines = [], none = [], learn = [];
   for (const a of mine) {
-    const r = a.routine, sim = !r.live || !!r.rest, t = sim ? r.sim : r.real;
+    const r = a.routine, sim = !r.live || !!r.halt, t = sim ? r.sim : r.real;
     if (r.live && r.learn) learn.push(r.learn);      // kosong: aturannya tidak memakai peluang gabungan
     if (!t.bought && !r.failed) { none.push(a.label); continue; }
     lines.push(`${sim ? "🧪" : "💰"} ${a.label}: ${t.bought} beli`
       + (t.price ? ` · ${t.wins}/${t.losses}${t.draws ? "/" + t.draws + " seri" : ""}${t.losses ? ` (${(t.wins / t.losses).toFixed(1)}:1)` : ""} ${smoney(t.pnl)} · menang ${pct(t.rate, 0)}, impas ${pct(t.price, 0)}` : "") + (r.failed ? ` · order gagal ${r.failed}` : ""));
+    for (const k of r.kinds || []) {                 // tiap cara beli punya hasil & rem sendiri
+      const x = sim ? k.sim : k.real;
+      if (x.bought) lines.push(`   ${k.name}: ${x.bought} beli · ${x.wins}/${x.losses} ${smoney(x.pnl)}` + ((r.resting || []).includes(k.name) ? " · ⏸ istirahat" : ""));
+    }
   }
   if (none.length) lines.push(`Belum membeli: ${none.join(", ")}`);
   for (const l of learn) lines.push(`🧠 Belajar ${l.market}: ${l.count} catatan ronde · percaya model ${pct(l.model_weight, 0)}, app ${pct(1 - l.model_weight, 0)}`
@@ -1932,7 +1944,7 @@ function renderBets(bets) {
     const side = el("td", b.sisi === "NAIK" ? "s-naik" : "s-turun", b.sisi === "NAIK" ? "▲" : "▼"); side.append(el("span", "full", " " + b.sisi));
     tr.append(el("td", "num hx", "#" + b.id), el("td", "num", hms(b.ronde_mulai_epoch, false)), mk, side, el("td", "r num", money(b.jumlah)),
       el("td", "r num hx", pct(b.jumlah / b.untuk_dimenangkan)));
-    tr.title = `Menang jadi ${money(b.untuk_dimenangkan)}`;
+    tr.title = b.status === "DIJUAL" ? `Dijual ${money(b.hasil_jual)} sebelum ronde selesai` : `Menang jadi ${money(b.untuk_dimenangkan)}`;
     const m = betMark(b);
     const res = el("td", m.cls, m.icon);
     res.append(el("span", "full", " " + m.word)); tr.append(res);
@@ -1950,7 +1962,7 @@ function renderBets(bets) {
   const done = bets.filter((b) => b.pnl != null).slice().reverse();
   if (S.account && S.account.balance != null) {
     let v = S.account.balance - done.reduce((t, b) => t + b.pnl, 0);
-    S.equity = [{ v, win: null }].concat(done.map((b) => ({ v: (v += b.pnl), win: b.status === "MENANG" })));
+    S.equity = [{ v, win: null }].concat(done.map((b) => ({ v: (v += b.pnl), win: b.pnl > 0 })));
   }
   const best = done.reduce((m, b) => Math.max(m, b.pnl), -Infinity);
   if ($("acBest")) countTo($("acBest"), isFinite(best) && best > 0 ? best : null, (v) => v == null ? "–" : smoney(v));

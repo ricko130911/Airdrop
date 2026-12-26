@@ -19,11 +19,15 @@ from dataclasses import asdict, astuple, dataclass, replace
 from .rounds import round_result
 
 FIELDS = ["id", "waktu", "ronde_mulai_epoch", "sisi", "jumlah", "untuk_dimenangkan",
-          "status", "pnl", "target", "harga_akhir", "sumber", "order_id", "aset", "durasi", "resmi"]
+          "status", "pnl", "target", "harga_akhir", "sumber", "order_id", "aset", "durasi", "resmi",
+          "lembar", "hasil_jual", "waktu_jual", "order_jual"]
 OPEN, WIN, LOSS = "TERBUKA", "MENANG", "KALAH"
 # Binance membayar KEDUA sisi sebagian (mis. 0,5 per lembar) — di app: "Diselesaikan (Seri)".
 DRAW = "SERI"
-DONE = (WIN, LOSS, DRAW)
+DONE = (WIN, LOSS, DRAW)              # dinilai dari harga akhir ronde (bisa dicocokkan dengan hasil resmi)
+SOLD = "DIJUAL"                       # lembarnya dijual sebelum ronde selesai (jual cepat)
+CLOSED = (*DONE, SOLD)
+SELLING = "?"                         # kolom order_jual: order jual sedang dikirim, id-nya belum diketahui
 # Kolom "resmi": "" = belum dicek dengan hasil resmi Binance; "1" / "0" / "0.5" = bayaran resmi per lembar
 # (sama dengan catatan bot); awalan "!" = catatan bot DIKOREKSI ke hasil resmi; "?" = tidak ditemukan.
 TRIAL_PREFIX = "uji-"   # sumber taruhan uji (simulasi) dari market uang asli yang dibatasi
@@ -200,6 +204,7 @@ class Ledger:
     def add_bet(self, round_start: int, side: str, amount: float, payout: float,
                 now: float | None = None, source: str = "manual", order_id: str | None = None,
                 asset: str = "BTC", duration: int = 300) -> dict:
+        """``payout``: diterima bila menang = jumlah lembarnya ($1 per lembar)."""
         side = side.upper()
         if side not in ("NAIK", "TURUN"):
             raise ValueError("sisi harus NAIK atau TURUN")
@@ -226,6 +231,10 @@ class Ledger:
                 "aset": asset.upper(),
                 "durasi": int(duration),
                 "resmi": "",
+                "lembar": round(payout, 6),
+                "hasil_jual": None,
+                "waktu_jual": None,
+                "order_jual": None,
             }
             self.bets.append(bet)
             self._save()
@@ -240,14 +249,48 @@ class Ledger:
             for bet in self.bets:
                 if bet["id"] == bet_id and bet["status"] == OPEN:
                     if amount and not payout and bet["jumlah"] > 0 and amount < bet["jumlah"] * 0.95:
+                        bet["lembar"] = round(shares_of(bet) * amount / bet["jumlah"], 6)
                         bet["untuk_dimenangkan"] = round(bet["untuk_dimenangkan"] * amount / bet["jumlah"], 2)
                     if amount:
                         bet["jumlah"] = round(amount, 2)
                     if payout:
-                        bet["untuk_dimenangkan"] = round(payout, 2)
+                        bet["untuk_dimenangkan"], bet["lembar"] = round(payout, 2), round(payout, 6)
                     self._save()
                     return dict(bet)
         return None
+
+    # ------------------------------------------------------------------ jual cepat
+    def mark_sale(self, bet_id: int, order_id: str | None) -> bool:
+        """Order jual taruhan ini: ``SELLING`` tepat sebelum dikirim, lalu id ordernya; None = tidak jadi terjual.
+        Selama terisi, ``settle_round`` tidak menyentuh taruhannya. Disimpan ke disk supaya bot yang di-restart di
+        tengah penjualan tetap tahu."""
+        with self.lock:
+            for bet in self.bets:
+                if bet["id"] == bet_id and bet["status"] == OPEN:
+                    if bet.get("order_jual") != order_id:
+                        bet["order_jual"] = order_id
+                        self._save()
+                    return True
+        return False
+
+    def sell_bet(self, bet_id: int, proceeds: float, now: float | None = None,
+                 order_id: str | None = None) -> dict | None:
+        """Taruhan terjual sebelum ronde selesai. ``proceeds``: USDT yang diterima setelah biaya."""
+        with self.lock:
+            for bet in self.bets:
+                if bet["id"] == bet_id and bet["status"] == OPEN:
+                    bet["status"] = SOLD
+                    bet["hasil_jual"] = round(proceeds, 2)
+                    bet["pnl"] = round(bet["hasil_jual"] - bet["jumlah"], 2)
+                    bet["waktu_jual"] = now if now is not None else time.time()
+                    bet["order_jual"] = order_id or bet.get("order_jual")
+                    self._save()
+                    done = dict(bet)
+                    break
+            else:
+                return None
+        self._remember_start([done["waktu"]])
+        return done
 
     def is_minimal(self, bet: dict) -> bool:
         """Taruhan kecil: tembakan kecil, atau jumlahnya sekitar taruhan minimal (<= 1,25x)."""
@@ -265,7 +308,7 @@ class Ledger:
         gabungan memakai waktu taruhan. ``big``: hanya taruhan besar (tembakan kecil & taruhan seukuran
         taruhan minimal tidak dihitung) -> rekor mengukur jenis taruhan yang masih memakai uang asli."""
         def wanted(b: dict) -> bool:
-            return (b["status"] in DONE and str(b.get("aset") or "BTC").upper() == asset.upper()
+            return (b["status"] in CLOSED and str(b.get("aset") or "BTC").upper() == asset.upper()
                     and (duration is None or int(b.get("durasi") or 300) == int(duration))
                     and not (big and self.is_minimal(b)))
 
@@ -313,6 +356,18 @@ class Ledger:
             return [dict(b) for b in self.bets
                     if b["ronde_mulai_epoch"] + int(b.get("durasi") or 300) == int(round_end)]
 
+    def held(self, round_start: int, asset: str, duration: int) -> list[dict]:
+        """Taruhan yang masih terbuka di satu ronde satu market (dipanggil tiap detik: hanya melihat yang terbaru)."""
+        out = []
+        with self.lock:
+            for b in reversed(self.bets):
+                if b["waktu"] < round_start - 5:
+                    break
+                if (b["status"] == OPEN and b["ronde_mulai_epoch"] == round_start
+                        and (b.get("aset") or "BTC") == asset and int(b.get("durasi") or 300) == duration):
+                    out.append(dict(b))
+        return out[::-1]
+
     def bets_in_round(self, round_start: int) -> list[dict]:
         """Taruhan (semua aset, semua status) di ronde ini — untuk batas korelasi per ronde."""
         with self.lock:
@@ -337,11 +392,12 @@ class Ledger:
     def settle_round(self, round_start: int, strike: float, final: float,
                      asset: str | None = None, duration: int | None = None) -> list[dict]:
         """Selesaikan taruhan terbuka ronde ini (untuk satu aset bila ``asset`` diisi).
-        Harga akhir = target: SERI, kedua sisi dibayar separuh (0,5 per lembar); di market 1 jam: NAIK menang."""
+        Harga akhir = target: SERI, kedua sisi dibayar separuh (0,5 per lembar); di market 1 jam: NAIK menang.
+        Yang order jualnya masih diperiksa (``mark_sale``) dilewati: mungkin sudah terjual."""
         settled = []
         with self.lock:
             for bet in self.bets:
-                if bet["status"] != OPEN or bet["ronde_mulai_epoch"] != round_start:
+                if bet["status"] != OPEN or bet["ronde_mulai_epoch"] != round_start or bet.get("order_jual"):
                     continue
                 if asset is not None and bet.get("aset", "BTC") != asset.upper():
                     continue
@@ -421,13 +477,13 @@ class Ledger:
         return target > 0 and self.pnl_today(zone_offset_minutes, now) >= target
 
     def recent_bets(self, source: str, asset: str, duration: int, since: float) -> list[dict]:
-        """Taruhan satu market sejak ``since`` yang sumbernya memuat ``source`` (urut waktu)."""
+        """Taruhan satu market sejak ``since`` yang sumbernya ``source``, asli atau simulasi (urut waktu)."""
         out = []
         with self.lock:
             for b in reversed(self.bets):            # terbaru di belakang: berhenti begitu lewat batas
                 if b["waktu"] < since:
                     break
-                if (source in str(b.get("sumber") or "") and (b.get("aset") or "BTC") == asset
+                if (str(b.get("sumber") or "").endswith(source) and (b.get("aset") or "BTC") == asset
                         and int(b.get("durasi") or 300) == duration):
                     out.append(dict(b))
         return out[::-1]
@@ -458,7 +514,7 @@ class Ledger:
         wins = sum(1 for b in done if result_key(b) == "wins")
         official = {"checked": sum(1 for b in done if official_ratio(b) is not None),
                     "corrected": sum(1 for b in done if str(b.get("resmi") or "").startswith("!")),
-                    "pending": sum(1 for b in done if not b.get("resmi"))}
+                    "pending": sum(1 for b in done if b["status"] != SOLD and not b.get("resmi"))}
         staked = sum(b["jumlah"] for b in done)
         # Sisa batas rugi dihitung seolah semua taruhan terbuka kalah: beberapa taruhan di waktu selesai
         # yang sama tidak bisa bersama-sama melewati batas rugi harian.
@@ -510,6 +566,7 @@ class Ledger:
             "wins": wins,
             "losses": len(done) - wins,
             "draws": sum(1 for b in done if b["status"] == DRAW),
+            "sold": sum(1 for b in done if b["status"] == SOLD),
             "official": official,
             "roi": (pnl_total / staked) if staked else None,
             "loss_room_today": round(max(loss_room, 0.0), 2),
@@ -569,8 +626,17 @@ def is_min_size(bet: dict, stake_min: float) -> bool:
     return float(bet.get("jumlah") or 0.0) <= stake_min * 1.25 + 1e-9
 
 
+def shares_of(bet: dict) -> float:
+    """Jumlah lembar yang dipegang taruhan ini (catatan lama: dari "untuk dimenangkan")."""
+    return float(bet.get("lembar") or bet["untuk_dimenangkan"])
+
+
 def _parse_row(row: dict) -> dict:
     pnl = row.get("pnl")
+
+    def number(key: str) -> float | None:
+        return float(row[key]) if row.get(key) else None
+
     return {
         "id": int(row["id"]),
         "waktu": float(row["waktu"]),
@@ -580,21 +646,25 @@ def _parse_row(row: dict) -> dict:
         "untuk_dimenangkan": float(row["untuk_dimenangkan"]),
         "status": row["status"],
         "pnl": float(pnl) if pnl not in (None, "") else None,
-        "target": float(row["target"]) if row.get("target") else None,
-        "harga_akhir": float(row["harga_akhir"]) if row.get("harga_akhir") else None,
+        "target": number("target"),
+        "harga_akhir": number("harga_akhir"),
         "sumber": row.get("sumber") or "manual",
         "order_id": row.get("order_id") or None,
         "aset": (row.get("aset") or "BTC").upper(),
         "durasi": int(float(row.get("durasi") or 300)),
         "resmi": row.get("resmi") or "",
+        "lembar": number("lembar"),
+        "hasil_jual": number("hasil_jual"),
+        "waktu_jual": number("waktu_jual"),
+        "order_jual": row.get("order_jual") or None,
     }
 
 
 def result_key(bet: dict) -> str:
-    """"wins" / "losses" untuk hitungan menang-kalah. SERI dihitung menang bila tetap untung."""
+    """"wins" / "losses" untuk hitungan menang-kalah. SERI dan yang dijual dihitung menang bila untung."""
     if bet["status"] == WIN:
         return "wins"
-    if bet["status"] == DRAW and float(bet.get("pnl") or 0.0) > 0:
+    if bet["status"] in (DRAW, SOLD) and float(bet.get("pnl") or 0.0) > 0:
         return "wins"
     return "losses"
 

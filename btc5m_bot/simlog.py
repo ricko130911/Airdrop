@@ -11,7 +11,7 @@ import csv
 import glob
 import os
 
-from .ledger import DONE, OPEN, _parse_row, is_trial
+from .ledger import CLOSED, OPEN, _parse_row, is_trial
 from .routine import is_routine
 from .rounds import tf_of
 from .status import _clock, _money
@@ -74,7 +74,7 @@ def sim_report(bets: list[dict], now: float, hours: float = 24.0, main: tuple[st
 
     ``hours`` 0 = semua; ``rows`` 0 = semua riwayat. Riwayat urut terbaru di atas."""
     since = now - hours * 3600 if hours > 0 else 0.0
-    rounds = by_round([b for b in bets if b["waktu"] >= since and b["status"] in (*DONE, OPEN)])
+    rounds = by_round([b for b in bets if b["waktu"] >= since and b["status"] in (*CLOSED, OPEN)])
     # Mode Rutin (taruhan kecil hampir tiap ronde) dihitung sendiri: patokan di bawah untuk Edge scan.
     scan = [r for r in rounds if not r["rutin"]]
     mine, others = ([r for r in scan if (r["aset"] in main) is want] for want in (True, False))

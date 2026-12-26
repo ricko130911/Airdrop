@@ -40,6 +40,35 @@ class FakePrediction:
         self.settled = []          # posisi selesai (position/settled-history)
         self.settled_queries = []
         self.quota = {"dailyLimit": "5000", "remainingDailyLimit": "4310.5"}
+        self.held = None           # lembar di wallet (position/token); None = API error
+        self.sales = []            # order JUAL yang terkirim: {"shares", "usdt", "status", ...} = baris riwayat order
+        self.sale_status = "FILLED"
+        self.sale_error = None     # ("ERR", kode, pesan) untuk quote jual
+        self.sale_quotes = []      # (lembar, slippageBps) tiap quote jual
+        self.sale_time = (ROUND + 150) * 1000
+
+    def _sell_quote(self, query):
+        if self.sale_error:
+            return self.sale_error
+        shares, bid = Decimal(query["amountIn"]) / WEI, Decimal(str(round(self.price - self.spread, 3)))
+        self.sale_quotes.append((float(shares), int(query["slippageBps"])))
+        out = shares * (bid - Decimal("0.015") * min(bid, 1 - bid))           # biaya 1,5% (feeRateBps market ini)
+        least = out * (1 - Decimal(query["slippageBps"]) / 10000)
+        return {"quoteId": f"jual-{len(self.sale_quotes)}", "amountIn": query["amountIn"], "averagePrice": str(bid),
+                "amountOut": str(int(out * WEI)), "minReceive": str(int(least * WEI)), "feeAmount": "0"}
+
+    def _sell_order(self, query):
+        shares, _ = self.sale_quotes[-1]
+        net = float(self.price - self.spread) - 0.015 * min(self.price - self.spread, 1 - self.price + self.spread)
+        filled = self.sale_status == "FILLED"
+        self.sales.append({"orderId": f"j-{len(self.sales) + 1}", "status": self.sale_status, "side": "SELL",
+                           "marketTopicId": 1000, "marketId": 5, "outcome": self.outcomes[0],
+                           "filledUsdtAmount": f"{shares * net:.6f}" if filled else "0",
+                           "filledShareQty": f"{shares:.4f}" if filled else "0",
+                           "createTime": self.sale_time, "terminalTime": self.sale_time + 1200})
+        if filled and self.held is not None:
+            self.held -= shares
+        return {"orderId": self.sales[-1]["orderId"]}
 
     def handle(self, method, path, query):
         self.calls.append((method, path, query))
@@ -97,6 +126,12 @@ class FakePrediction:
                 {"price": f"{self.price:.3f}", "size": f"{shares:.4f}"},
                 {"price": "0.999", "size": "500"}],          # di atas batas: tidak dihitung
                 "bids": [{"price": f"{self.price - self.spread:.3f}", "size": "50"}, {"price": "0.010", "size": "900"}]}
+        if path == f"{P}/position/token":
+            assert query["walletAddress"].startswith("0x") and query["tokenId"] in ("111", "222")
+            return None if self.held is None else {"position": {"tokenId": query["tokenId"], "shares": str(self.held)}}
+        if path == f"{P}/trade/get-quote" and query["side"] == "SELL":
+            assert query["orderType"] == "MARKET" and query["tokenId"] in ("111", "222")
+            return self._sell_quote(query)
         if path == f"{P}/trade/get-quote":
             if self.liquidity is not None and Decimal(query["amountIn"]) / WEI > Decimal(str(self.liquidity)):
                 return ("ERR", -9000, "The market lacks enough liquidity for this trade. "
@@ -116,6 +151,10 @@ class FakePrediction:
             # toleransi berlaku pada jumlah lembar (seperti API asli): minReceive = out * (1 - slippage)
             return {"quoteId": "q-1", "amountIn": str(amount), "amountOut": str(int(out)),
                     "minReceive": str(int(out * (1 - Decimal(slip) / 10000))), "feeAmount": "0"}
+        if path == f"{P}/trade/place-order-bundle" and query["quoteId"].startswith("jual-"):
+            assert query["timeInForce"] == "FOK" and query["orderType"] == "MARKET" and "side" not in query
+            assert query["quoteId"] == f"jual-{len(self.sale_quotes)}" and query["walletId"] == "w-77"
+            return self._sell_order(query)
         if path == f"{P}/trade/place-order-bundle":
             assert query["quoteId"] == "q-1" and query["timeInForce"] == "FOK"
             assert query["orderType"] == "MARKET" and query["walletId"] == "w-77"
@@ -124,7 +163,8 @@ class FakePrediction:
             return {"orderId": f"o-{len(self.orders)}"}
         if path == f"{P}/order/history":
             filled = self.history_status == "FILLED"
-            return {"orders": [{"orderId": f"o-{i + 1}", "status": self.history_status,
+            return {"orders": self.sales[::-1] + [
+                               {"orderId": f"o-{i + 1}", "status": self.history_status,
                                 "filledUsdtAmount": "20" if filled else "0",
                                 "filledShareQty": "20.3" if filled else "0",
                                 "createTime": 1796190450000, "terminalTime": 1796190452500}

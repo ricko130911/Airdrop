@@ -37,14 +37,14 @@ saat update password tidak dicetak lagi, jadi output update aman untuk dibagikan
 | **Cek VPS & bot sehat?** | `btc5m-cek` (server, layanan, dashboard, data tiap aset, auto-tembak, Telegram, log 1 jam) |
 | **Cek LIVE uang asli** | `btc5m-live` (sekali) atau `btc5m-live --pantau` (diperbarui tiap 5 detik, Ctrl+C keluar) |
 | **Riwayat simulasi** | `btc5m-sim` (24 jam terakhir), `btc5m-sim --jam 0` (semua), `--baris 100` (riwayat lebih panjang). Di dashboard: kartu **🧪 Riwayat simulasi** (24 jam / Semua), terpisah dari buku uang asli |
-| **Mode Rutin** | `btc5m-rutin` (24 jam terakhir), `--jam 6`, `--jam 0` (semua): berapa kali beli, menang/kalah tiap market, dan adu aturan beli |
+| **Mode Rutin** | `btc5m-rutin` (24 jam terakhir), `--jam 6`, `--jam 0` (semua): berapa kali beli, berapa yang terjual cepat, menang/kalah tiap cara beli & market, dan adu aturan beli |
 | **Bot belajar** | `btc5m-belajar`: berapa ronde yang sudah dicatat, apa yang dipelajari, dan apakah sudah dipakai |
 | Lihat log bot (order, hasil, peringatan) | `journalctl -u btc5m-bot -f` |
 | Restart bot | `systemctl restart btc5m-bot` |
 | Update ke versi terbaru | jalankan ulang perintah instal (password & jurnal tetap) |
 | Lihat password dashboard | `grep ^BOT_DASHBOARD_PASSWORD /etc/btc5m-bot.env` |
 | Ganti password dashboard (acak) | `P=$(openssl rand -base64 24 \| tr -d '/+=' \| cut -c1-16); sed -i "s/^BOT_DASHBOARD_PASSWORD=.*/BOT_DASHBOARD_PASSWORD=$P/" /etc/btc5m-bot.env && systemctl restart btc5m-bot && echo "Password baru: $P"` |
-| Notifikasi Telegram | isi `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID` (tanpa `#`) di `/etc/btc5m-bot.env`, tes dengan `btc5m-telegram-tes`, lalu `systemctl restart btc5m-bot`. Hanya order live uang asli yang dikirim: beli (terisi), menang/kalah, order gagal |
+| Notifikasi Telegram | isi `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID` (tanpa `#`) di `/etc/btc5m-bot.env`, tes dengan `btc5m-telegram-tes`, lalu `systemctl restart btc5m-bot`. Hanya order live uang asli yang dikirim: beli (terisi), terjual, menang/kalah, order gagal |
 
 ### Cek apakah VPS / bot mati
 
@@ -278,16 +278,72 @@ Ini belum terbukti menguntungkan. Model bisa salah, dan pemain lain di market in
 Selisih harga yang muncul bisa berarti pasar tahu sesuatu yang tidak dilihat model. Itulah alasan
 simulasi dijalankan dulu.
 
-### Mode Rutin: BTC 5 & 15 menit, $5, saat arahnya sudah kuat (sejak 26 Des)
+### Mode Rutin: BTC 5 & 15 menit, $1, dijual otomatis begitu untung (sejak 27 Des)
 
-Bot membeli di 3 menit terakhir, saat arahnya sudah kuat tetapi harga app belum menyusul. Syaratnya sama dengan Edge scan
-yang dipakai bot sejak awal Desember, tetapi taruhannya tetap dan tidak ada jeda setelah kalah.
+Di 3 menit terakhir bot membeli dengan salah satu dari dua cara, lalu **menjual lembarnya lagi begitu untung bersihnya
+minimal 10%**, tanpa menunggu ronde selesai.
+
+| Cara beli | Kapan |
+|---|---|
+| **Arah kuat** | peluang model minimal 85% (`BOT_RUTIN_PELUANG`, di VPS 88%) dan harga app 3–25 poin di bawahnya |
+| **Beli murah** (`BOT_BELI_MURAH=ya`) | harga app 10–50¢, padahal sisi itu sedang unggul di Binance dan peluangnya 10–30 poin di atas harga app; sisa waktu minimal 30 detik |
+
+**Jual cepat** (`BOT_JUAL_UNTUNG=10`):
+
+- Tiap detik bot menghitung berapa yang diterima bila lembarnya dijual sekarang ke pembeli di app, sudah dipotong biaya
+  beli dan jual. Begitu untungnya minimal 10%, order jual dikirim. Bila harganya bergerak sesudah itu, order tetap batal
+  bila untungnya jadi kurang dari 5%.
+- **Tidak pernah dijual rugi.** Yang tidak pernah sampai +10% ditahan sampai ronde selesai: menang dibayar penuh, kalah
+  hilang semuanya. Menjual rugi lebih awal (potong rugi) juga diuji, dan semua bentuknya lebih buruk.
+- Setelah terjual, bot boleh membeli sekali lagi di waktu selesai yang sama. Paling banyak 2 pembelian, tidak pernah
+  dua-duanya dipegang bersamaan.
+- Yang dijual hanya lembar yang dibeli bot. Lembar yang Anda beli sendiri lewat app di market yang sama tidak ikut
+  terjual, dan bila Anda menjual sendiri lembar milik bot, hasilnya ikut tercatat.
+- Order jual yang tidak terisi dicoba lagi, paling banyak 10 kali. Bila Binance menolak karena jumlahnya terlalu kecil,
+  lembarnya ditahan sampai ronde selesai dan dikabarkan ke Telegram. Bot yang di-restart di tengah penjualan memeriksa
+  dulu riwayat ordernya, jadi tidak pernah menjual dua kali.
+
+**Hasil uji** (BTC 5m + 15m, 3–25 Desember, transaksi asli Predict.fun, $1 per pembelian; hasil per hari ikut besar
+taruhan):
+
+| | Pembelian per hari | Menang : kalah | Hasil per dolar | Untung per hari | Hari terburuk |
+|---|---|---|---|---|---|
+| **Keduanya** | 52 | 4,9 : 1 | +5,3% ±1,5 | **+$2,7** | −$6 |
+| Arah kuat saja | 27 | 8,8 : 1 | +7,0% ±1,6 | +$1,9 | −$2 |
+| Beli murah saja | 28 | 3,2 : 1 | +3,5% ±2,5 | +$1,0 | −$10 |
+| **Keduanya, lewat mesin bot** (mesin yang sama dengan uang asli) | 39 | 4,9 : 1 | +5,2% ±1,8 | **+$2,0** | −$6 |
+
+- 18 dari 23 hari untung, turun terdalam dari puncaknya ±$10. Tiga perempat pembelian terjual sebelum ronde selesai,
+  biasanya 19 detik setelah dibeli dan untung 18%.
+- **Bukan jaminan.** Di 7 jam yang tidak dipakai saat merancang aturannya (26 Desember 16.12–23.15 WIB), keduanya
+  menghasilkan 41 menang / 17 kalah dan −$6,1. "Beli murah" sendiri hampir impas dan paling berisiko, jadi rem otomatisnya
+  terpisah: bila cara itu merugi, uang aslinya istirahat dan "arah kuat" tetap jalan.
+- **Satu kekalahan menghapus ±5 kemenangan**, karena menang dijual di sekitar +18% sedangkan kalah −100%. Dengan target
+  +10% impasnya 10 menang : 1 kalah bila semua untungnya pas 10%.
+- **Target lain:** +8% → 5,2 : 1 dan +$2,4 per hari; +15% → 4,0 : 1 dan +$2,7; +20% → 3,1 : 1 dan +$1,7. Ditahan sampai
+  selesai: +$2,9, tetapi hanya 1,7 : 1 dan hari terburuknya −$11. Jadi jual cepat tidak menambah untung rata-rata; yang
+  membaik adalah seringnya menang dan naik turunnya.
+- **Asal beli murah selalu rugi**, walaupun sering menang. Contoh BTC 5m: beli semua yang 30–50¢ lalu jual di +10% menang
+  81% kali, tetapi hasilnya −9% per dolar. Karena itu bot hanya membeli murah saat Binance sudah memihak sisi itu.
+
+```bash
+BOT_JUAL_UNTUNG=10            # jual begitu untung bersih segini persen; 0 = tahan sampai ronde selesai
+BOT_BELI_MURAH=ya             # tidak = hanya "arah kuat"
+BOT_RUTIN_TARUHAN=1           # jumlah tetap per pembelian
+```
+
+#### Aturan "arah kuat"
+
+Bot membeli saat arahnya sudah kuat tetapi harga app belum menyusul. Syaratnya sama dengan Edge scan yang dipakai bot sejak
+awal Desember, tetapi taruhannya tetap dan tidak ada jeda setelah kalah. Hasil uji di bagian ini memakai $5 per pembelian
+dan **tanpa** jual cepat.
 
 | Syarat | Nilai | Alasannya |
 |---|---|---|
 | Sisa waktu | 180–10 detik, sama untuk 5m, 15m, dan 1h | jendela yang diuji |
 | Peluang model | minimal 85% | di bawahnya untungnya lebih tipis dan naik turunnya lebih besar |
 | Harga app | 3–25 poin di bawah peluang model | selisih ini sumber untungnya; di atas 25 poin biasanya data yang tertinggal |
+| Harga termahal | ±89¢, bila jual cepat aktif | di atasnya untung bersih 10% tidak mungkin tercapai |
 | Uji stres | tetap di atas harga app bila pasar 1,5x lebih liar | membuang arah yang terlihat pasti hanya karena pasar baru saja sepi |
 | Gerak 5 detik terakhir | tidak sedang cepat melawan arah | harga bisa sedang berbalik |
 
@@ -337,29 +393,33 @@ yang dipakai bot sejak awal Desember, tetapi taruhannya tetap dan tidak ada jeda
 
 - **Kalah itu biasa.** Rata-rata harganya 78¢: menang +$1,4, kalah −$5. Kira-kira 1 dari 6 pembelian kalah, dan satu
   kekalahan tertutup oleh ±4 kemenangan.
-- **Satu pembelian per koin per waktu selesai.** Ronde 5m dan 15m yang selesai bersamaan memakai harga akhir yang sama,
-  jadi dua pembelian di sana sama saja dengan satu taruhan $10. Market 1 jam punya jatah sendiri.
+- **Satu posisi per koin per waktu selesai.** Ronde 5m dan 15m yang selesai bersamaan memakai harga akhir yang sama,
+  jadi dua pembelian di sana sama saja dengan satu taruhan dua kali lipat. Membeli lagi hanya boleh setelah yang pertama
+  terjual. Market 1 jam punya jatah sendiri.
 - **Pengaman.** Order tidak pernah terisi lebih dari 2¢ di atas harga yang dilihat, dan batal bila peluang terbarunya sudah
   di bawah harga itu. Pengaman lama (batal saat peluang turun 3 poin) membuang seperempat untungnya di uji. Order yang
   tidak terisi tidak memakai uang dan dicoba lagi sampai 3 kali. Batas rugi harian dan target harian tetap berlaku.
-- **Rem otomatis.** Bila 60 taruhan terakhir atau lebih (maks 150, 4 hari) jelas merugi, uang asli istirahat, aturan yang
-  sama lanjut di simulasi, dan uang asli jalan lagi sendiri setelah hasilnya pulih. Tidak dipakai di mode ini: Kelly,
-  jeda setelah kalah, rekor/rapor, balik arah.
+- **Rem otomatis**, terpisah untuk "arah kuat" dan "beli murah". Bila 60 taruhan terakhir atau lebih (maks 150, 4 hari)
+  jelas merugi, uang asli cara itu istirahat, lanjut di simulasi, dan jalan lagi sendiri setelah hasilnya pulih. Tidak
+  dipakai di mode ini: Kelly, jeda setelah kalah, rekor/rapor, balik arah.
 - **Jumlah taruhan.** Dalam 2¢ dari harga termurah, order book BTC biasanya memuat ±$394 (tengah-tengah) dan di 97% waktu
   minimal $20, jadi taruhannya masih bisa dinaikkan. Di ETH hanya ±$21. Naikkan setelah hasil uang aslinya terbukti, dan
   ingat: turun terdalamnya ikut membesar (±7x taruhan).
 - **Uang asli** mengikuti `BOT_EDGE_NYATA` dan `BOT_EDGE_NYATA_ASET` (bawaannya `BTC-5M,BTC-15M`). Saham dan emas tetap Edge
   scan di simulasi.
-- **Telegram** (uang asli saja): satu pesan tiap pembelian yang terisi dan satu pesan tiap hasilnya, dicoba ulang
-  ±2 menit bila jaringan terganggu. Order yang tidak terisi bukan pembelian, jadi tidak dikabarkan (jumlahnya ada di
-  `btc5m-rutin`). Penolakan dari API, mis. saldo habis, dikabarkan paling banyak sekali per jam.
-- **`btc5m-rutin`** menampilkan aturan yang dipakai, hasilnya per market, dan adu aturan di ronde yang sama tanpa uang
-  (peluang minimal 80%, 85%, 90%). Hasil tiap aturan dicatat terpisah, jadi tidak tercampur.
+- **Telegram** (uang asli saja): satu pesan tiap pembelian yang terisi dan satu pesan tiap hasilnya (terjual, menang, atau
+  kalah), dicoba ulang ±2 menit bila jaringan terganggu. Order yang tidak terisi bukan pembelian, jadi tidak dikabarkan
+  (jumlahnya ada di `btc5m-rutin`). Penolakan dari API, mis. saldo habis, dikabarkan paling banyak sekali per jam.
+- **`btc5m-rutin`** menampilkan aturan yang dipakai, hasilnya per cara beli dan per market, berapa yang terjual sebelum
+  ronde selesai, dan adu aturan di ronde yang sama tanpa uang (peluang minimal 80%, 85%, 90%). Hasil tiap aturan dicatat
+  terpisah, jadi tidak tercampur. Penjualan yang untung dihitung sebagai menang.
+- **Sambungan ke Binance terputus saat bot dinyalakan:** dicoba lagi tiap 20 detik. Sebelum 27 Des hanya dicoba sekali, dan
+  bila gagal bot diam sampai di-restart (di log: `API prediksi belum siap`).
 
 ```bash
 BOT_RUTIN=ya                  # tidak = kembali ke Edge scan biasa
 BOT_RUTIN_ATURAN=kuat         # celah = aturan selisih harga (di bawah)
-BOT_RUTIN_TARUHAN=5           # jumlah tetap per pembelian (tidak pernah di atas taruhan maks di dashboard)
+BOT_RUTIN_TARUHAN=1           # jumlah tetap per pembelian (tidak pernah di atas taruhan maks di dashboard)
 BOT_RUTIN_PELUANG=0           # peluang model minimal (%), 0 = 85
 BOT_RUTIN_TELEGRAM=semua      # ringkas = satu ringkasan per jam
 BOT_EDGE_NYATA_ASET=BTC-5M,BTC-15M          # market uang asli
@@ -723,7 +783,8 @@ Setiap pesan diawali judul **🔶 BINANCE PREDICT 🔶**. Pesan menang/kalah mem
 - **📋 Ringkasan semua koin**: tabel M/K, untung hari ini dan total per koin (kripto & emas per aset,
   semua saham digabung jadi "SAHAM"), diurutkan dari total terbesar, plus baris TOTAL.
 
-Pesan beli juga menulis saldo dan Total PnL. Lihat contohnya dengan `btc5m-telegram-tes` (bila sudah ada
+Pesan beli juga menulis saldo dan Total PnL, dan pesan **💰 TERJUAL** (jual cepat) menulis harga beli → hasil jual,
+berapa detik kemudian, dan untungnya. Lihat contohnya dengan `btc5m-telegram-tes` (bila sudah ada
 taruhan uang asli, saldo, total & ringkasan koin di pesan tes memakai data asli Anda).
 
 ```bash

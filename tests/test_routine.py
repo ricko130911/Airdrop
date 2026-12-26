@@ -478,7 +478,7 @@ def test_report_text_fits_phone_screen():
     sure = format_routine(other, "26-12 09:00")
     assert (other["real"]["bought"], other["old"]["bought"], other["markets"]) == (0, 123, [])
     assert "aturan: peluang ≥90%, selisih ≥4 poin" in sure and max(len(line) for line in sure.splitlines()) <= 44
-    empty = format_routine(routine_report(RoutineBook(), [], sim, now, 24, MODE, [], "rem"), "26-12 09:00")
+    empty = format_routine(routine_report(RoutineBook(), [], sim, now, 24, MODE, [], {False: "rem"}), "26-12 09:00")
     assert "0 catatan ronde" in empty and "rem otomatis" in empty and "tidak dipakai" in empty and "Adu" not in empty
 
 

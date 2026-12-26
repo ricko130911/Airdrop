@@ -426,6 +426,25 @@ if ! grep -q '^BOT_RUTIN_ATURAN=' "$ENV_FILE"; then
     echo "Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-), market lain di simulasi."
   fi
 fi
+# Sekali saja (permintaan pemilik 26 Des tengah malam: beli saat murah, jual otomatis begitu untung tanpa menunggu ronde
+# selesai, dicoba dengan uang asli maksimal $1 per pembelian). Peluang minimal, market, batas rugi harian, Telegram, dan
+# uang asli atau simulasi (BOT_EDGE_NYATA) tidak berubah. Kembali: BOT_JUAL_UNTUNG=0, BOT_BELI_MURAH=tidak
+if ! grep -q '^BOT_JUAL_UNTUNG=' "$ENV_FILE"; then
+  cat >> "$ENV_FILE" <<'ENVJUAL'
+
+# --- Jual cepat & beli murah (tambahan Mode Rutin, aturan "kuat") ---
+# BOT_JUAL_UNTUNG: lembar yang dibeli dijual otomatis begitu untung bersihnya minimal segini persen, tanpa menunggu
+#   ronde selesai. Yang tidak pernah sampai ke situ ditahan sampai ronde selesai (tidak dijual rugi). 0 = tidak dijual.
+# BOT_BELI_MURAH=ya: selain "arah kuat", bot juga membeli di harga 10-50 sen bila sisi itu sedang unggul di Binance dan
+#   peluangnya minimal 10 poin di atas harga app.
+BOT_JUAL_UNTUNG=10
+BOT_BELI_MURAH=ya
+ENVJUAL
+  if grep -q '^BOT_RUTIN=ya' "$ENV_FILE"; then
+    sed -i 's/^BOT_RUTIN_TARUHAN=.*/BOT_RUTIN_TARUHAN=1/' "$ENV_FILE"
+    echo "Aturan baru: juga membeli saat murah, dan menjual otomatis begitu untung 10%. Maksimal \$1 per beli."
+  fi
+fi
 chmod 600 "$ENV_FILE"
 # Aturan beli yang berlaku sekarang, dibaca dari pengaturan dan dicetak di akhir supaya mudah dicocokkan.
 # BOT_RUTIN_PELUANG: 0 = 85 (aturan kuat); boleh ditulis 88 atau 0.88.
@@ -436,8 +455,11 @@ if [ "$(nilai BOT_RUTIN)" = "ya" ]; then
   if [ "$(nilai BOT_RUTIN_ATURAN)" != "celah" ]; then
     RULE_LINES="arah kuat, peluang minimal $(awk -v p="$(nilai BOT_RUTIN_PELUANG)" \
       'BEGIN { p += 0; if (p <= 0) p = 85; else if (p <= 1) p *= 100; print p }')%"
+    [ "$(nilai BOT_BELI_MURAH)" != "ya" ] || RULE_LINES="$RULE_LINES, atau murah 10-50 sen"
   fi
   RULE_LINES="$RULE_LINES, \$$(nilai BOT_RUTIN_TARUHAN) per beli
+  Dijual    : $(awk -v j="$(nilai BOT_JUAL_UNTUNG)" \
+    'BEGIN { if (j + 0 > 0) print "otomatis begitu untung " j "%"; else print "tidak, ditunggu sampai ronde selesai" }')
   Uang asli : $(nilai BOT_EDGE_NYATA) untuk $(nilai BOT_EDGE_NYATA_ASET)"
 fi
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering

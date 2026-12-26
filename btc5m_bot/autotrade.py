@@ -8,6 +8,9 @@ Alur setiap sinyal TEMBAK:
   4. mode "simulasi": berhenti di sini dan catat hasilnya. Mode "nyata": pasang order
      MARKET FOK (terisi penuh seketika atau batal), lalu cek statusnya di riwayat order.
 
+Jual cepat (``AutoTrader.sell``): lembar yang dibeli bot dijual lagi dengan MARKET SELL FOK sebelum ronde selesai,
+tidak pernah di bawah hasil bersih minimal yang diminta mesin bot.
+
 Selain itu modul ini membaca `variantData.startPrice` dari API = harga target resmi platform.
 
 API key & secret dibaca dari variabel lingkungan BINANCE_API_KEY / BINANCE_API_SECRET
@@ -26,7 +29,7 @@ from dataclasses import dataclass, field
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from typing import Any, Callable
 
-from .edge import with_fee
+from .edge import sell_net, with_fee
 
 WEI = Decimal(10) ** 18
 MODES = ("off", "simulasi", "nyata")
@@ -287,6 +290,16 @@ class PredictionAPI:
                          fee_rate_bps=int(fee_rate_bps) if fee_rate_bps else None)
         return data if isinstance(data, dict) else {}
 
+    def quote_sell(self, wallet_address: str, token_id: str, shares: float, slippage_bps: int,
+                   funding_source: str, fee_rate_bps: int | None = None) -> dict:
+        """Quote MARKET SELL: ``amountIn`` = lembar yang dijual, ``amountOut`` = USDT yang diterima."""
+        data = self.call("POST", f"{self.P}/trade/get-quote", wallet_address=wallet_address,
+                         token_id=str(token_id), side="SELL", amount_in=to_wei(shares),
+                         order_type="MARKET", slippage_bps=int(slippage_bps),
+                         funding_source=funding_source,
+                         fee_rate_bps=int(fee_rate_bps) if fee_rate_bps else None)
+        return data if isinstance(data, dict) else {}
+
     def place(self, wallet_address: str, wallet_id: str, quote_id: str, slippage_bps: int,
               account_type: str, funding_source: str) -> dict:
         data = self.call("POST", f"{self.P}/trade/place-order-bundle", wallet_address=wallet_address,
@@ -303,6 +316,11 @@ class PredictionAPI:
         data = self.call("GET", f"{self.P}/position/list", wallet_address=wallet_address, tab=tab,
                          limit=100)
         return (data or {}).get("positions") or [] if isinstance(data, dict) else list(data or [])
+
+    def position(self, wallet_address: str, token_id: str) -> dict:
+        """Posisi wallet di satu token ({} = tidak ada)."""
+        data = self.call("GET", f"{self.P}/position/token", wallet_address=wallet_address, token_id=str(token_id))
+        return (data.get("position") or {}) if isinstance(data, dict) else {}
 
     def settled_positions(self, wallet_address: str, start_date: str | None = None,
                           end_date: str | None = None, offset: int = 0, limit: int = 100) -> tuple[list[dict], int]:
@@ -529,6 +547,7 @@ class AutoTrader:
         self._discovery_misses = 0       # pencarian berturut-turut tanpa hasil (market tidak ada?)
         # Ronde yang market-nya belum/tidak ada (mis. saham di luar jam pasar): coba lagi makin jarang.
         self._not_found: dict[int, tuple[float, float]] = {}    # round_start -> (coba lagi pada, jeda)
+        self._unclaimable: dict[str, float] = {}                # token yang klaimnya ditolak -> coba lagi pada
 
     # ------------------------------------------------------------------ status
     @property
@@ -883,6 +902,98 @@ class AutoTrader:
         self.last_result = result
         return result
 
+    # ------------------------------------------------------------------ jual cepat
+    def held_shares(self, token: str) -> float | None:
+        """Lembar token ini yang benar-benar ada di wallet; None = tidak terbaca."""
+        try:
+            return _amount(self.api.position(self.wallet_address or "", token).get("shares")) or 0.0
+        except AutoTradeError:
+            return None
+
+    def sell(self, side: str, shares: float, floor: float, round_start: int, round_end: int, raw_book: Any,
+             before_send: Callable[[], None] | None = None) -> dict:
+        """Jual ``shares`` lembar sisi ``side`` sekarang juga (uang asli). ``floor``: hasil bersih minimal (USDT);
+        ordernya tidak dikirim, atau batal sendiri (FOK), bila yang diterima di bawah itu. ``raw_book``: order book
+        sisi itu yang baru dibaca. ``before_send`` dipanggil tepat sebelum order dikirim.
+
+        Selalu mengembalikan dict hasil. ``status``: TERKIRIM; DILEWATI (dicoba lagi nanti); GAGAL (ditolak API);
+        TIDAK JELAS (jawabannya terputus: mungkin sudah terpasang, lihat ``find_sale``). ``expected``: perkiraan USDT
+        bersih; ``too_small``: Binance menolak karena jumlahnya terlalu kecil."""
+        qty, sent = floor_shares(shares), False
+        result = {"side": side, "shares": qty, "floor": floor, "round_start": round_start, "status": "DILEWATI",
+                  "reason": "", "expected": None, "worst": None, "price": None, "slippage_bps": None,
+                  "order_id": None, "too_small": False, "time": time.time(), "mode": "nyata"}
+        try:
+            rm = self.market_for_round(round_start, round_end)
+            token = rm.tokens.get(side) if rm is not None else None
+            if rm is None or not token or qty <= 0:
+                result["reason"] = "market/token ronde ini tidak ditemukan" if qty > 0 else "tidak ada lembar"
+                return self._finish(result)
+            fee = rm.fee_rate_bps
+            seen, gross = sale_value(raw_book, qty, fee)
+            if seen is None or gross is None or seen < floor:
+                result["reason"] = "pembeli di app kurang atau harganya sudah turun"
+                return self._finish(result)
+            slip = self._sale_slippage(floor, seen)
+            for again in (True, False):
+                q = self.api.quote_sell(self.wallet_address or "", token, qty, slip, self.settings.funding_source,
+                                        fee_rate_bps=fee)
+                out, least = from_wei(q.get("amountOut")), from_wei(q.get("minReceive"))
+                if not out or not q.get("quoteId"):
+                    result["reason"] = "quote tidak lengkap dari API"
+                    return self._finish(result)
+                expected = net_proceeds(out, qty, seen, fee)
+                worst = expected * min((least or out) / out, 1.0)
+                result.update(expected=expected, worst=worst, price=expected / qty, slippage_bps=slip,
+                              note=f"JUAL quote {out:.4f}, biaya {from_wei(q.get('feeAmount')) or 0:.4f}, harga "
+                                   f"{q.get('averagePrice') or '-'}")
+                if worst >= floor - 1e-6:
+                    break
+                slip = self._sale_slippage(floor, expected)      # harganya bergerak: persempit toleransinya
+                if not again or slip < 1:
+                    result["reason"] = (f"harga jual turun sebelum order dikirim (${expected:,.2f}, minimal "
+                                        f"${floor:,.2f})")
+                    return self._finish(result)
+            if before_send is not None:
+                before_send()
+            sent = True
+            order = self.api.place(self.wallet_address or "", self.wallet_id or "", str(q["quoteId"]), slip,
+                                   self.settings.account_type, self.settings.funding_source)
+            result["order_id"] = order.get("orderId")
+            result["status"] = "TERKIRIM"
+            result["reason"] = f"order jual {qty:g} lembar terkirim, perkiraan diterima ${expected:,.2f}"
+            return self._finish(result)
+        except AutoTradeError as exc:
+            result["reason"] = str(exc)
+            if is_liquidity_error(exc):
+                return self._finish(result)              # pembelinya keburu habis: dicoba lagi
+            result["status"] = "TIDAK JELAS" if sent and not is_refusal(exc) else "GAGAL"
+            result["too_small"] = is_small_error(exc)
+            self.last_error = str(exc)
+            return self._finish(result)
+
+    def _sale_slippage(self, floor: float, value: float) -> int:
+        """Toleransi (bps) supaya hasil terburuk tepat di atas ``floor``; 0 bila sudah tidak ada ruang."""
+        room = int((1.0 - floor / value) * 10_000) if value > 0 else 0
+        return max(min(room, self.settings.max_slippage_bps), 0)
+
+    def find_sale(self, side: str, shares: float, round_start: int, since: float) -> dict | None:
+        """Order JUAL terisi sebanyak ``shares`` lembar untuk sisi & ronde ini sejak ``since`` di riwayat order: bot
+        mati sebelum sempat mencatat id ordernya, atau dijual sendiri lewat app. Bentuknya sama dengan
+        ``order_status``."""
+        rm = self.markets.get(round_start)
+        for o in self.api.orders(self.wallet_address or "", limit=20):
+            if str(o.get("side") or "").upper() != "SELL" or (to_seconds(o.get("createTime")) or 0.0) < since:
+                continue
+            if rm is not None and (str(o.get("marketTopicId") or rm.topic_id) != str(rm.topic_id)
+                                   or str(o.get("marketId") or rm.market_id) != str(rm.market_id)):
+                continue
+            status = parse_order(o)
+            if (status["state"] == "TERISI" and outcome_side(str(o.get("outcome") or "")) == side
+                    and abs((status["shares"] or 0.0) - shares) < 0.011):
+                return status
+        return None
+
     def official_end_price(self, round_start: int) -> float | None:
         """Harga akhir resmi (variantData.endPrice) ronde yang sudah selesai, bila sudah tersedia."""
         rm = self.markets.get(round_start)
@@ -899,28 +1010,8 @@ class AutoTrader:
         if not self.wallet_address:
             return None
         for o in self.api.orders(self.wallet_address, limit=20):
-            if str(o.get("orderId")) != str(order_id):
-                continue
-            raw = str(o.get("status") or "").upper()
-            usdt = to_float(o.get("filledUsdtAmount"))
-            shares = to_float(o.get("filledShareQty"))
-            # nilai bisa dalam wei; angka sangat besar dianggap wei
-            if usdt and usdt > 1e12:
-                usdt = from_wei(o.get("filledUsdtAmount"))
-            if shares and shares > 1e12:
-                shares = from_wei(o.get("filledShareQty"))
-            if any(w in raw for w in FAILED_WORDS):
-                state = "GAGAL"
-            elif any(w in raw for w in FILLED_WORDS) or (shares and shares > 0):
-                state = "TERISI"
-            else:
-                state = "PROSES"
-            took = None
-            created, ended = to_float(o.get("createTime")), to_float(o.get("terminalTime"))
-            if created and ended and ended >= created:
-                took = (ended - created) / (1000.0 if created > 1e11 else 1.0)
-            return {"state": state, "usdt": usdt, "shares": shares, "raw_status": raw, "raw": o,
-                    "seconds": took, "detail": order_detail(o)}
+            if str(o.get("orderId")) == str(order_id):
+                return parse_order(o)
         return None
 
     def redeem_claimable(self) -> list[str]:
@@ -934,10 +1025,90 @@ class AutoTrader:
             except AutoTradeError:
                 continue
             tokens.extend(str(p["tokenId"]) for p in positions if p.get("canClaim") and p.get("tokenId"))
-        tokens = sorted(set(tokens))
-        if tokens:
+        now = time.time()
+        tokens = sorted(t for t in set(tokens) if self._unclaimable.get(t, 0.0) <= now)
+        if not tokens:
+            return []
+        try:
             self.api.redeem(self.wallet_address or "", self.wallet_id or "", tokens)
-        return tokens
+            return tokens
+        except AutoTradeError:
+            if len(tokens) == 1:
+                self._unclaimable[tokens[0]] = now + 3600
+                raise
+        # Satu posisi yang tidak bisa diklaim (mis. sisa < 0,01 lembar setelah dijual) tidak boleh menahan yang lain.
+        claimed = []
+        for token in tokens:
+            try:
+                self.api.redeem(self.wallet_address or "", self.wallet_id or "", [token])
+                claimed.append(token)
+            except AutoTradeError as exc:
+                self._unclaimable[token] = now + 3600
+                self.last_error = str(exc)
+        return claimed
+
+
+def _amount(value: Any) -> float | None:
+    """Jumlah USDT / lembar dari API: angka biasa, atau wei bila sangat besar."""
+    number = to_float(value)
+    return from_wei(value) if number is not None and number > 1e12 else number
+
+
+def parse_order(o: dict) -> dict:
+    """Satu baris riwayat order -> {'state': TERISI|GAGAL|PROSES, 'usdt', 'shares', 'raw_status', ...}."""
+    raw = str(o.get("status") or "").upper()
+    usdt, shares = _amount(o.get("filledUsdtAmount")), _amount(o.get("filledShareQty"))
+    if any(w in raw for w in FAILED_WORDS):
+        state = "GAGAL"
+    elif any(w in raw for w in FILLED_WORDS) or (shares and shares > 0):
+        state = "TERISI"
+    else:
+        state = "PROSES"
+    took = None
+    created, ended = to_float(o.get("createTime")), to_float(o.get("terminalTime"))
+    if created and ended and ended >= created:
+        took = (ended - created) / (1000.0 if created > 1e11 else 1.0)
+    return {"state": state, "usdt": usdt, "shares": shares, "raw_status": raw, "raw": o,
+            "seconds": took, "detail": order_detail(o), "order_id": o.get("orderId")}
+
+
+def floor_shares(shares: float) -> float:
+    """Lembar yang bisa dijual: dibulatkan ke bawah ke 0,01 (sama seperti tombol jual di app)."""
+    return math.floor(shares * 100 + 1e-6) / 100
+
+
+def sale_value(book: dict, shares: float, fee_bps: float | None = None) -> tuple[float | None, float | None]:
+    """Bila ``shares`` lembar dijual sekarang ke pembeli di order book: (USDT bersih setelah biaya, harga rata-rata).
+    (None, None) = pembelinya kurang."""
+    bids = []
+    for bid in book.get("bids") or []:
+        price, size = parse_book_price(bid.get("price")), parse_book_size(bid.get("size"))
+        if price is not None and size is not None:
+            bids.append((price, size))
+    left, value, gross = shares, 0.0, 0.0
+    for price, size in sorted(bids, reverse=True):
+        take = min(size, left)
+        value += take * sell_net(price, fee_bps)
+        gross += take * price
+        left -= take
+        if left <= 1e-9:
+            return value, gross / shares
+    return None, None
+
+
+def net_proceeds(usdt: float, shares: float, expected: float, fee_bps: float | None = None) -> float:
+    """USDT yang benar-benar diterima dari penjualan ``shares`` lembar menurut satu angka dari API. Dokumentasinya
+    tidak menyebut apakah angka itu sudah dipotong biaya. Harga app selalu bulat per sen, jadi biasanya terlihat dari
+    situ; bila tidak (terisi di beberapa harga), yang paling dekat dengan ``expected`` (perkiraan bersih)."""
+    unit, rate = usdt / shares, (200.0 if fee_bps is None else max(fee_bps, 0.0)) / 10_000
+    if not 0 < unit < 1 or rate <= 0:
+        return usdt
+    price = unit / (1 - rate) if unit <= 0.5 * (1 - rate) else (unit + rate) / (1 + rate)    # bila sudah bersih
+    whole, whole_net = (abs(x * 100 - round(x * 100)) < 0.03 for x in (unit, price))
+    after = shares * sell_net(unit, fee_bps)
+    if whole != whole_net:
+        return after if whole else usdt
+    return min((usdt, after), key=lambda value: abs(value - expected))
 
 
 DETAIL_KEYS = ("fillPercentage", "networkFee", "marketProviderFee", "price", "vendor")
@@ -1012,6 +1183,19 @@ def summarize_book(book: dict, max_price: float) -> dict:
 def book_liquidity_usdt(book: dict, max_price: float) -> float:
     """USDT yang bisa dibelanjakan pada ask dengan harga <= max_price."""
     return summarize_book(book, max_price)["depth_le"]
+
+
+def is_refusal(exc: Exception) -> bool:
+    """Server menjawab dengan penolakan, jadi ordernya pasti tidak terpasang (bukan jaringan putus / error 5xx)."""
+    return exc.__cause__.__class__.__name__ in ("BadRequestError", "UnauthorizedError", "ForbiddenError",
+                                                "NotFoundError", "RateLimitBanError", "TooManyRequestsError",
+                                                "RequiredError", "ClientError")
+
+
+def is_small_error(exc: Exception) -> bool:
+    """Binance menolak karena jumlah ordernya terlalu kecil."""
+    text = str(exc).lower()
+    return "too small" in text or "minimum" in text
 
 
 def is_liquidity_error(exc: Exception) -> bool:

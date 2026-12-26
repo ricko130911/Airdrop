@@ -71,7 +71,7 @@ def _routine_lines(edge: dict, assets: list[dict]) -> list[str]:
             continue
         if r["live"] and r["learn"]:             # None: aturannya tidak memakai peluang gabungan
             learn.append(r["learn"])
-        t = r["real"] if r["live"] and not r.get("rest") else r["sim"]
+        t = r["real"] if r["live"] and not r.get("halt") else r["sim"]
         if not t["bought"] and not r["failed"]:
             none.append(str(a.get("label")))
             continue
@@ -79,6 +79,11 @@ def _routine_lines(edge: dict, assets: list[dict]) -> list[str]:
                      + (f" · {score(t)}{f' ({odds(t)})' if odds(t) else ''} {_money(t['pnl'], True)} · "
                         f"menang {t['rate']:.0%}, impas {t['price']:.0%}" if t["price"] else "")
                      + (f" · order gagal {r['failed']}" if r["failed"] else ""))
+        for k in r.get("kinds") or []:           # tiap cara beli punya hasil & rem sendiri
+            part = k["real"] if t is r["real"] else k["sim"]
+            if part["bought"]:
+                lines.append(f"    {k['name']}: {part['bought']} beli · {score(part)} {_money(part['pnl'], True)}"
+                             + (" · ⏸ istirahat" if k["name"] in (r.get("resting") or []) else ""))
     if none:
         lines.append(f"  belum membeli dalam 24 jam: {', '.join(none)}")
     return lines + [f"  🧠 Belajar {state['market']}: {' · '.join(learn_text(state))}" for state in learn]
@@ -276,12 +281,17 @@ def format_status(data: dict, now: float | None = None) -> str:
         last = next((r for r in orders.get("recent_failed") or [] if r.get("detail")), None)
         if last:
             lines.append(f"  gagal terakhir ({last.get('market')}): {last.get('detail')}")
+    sales = orders.get("sales") or {}
+    if sales.get("total"):
+        lines.append(f"Order jual (sejak dicatat): {sales['total']} dikirim · {sales['filled']} terjual"
+                     + (f" · {sales['failed']} tidak terisi" if sales.get("failed") else ""))
 
     recent = [b for b in (acc.get("recent") or [])][:10]
     lines += ["", "Taruhan live terakhir:" if recent else "Belum ada taruhan live."]
     for b in recent:
         status = b.get("status")
-        mark = {"MENANG": "✓ MENANG", "KALAH": "✗ KALAH", "SERI": "½ SERI"}.get(status, "⏳ terbuka")
+        mark = {"MENANG": "✓ MENANG", "KALAH": "✗ KALAH", "SERI": "½ SERI", "DIJUAL": "$ DIJUAL"}.get(
+            status, "⏳ terbuka")
         if str(b.get("resmi") or "").startswith("!"):
             mark += "*"                  # dikoreksi ke hasil resmi Binance
         side = b.get("sisi", "")
@@ -289,6 +299,6 @@ def format_status(data: dict, now: float | None = None) -> str:
         lines.append(f"  #{b.get('id'):<3} {market:<11} "
                      f"{_clock(b.get('ronde_mulai_epoch', 0), zone, '%d-%m %H:%M')}  "
                      f"{'▲' if side == 'NAIK' else '▼'} {side:<5} {_money(b.get('jumlah')):>7} → "
-                     f"{_money(b.get('untuk_dimenangkan')):<8} {mark:<10} "
+                     f"{_money(b.get('hasil_jual' if status == 'DIJUAL' else 'untuk_dimenangkan')):<8} {mark:<10} "
                      + (_money(b.get("pnl"), True) if b.get("pnl") is not None else ""))
     return "\n".join(lines)

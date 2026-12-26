@@ -19,9 +19,9 @@ from typing import Callable
 from .binance import BinanceError, BinanceRest, PriceFeed
 from .clock import ServerClock
 from .config import Settings
-from .edge import (EdgeSettings, EdgeView, app_price, assess, assess_certain, assess_routine, assess_small,
+from .edge import (EdgeSettings, EdgeView, app_price, assess, assess_certain, assess_entries, assess_small,
                    kelly_stake, precheck, precheck_routine, sure_cap, with_fee)
-from .ledger import OPEN, TRIAL_PREFIX, Ledger, is_small, suggest_stake
+from .ledger import OPEN, SELLING, SOLD, TRIAL_PREFIX, Ledger, is_small, shares_of, suggest_stake
 from .official import bet_end
 from .orderlog import OrderLog
 
@@ -32,8 +32,8 @@ except Exception:  # pragma: no cover
 from .model import MinuteVol, PriceHistory, VolEstimator, calibrated_sigma, expected_move_usd, prob_up
 from .notify import Notifier
 from .rounds import is_candle, round_bounds, round_result, tf_label, tf_of
-from .routine import (BRAKE_WINDOW, TIE, RoutineBook, brake, is_routine, market_key, rule_source, tally,
-                      trial_marks)
+from .routine import (BRAKE_WINDOW, TIE, RoutineBook, brakes, is_routine, kind_name, kind_results, kinds, market_key,
+                      rest_text, rule_source, sale_goal, tally, trial_marks)
 from .strategy import NAIK, TEMBAK, TURUN, Decision, decide, fmt_prob
 
 JOURNAL_FIELDS = [
@@ -54,6 +54,7 @@ class RoundState:
     strike_api: float | None = None
     final_api: float | None = None
     edge_done: bool = False
+    trial_done: bool = False         # Mode Rutin: cara beli yang uang aslinya istirahat sudah membeli di simulasi
     order_retries: int = 0          # order Edge scan yang FAILED lalu dicoba ulang di ronde ini
     fail_stake: float | None = None  # jumlah order terakhir yang FAILED di ronde ini (coba lagi lebih kecil)
     plan_side: str | None = None     # order bertahap: sisi, total rencana, dan yang sudah terisi
@@ -204,8 +205,10 @@ class BotEngine:
         # semua engine: rem menghitung hasil semua market, dan satu koin hanya membeli sekali per waktu selesai.
         self.routine = RoutineBook()
         self.peers: list[BotEngine] = [self]
-        self._brake: tuple[tuple, str] = ((), "")
-        self._braked: bool | None = None             # keadaan rem terakhir yang diketahui (untuk kabar)
+        self._brake: tuple[tuple, dict[bool, str]] = ((), {})
+        self._braked: dict[bool, bool] | None = None    # keadaan rem terakhir yang diketahui (untuk kabar)
+        # Jual cepat: keadaan tiap posisi yang dipegang di ronde ini, kunci (uang asli?, id taruhan).
+        self._sales: dict[tuple[bool, int], dict] = {}
         self._routine_info: tuple[tuple, dict] | None = None
         self._digest_hour: int | None = None         # jam terakhir yang sudah diringkas ke Telegram
         self._fail_told = 0.0
@@ -540,15 +543,9 @@ class BotEngine:
         """Thread terpisah: semua panggilan API prediksi (supaya loop utama tidak tersendat)."""
         trader = self.trader
         assert trader is not None
-        try:
-            trader.setup()
-            self.emit("info", f"API prediksi tersambung. Wallet {trader.status()['wallet']}, "
-                              f"mode {trader.settings.mode}, auto-tembak "
-                              f"{'ON' if trader.enabled else 'OFF'}.")
-        except Exception as exc:  # noqa: BLE001
-            trader.last_error = str(exc)
-            self.emit("warning", f"API prediksi belum siap: {exc}")
-        checks: list[list] = []          # [bet_id, order_id, deadline, next_check]
+        self._connect()
+        checks: list[list] = []          # [bet_id, order_id, deadline, next_check, info]
+        last_setup, resumed = time.time(), False
         last_redeem = 0.0
         last_market_try = 0.0
         last_scan = 0.0
@@ -561,6 +558,12 @@ class BotEngine:
                 if job and job[0] == "execute":
                     self._auto_execute(*job[1:], checks=checks)
                 now = time.time()
+                if not trader.ready and now - last_setup >= SETUP_RETRY:
+                    last_setup = now
+                    self._connect()
+                if trader.ready and not resumed:
+                    resumed = True
+                    self._resume_sales(checks)
                 rs = self.current
                 if rs is not None and rs.strike_api is None and trader.ready \
                         and self.clock.now() >= rs.start + 0.5 and now - last_market_try >= 2.0:
@@ -589,6 +592,21 @@ class BotEngine:
                 trader.last_error = str(exc)
                 self.emit("warning", f"Auto-tembak: {exc}")
                 time.sleep(1.0)
+
+    def _connect(self) -> None:
+        """Sambungkan ke API prediksi. Gagal (mis. jaringan sedang terganggu saat bot dinyalakan): dicoba lagi tiap
+        ``SETUP_RETRY`` detik, karena tanpa ini bot tidak akan membeli apa pun sampai di-restart."""
+        trader = self.trader
+        assert trader is not None
+        try:
+            trader.setup()
+            self.emit("info", f"API prediksi tersambung. Wallet {trader.status()['wallet']}, "
+                              f"mode {trader.settings.mode}, auto-tembak "
+                              f"{'ON' if trader.enabled else 'OFF'}.")
+        except Exception as exc:  # noqa: BLE001
+            if trader.last_error != str(exc):
+                self.emit("warning", f"API prediksi belum siap (dicoba lagi tiap {SETUP_RETRY:.0f} detik): {exc}")
+            trader.last_error = str(exc)
 
     def _day_start(self) -> float:
         offset = (self.zone_offset_minutes or 0) * 60
@@ -744,7 +762,7 @@ class BotEngine:
             return "simulasi"
         if self.edge.routine_mode:
             # Mode Rutin: uang asli hanya untuk taruhan rutin; market lain (Edge scan) di simulasi.
-            return "nyata" if self.routine_on and not self.routine_rest() else "simulasi"
+            return "nyata" if self.routine_on and not all(self.routine_rests().values()) else "simulasi"
         return "nyata"
 
     def _live_allowed(self) -> bool:
@@ -761,16 +779,21 @@ class BotEngine:
         """Market Mode Rutin yang diizinkan memakai uang asli."""
         return [e for e in self.peers if e.routine_on and e._live_allowed()]
 
-    def routine_rest(self) -> str:
-        """Rem otomatis Mode Rutin: alasan uang asli (semua market) sedang istirahat ("" = jalan)."""
+    def routine_rests(self) -> dict[bool, str]:
+        """Rem otomatis Mode Rutin tiap cara beli (lihat ``routine.kinds``): alasan uang aslinya, di semua market,
+        sedang istirahat ("" = jalan)."""
         now, live = self.clock.now(), self._routine_live()
         key = (self.ledger.version, tuple(e.sim_ledger.version for e in live), now // 3600)
         if self._brake[0] != key:
-            since = now - BRAKE_WINDOW
-            bets = [b for e in live for ledger in (self.ledger, e.sim_ledger)
-                    for b in ledger.recent_bets(rule_source(e.edge), e.asset, e.cfg.round_seconds, since)]
-            self._brake = (key, brake(sorted(bets, key=lambda b: b["waktu"])))
+            bets = [b for e in live for ledger in (self.ledger, e.sim_ledger) for cheap in kinds(e.edge)
+                    for b in ledger.recent_bets(rule_source(e.edge, cheap), e.asset, e.cfg.round_seconds,
+                                                now - BRAKE_WINDOW)]
+            self._brake = (key, brakes(sorted(bets, key=lambda b: b["waktu"]), self.edge))
         return self._brake[1]
+
+    def routine_rest(self) -> str:
+        """Cara beli Mode Rutin yang uang aslinya sedang istirahat, dalam satu kalimat ("" = semuanya jalan)."""
+        return rest_text(self.routine_rests(), self.edge)
 
     def routine_info(self, hours: float = 24.0) -> dict | None:
         """Hasil Mode Rutin market ini untuk btc5m-live & dashboard (None = mode mati di market ini)."""
@@ -780,13 +803,17 @@ class BotEngine:
         key = (self.ledger.version, self.sim_ledger.version, self.routine.version, now // 300, live)
         if self._routine_info is None or self._routine_info[0] != key:
             since, market = now - hours * 3600, market_key(self.asset, self.cfg.round_seconds)
-            rule = rule_source(self.edge)
-            real, sim = (tally(ledger.recent_bets(rule, self.asset, self.cfg.round_seconds, since))
-                         for ledger in (self.ledger, self.sim_ledger))
-            self._routine_info = (key, {"live": live, "hours": hours, "real": real, "sim": sim,
+            real, sim = ([b for cheap in kinds(self.edge) for b in ledger.recent_bets(
+                rule_source(self.edge, cheap), self.asset, self.cfg.round_seconds, since)]
+                for ledger in (self.ledger, self.sim_ledger))
+            self._routine_info = (key, {"live": live, "hours": hours, "real": tally(real), "sim": tally(sim),
+                                        "kinds": kind_results(self.edge, real, sim),
                                         "failed": self.routine.failed(since, market=market),
                                         "learn": None if self.edge.strong else self.routine.state(market)})
-        return {**self._routine_info[1], "rest": self.routine_rest() if live else ""}
+        rests = self.routine_rests() if live else {}
+        return {**self._routine_info[1], "rest": rest_text(rests, self.edge),
+                "resting": [kind_name(self.edge, cheap) for cheap, why in rests.items() if why],
+                "halt": bool(rests) and all(rests.values())}         # tidak ada uang asli sama sekali
 
     def mode_note(self) -> str:
         """Penjelasan singkat: market saham/komoditas masih simulasi walau diizinkan uang asli, atau
@@ -1134,12 +1161,12 @@ class BotEngine:
 
     # ------------------------------------------------------------------ Mode Rutin
     def _routine_scan(self, checks: list) -> None:
-        """Satu putaran Mode Rutin (dipanggil tiap detik): beli taruhan tetap begitu ``assess_routine`` lolos.
-        Setelah membeli, di detik-detik terakhir, atau saat berhenti karena target/batas harian, harga app
-        tetap dibaca: bahan belajar & adu aturan, tanpa uang."""
+        """Satu putaran Mode Rutin (dipanggil tiap detik): jual yang sudah cukup untung (``_sell_scan``), lalu beli
+        taruhan tetap begitu ``assess_entries`` lolos. Setelah membeli, di detik-detik terakhir, atau saat berhenti
+        karena target/batas harian, harga app tetap dibaca: bahan belajar & adu aturan, tanpa uang."""
         from .autotrade import summarize_book
 
-        trader, rs, view, e = self.trader, self.current, self.edge_view, self.edge
+        trader, rs, e = self.trader, self.current, self.edge
         mode = self.edge_mode()
         status: dict = {"time": time.time(), "mode": mode}
         note = self.mode_note()
@@ -1153,64 +1180,309 @@ class BotEngine:
 
         if trader is None or mode == "off" or not trader.enabled or not trader.ready:
             return stop("auto-tembak OFF" if trader is not None and not trader.enabled else "tidak aktif")
-        if rs is None or view is None or view.round_start != rs.start:
+        if rs is None:
             return
-        bought = "sudah membeli di ronde ini"
+        holding, books = self._sell_scan(rs, checks)
+        view, live = self.edge_view, mode == "nyata"
+        if view is None or view.round_start != rs.start:
+            return
+        bought = holding.get(live) or ("sudah membeli di ronde ini" if rs.edge_done else "")
         left = rs.end - self.clock.now()
         side = view.side
         status.update({"side": side, "p": view.p_side, "p_stress": view.p_stress, "left": left})
         if left > e.routine_start or left < e.end_left:
-            return stop(bought if rs.edge_done else f"menunggu jendela beli (sisa <= {e.routine_start:.0f} dtk)")
+            return stop(bought or f"menunggu jendela beli (sisa <= {e.routine_start:.0f} dtk)")
         blocked = self.official_suspect(rs) or precheck_routine(view, e)
         if blocked:                      # tidak perlu membaca order book (hemat API)
-            return stop(bought if rs.edge_done else blocked)
+            return stop(bought or blocked)
         rm = trader.market_for_round(rs.start, rs.end)
         token = rm.tokens.get(side) if rm is not None else None
         if rm is None or token is None:
             return stop("market/token ronde ini belum ditemukan")
-        raw_book = trader.api.order_book(rm.vendor, rm.market_id, token)
+        raw_book = books.get(side) or trader.api.order_book(rm.vendor, rm.market_id, token)
         # Peluang bergerak ±1 poin per detik: pakai yang terbaru, bukan yang dari sebelum harga app dibaca.
         view, left = self.edge_view, rs.end - self.clock.now()
         if view is None or view.round_start != rs.start or view.side != side:
-            return stop("arah berganti saat membaca harga app")
+            return stop(bought or "arah berganti saat membaca harga app")
         book = summarize_book(raw_book, 1.0)
         ask, app = book["best_ask"], app_price(book["best_ask"], book["best_bid"], e)
         ask = ask if ask is not None and 0.0 < ask < 1.0 else None
-        market, real, fee = market_key(self.asset, self.cfg.round_seconds), mode == "nyata", rm.fee_rate_bps
+        market, fee = market_key(self.asset, self.cfg.round_seconds), rm.fee_rate_bps
         q = self.routine.prob(market, view.p_side, app) if app is not None else None
-        verdict = assess_routine(view, ask, q, e, fee, self.routine.proven(market, q) if q is not None else None)
+        cheap, verdict = assess_entries(view, ask, q, e, fee,
+                                        self.routine.proven(market, q) if q is not None else None)
         if app is not None and q is not None:
             self.routine.see(market, rs.start, side, left, view.p_side, ask, app, q,
-                             trial_marks(view, ask, app, q, market, e, fee, verdict.ok), self.clock.now())
+                             trial_marks(view, ask, app, q, market, e, fee, verdict.ok and not cheap),
+                             self.clock.now())
         if e.strong:                     # aturan "kuat" memakai peluang model, bukan peluang gabungan
             q, app = view.p_side, app if app is not None else ask
             status["p_stress"] = view.p_wild
         if ask is not None and self.learner is not None and view.p_side >= e.min_prob and left <= e.start_left:
             self.learner.see(self.asset, self.cfg.round_seconds, rs.start, side, left, view.p_side, view.p_stress,
                              ask, assess(view, ask, e).ok, self.clock.now())
-        if rs.edge_done:
-            return stop(bought)
+        # Cara beli yang remnya aktif tetap dicoba, di simulasi, di samping uang asli cara beli yang lain.
+        real = live and not self.routine_rests().get(cheap)
+        done = "edge_done" if real == live else "trial_done"
+        if getattr(rs, done):
+            return stop(bought or "simulasi sudah membeli di ronde ini")
         status.update({"ask": ask, "app": app, "q": None if e.strong else q, "edge": verdict.edge, "ok": verdict.ok})
-        ledger = self.ledger if real else self.sim_ledger
-        blocked = self._target_reason(ledger, mode)
+        ledger, how = (self.ledger, "nyata") if real else (self.sim_ledger, "simulasi")
+        blocked = self._target_reason(ledger, how)
         if blocked or not verdict.ok:
-            return stop(blocked or verdict.reason)
+            return stop(blocked or bought or verdict.reason)
         with (ledger if real else self.routine).shot_lock:
-            self._routine_shoot(rs, view, verdict, ask, app, q, left, mode, ledger, status, checks, raw_book)
+            self._routine_shoot(rs, view, verdict, ask, app, q, left, how, ledger, status, checks, raw_book, cheap,
+                                done)
 
     def _brake_news(self, mode: str) -> None:
         """Kabarkan sekali saat rem Mode Rutin mulai atau lepas (semua market, jadi cukup dari satu engine)."""
         live = self._routine_live()
         if mode == "off" or not live or live[0] is not self:
             return
-        note = self.routine_rest()
-        if self._braked is not None and self._braked != bool(note):
+        rests, known = self.routine_rests(), self._braked
+        self._braked = {cheap: bool(why) for cheap, why in rests.items()}
+        for cheap, why in rests.items():
+            if known is None or known.get(cheap, bool(why)) == bool(why):
+                continue
             coins = " + ".join(dict.fromkeys(e.asset for e in live))
-            self.emit("auto", f"Mode Rutin {coins}: {note or 'hasil simulasi pulih, uang asli jalan lagi'}.")
+            name = coins + (f" ({kind_name(self.edge, cheap)})" if len(rests) > 1 else "")
+            self.emit("auto", f"Mode Rutin {name}: {why or 'hasil simulasi pulih, uang asli jalan lagi'}.")
             if self.telegram is not None:
                 self.telegram.send(self.telegram.fmt_brake(
-                    coins, note, self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())))
-        self._braked = bool(note)
+                    name, why, self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())))
+
+    # ------------------------------------------------------------------ jual cepat
+    def _sell_scan(self, rs: RoundState, checks: list) -> tuple[dict[bool, str], dict[str, dict]]:
+        """Jual cepat (BOT_JUAL_UNTUNG), tiap detik: hitung berapa yang diterima bila lembar yang dipegang di ronde ini
+        dijual sekarang ke pembeli di app, dan jual begitu untung bersihnya mencapai targetnya. Tetap jalan saat rem,
+        batas rugi, atau target harian menahan pembelian baru.
+        -> (keterangan posisi di uang asli (True) / simulasi (False), order book yang sudah dibaca per sisi)."""
+        from .autotrade import floor_shares, sale_value
+
+        trader, notes, books = self.trader, {}, {}
+        assert trader is not None
+        held = {(real, bet["id"]): bet for real, ledger in ((True, self.ledger), (False, self.sim_ledger))
+                if not real or self._live_allowed()
+                for bet in ledger.held(rs.start, self.asset, self.cfg.round_seconds) if sale_goal(bet) > 0}
+        self._sales = {key: self._sales.get(key, {}) for key in held}
+        rm = trader.market_for_round(rs.start, rs.end) if held else None
+        for (real, bet_id), bet in held.items():
+            side, goal, sale = bet["sisi"], sale_goal(bet), self._sales[real, bet_id]
+            left = rs.end - self.clock.now()
+            name = f"memegang {'▲' if side == NAIK else '▼'} {side}"
+            token = rm.tokens.get(side) if rm is not None else None
+            if real and (bet.get("order_jual") or any(item[0] == bet_id for item in checks)):
+                notes[real] = f"{name}: menunggu order {'jual' if bet.get('order_jual') else 'beli'} terisi"
+                continue
+            if rm is None or token is None or sale.get("stop") or (left < self.edge.sell_end and "order" not in sale):
+                notes[real] = f"{name}: {sale.get('stop') or 'ditahan sampai ronde selesai'}"
+                continue
+            shares = self._sale_shares(bet, sale, token) if real else floor_shares(shares_of(bet))
+            if shares is None:           # sudah dijual sendiri lewat app
+                continue
+            if side not in books:
+                books[side] = trader.api.order_book(rm.vendor, rm.market_id, token)
+            value, _ = sale_value(books[side], shares, rm.fee_rate_bps)
+            gain = value / bet["jumlah"] - 1 if value is not None else None
+            notes[real] = (f"{name}: {'belum ada pembeli' if gain is None else f'sekarang {gain:+.1%}'}, dijual begitu "
+                           f"≥ +{goal * 100:g}%")
+            enough = gain is not None and gain >= goal - 1e-9
+            # Pergerakan 2 sen setelah harganya dilihat masih diterima, tetapi untungnya tidak pernah kurang dari
+            # separuh targetnya.
+            floor = max(bet["jumlah"] * (1 + goal / 2), (value or 0.0) - self.edge.sell_slip * shares)
+            if not real:
+                self._sell_sim(bet, sale, value, floor, enough)
+            elif enough and time.time() >= sale.get("next", 0.0):
+                self._sell_real(rs, bet, sale, shares, floor, books[side], left, checks)
+        return notes, books
+
+    def _sale_shares(self, bet: dict, sale: dict, token: str) -> float | None:
+        """Lembar yang dijual: yang tercatat di pembelian ini, paling banyak yang ada di wallet. Lembar lain di wallet
+        (mis. dibeli sendiri lewat app di market yang sama) tidak ikut dijual. None: pengguna sudah menjualnya sendiri
+        lewat app, dan taruhannya baru saja dicatat terjual."""
+        from .autotrade import floor_shares
+
+        trader, own = self.trader, shares_of(bet)
+        assert trader is not None
+        if time.time() >= sale.get("read", 0.0):
+            held = trader.held_shares(token)
+            if held is not None and held >= own * 0.5:
+                sale["held"] = held
+            elif held is not None and self._sold_by_hand(bet):
+                return None
+            # Belum terlihat di wallet: pembeliannya baru saja, API-nya menyusul beberapa detik kemudian.
+            sale["read"] = time.time() + (HELD_EVERY if "held" in sale else 3.0)
+        return floor_shares(min(own, sale.get("held", own)))
+
+    def _fee_bps(self, start: int) -> float | None:
+        """Tarif biaya market ronde itu (None = belum dikenal, mis. baru di-restart: dianggap 2%)."""
+        rm = self.trader.markets.get(start) if self.trader is not None else None
+        return rm.fee_rate_bps if rm is not None else None
+
+    def _sold_by_hand(self, bet: dict) -> bool:
+        """Lembarnya tidak ada lagi di wallet: dijual sendiri lewat app? Bila ada order jualnya, catat terjual."""
+        from .autotrade import floor_shares, net_proceeds
+
+        trader, shares = self.trader, floor_shares(shares_of(bet))
+        assert trader is not None
+        status = trader.find_sale(bet["sisi"], shares, bet["ronde_mulai_epoch"], bet["waktu"])
+        if status is None or not status["usdt"] or not status["shares"]:
+            return False
+        got = net_proceeds(status["usdt"], status["shares"], status["usdt"], self._fee_bps(bet["ronde_mulai_epoch"]))
+        self._sold(bet, got, real=True, order_id=str(status.get("order_id") or "") or None, by_hand=True)
+        return True
+
+    def _sell_sim(self, bet: dict, sale: dict, value: float | None, floor: float, enough: bool) -> None:
+        """Simulasi: terisi di harga ``SIM_FILL`` detik setelah diputuskan (jeda order asli), bila masih di atas batas."""
+        now = self.clock.now()
+        order = sale.get("order")
+        if order is not None:
+            if now - order[0] >= SIM_FILL:
+                del sale["order"]
+                if value is not None and value >= order[1]:
+                    self._sold(bet, value, real=False)
+                else:
+                    sale["next"] = now + 2.0
+        elif enough and now >= bet["waktu"] + SIM_HOLD and now >= sale.get("next", 0.0):
+            sale["order"] = (now, floor)
+
+    def _sell_real(self, rs: RoundState, bet: dict, sale: dict, shares: float, floor: float, raw_book: dict,
+                   left: float, checks: list) -> None:
+        """Kirim order jual uang asli. Id ordernya disimpan di buku taruhan, supaya bot yang di-restart di tengah
+        penjualan tidak menjual dua kali atau menilai taruhannya dari harga akhir ronde."""
+        trader, side = self.trader, bet["sisi"]
+        assert trader is not None
+        since = self.clock.now() - 5
+        result = trader.sell(side, shares, floor, rs.start, rs.end, raw_book,
+                             before_send=lambda: self.ledger.mark_sale(bet["id"], SELLING))
+        sent, now = result["status"] in ("TERKIRIM", "TIDAK JELAS"), time.time()
+        self.ledger.mark_sale(bet["id"], str(result.get("order_id") or SELLING) if sent else None)
+        if sent:
+            info = {"sale": True, "side": side, "start": rs.start, "end": rs.end, "left": left, "since": since,
+                    "shares": result["shares"], "held": sale.get("held", shares), "expected": result["expected"],
+                    "quote_price": result["price"], "worst_price": (result["worst"] or 0.0) / result["shares"],
+                    "limit": floor / result["shares"], "slippage_bps": result["slippage_bps"],
+                    "try": sale.get("tries", 0) + 1, "note": result.get("note")}
+            checks.append([bet["id"], result.get("order_id"), now + SALE_WAIT, now + ORDER_POLL, info])
+            self.emit("auto", f"🤖 ORDER JUAL {self.label} {side}, dibeli ${bet['jumlah']:,.2f}: {result['reason']}.",
+                      result=result)
+        elif result["status"] == "GAGAL":
+            self._sale_failed(bet, result["reason"], result["too_small"])
+
+    def _sale_failed(self, bet: dict, reason: str, too_small: bool = False) -> None:
+        """Order jual ditolak / tidak terisi (lembarnya masih ada): dicoba lagi, paling banyak ``SALE_TRIES`` kali.
+        Jumlahnya terlalu kecil untuk Binance: percuma diulang, ditahan sampai ronde selesai."""
+        sale = self._sales.setdefault((True, bet["id"]), {})
+        sale["tries"], sale["next"] = sale.get("tries", 0) + 1, time.time() + 2.0
+        sale["read"] = 0.0               # mungkin sudah dijual sendiri lewat app: baca lagi isi wallet
+        final = too_small or sale["tries"] >= SALE_TRIES
+        if final:
+            sale["stop"] = ("terlalu kecil untuk dijual di Binance" if too_small else
+                            f"order jual gagal {sale['tries']}x") + ", ditahan sampai ronde selesai"
+        over = self.clock.now() >= bet_end(bet) - self.edge.sell_end
+        self.emit("warning", f"Order jual {self.label} #{bet['id']} {bet['sisi']} gagal: {reason}. "
+                             + ("Ditahan sampai ronde selesai." if final or over else "Dicoba lagi."))
+        if final and self.telegram is not None and time.time() - self._fail_told >= 3600:
+            self._fail_told = time.time()
+            self.telegram.send(self.telegram.fmt_fail(bet["sisi"], bet["ronde_mulai_epoch"], bet["jumlah"], reason,
+                                                      asset=self.asset, duration=self.cfg.round_seconds, sale=True))
+
+    def _check_sale(self, item: list, checks: list) -> None:
+        """Hasil satu order jual. Belum jelas setelah ``SALE_WAIT`` detik (jawaban Binance terputus, atau bot
+        di-restart): dicari di riwayat order, lalu dilihat apakah lembarnya masih ada di wallet."""
+        from .autotrade import AutoTradeError, net_proceeds
+
+        trader = self.trader
+        assert trader is not None
+        bet_id, order_id, deadline, _, info = item
+        bet, now = self.ledger.get(bet_id), time.time()
+        if bet is None or bet["status"] != OPEN:             # dihapus lewat dashboard
+            checks.remove(item)
+            return
+        late, start = now > deadline, bet["ronde_mulai_epoch"]
+        status, state = None, ""
+        try:
+            status = trader.order_status(str(order_id)) if order_id else None
+            if status is None and (late or not order_id):
+                status = trader.find_sale(bet["sisi"], info["shares"], start, info["since"])
+            state = status["state"] if status else ""
+            if late and not state:
+                state = self._sale_by_wallet(bet, info)
+        except AutoTradeError as exc:
+            trader.last_error = str(exc)
+        if state not in ("TERISI", "GAGAL"):
+            if now <= deadline + SALE_GIVE_UP:
+                item[3] = now + (10.0 if late else ORDER_POLL)
+                return
+            state = "TIDAK JELAS"
+        checks.remove(item)
+        usdt, shares = (status or {}).get("usdt"), (status or {}).get("shares")
+        got = info["expected"] or bet["jumlah"] * (1 + sale_goal(bet))
+        if state == "TERISI" and usdt and shares:
+            got = net_proceeds(usdt, shares, got * shares / info["shares"], self._fee_bps(start))
+        self._log_order(info, {**bet, "jumlah": round(got, 2)}, order_id, state, status)
+        if state == "TERISI":
+            self._sold(bet, got, real=True, order_id=str(order_id or (status or {}).get("order_id") or "") or None)
+            return
+        self.ledger.mark_sale(bet_id, None)
+        self._sale_failed(bet, "tidak terisi (harganya bergerak sebelum order sampai)" if state == "GAGAL" else
+                          "statusnya tidak jelas, cek riwayat order di app", too_small=False)
+        self._settle_late(start)
+
+    def _sale_by_wallet(self, bet: dict, info: dict) -> str:
+        """Order jualnya tidak ada di riwayat. Ronde masih berjalan: lihat apakah lembarnya masih di wallet. Ronde
+        sudah selesai: lembarnya bisa hilang karena diklaim, jadi pegangannya riwayat order (tidak ada = tidak
+        terjual)."""
+        trader, rm = self.trader, self.trader.markets.get(bet["ronde_mulai_epoch"]) if self.trader else None
+        token = rm.tokens.get(bet["sisi"]) if rm is not None else None
+        if trader is None or token is None or self.clock.now() >= info["end"]:
+            return "GAGAL"
+        held, before = trader.held_shares(token), info.get("held") or info["shares"]
+        return "" if held is None else "GAGAL" if held > before - info["shares"] * 0.5 else "TERISI"
+
+    def _sold(self, bet: dict, proceeds: float, real: bool, order_id: str | None = None,
+              by_hand: bool = False) -> None:
+        """Catat penjualan. Koin ini boleh dibeli lagi di waktu selesai yang sama (lihat ``_routine_shoot``)."""
+        ledger = self.ledger if real else self.sim_ledger
+        done, rs = ledger.sell_bet(bet["id"], proceeds, now=self.clock.now(), order_id=order_id), self.current
+        if done is None:
+            return
+        if rs is not None and rs.start == done["ronde_mulai_epoch"]:
+            rs.edge_done = rs.trial_done = False
+            rs.order_retries = 0
+        self.emit("bet", f"{'Taruhan' if real else '🧪 Simulasi'} {self.label} {done['sisi']} ${done['jumlah']:,.2f} -> "
+                         f"DIJUAL ${done['hasil_jual']:,.2f} ({'+' if done['pnl'] >= 0 else '-'}${abs(done['pnl']):,.2f}) "
+                         + ("lewat app." if by_hand else
+                            f"{done['waktu_jual'] - done['waktu']:.0f} detik setelah dibeli."), bet=done,
+                  ledger="nyata" if real else "simulasi")
+        if real and self.telegram is not None and not self.edge.routine_digest:
+            self.telegram.send(self.telegram.fmt_sell(
+                done, self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())))
+
+    def _resume_sales(self, checks: list) -> None:
+        """Bot mati saat order jual sedang dikirim: periksa lagi hasilnya (lihat ``_check_sale``)."""
+        from .autotrade import floor_shares
+
+        with self.ledger.lock:
+            bets = [dict(b) for b in self.ledger.bets if b["status"] == OPEN and b.get("order_jual")
+                    and (b.get("aset") or "BTC") == self.asset
+                    and int(b.get("durasi") or 300) == self.cfg.round_seconds]
+        for bet in bets:
+            info = {"sale": True, "side": bet["sisi"], "start": bet["ronde_mulai_epoch"], "end": bet_end(bet),
+                    "since": bet["waktu"], "shares": floor_shares(shares_of(bet)), "expected": None}
+            order_id = None if bet["order_jual"] == SELLING else bet["order_jual"]
+            checks.append([bet["id"], order_id, time.time() + SALE_WAIT, 0.0, info])
+
+    def _settle_late(self, start: int) -> None:
+        """Order jualnya ternyata tidak terisi: bila rondenya sudah dinilai, nilai taruhannya sekarang."""
+        with self.lock:
+            row = next((h for h in self.history if h["start"] == start), None)
+            waiting = any(rs is not None and rs.start == start for rs in (self.current, *self.pending))
+        if row is not None:
+            self._settle_bets(start, row["strike"], row["final"])
+        elif not waiting:
+            self._settle_old_bets(int(self.clock.now()))
 
     def _coin_bets(self, end: int, real: bool) -> list[dict]:
         """Taruhan koin ini (semua durasi) yang selesai di ``end``: harga akhirnya sama, jadi cukup satu. Market 1 jam
@@ -1220,20 +1492,28 @@ class BotEngine:
                 and (is_candle(self.cfg.round_seconds) or not is_candle(int(b.get("durasi") or 300)))]
 
     def _routine_shoot(self, rs: RoundState, view: EdgeView, verdict, ask: float, app: float, q: float,
-                       left: float, mode: str, ledger: Ledger, status: dict, checks: list, raw_book) -> None:
-        """Kirim satu taruhan Mode Rutin. Jumlahnya tetap: bila tidak cukup, dilewati, tidak dikecilkan."""
+                       left: float, mode: str, ledger: Ledger, status: dict, checks: list, raw_book,
+                       cheap: bool, done: str) -> None:
+        """Kirim satu taruhan Mode Rutin. Jumlahnya tetap: bila tidak cukup, dilewati, tidak dikecilkan. ``done``: nama
+        penanda di ``rs`` bahwa jalur ini (uang asli / simulasi) sudah membeli di ronde ini."""
         trader, e, st = self.trader, self.edge, ledger.settings
         assert trader is not None
         acc = ledger.summary(self.zone_offset_minutes, now=self.clock.now())
         stake = round(min(e.routine_stake, st.taruhan_maks), 2)
         reason, kind = "", "ukuran"
         taken = self._coin_bets(rs.end, mode == "nyata")
-        if any(b["ronde_mulai_epoch"] == rs.start for b in taken):      # mis. bot di-restart di tengah ronde
-            rs.edge_done, reason, kind = True, "sudah membeli di ronde ini", "batas"
-        elif taken:
-            names = ", ".join(sorted({tf_of(int(b.get("durasi") or 300)) for b in taken}))
+        kept = [b for b in taken if b["status"] != SOLD]
+        if any(b["ronde_mulai_epoch"] == rs.start for b in kept):       # mis. bot di-restart di tengah ronde
+            setattr(rs, done, True)
+            reason, kind = "sudah membeli di ronde ini", "batas"
+        elif kept:
+            names = ", ".join(sorted({tf_of(int(b.get("durasi") or 300)) for b in kept}))
             reason, kind = (f"{self.asset} sudah membeli di market {names} yang selesai di waktu yang sama "
                             "(harga akhirnya sama)"), "batas"
+        elif len(taken) >= e.routine_again:
+            reason, kind = f"{self.asset} sudah {len(taken)}x membeli & menjual di waktu selesai ini", "batas"
+        elif taken and self.clock.now() < max(b["waktu_jual"] or 0.0 for b in taken) + SALE_PAUSE:
+            reason, kind = "baru saja menjual, tunggu beberapa detik", "batas"
         elif st.batas_rugi_harian > 0 and acc["loss_room_today"] < stake:
             reason = (f"sisa batas rugi harian ${acc['loss_room_today']:,.2f} < taruhan ${stake:,.2f}: "
                       "berhenti beli sampai besok")
@@ -1269,7 +1549,7 @@ class BotEngine:
                               f"{left:.0f} dtk. {result['reason']}.", result=result, edge=status)
         if result["status"] == "DILEWATI":
             return
-        rs.edge_done = True
+        setattr(rs, done, True)
         if result["status"] == "GAGAL" or not result.get("shares"):
             self._routine_failed(view.side, rs.start, stake, result["reason"], mode)
             return
@@ -1277,7 +1557,7 @@ class BotEngine:
         row = self.routine.order(market_key(self.asset, self.cfg.round_seconds), rs.start, view.side, left,
                                  view.p_side, ask, app, q, "asli" if real else "simulasi", now, learn=not e.strong)
         bet = ledger.add_bet(rs.start, view.side, stake, result["shares"], now=now,
-                             source=("" if real else "simulasi-") + rule_source(e),
+                             source=("" if real else "simulasi-") + rule_source(e, cheap),
                              order_id=str(result.get("order_id") or "") or None, asset=self.asset,
                              duration=self.cfg.round_seconds)
         self.emit("bet", f"{'Taruhan' if real else '🧪 Simulasi'} rutin dicatat: {self.label} {view.side} "
@@ -1287,7 +1567,7 @@ class BotEngine:
                     "left": left, "price": view.price, "strike": view.strike, "stake": stake,
                     "quote_price": result.get("price"), "worst_price": result.get("worst_price"),
                     "limit": verdict.limit_price, "slippage_bps": result.get("slippage_bps"),
-                    "try": rs.order_retries + 1, "edge_scan": True, "tier": "rutin", "row": row,
+                    "try": rs.order_retries + 1, "edge_scan": True, "tier": "rutin", "cheap": cheap, "row": row,
                     "liquidity": result.get("liquidity"), "note": result.get("note"),
                     "best_ask": (result.get("book") or {}).get("best_ask")}
             wall = time.time()
@@ -1545,6 +1825,8 @@ class BotEngine:
     def _check_order(self, item: list, checks: list) -> None:
         bet_id, order_id, deadline = item[0], item[1], item[2]
         info = item[4] if len(item) > 4 else {}
+        if info.get("sale"):
+            return self._check_sale(item, checks)
         trader = self.trader
         tg = self.telegram
         bet = self.ledger.get(bet_id)
@@ -1564,7 +1846,9 @@ class BotEngine:
                                    bet["untuk_dimenangkan"], info.get("p"), info.get("edge"), info.get("left"),
                                    info.get("price"), info.get("strike"), balance=acc["balance"],
                                    today=acc["pnl_today"], asset=bet.get("aset", self.asset),
-                                   p_stress=info.get("p_stress"), summary=acc, kind=str(info.get("tier") or "")))
+                                   p_stress=info.get("p_stress"), summary=acc,
+                                   kind="murah" if info.get("cheap") else str(info.get("tier") or ""),
+                                   goal=sale_goal(bet)))
         elif status and status["state"] == "GAGAL":
             checks.remove(item)
             self.ledger.delete_bet(bet_id)
@@ -1695,6 +1979,7 @@ class BotEngine:
                                harga_terburuk=info.get("worst_price"), harga_batas=info.get("limit"),
                                slippage_bps=info.get("slippage_bps"), sisa_detik=info.get("left"),
                                percobaan=info.get("try") or 1, order_id=order_id, hasil=result,
+                               jenis="jual" if info.get("sale") else "murah" if info.get("cheap") else "",
                                likuiditas=info.get("liquidity"), ask_terbaik=info.get("best_ask"),
                                catatan=info.get("note"),
                                status_binance=(status or {}).get("raw_status"),
@@ -2115,6 +2400,13 @@ def small_stake(stake_min: float, available: float, loss_room: float | None,
 # Untung minimal untuk aset yang sedang dibatasi rekornya (taruhan minimal $2 tidak bisa untung $2).
 RECORD_MIN_PROFIT = 0.40
 ORDER_POLL = 1.5         # detik antar cek status order (gagal cepat diketahui -> cepat dicoba ulang)
+SETUP_RETRY = 20.0       # detik antar percobaan menyambung ke API prediksi
+# Jual cepat: hasil order jual belum jelas setelah SALE_WAIT detik -> lihat riwayat order & wallet, sampai SALE_GIVE_UP.
+SALE_WAIT, SALE_GIVE_UP = 20.0, 600.0
+SALE_TRIES = 10          # order jual yang gagal diulang paling banyak segini per taruhan
+HELD_EVERY = 20.0        # detik antar membaca lembar yang ada di wallet selama memegang posisi
+SALE_PAUSE = 3.0         # detik setelah menjual sebelum koin yang sama boleh dibeli lagi
+SIM_FILL, SIM_HOLD = 1.8, 4.0    # simulasi: jeda order jual sampai terisi; detik sejak beli sampai boleh menjual
 RETRY_SHRINK = 0.6       # percobaan ulang setelah FAILED: 60% dari jumlah sebelumnya
 
 

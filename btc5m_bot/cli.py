@@ -446,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "order-cek":
         import os
 
-        from .orderlog import analyze, format_analysis
+        from .orderlog import analyze, format_analysis, is_sale
 
         if not os.path.exists(args.file):
             print(f"File {args.file} belum ada: belum ada order uang asli yang tercatat.")
@@ -460,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
             since = time.time() - args.jam * 3600
             rows = [r for r in rows if _order_time(r) >= since]
             print(f"(hanya order {args.jam:g} jam terakhir)")
-        failed = [r for r in rows if r.get("hasil") == "GAGAL"][-8:][::-1]
+        failed = [r for r in rows if r.get("hasil") == "GAGAL" and not is_sale(r)][-8:][::-1]
         print(format_analysis(analyze(rows), recent=failed))
         return 0
 
@@ -610,7 +610,7 @@ def _routine(args: argparse.Namespace, zone) -> int:
     from .assets import CRYPTO
     from .edge import EdgeSettings
     from .rounds import DURATIONS
-    from .routine import (BRAKE_WINDOW, FILE, RoutineBook, brake, format_routine, is_routine, is_rule, market_key,
+    from .routine import (BRAKE_WINDOW, FILE, RoutineBook, brakes, format_routine, is_routine, is_rule, market_key,
                           routine_report, split_key)
     from .simlog import read_real_bets, read_sim_bets
     from .status import _clock
@@ -632,7 +632,7 @@ def _routine(args: argparse.Namespace, zone) -> int:
                    and market_key(b["aset"], int(b.get("durasi") or 300)) in live), key=lambda b: b["waktu"])
     delta = zone.utcoffset(None) if zone else None
     offset = int(delta.total_seconds() // 60) if delta is not None else None
-    print(format_routine(routine_report(book, real, sim, now, args.jam, s, live, brake(last)),
+    print(format_routine(routine_report(book, real, sim, now, args.jam, s, live, brakes(last, s)),
                          _clock(now, offset, "%d-%m %H:%M")))
     return 0
 
@@ -973,9 +973,12 @@ def _telegram_tes(args: argparse.Namespace, zone) -> int:
            "untuk_dimenangkan": 25.17, "pnl": 5.68, "target": 60007.68, "harga_akhir": 60054.69}
     loss = {"status": "KALAH", "sisi": "TURUN", "ronde_mulai_epoch": now, "jumlah": 20.0,
             "untuk_dimenangkan": 26.0, "pnl": -20.0, "target": 60007.68, "harga_akhir": 60012.10}
+    sold = {"sisi": "NAIK", "ronde_mulai_epoch": now, "jumlah": 1.0, "hasil_jual": 1.11, "pnl": 0.11,
+            "waktu": now + 200.0, "waktu_jual": now + 231.0}
     samples = [
         tg.fmt_buy("NAIK", now, now + 300, 19.49, 25.17, 0.883, 0.093, 58, 60044.33, 60007.68,
                    summary=summary),
+        tg.fmt_sell(sold, summary),
         tg.fmt_result(win, summary),
         tg.fmt_result(loss, summary, cooldown_minutes=30),
     ]

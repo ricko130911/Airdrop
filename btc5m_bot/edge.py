@@ -24,7 +24,8 @@ bot MENAMBAH taruhan ukuran Kelly di sisi yang sama.
 
 "Mode Rutin" (``assess_routine``, BOT_RUTIN=ya) memakai taruhan kecil yang tetap di market kripto 5m/15m/1h. Aturan
 belinya (BOT_RUTIN_ATURAN): "kuat" = syarat 3 di atas dengan peluang model minimal 85%, atau "celah" = harga app cukup
-jauh di bawah peluang gabungan (model + harga app). Lihat routine.py.
+jauh di bawah peluang gabungan (model + harga app). Aturan "kuat" bisa ditambah "beli murah" (BOT_BELI_MURAH) dan
+"jual cepat" (BOT_JUAL_UNTUNG). Lihat routine.py.
 """
 
 from __future__ import annotations
@@ -37,6 +38,8 @@ TRUE_WORDS = ("1", "ya", "yes", "true", "on", "nyata")
 STRONG, BLEND = "kuat", "celah"            # aturan beli Mode Rutin (BOT_RUTIN_ATURAN)
 STRONG_PROB = 0.85                         # peluang model minimal aturan "kuat" bila BOT_RUTIN_PELUANG=0
 STRONG_READ = 0.80                         # aturan "kuat": harga app dibaca sejak peluang ini (untuk adu aturan)
+CHEAP = "murah50"                          # nama pendek "beli murah" di catatan (harga paling mahal 50¢)
+SELL_TOP = 0.99                            # jual cepat: harga jual tertinggi yang bisa diharapkan
 
 
 @dataclass
@@ -162,6 +165,22 @@ class EdgeSettings:
     # BOT_RUTIN_SERI dalam persen, 0 = tidak disaring. Hanya market 5 menit (lihat for_duration).
     routine_tie: float = 0.015
     routine_digest: bool = False           # Telegram: ringkasan tiap jam, bukan pesan tiap pembelian & hasil
+    # Jual cepat (BOT_JUAL_UNTUNG dalam persen, 0 = tunggu ronde selesai): taruhan Mode Rutin dijual begitu hasil
+    # bersihnya (setelah biaya jual) minimal segini di atas yang dibayar. Tidak pernah dijual rugi: di uji 3-25 Des
+    # menjual rugi lebih awal, dengan syarat apa pun, hasilnya lebih buruk daripada menunggu ronde selesai.
+    routine_sell: float = 0.0
+    routine_again: int = 2                 # paling banyak pembelian per koin per waktu selesai (lagi = setelah terjual)
+    sell_slip: float = 0.02                # order jual boleh terisi paling jauh segini di bawah harga yang dilihat
+    sell_end: float = 4.0                  # order jual tidak dikirim lagi bila sisa < ini (detik)
+    # Beli murah (BOT_BELI_MURAH=ya, hanya bersama aturan "kuat"): harga app 10-50 sen, padahal menurut model sisi itu
+    # sedang unggul dan peluangnya minimal cheap_edge di atas harga (biasanya sesaat setelah arah berbalik di Binance).
+    # Tidak dibeli di detik-detik terakhir: harganya butuh waktu untuk naik.
+    routine_cheap: bool = False
+    cheap_low: float = 0.10
+    cheap_high: float = 0.50
+    cheap_edge: float = 0.10
+    cheap_edge_max: float = 0.30           # lebih jauh dari ini: kemungkinan data tertinggal
+    cheap_end: float = 30.0
 
     @classmethod
     def from_env(cls) -> "EdgeSettings":
@@ -224,6 +243,8 @@ class EdgeSettings:
             routine_gap=min(0.2, max(0.01, num("BOT_RUTIN_SELISIH", d.routine_gap * 100) / 100)),
             routine_tie=min(0.5, max(0.0, num("BOT_RUTIN_SERI", d.routine_tie * 100) / 100)),
             routine_digest=(os.environ.get("BOT_RUTIN_TELEGRAM", "") or "semua").strip().lower() == "ringkas",
+            routine_sell=min(2.0, max(0.0, num("BOT_JUAL_UNTUNG", d.routine_sell * 100) / 100)),
+            routine_cheap=(os.environ.get("BOT_BELI_MURAH", "") or "").strip().lower() in TRUE_WORDS,
             **dict(zip(("routine_gain_min", "routine_gain_max"), _gain_range(os.environ.get("BOT_RUTIN_UNTUNG")))),
         )
 
@@ -244,6 +265,11 @@ class EdgeSettings:
         return self.routine_rule == STRONG
 
     @property
+    def cheap(self) -> bool:
+        """"Beli murah" dipakai di samping aturan "kuat"."""
+        return self.strong and self.routine_cheap
+
+    @property
     def strong_prob(self) -> float:
         """Peluang model minimal aturan "kuat"."""
         return self.routine_sure or STRONG_PROB
@@ -262,16 +288,25 @@ class EdgeSettings:
     def rule_text(self) -> str:
         """Syarat beli Mode Rutin dalam satu kalimat, lanjutan dari "beli $5 ..."."""
         if self.strong:
+            cheap = (f"; atau saat murah ({self.cheap_low * 100:.0f}–{self.cheap_high * 100:.0f}¢) padahal modelnya "
+                     f"sudah unggul: harga app ≥ {self.cheap_edge * 100:g} poin di bawah peluang model"
+                     if self.cheap else "")
             return (f"di {self.strong_start / 60:g} menit terakhir bila arahnya sudah kuat: peluang model ≥ "
                     f"{self.strong_prob * 100:g}%, harga app ≥ {self.min_edge * 100:g} poin di bawahnya, dan tetap "
-                    f"layak bila pasar {self.stress:g}x lebih liar")
+                    f"layak bila pasar {self.stress:g}x lebih liar{cheap}{self.sell_text}")
         gap = f"{self.routine_gap * 100:g} poin"
         tie = " · 5m: yang rawan seri dilewati" if self.routine_tie > 0 else ""
         if self.routine_sure > 0:
             return (f"hanya bila peluangnya ≥ {self.routine_sure * 100:g}% (model + harga app) dan harga app ≥ {gap} "
-                    f"di bawahnya · untung {self.gain_text} bila menang{tie}")
+                    f"di bawahnya · untung {self.gain_text} bila menang{tie}{self.sell_text}")
         return (f"begitu harga app ≥ {gap} di bawah peluang gabungan (model + harga app) · untung {self.gain_text} "
-                f"bila menang{tie}")
+                f"bila menang{tie}{self.sell_text}")
+
+    @property
+    def sell_text(self) -> str:
+        """Jual cepat, lanjutan dari ``rule_text`` ("" = menunggu ronde selesai)."""
+        return (f". Dijual begitu untung ≥ {self.routine_sell * 100:g}% bersih, tanpa menunggu ronde selesai"
+                if self.routine_sell > 0 else "")
 
     def wants_real(self, asset: str, market: str, group: str) -> bool:
         """BOT_EDGE_NYATA_ASET menyebut market ini: nama aset, market (mis. BTC-5m), grup, atau SEMUA."""
@@ -400,6 +435,13 @@ def with_fee(price: float, fee_bps: float | None = None) -> float:
     return min(price + 2 * rate / 10_000 * price * (1 - price), 0.999)
 
 
+def sell_net(price: float, fee_bps: float | None = None) -> float:
+    """Yang diterima per lembar bila dijual di ``price``: biayanya tarif x min(harga, 1 - harga), cocok dengan
+    penjualan asli di app (56¢, tarif 2%: diterima 55,1¢)."""
+    rate = 200.0 if fee_bps is None else max(fee_bps, 0.0)
+    return price - rate / 10_000 * min(price, 1 - price)
+
+
 def app_price(ask: float | None, bid: float | None, s: EdgeSettings) -> float | None:
     """Harga app = tengah antara penjual termurah dan pembeli tertinggi. None bila belum jelas: salah satunya
     tidak ada, atau jaraknya lebih dari ``routine_spread``."""
@@ -414,6 +456,8 @@ def precheck_routine(view: EdgeView, s: EdgeSettings) -> str | None:
         return "menunggu target resmi dari API"
     if not view.live_price:
         return "harga live WebSocket tidak tersedia"
+    if s.cheap:                       # beli murah: peluangnya boleh masih dekat 50%
+        return None
     if s.strong and view.p_side < min(s.strong_prob, STRONG_READ):
         return f"arah belum kuat: peluang model {view.p_side:.1%} < {s.strong_prob:.0%}"
     if view.p_side < s.routine_prob:
@@ -436,8 +480,38 @@ def assess_strong(view: EdgeView, ask: float | None, s: EdgeSettings, fee_bps: f
     base = assess(replace(view, p_stress=wild), ask, replace(s, min_prob=s.strong_prob, start_left=s.strong_start))
     if not base.ok or ask is None:
         return base
+    cost = with_fee(ask, fee_bps)
+    if s.routine_sell > 0 and cost * (1 + s.routine_sell) > sell_net(SELL_TOP, fee_bps):
+        return Assessment(False, f"harga app {ask:.0%} terlalu mahal: tidak bisa lagi dijual untung "
+                                 f"{s.routine_sell * 100:g}%", base.edge)
     why = f"harga app {ask:.0%}, peluang {view.p_side:.1%} (pasar {s.stress:g}x lebih liar: {wild:.1%})"
     return Assessment(True, why, base.edge, with_fee(ask + s.routine_slip, fee_bps))
+
+
+def assess_cheap(view: EdgeView, ask: float | None, s: EdgeSettings, fee_bps: float | None = None) -> Assessment:
+    """Mode Rutin, "beli murah": sisi yang menurut model sedang unggul, tetapi harganya di app masih ``cheap_low`` -
+    ``cheap_high`` dan minimal ``cheap_edge`` di bawah peluangnya. Tanpa uji stres: peluangnya memang masih dekat 50%,
+    dan yang dicari kenaikan harganya, bukan kepastian menang."""
+    base = assess(replace(view, p_stress=1.0), ask,
+                  replace(s, min_prob=0.5, min_edge=s.cheap_edge, max_edge=s.cheap_edge_max,
+                          start_left=s.strong_start, end_left=s.cheap_end))
+    if not base.ok or ask is None:
+        return base
+    if not s.cheap_low - 1e-9 <= ask <= s.cheap_high + 1e-9:
+        return Assessment(False, f"harga app {ask:.0%} bukan harga murah "
+                                 f"({s.cheap_low * 100:.0f}–{s.cheap_high * 100:.0f}¢)", base.edge)
+    return Assessment(True, f"murah: harga app {ask:.0%}, peluang {view.p_side:.1%}", base.edge,
+                      with_fee(ask + s.routine_slip, fee_bps))
+
+
+def assess_entries(view: EdgeView, ask: float | None, q: float | None, s: EdgeSettings,
+                   fee_bps: float | None = None, proven: float | None = None) -> tuple[bool, Assessment]:
+    """Semua cara beli Mode Rutin yang dipakai: aturan utamanya dulu, lalu "beli murah".
+    -> (dibeli sebagai "beli murah", penilaiannya)."""
+    main = assess_routine(view, ask, q, s, fee_bps, proven)
+    if main.ok or not s.cheap or view.p_side >= s.strong_prob:
+        return False, main
+    return True, assess_cheap(view, ask, s, fee_bps)
 
 
 def assess_routine(view: EdgeView, ask: float | None, q: float | None, s: EdgeSettings,

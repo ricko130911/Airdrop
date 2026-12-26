@@ -41,6 +41,7 @@ from .backtest import load_closes, simulate, summarize
 from .binance import BinanceRest
 from .config import Settings
 from .engine import BotEngine
+from .ledger import OPEN, result_key
 from .rounds import parse_durations
 from .simlog import sim_report
 
@@ -50,16 +51,13 @@ SIM_ROWS = 100                   # riwayat simulasi di dashboard (lengkapnya: bt
 
 def sim_brief(ledger) -> dict:
     """Ringkasan singkat pembukuan simulasi satu market (untuk tab & tabel dashboard)."""
-    wins = losses = 0
-    pnl = 0.0
+    out, pnl = {"wins": 0, "losses": 0}, 0.0
     with ledger.lock:
         for b in ledger.bets:
-            if b.get("status") == "MENANG":
-                wins += 1
-            elif b.get("status") == "KALAH":
-                losses += 1
-            pnl += float(b.get("pnl") or 0.0)
-    return {"wins": wins, "losses": losses, "pnl": round(pnl, 2)}
+            if b["status"] != OPEN:
+                out[result_key(b)] += 1
+                pnl += float(b.get("pnl") or 0.0)
+    return {**out, "pnl": round(pnl, 2)}
 
 
 def trial_brief(ledger) -> dict:

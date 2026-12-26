@@ -1,4 +1,4 @@
-"""Notifikasi Telegram KHUSUS order live uang asli: beli (terisi), menang/kalah, order gagal.
+"""Notifikasi Telegram KHUSUS order live uang asli: beli (terisi), terjual, menang/kalah, order gagal.
 
 Mode Rutin: satu pesan tiap pembelian yang terisi dan tiap hasilnya, atau satu ringkasan per jam
 (``fmt_routine``) bila BOT_RUTIN_TELEGRAM=ringkas. Order yang tidak terisi bukan pembelian: tidak dikabarkan.
@@ -253,9 +253,12 @@ class Telegram:
                 p_model: float | None = None, edge: float | None = None, left: float | None = None,
                 price: float | None = None, strike: float | None = None, simulated: bool = False,
                 balance: float | None = None, today: float | None = None, asset: str = "BTC",
-                p_stress: float | None = None, summary: dict | None = None, kind: str = "") -> str:
+                p_stress: float | None = None, summary: dict | None = None, kind: str = "",
+                goal: float = 0.0) -> str:
+        """``goal`` > 0: dijual otomatis begitu untung bersihnya segini (jual cepat)."""
         head = ("🧪 <b>SIMULASI BELI</b>" if simulated else "🔄 <b>BALIK ARAH</b>" if kind == "balik"
-                else "🎯 <b>BELI PASTI</b>" if kind == "pasti" else "🟢 <b>BELI</b>")
+                else "🎯 <b>BELI PASTI</b>" if kind == "pasti" else "🟢 <b>BELI MURAH</b>" if kind == "murah"
+                else "🟢 <b>BELI</b>")
         market = f"{_e(asset.upper())} {tf_label(round_end - round_start)}"
         asset = _e(asset.upper())
         lines = [f"{head} {self._arrow(side)} <b>{_e(side)}</b> · {market}", LINE,
@@ -263,10 +266,14 @@ class Telegram:
                  + (f" · sisa {left:.0f} dtk" if left is not None else ""),
                  f"💵 Taruhan    <code>{money(amount)}</code>",
                  f"🎯 Harga beli <code>{pct(amount / payout if payout else None)}</code>"
-                 + (f"  ({'peluang' if kind == 'rutin' else 'model'} {pct(p_model)}" + (f", uji stres {pct(p_stress)}" if p_stress is not None else "")
-                    + ")" if p_model is not None else "")]
+                 + (f"  ({'peluang' if kind in ('rutin', 'murah') else 'model'} {pct(p_model)}"
+                    + (f", uji stres {pct(p_stress)}" if p_stress is not None else "") + ")"
+                    if p_model is not None else "")]
         if edge is not None:
             lines.append(f"📈 Selisih    <code>{edge * 100:+.1f} poin</code>")
+        if goal > 0:
+            lines.append(f"⚡ Dijual otomatis begitu jadi <code>{money(amount * (1 + goal))}</code> "
+                         f"(<b>+{goal * 100:g}%</b>)")
         lines.append(f"🏆 Jika menang <code>{money(payout)}</code>  (<b>{money(payout - amount, True)}"
                      + (f" · {(payout / amount - 1) * 100:+.0f}%" if amount else "") + "</b>)")
         if price is not None and strike is not None:
@@ -333,6 +340,22 @@ class Telegram:
             lines += [LINE, "📋 <b>Ringkasan semua koin</b> (USD)", table]
         return self._head("\n".join(line for line in lines if line))
 
+    def fmt_sell(self, bet: dict, summary: dict | None) -> str:
+        """Lembar yang dibeli sudah dijual sebelum ronde selesai (``Ledger.sell_bet``)."""
+        side, start = str(bet.get("sisi")), int(bet.get("ronde_mulai_epoch") or 0)
+        duration, pnl = int(bet.get("durasi") or 300), float(bet.get("pnl") or 0.0)
+        amount, held = float(bet.get("jumlah") or 0.0), float(bet.get("waktu_jual") or 0.0) - float(bet.get("waktu") or 0.0)
+        lines = [f"💰 <b>TERJUAL</b> {self._arrow(side)} {_e(side)} · {_e(str(bet.get('aset') or 'BTC').upper())} "
+                 f"{tf_label(duration)}", LINE,
+                 f"🕐 Ronde <b>{self._round(start, start + duration)}</b>",
+                 f"💵 Dibeli <code>{money(amount)}</code> → dijual <code>{money(bet.get('hasil_jual'))}</code>"
+                 + (f" ({held:.0f} detik kemudian)" if held > 0 else ""),
+                 f"{'💰 Untung' if pnl >= 0 else '💸 Rugi'} <b>{money(pnl, True)}</b>"
+                 + (f" ({pnl / amount * 100:+.1f}%)" if amount else "")]
+        if summary:
+            lines += [LINE] + self._account(summary)
+        return self._head("\n".join(line for line in lines if line))
+
     def fmt_routine(self, bets: list[dict], failed: int, since: float, until: float, summary: dict) -> str:
         """Ringkasan taruhan uang asli Mode Rutin yang rondenya mulai dalam [since, until)."""
         done = [b for b in bets if b.get("pnl") is not None]
@@ -394,11 +417,13 @@ class Telegram:
         return self._head("\n".join(line for line in lines if line))
 
     def fmt_fail(self, side: str, round_start: int, amount: float, reason: str, asset: str = "BTC",
-                 duration: int = 300) -> str:
-        return self._head("\n".join([f"⚠️ <b>Order gagal</b> {self._arrow(side)} {_e(side)} · "
-                                     f"{_e(asset.upper())} {tf_label(duration)}", LINE,
+                 duration: int = 300, sale: bool = False) -> str:
+        """``sale``: yang gagal order jualnya; lembarnya masih dipegang."""
+        return self._head("\n".join([f"⚠️ <b>{'Order jual' if sale else 'Order'} gagal</b> {self._arrow(side)} {_e(side)} "
+                                     f"· {_e(asset.upper())} {tf_label(duration)}", LINE,
                                      f"🕐 Ronde <b>{self._round(round_start, round_start + duration)}</b>",
-                                     f"💵 Taruhan <code>{money(amount)}</code> (tidak terpakai)",
+                                     f"💵 Taruhan <code>{money(amount)}</code> "
+                                     + ("(ditahan sampai ronde selesai)" if sale else "(tidak terpakai)"),
                                      f"📝 {_e(reason)[:300]}"]))
 
     def fmt_start(self, mode: str, strategy: str, wallet: str, balance: float | None,
@@ -414,7 +439,7 @@ class Telegram:
                             f"{summary.get('losses', 0)} kalah · <b>{money(summary.get('pnl_today'), True)}</b>",
                       uptime_line(summary)]
             for b in (today_bets or [])[:8]:
-                icon = {"MENANG": "✅", "KALAH": "❌", "SERI": "⚖️"}.get(b.get("status"), "⏳")
+                icon = {"MENANG": "✅", "KALAH": "❌", "SERI": "⚖️", "DIJUAL": "💰"}.get(b.get("status"), "⏳")
                 pnl = b.get("pnl")
                 lines.append(f"{icon} {self._time(float(b.get('ronde_mulai_epoch') or 0))} "
                              f"{self._arrow(str(b.get('sisi')))} {_e(b.get('sisi'))} "
@@ -425,5 +450,5 @@ class Telegram:
             table = coin_table(summary)
             if table:
                 lines += ["📋 <b>Ringkasan semua koin</b> (USD)", table]
-        lines += [LINE, "Notifikasi: beli · menang · kalah · order gagal"]
+        lines += [LINE, "Notifikasi: beli · terjual · menang · kalah · order gagal"]
         return self._head("\n".join(line for line in lines if line))
