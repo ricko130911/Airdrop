@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from . import strategy as st, web
-from .feed import Asset, Binance
+from .feed import Asset, Binance, index_name
 from .kalshi import Kalshi, KalshiError, fee
 from .learner import NORMAL, Learner, Score, features
 from .model import (AVG, clamp, eff_seconds, fair_prob, logloss, logit,
@@ -102,8 +102,7 @@ class Engine:
             self.series[t] = s
             self.assets[t] = Asset(s["avg60"], s["coin"])
             if s["avg60"]:
-                name = "BRTI" if s["coin"] == "BTC" else s["coin"] + "USD_RTI"
-                self.index[name] = self.assets[t]
+                self.index[index_name(s["coin"])] = self.assets[t]
             self.scores[t] = Score(self.seeds.get("scores", {}).get(t))
             self.trained[t] = self.scores[t].n
             self.returns[t] = []
@@ -239,10 +238,10 @@ class Engine:
         return [m for m in list(self.markets.values())
                 if m.open_ts <= now < m.close_ts]
 
-    def on_index(self, name, ts, price, mean):
+    def on_index(self, name, *tick):
         """Harga resmi dari WebSocket."""
         if name in self.index:
-            self.index[name].on_index(ts, price, mean)
+            self.index[name].on_index(*tick)
 
     def book(self, ticker):
         """(kapan, Book) terbaru: WebSocket kalau sehat, kalau tidak REST."""
@@ -290,10 +289,17 @@ class Engine:
         list(self.pool.map(self._live_one, [m for _, m in due[:4]]))
 
     def _live_one(self, m):
+        a = self.assets[m.series]
+        before = a.sure
         try:
-            self.assets[m.series].on_live(self.api.live(m.event))
+            a.on_live(self.api.live(m.event))
         except NET as e:
             log.debug("TWAP %s gagal: %s", m.ticker, e)
+        if a.sure != before:
+            log.info("Harga resmi %s dari WebSocket %s (beda %.3f bp, geser %d)",
+                     self.series[m.series]["coin"], "cocok; dipakai" if a.sure
+                     else "tidak cocok lagi; kembali ke REST", a.off * 1e4,
+                     a.shift)
 
     def do_markets(self):
         """Cari pasar baru, lengkapi target, ambil hasil."""
@@ -374,8 +380,12 @@ class Engine:
         spot, twap = a.spot(now), a.twap60(now)
         at, book = self.book(m.ticker)
         fresh = book is not None and now - at < 5
+        # Yang ditampilkan harga resmi apa adanya; yang dihitung (`spot`) sudah
+        # memperkirakan geraknya sejak itu.
+        exact = a.direct(now)
         row = {"coin": info["coin"], "name": m.name, "close": m.close_ts,
-               "strike": m.strike, "digits": m.digits, "spot": spot,
+               "strike": m.strike, "digits": m.digits,
+               "spot": a.index[1] if exact else spot, "exact": exact,
                "twap": twap, "avg60": a.avg60,
                "up": book.yes_asks[0][0] if fresh and book.yes_asks else None,
                "down": book.no_asks[0][0] if fresh and book.no_asks else None,
@@ -386,18 +396,20 @@ class Engine:
         lean = book.lean if fresh else None
         if lean is None or not (m.strike and spot and sigma):
             return
-        avg = None
-        if a.avg60 and left < AVG:
-            avg = a.mean(m.close_ts - AVG, now, now)
+        avg, rest = None, left
+        if a.avg60:  # hasilnya rata-rata detik ke-60 s.d. ke-1 sebelum tutup
+            rest = left - 1
+            if rest < AVG:
+                avg = a.mean(m.close_ts - 1 - AVG, now, now)
         g = self.group(m.series)
         brain = self.brains[g]
         calm = sigma / brain.scale  # volatilitas yang sudah dikoreksi pengalaman
-        model = clamp(fair_prob(spot, m.strike, calm, left, avg, a.avg60))
+        model = clamp(fair_prob(spot, m.strike, calm, rest, avg, a.avg60))
         mom, push = a.momentum(now), a.push(now)
         x = features(lean, model, mom, left, push)
         p, sd = brain.predict(x)
         self.guesses += 1
-        mean, move = outlook(spot, calm, left, avg, a.avg60)
+        mean, move = outlook(spot, calm, rest, avg, a.avg60)
         bets = {s: [round(w, 4), round(unit, 4)] for s, w, unit, _ in
                 st.options(book, p, sd, self.cfg, info["rate"])}
         row.update(

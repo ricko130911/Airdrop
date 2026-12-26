@@ -50,6 +50,9 @@ pernah ditampilkan, dicatat, atau dikirim; yang dikirim hanya tanda tangannya.
 
 Isi WebSocket terus dicocokkan dengan REST. Kalau belum cocok, putus, atau diam,
 bot memakai REST seperti tanpa key. Statusnya ada di pojok kanan atas website.
+Harga resmi mulai dipakai sekitar 1 menit setelah bot menyala, karena rata-rata
+60 detiknya harus terkumpul dulu untuk dicocokkan. Di tiap kartu tertulis **harga
+resmi** kalau sudah langsung dari Kalshi, atau **perkiraan** kalau belum.
 Matikan dengan `STREAM=0` di `.env`, lalu `kbot ulang`.
 
 ## Website
@@ -178,9 +181,9 @@ Jangan pakai uang yang tidak siap hilang.
 
 ## Belum teruji
 
-- WebSocket: diuji dengan server tiruan yang mengikuti dokumentasi Kalshi dan
-  memutar data pasar asli. Di server aslinya baru teruji sampai penolakan kunci
-  yang salah; `kbot kunci` menguji sisanya dengan kunci Anda.
+- WebSocket: order book-nya sudah terbukti cocok di server Kalshi asli. Harga
+  resminya baru diuji dengan server tiruan yang memutar data pasar asli;
+  `kbot cek` mencocokkannya dengan server asli.
 - Order uang asli: baru diuji dengan server tiruan.
 - Komoditas, indeks, forex: baru diuji dengan data tiruan, karena bursanya
   tutup saat bot dibuat (akhir pekan).

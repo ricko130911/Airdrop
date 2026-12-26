@@ -26,6 +26,11 @@ LEAD = {"BTC": (1.0, .44), "ETH": (1.0, .60), "SOL": (.77, .52),
         "HYPE": (.86, .33), "ZEC": (.97, .58), "NEAR": (.66, .25)}
 
 
+def index_name(coin):
+    """Nama harga resmi (CF Benchmarks) satu koin di WebSocket Kalshi."""
+    return "BRTI" if coin == "BTC" else coin + "USD_RTI"
+
+
 def unroll(avgs):
     """TWAP 60 detik per detik -> harga acuan per detik.
 
@@ -88,6 +93,7 @@ class Asset:
         self.means = {}      # detik -> TWAP persis
         self.gaps = deque(maxlen=120)  # resmi - Binance, 2 menit terakhir
         self.shift = 0       # selisih penomoran detik terhadap REST
+        self.off = None      # beda relatif terakhir terhadap TWAP REST
         self.sure = False    # sudah terbukti sama dengan TWAP REST
 
     # --- masukan ---
@@ -121,29 +127,34 @@ class Asset:
         """Harga Binance pada saat `ts`, atau None."""
         return next((p for at, p in reversed(self.quotes) if at <= ts), None)
 
-    def on_index(self, ts, price, mean=None):
+    def on_index(self, ts, price, each=False, mean=None):
         """Harga resmi dari WebSocket pada detik sumber `ts`.
 
-        mean: rata-rata 60 detik SEBELUM harga ini; hanya ada di kanal yang
-        datang sekali per detik, dan hanya kanal itu yang menentukan hasil.
+        each: dari kanal yang datang sekali per detik; hanya kanal itu yang
+        menentukan hasil pasar. mean: rata-rata 60 detik SEBELUM harga ini,
+        kalau sudah terkumpul penuh.
         """
         with self.lock:
             if self.index and ts - self.index[0] > 30:
                 self.gaps.clear()  # sempat putus: beda lama tak berlaku lagi
-            then = self._quote(ts)
+            then = self._quote(ts + self.shift)
             if not self.index or ts > self.index[0]:
                 self.index = (ts, price, then)
-            if mean is None:
+            if not each:
                 return
             sec = int(ts + 0.5) + self.shift
-            self.exact[sec], self.means[sec - 1] = price, mean
+            self.exact[sec] = price
+            if mean is not None:
+                self.means[sec - 1] = mean
             for d, keep in ((self.exact, 3600), (self.means, 120)):
                 if len(d) > keep + 60:
                     for k in sorted(d)[:60]:
                         del d[k]
             if not self.sure:
                 return
-            self.ref[sec], self.twap[sec - 1] = price, mean
+            self.ref[sec] = price
+            if mean is not None:
+                self.twap[sec - 1] = mean
             self._newest(sec)
             if then:
                 self.gaps.append(price - then)
@@ -154,22 +165,28 @@ class Asset:
         """Catat detik terbaru; TWAP-nya digeser satu langkah dari sebelumnya."""
         if sec >= self.last_ref:
             self.last_ref, old = sec, self.ref.get(sec - 60)
-            step = (self.ref[sec] - old) / 60 if old else 0.0
-            self.twap[sec] = self.twap[sec - 1] + step
+            if old and sec - 1 in self.twap:
+                step = (self.ref[sec] - old) / 60
+                self.twap[sec] = self.twap[sec - 1] + step
 
     def _match(self, twap):
         """Cocokkan TWAP WebSocket dengan TWAP REST, angka demi angka."""
-        found = []
-        for k in (0, -1, 1):
+        found = {}
+        for k in (0, -1, 1, -2, 2):
             d = [abs(v / twap[s + k] - 1) for s, v in self.means.items()
                  if s + k in twap]
             if len(d) >= 5:
-                found.append((statistics.median(d), abs(k), k))
-        if not found:
+                found[k] = statistics.median(d)
+        if 0 not in found:
             return
-        off, _, k = min(found)
-        self.sure = off < 2e-5
-        if k:  # Kalshi menomori detiknya berbeda: ikuti REST
+        k = min(found, key=found.get)
+        # Di detik yang benar bedanya 35 kali lebih kecil daripada di detik
+        # tetangganya. Kalau tidak setegas itu, nomornya jangan diubah.
+        if found[0] < 1e-7 or found[k] > 0.2 * found[0]:
+            k = 0
+        self.off = found[k]
+        self.sure = self.off < 2e-5
+        if self.sure and k:  # Kalshi menomori detiknya berbeda: ikuti REST
             self.shift += k
             self.exact = {s + k: v for s, v in self.exact.items()}
             self.means = {s + k: v for s, v in self.means.items()}
@@ -214,16 +231,18 @@ class Asset:
                 self.vol = v
 
     # --- keluaran ---
+    def direct(self, now):
+        """Harga resminya sedang datang langsung dan sudah terbukti benar."""
+        return self.sure and now - self.index[0] < 3
+
     def solid(self, now):
         """Harga WebSocket lengkap semenit terakhir: REST tak perlu sering."""
         with self.lock:
-            return bool(
-                self.sure and self.fast and now - self.index[0] < 3
-                and all(t in self.exact for t in range(int(now) - 62,
-                                                       int(now) - 2)))
+            return self.fast and self.direct(now) and all(
+                t in self.exact for t in range(int(now) - 62, int(now) - 2))
 
     def _spot(self, now):
-        if self.sure and now - self.index[0] < 3:
+        if self.direct(now):
             _, price, then = self.index
             if not then or self.basis is None or now - self.tick_at > 2:
                 return price
@@ -275,7 +294,7 @@ class Asset:
         with self.lock:
             if not self.avg60:
                 return self._spot(now)
-            if self.twap and now - self.last_ref <= 2.5:
+            if now - self.last_ref <= 2.5 and self.last_ref in self.twap:
                 return self.twap[self.last_ref]
             if now - self.last_ref > 90:
                 return None

@@ -15,13 +15,14 @@ from pathlib import Path
 import requests
 
 from . import config
-from .feed import Asset
+from .feed import LEAD, Asset, index_name
 from .kalshi import Kalshi, KalshiError, load_key
 from .stream import Stream
 
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 PEM = re.compile(r"BEGIN ([A-Z ]*PRIVATE KEY)[-–—]*(.*?)[-–—]+\s*END", re.S)
 END = re.compile(r"[-–—]\s*END [A-Z ]*KEY")
+PAUSE = 0.5  # detik antar pencocokan dengan REST
 WHY = {"NOT_FOUND": "Kalshi tidak mengenal Key ID ini (kunci demo tidak berlaku).",
        "SIGNATURE": "Key ID dan kunci privat ini bukan pasangannya.",
        "timestamp": "Jam VPS meleset. Jalankan: timedatectl set-ntp true"}
@@ -147,46 +148,84 @@ def insist(call, *args, tries=4):
             time.sleep(2)
 
 
-def probe(api, wait=20):
-    """Nyalakan WebSocket sebentar dan cocokkan isinya dengan REST."""
-    now, btc, books = time.time(), Asset(True, "BTC"), {}
-    for s in ("KXBTC15M", "KXETH15M", "KXSOL15M"):
-        books.update({m.ticker: m for m in insist(api.markets, s, "open", 20)[0]
-                      if m.open_ts <= now < m.close_ts})
-    if not books:
-        print("• WebSocket belum bisa diuji: tidak ada pasar yang buka")
-        return
-    print(f"  Menguji WebSocket, paling lama {wait} detik…", flush=True)
+def note(text=""):
+    """Satu baris yang terus diperbarui, hanya di layar sungguhan."""
+    if sys.stdout.isatty():
+        print(f"\r\033[K{text}", end="", flush=True)
+
+
+def probe(api, wait=20, more=90):
+    """Nyalakan WebSocket sebentar dan cocokkan isinya dengan REST.
+
+    wait: batas menguji buku order. more: batas menunggu harga resmi, yang baru
+    bisa dicocokkan setelah rata-rata 60 detiknya terkumpul.
+    """
+    def current(series):
+        now = time.time()
+        return [m for m in insist(api.markets, series, "open", 20)[0]
+                if m.open_ts <= now < m.close_ts]
+
+    btc = Asset(True, "BTC")
     ws = Stream(api, lambda name, *x: name == "BRTI" and btc.on_index(*x))
-    ws.want = frozenset(books)
-    ws.start()
-    event = next((m.event for t, m in books.items() if "BTC" in t), None)
-    end, turn = time.time() + wait, 0
-    while time.time() < end and not (ws.on and btc.sure):
-        time.sleep(0.4)
-        turn += 1
-        if "ditolak" in ws.state:
-            break
-        try:
-            if event and btc.means and turn % 8 == 0:
-                btc.on_live(api.live(event))
-            elif ws.alive:
-                asked = time.time()
-                for t, b in api.books(sorted(books)).items():
-                    ws.check(t, b, asked)
-        except (requests.RequestException, KalshiError):
-            time.sleep(1)
-    info, got = ws.info(), [x for b in ws.books.values() for x in b.score]
-    ws.stop.set()
-    if not got:
-        print(f"✗ WebSocket {ws.state}. Bot tetap jalan lewat REST.")
-        return
-    ms = "" if info["ms"] is None else f", kabar tiba {info['ms']} ms"
-    print(f"✓ WebSocket tersambung{ms}")
-    print(f"{'✓' if info['on'] else '✗'} Buku order cocok dengan REST: "
-          f"{sum(got)} dari {len(got)}")
-    print("✓ Harga resmi BTC sama persis dengan Kalshi" if btc.sure else
-          "• Harga resmi belum sempat dicocokkan; bot terus mencoba")
+    try:
+        books = sorted(m.ticker for s in ("KXBTC15M", "KXETH15M", "KXSOL15M")
+                       for m in current(s))
+        if not books:
+            print("• WebSocket belum bisa diuji: tidak ada pasar yang buka")
+            return
+        print(f"  Menguji WebSocket, paling lama {wait} detik…", flush=True)
+        ws.want = frozenset(books)
+        ws.start()
+        got, end = [], time.time() + wait
+        while time.time() < end and "ditolak" not in ws.state \
+                and not (ws.on and len(got) >= 10 * len(books)):
+            time.sleep(PAUSE)
+            try:
+                if ws.alive:
+                    asked = time.time()
+                    for t, b in api.books(books).items():
+                        ws.check(t, b, asked)
+            except (requests.RequestException, KalshiError):
+                time.sleep(1)
+            got = [x for b in list(ws.books.values()) for x in b.score]
+        if not got:
+            print(f"✗ WebSocket {ws.state}. Bot tetap jalan lewat REST.")
+            return
+        ms = ws.info()["ms"]
+        print("✓ WebSocket tersambung"
+              + ("" if ms is None else f", kabar tiba {ms} ms"))
+        print(f"{'✓' if sum(got) >= 0.8 * len(got) else '✗'} Buku order cocok "
+              f"dengan REST: {sum(got)} dari {len(got)}", flush=True)
+        began, m = time.time(), None
+        while not btc.sure and time.time() - began < (
+                more if ws.first else min(more, 10)):
+            note(f"  Harga resmi: terkumpul {min(60, ws.fill)} dari 60 detik…")
+            time.sleep(4 * PAUSE if btc.means else PAUSE)
+            try:
+                if not m or m.close_ts <= time.time():  # ronde bisa berganti
+                    m = next(iter(current("KXBTC15M")), None)
+                if m and btc.means:
+                    btc.on_live(api.live(m.event))
+            except (requests.RequestException, KalshiError):
+                pass
+        note()
+        if btc.sure:
+            print("✓ Harga resmi BTC sama persis dengan Kalshi")
+            lost = [c for c in LEAD if index_name(c) not in ws.first]
+            if lost:
+                print(f"! Belum ada harga resmi untuk {', '.join(lost)}")
+            return
+        print("✗ Harga resmi " + (
+            f"beda {btc.off * 1e4:.2f} bp dari REST" if btc.off is not None else
+            "tidak datang dari Kalshi" if not ws.first else
+            "belum sempat dicocokkan" if ws.fill >= 60 else
+            f"baru terkumpul {ws.fill} dari 60 detik"))
+        print("  Untuk itu bot tetap memakai cara lama.")
+    except KeyboardInterrupt:
+        note()
+        print("• Uji dilewati")
+    finally:
+        ws.stop.set()
 
 
 def main(cfg, env=config.BASE / ".env"):
@@ -223,8 +262,6 @@ def main(cfg, env=config.BASE / ".env"):
         probe(api)
     except (requests.RequestException, KalshiError, ValueError) as e:
         print(f"• Uji terhenti: {str(e)[:120]}")
-    except KeyboardInterrupt:
-        print("• Uji dilewati")
     if shutil.which("systemctl") and Path(
             "/etc/systemd/system/kbot.service").exists():
         subprocess.run(["systemctl", "restart", "kbot"], check=False)

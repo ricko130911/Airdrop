@@ -364,6 +364,38 @@ def test_no_fill_when_price_already_moved(make):
     assert len(e.db.q("SELECT * FROM trades")) == 1
 
 
+def test_last_minute_averages_the_same_seconds_as_kalshi(make):
+    """Hasil = rata-rata detik ke-60 sampai ke-1 sebelum tutup."""
+    e = make()
+    play(e, n=3)
+    a, m = e.assets["KXBTC15M"], e.markets["KXBTC15M-1"]
+    end = int(m.close_ts)
+    now = clock[0] = end - 0.5
+    a.on_tick(99.6, now)
+    a.basis, a.last_ref = 0.0, end - 1
+    e.books[m.ticker] = (now, e.api.book)
+    for spike, up in ((end - 61, False), (end - 60, True), (end - 1, True)):
+        a.ref = {t: 99.6 for t in range(end - 300, end)}
+        a.ref[spike] = 130.0  # satu detik ini cukup untuk melewati target
+        e.evaluate(m, now)
+        assert (e.rows[m.ticker]["model"] > 0.99) is up
+
+
+def test_dashboard_shows_the_official_price_as_it_is(make):
+    e = make()
+    play(e, n=3)
+    a, m, now = e.assets["KXBTC15M"], e.markets["KXBTC15M-1"], clock[0]
+    assert not e.rows[m.ticker]["exact"]
+    a.sure, a.index, a.basis = True, (now - 0.4, 100.05, 100.2), 0.0
+    seen = []
+    for binance in (100.2, 100.4):  # Binance bergerak, harga resmi belum
+        a.on_tick(binance, now)
+        e.evaluate(m, now)
+        seen.append(e.rows[m.ticker])
+    assert [r["spot"] for r in seen] == [100.05, 100.05] and seen[0]["exact"]
+    assert seen[1]["model"] > seen[0]["model"]
+
+
 def test_learns_every_minute_and_restores_brain(make):
     e = make()
     play(e, T0 + 100, 300)

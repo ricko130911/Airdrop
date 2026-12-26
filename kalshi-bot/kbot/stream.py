@@ -27,6 +27,7 @@ SOON, LATER = 2, 30  # detik menunggu sebelum meminta lagi yang ditolak
 BEHIND = 1           # REST boleh ketinggalan sekian detik
 PATIENT = 0.3        # detik menunggu kabar yang mungkin masih di jalan
 AGAIN = 5            # jeda awal antar permintaan salinan penuh (detik)
+EMPTY = 0.004        # jumlah di bawah ini = harga itu sudah kosong
 
 
 class Ladder:
@@ -89,7 +90,8 @@ class Stream:
         self.next = {}                 # nomor langganan -> urutan berikutnya
         self.asked = {}                # perintah yang belum dijawab
         self.hold = {}                 # kanal -> tunggu sampai
-        self.ticked = False            # harga resmi sudah pernah datang
+        self.first = {}                # harga resmi -> detik pertama datang
+        self.fill = 0                  # detik yang terkumpul di rata-ratanya
         self.orders = 0
         self.books.clear()
 
@@ -189,21 +191,25 @@ class Stream:
             b = self.books.get(msg["market_ticker"])
             if b:
                 with self.lock:
-                    b.yes, b.no = ({round(float(p), 4): float(q) for p, q in
-                                    msg.get(k) or ()} for k in
-                                   ("yes_dollars_fp", "no_dollars_fp"))
+                    b.yes, b.no = (
+                        {round(float(p), 4): float(q)
+                         for p, q in msg.get(k) or () if float(q) > EMPTY}
+                        for k in ("yes_dollars_fp", "no_dollars_fp"))
                     b.ok, b.redo, b.open = True, False, []
                     b.note(self.seen)
         elif kind == INDEX:
             tick, mean = json.loads(msg["data"]), msg["avg_60s_data"]
-            self.ticked = True
-            if self.on_index and mean["window_size"] >= 50:
-                self.on_index(msg["index_id"], float(tick["time"]) / 1000,
-                              float(tick["value"]), float(mean["value"]))
+            name, ts = msg["index_id"], float(tick["time"]) / 1000
+            # Rata-rata 60 detiknya bisa mulai dari kosong di sambungan baru.
+            self.fill = max(mean["window_size"],
+                            round(ts - self.first.setdefault(name, ts)))
+            if self.on_index:
+                self.on_index(name, ts, float(tick["value"]), True,
+                              float(mean["value"]) if self.fill >= 60 else None)
         elif kind == INDEX5:
             if self.on_index:
                 self.on_index(msg["index_id"], msg["source_ts_ms"] / 1000,
-                              float(msg["value_usd"]), None)
+                              float(msg["value_usd"]))
         else:
             self.answer(kind, sid, number, msg)
             return
@@ -217,11 +223,11 @@ class Stream:
         with self.lock:
             side = b.yes if msg["side"] == "yes" else b.no
             q = side.get(p, 0.0) + float(msg["delta_fp"])
-            if q > 0.004:
+            if q > EMPTY:
                 side[p] = q
             else:
                 side.pop(p, None)
-                if q < -0.004:  # mustahil: ada yang terlewat
+                if q < -EMPTY:  # mustahil: ada yang terlewat
                     b.ok = False
             b.note(self.seen)
         if "ts_ms" in msg:
@@ -281,7 +287,7 @@ class Stream:
             while not self.stop.is_set():
                 now = time.time()
                 quiet = now - self.seen
-                if quiet > (8 if self.ticked else 40) or any(
+                if quiet > (8 if self.first else 40) or any(
                         now - at > 10 for at, *_ in self.asked.values()):
                     log.info("WebSocket diam; menyambung ulang")
                     return

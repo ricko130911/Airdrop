@@ -71,7 +71,8 @@ class Server:
             return no(404, "path")
 
     async def client(self, ws):
-        c = {"ws": ws, "sid": {}, "seq": {}, "markets": set(), "last": 0}
+        c = {"ws": ws, "sid": {}, "seq": {}, "markets": set(), "last": 0,
+             "past": {}}
         self.clients.append(c)
         try:
             async for raw in ws:
@@ -147,7 +148,7 @@ class Server:
         async def go():
             book = self.books[t][side]
             q = book.get(price, 0) + delta
-            if q > 0:
+            if q > 0.004:
                 book[price] = q
             else:
                 book.pop(price, None)
@@ -161,22 +162,35 @@ class Server:
                          "ts_ms": int(time.time() * 1000) - 20}, lost=lost)
         self.run(go())
 
-    def tick(self, name, ts, price, mean, fast=False):
-        """Harga resmi. fast=True: kanal 5 kali per detik."""
+    def tick(self, name, ts, price, mean=None, fast=False):
+        """Harga resmi. fast=True: kanal 5 kali per detik.
+
+        Tanpa `mean`, jendela rata-ratanya mulai kosong di tiap sambungan.
+        """
         ch = "cfbenchmarks_value" + ("_5hz" if fast else "")
         ms = round(ts * 1000)
         raw = json.dumps({"type": "value", "id": name, "time": ms,
                           "value": str(price)})
         msg = {"index_id": name, "received_at": ms + 30, "data": raw}
-        msg |= ({"value_usd": f"{price:.8f}", "source_ts_ms": ms} if fast else
-                {"avg_60s_data": {"value": f"{mean:.8f}", "window_size": 60,
-                                  "window_start_ts_ms": ms - 60000,
-                                  "window_end_ts_exclusive": ms}})
+        if fast:
+            msg |= {"value_usd": f"{price:.8f}", "source_ts_ms": ms}
+
+        def average(c):
+            past = c["past"][name] = [
+                x for x in c["past"].get(name, []) if x[0] >= ts - 60]
+            own = [p for _, p in past] or [price]
+            size, value = ((60, mean) if mean is not None else
+                           (len(past), sum(own) / len(own)))
+            past.append((ts, price))
+            return {"value": f"{value:.8f}", "window_size": size,
+                    "window_start_ts_ms": ms - 60000,
+                    "window_end_ts_exclusive": ms}
 
         async def go():
             for c in self.clients:
                 if ch in c["sid"]:
-                    await self.say(c, c["sid"][ch], ch, msg)
+                    await self.say(c, c["sid"][ch], ch, msg if fast else
+                                   {**msg, "avg_60s_data": average(c)})
         self.run(go())
 
     def end(self, channel, code):

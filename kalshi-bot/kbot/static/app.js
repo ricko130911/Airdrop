@@ -15,8 +15,8 @@ function makeCard(r) {
   o.callT = el("span", "", "menunggu");
   o.call.append(el("i"), o.callT);
   top.append(el("div", "coin num", short(r.coin)), id, o.call);
-  const live = el("div", "live"); o.liveT = el("b", "", "–"); o.diff = el("span", "num");
-  live.append(o.liveT, o.diff);
+  const live = el("div", "live"), side = el("div"); o.liveT = el("b", "", "–"); o.src = el("small"); o.diff = el("span", "num");
+  side.append(o.src, o.diff); live.append(o.liveT, side);
   const two = el("div", "two");
   const cell = (label, key) => { const d = el("div"); o[key] = el("b", "", "–"); d.append(el("span", "", label), o[key]); two.append(d); };
   cell("Harga target", "target"); o.target.className = "gold"; cell(r.avg60 ? "TWAP 60 detik" : "Harga terakhir", "twapT");
@@ -59,6 +59,7 @@ function fillCard(o, r) {
   const ref = r.twap ?? r.spot, up = r.strike && ref != null ? ref >= r.strike : null;
   o.box.classList.toggle("u", up === true); o.box.classList.toggle("d", up === false);
   set(o.target, price(r.strike, r.digits));
+  set(o.src, !r.avg60 || r.spot == null ? "" : r.exact ? "harga resmi" : "perkiraan"); o.src.className = r.exact ? "sky" : "dim";
   flash(o, "up", r.up); flash(o, "down", r.down);
   const [c, t, k] = lead(r.bot);
   o.call.className = "call " + c; o.call.style.setProperty("--b", `var(${k})`); set(o.callT, t);

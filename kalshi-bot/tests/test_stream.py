@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -15,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from kalshi_ws import Server
 from kbot import config, kunci, stream, ui
-from kbot.feed import Asset
+from kbot.feed import LEAD, Asset, index_name
 from kbot.kalshi import Book, Kalshi, KalshiError, Market, load_key
 from kbot.stream import BOOK, Stream
 from test_bot import T0, clock, make, path, play, twap_points  # noqa: F401
@@ -93,6 +94,14 @@ def test_book_follows_every_change(net):
     until(lambda: same(ws, s, "A") and same(ws, s, "B"))
     assert ws.book("A")[1].top == (.43, .58)
     assert ws.info()["on"] and 15 < ws.info()["ms"] < 500
+
+
+def test_empty_levels_in_a_copy_are_not_prices(net):
+    s, link = net
+    s.books["A"]["no"][.60] = 1e-9  # dikirim sebagai "0.00"
+    ws = link()
+    until(lambda: ws.books.get("A") and ws.books["A"].ok)
+    assert ws.books["A"].tops[-1][1] == (.43, .59)
 
 
 def test_lost_message_is_noticed_and_repaired(net):
@@ -256,8 +265,8 @@ def test_strange_messages_are_survived(net):
     s.tick("BRTI", T0 + 1, 100.5, 100.25)
     s.tick("BRTI", T0 + 1.2, 100.6, 0, fast=True)
     until(lambda: len(seen) == 2)
-    assert seen == [("BRTI", T0 + 1, 100.5, 100.25),
-                    ("BRTI", T0 + 1.2, 100.6, None)]
+    assert seen == [("BRTI", T0 + 1, 100.5, True, 100.25),
+                    ("BRTI", T0 + 1.2, 100.6)]
     assert same(ws, s, "A") and actions(s) == [None]
 
 
@@ -265,7 +274,7 @@ def test_strange_messages_are_survived(net):
 def feed(a, xs, start, end, off=0.0):
     """Harga resmi detik demi detik, dengan rata-rata 60 detik sebelumnya."""
     for i in range(start, end):
-        a.on_index(T0 + i + off, xs[i], sum(xs[i - 60:i]) / 60)
+        a.on_index(T0 + i + off, xs[i], True, sum(xs[i - 60:i]) / 60)
 
 
 def test_official_price_is_used_once_it_matches_rest():
@@ -287,7 +296,7 @@ def test_official_price_is_used_once_it_matches_rest():
         sum(xs[931:975]) / 44, abs=1e-9)
 
 
-@pytest.mark.parametrize("off", [-1, 0, 1, .12])
+@pytest.mark.parametrize("off", [-2, -1, 0, 1, 2, .12])
 def test_seconds_are_numbered_like_rest(off):
     xs = path(1200)
     pts = twap_points(xs, T0)
@@ -304,6 +313,72 @@ def test_wrong_index_is_never_used():
     feed(a, [x * 1.0003 for x in xs], 895, 915)
     a.on_live(twap_points(xs, T0)[:912 - 59])
     assert not a.sure and a.ref[T0 + 911] != xs[911] * 1.0003
+    assert a.off > 2e-5 and a.shift == 0
+
+
+def test_flat_price_never_moves_the_seconds():
+    xs = [2.2316] * 1200
+    a = Asset(True, "NEAR")
+    for i in range(895, 915):  # dibulatkan 8 angka seperti dari Kalshi
+        a.on_index(T0 + i, xs[i], True, round(sum(xs[i - 60:i]) / 60, 8))
+    a.on_live(twap_points(xs, T0)[:912 - 59])
+    assert a.sure and a.shift == 0
+
+
+def test_seconds_only_move_on_clear_evidence():
+    """Rata-rata yang sedikit meleset tidak cukup untuk menggeser detik."""
+    xs = [1000 + i / 100 for i in range(1200)]  # naik 0,1 bp per detik
+    a = Asset(True, "XRP")
+    for i in range(895, 915):  # 0,06 detik lebih dekat ke detik sesudahnya
+        a.on_index(T0 + i, xs[i], True, sum(xs[i - 60:i]) / 60 + .0056)
+    a.on_live(twap_points(xs, T0)[:912 - 59])
+    assert a.sure and a.shift == 0 and a.ref[T0 + 911] == xs[911]
+
+
+def test_price_is_used_at_once_after_reconnecting():
+    """Rata-ratanya mungkin mulai dari kosong lagi, harganya tidak."""
+    xs = path(1200)
+    pts = twap_points(xs, T0)
+    a = Asset(True, "BNB")
+    feed(a, xs, 895, 960)
+    a.on_live(pts[:950 - 59])
+    assert a.sure
+    for i in range(964, 970):  # putus 4 detik
+        a.on_index(T0 + i, xs[i], True)
+    now = T0 + 969.3
+    assert a.direct(now) and a.spot(now) == xs[969] == a.ref[T0 + 969]
+    assert a.twap60(now) == pytest.approx(dict(pts)[T0 + 969], abs=0.1)
+    a.on_live(pts[:968 - 59])  # REST menutup lubangnya
+    assert a.sure and a.ref[T0 + 962] == pytest.approx(xs[962], abs=0.5)
+
+
+def test_average_that_starts_empty_waits_a_minute(net):
+    s, link = net
+    got = []
+    ws = link(lambda *x: got.append(x))
+    xs = path(200)
+
+    def ready():
+        until(lambda: s.clients and stream.INDEX in s.clients[0]["sid"])
+    ready()
+    for i in range(70):
+        s.tick("BRTI", T0 + i, xs[i])
+    until(lambda: len(got) == 70)
+    assert [x[2] for x in got] == xs[:70] and ws.fill >= 60
+    assert [x[4] for x in got[:60]] == [None] * 60
+    assert got[60][4] == pytest.approx(sum(xs[:60]) / 60)
+    assert got[69][4] == pytest.approx(sum(xs[9:69]) / 60)
+    s.hang_up()
+    until(lambda: not s.clients)
+    ready()
+    s.tick("BRTI", T0 + 80, xs[80])
+    until(lambda: len(got) == 71)
+    assert got[70][2:] == (xs[80], True, None)
+    # Ada detik yang hilang di sumbernya: setelah semenit tetap dipakai.
+    for i in [i for i in range(81, 145) if i % 9]:
+        s.tick("BRTI", T0 + i, xs[i])
+    until(lambda: got[-1][1] == T0 + 143)
+    assert got[-1][4] is not None and ws.fill == 63
 
 
 def test_binance_fills_in_between_official_prices():
@@ -321,7 +396,7 @@ def test_binance_fills_in_between_official_prices():
     assert a.spot(now) == pytest.approx(xs[959])
     a.on_tick(xs[959] - 5 + 0.4, now)  # Binance naik, resmi belum
     assert a.spot(now) == pytest.approx(xs[959] + 0.4)
-    a.on_index(T0 + 959.4, xs[959] - 1, None)  # kanal 5 kali per detik
+    a.on_index(T0 + 959.4, xs[959] - 1)  # kanal 5 kali per detik
     assert a.spot(now) == pytest.approx(xs[959] - 1 + .44 * 1 + .4)
     # WebSocket putus: kembali ke cara lama, lalu berhenti kalau basi.
     a.on_tick(xs[959] - 5, T0 + 965)
@@ -499,21 +574,46 @@ def test_probe_compares_with_rest_and_explains(net, monkeypatch, capsys):
     api.markets = lambda series, *_: ([m] if "BTC" in series else [], "")
     api.books = lambda ts: {t: rest(s, t) for t in ts}
     api.live = lambda event: twap_points(xs, T0)
+    monkeypatch.setattr(kunci, "PAUSE", 0.02)
+
+    def run(first, off=1.0, coins=("BRTI",), full=False):
+        """Uji sambungan selagi harga resmi datang mulai detik `first`."""
+        def ticks():
+            until(lambda: s.clients and stream.INDEX in s.clients[0]["sid"])
+            for i in range(first, 1000):
+                for name in coins:
+                    s.tick(name, T0 + i, xs[i] * off, sum(
+                        xs[i - 60:i]) / 60 if full else None)
+            while s.clients:  # order book tetap bergerak
+                s.change(t, "yes", .30, 5)
+                time.sleep(0.05)
+        old = threading.Thread(target=ticks, daemon=True)
+        old.start()
+        kunci.probe(api, wait=8, more=2)
+        old.join()
+        until(lambda: not s.clients)
+        return capsys.readouterr().out
     kunci.probe(api)
     assert "✗ WebSocket kunci ditolak" in capsys.readouterr().out
     s.public = api.key.public_key()
-
-    def ticks():
-        until(lambda: s.clients and stream.INDEX in s.clients[0]["sid"])
-        for i in range(980, 1000):
-            if s.clients:
-                s.tick("BRTI", T0 + i, xs[i], sum(xs[i - 60:i]) / 60)
-                time.sleep(0 if i < 985 else 0.4)
-    threading.Thread(target=ticks, daemon=True).start()
-    kunci.probe(api)
-    out = capsys.readouterr().out
-    assert "✓ WebSocket tersambung" in out and "✓ Buku order cocok" in out
+    out = run(980, full=True, coins=[index_name(c) for c in LEAD])
+    assert "✓ WebSocket tersambung" in out
+    assert "✓ Buku order cocok dengan REST: 10 dari 10" in out
+    assert "✓ Harga resmi BTC sama persis" in out and "!" not in out
+    out = run(900)  # rata-ratanya mulai dari kosong
     assert "✓ Harga resmi BTC sama persis" in out
+    assert "! Belum ada harga resmi untuk ETH, SOL" in out
+    assert "✗ Harga resmi baru terkumpul 19 dari 60" in run(980)
+    assert "✗ Harga resmi beda" in run(900, off=1.0003)
+    assert "✗ Harga resmi tidak datang" in run(1000)
+
+
+def test_probe_can_be_skipped_at_any_time(capsys):
+    """Ctrl+C hanya melewati uji; `kbot kunci` lanjut memuat ulang bot."""
+    def skip(*_):
+        raise KeyboardInterrupt
+    kunci.probe(SimpleNamespace(markets=skip))
+    assert "Uji dilewati" in capsys.readouterr().out
 
 
 def test_rejected_key_is_not_saved(tmp_path, monkeypatch):

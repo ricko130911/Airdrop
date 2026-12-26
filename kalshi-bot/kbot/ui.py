@@ -197,7 +197,10 @@ def render(cfg, db, now=None, cols=W):
     if lag is not None:
         speed = (f"WebSocket {ws['ms'] or 0} ms" if ws.get("on") else
                  f"REST: {ws['why']}" if ws else f"data {lag:.1f} dtk lalu")
-        out.append(box(paint("d", f" {v['series']} seri dipantau · {speed}"), w))
+        exact = [bool(r.get("exact")) for r in rows if r["avg60"] and r["spot"]]
+        if any(exact):
+            speed += f" · resmi {sum(exact)}/{len(exact)}"
+        out.append(box(paint("d", f" {v['series']} seri · {speed}"), w))
     out.append(paint("line", "╰" + "─" * (w - 2) + "╯"))
     return "\n".join(out)
 
