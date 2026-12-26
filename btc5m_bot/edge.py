@@ -134,8 +134,8 @@ class EdgeSettings:
     routine_mode: bool = False
     routine_stake: float = 5.0
     routine_start: float = 285.0           # mulai membeli saat sisa <= ini; for_duration memilih per durasi
-    routine_start_15m: float = 285.0       # 600 di uji hasilnya hampir sama, tetapi separuh pembeliannya jauh dari akhir
-    routine_start_1h: float = 600.0        # sepi: di 5 menit terakhir saja hanya ±1 pembelian per hari dan impas di uji
+    routine_start_15m: float = 285.0       # bila 600, separuh pembeliannya jauh dari akhir ronde
+    routine_start_1h: float = 600.0        # sepi: di 5 menit terakhir saja hanya ±1 pembelian per hari
     routine_end: float = 30.0              # berhenti membeli saat sisa < ini
     routine_prob: float = 0.55             # peluang model minimal: di bawah ini harga app tidak dibaca
     routine_sure: float = 0.0              # peluang gabungan minimal, BOT_RUTIN_PELUANG dalam persen (0 = bebas)

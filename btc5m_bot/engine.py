@@ -1211,7 +1211,7 @@ class BotEngine:
 
     def _coin_bets(self, end: int, real: bool) -> list[dict]:
         """Taruhan koin ini (semua durasi) yang selesai di ``end``: harga akhirnya sama, jadi cukup satu. Market 1 jam
-        membeli lebih awal; pembeliannya tidak menutup jatah 5m/15m, yang celahnya lebih terbukti."""
+        membeli lebih awal; pembeliannya tidak menutup jatah 5m/15m."""
         ledgers = [self.ledger] if real else [e.sim_ledger for e in self.peers if e.asset == self.asset]
         return [b for ledger in ledgers for b in ledger.bets_ending_at(end) if b.get("aset", "BTC") == self.asset
                 and (is_candle(self.cfg.round_seconds) or not is_candle(int(b.get("durasi") or 300)))]

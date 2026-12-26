@@ -14,6 +14,10 @@ hasilnya, dan menjaga:
      m = seberapa jauh ikut model saat berbeda dari app; s > 1 = favorit terlalu murah di app. Titik awalnya
      (``START``) dari 182 jam transaksi asli Predict.fun di blockchain (15-25 Des 2026), per market, dengan harga
      koin yang sama seperti yang dibaca bot (harga tengah order book, lihat binance.py).
+     KOREKSI 26 Des: ±15% ronde di data itu ternyata milik koin lain, jadi m terlalu besar (BNB 5m 0,59; yang
+     benar 0,31 ±0,08, dan 0,14-0,17 bila harga app-nya baru 2-5 detik). Di harga yang benar-benar tampil aturan
+     ini impas, belum terbukti untung (README, "Hasil uji"). ``START`` belum diganti: dengan bobot yang benar bot
+     hampir tidak pernah membeli, jadi itu keputusan pemilik bot.
   2. BELAJAR DARI SEMUA RONDE. Di sisa waktu tertentu (``MARKS``) model, harga app dan hasil akhirnya dicatat
      di ``data/peluang.csv``, dibeli atau tidak. Tiap jam bobot tiap market dihitung ulang dari catatannya; data
      lama pelan-pelan dilupakan. Bila celahnya menutup, bot berhenti membeli sendiri; bila celah baru muncul
@@ -52,8 +56,9 @@ TIE = "SERI"                             # harga akhir = target: kedua sisi diba
 MARKS = (540.0, 360.0, 240.0, 180.0, 120.0, 60.0)      # sisa detik saat ronde dicatat untuk belajar
 MARK_LATE = 10.0                         # paling lambat segini setelahnya
 NOTE_WEIGHT = 0.6                        # catatan di ronde yang sama saling terkait: tidak dihitung penuh
-# Bobot awal (a, m, s) per market. Yang tidak disebut: harga app dianggap sudah pas. BNB 1h sepi; 203 rondenya
-# (15-25 Des) memberi m 0,41 ±0,44 dan s 1,65 ±0,26, jadi titik awalnya dibiarkan di sisi yang hati-hati.
+# Bobot awal (a, m, s) per market; m-nya terlalu besar (lihat KOREKSI di atas). Yang tidak disebut: harga app
+# dianggap sudah pas. BNB 1h sepi; 203 rondenya (15-25 Des) memberi m 0,41 ±0,44 dan s 1,65 ±0,26, jadi titik
+# awalnya dibiarkan di sisi yang hati-hati.
 FAIR = (0.0, 0.0, 1.0)
 START = {"BNB": (0.0, 0.59, 1.12), "BNB 15m": (0.0, 0.45, 1.40), "BNB 1h": (0.0, 0.45, 1.20),
          "ETH": (0.0, 0.05, 1.05), "ETH 15m": (0.0, 0.20, 1.05), "ETH 1h": (0.0, 0.10, 1.0)}

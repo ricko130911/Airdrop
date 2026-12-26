@@ -343,9 +343,9 @@ PYMIG
   echo "Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-)"
 fi
 # Sekali saja (permintaan pemilik 25 Des malam: bot yang lebih pintar dan menguntungkan). Aturan Mode Rutin kini
-# memakai "peluang gabungan" (model + harga app), dan uang asli pindah ke BNB 5 menit: di 182 jam harga app asli
-# hanya market itu yang terbukti punya celah; aturan sebelumnya di BTC & ETH impas atau rugi. Nilai BOT_RUTIN_*
-# yang sudah diatur tetap dipakai, dan uang asli atau simulasi tetap mengikuti BOT_EDGE_NYATA.
+# memakai "peluang gabungan" (model + harga app), dan uang asli pindah ke BNB 5 menit: di uji saat itu hanya
+# market itu yang untung (ternyata salah hitung, lihat README "Hasil uji"). Nilai BOT_RUTIN_* yang sudah diatur tetap
+# dipakai, dan uang asli atau simulasi tetap mengikuti BOT_EDGE_NYATA.
 if ! grep -q '^BOT_MIGRASI_CELAH=' "$ENV_FILE"; then
   OLD_LIVE="$(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2- || true)"
   if grep -q '^BOT_RUTIN=ya' "$ENV_FILE"; then
@@ -365,8 +365,8 @@ if ! grep -q '^BOT_RUTIN_PELUANG=' "$ENV_FILE"; then
 fi
 # Sekali saja (permintaan pemilik 25 Des tengah malam: "saya mau aturan lama saja", dan BNB 15 menit ikut uang asli
 # seperti di simulasi). Setelah beberapa jam dengan peluang minimal 90%, Mode Rutin kembali ke selisih harga 5 poin
-# dan untung mulai 20%: jauh lebih sering membeli, lebih sering kalah, untung totalnya di uji paling besar. Taruhan,
-# batas rugi harian, dan uang asli atau simulasi (BOT_EDGE_NYATA) tidak berubah.
+# dan untung mulai 20%: jauh lebih sering membeli dan lebih sering kalah. Taruhan, batas rugi harian, dan uang asli
+# atau simulasi (BOT_EDGE_NYATA) tidak berubah.
 if ! grep -q '^BOT_MIGRASI_SERING=' "$ENV_FILE"; then
   if grep -q '^BOT_RUTIN=ya' "$ENV_FILE"; then
     sed -i -e 's/^BOT_RUTIN_PELUANG=.*/BOT_RUTIN_PELUANG=0/' \
