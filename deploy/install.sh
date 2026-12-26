@@ -407,7 +407,7 @@ if ! grep -q '^BOT_RUTIN_SERI=' "$ENV_FILE"; then
   sed -i -e '/^#   3\. untung bila menang di antara BOT_RUTIN_UNTUNG/a\# Market 5 menit: dilewati bila perkiraan rugi karena seri minimal BOT_RUTIN_SERI persen dari taruhan (0 = tidak disaring).' \
          -e '/^BOT_RUTIN_UNTUNG=/a\BOT_RUTIN_SERI=1.5' "$ENV_FILE"
   if grep -q '^BOT_RUTIN=ya' "$ENV_FILE"; then
-    echo "Penyaring seri dipasang: di BNB 5 menit, pembelian yang rawan seri dilewati."
+    echo "Penyaring seri dipasang: di BNB 5 menit, pembelian yang rawan seri dilewati (lebih jarang membeli, terutama saat BNB sepi)."
   fi
 fi
 chmod 600 "$ENV_FILE"

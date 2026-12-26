@@ -347,9 +347,12 @@ jadi kalah lebih sering daripada kalau hanya membeli saat hampir pasti, tetapi u
   | Turun terdalam dari puncaknya | $51 | $31 |
 
   Serinya separuh dan naik-turunnya lebih tenang, tetapi untung per harinya tidak bertambah: yang dilewati rata-rata
-  masih untung sedikit (selisihnya −$7 ±7 per hari, di uji silang malah +$21 ±14). Batas 2% menyisakan lebih banyak seri
-  (41) dengan untung yang sama, batas 1,25% menurunkan untungnya ($66). Di BNB 15m penyaring yang sama hanya mengurangi
-  pembelian (11 → 4 per hari) tanpa mengubah hasil, jadi tidak dipakai di sana. BTC dan ETH praktis tidak pernah seri.
+  masih untung sedikit (selisihnya −$7 ±7 per hari, di uji silang malah +$21 ±14). Makin sepi BNB makin banyak yang
+  dilewati: saat geraknya $0,18–0,22 per menit pembelian 5m turun 46%, di atas $0,30 turun 32%. Order asli cenderung lebih
+  dekat ke akhir ronde dan lebih mahal daripada di gladi, jadi yang dilewati bisa lebih banyak lagi. Batas 2% membeli
+  lebih sering (86 per hari, 41 seri) dengan untung yang sama, batas 1,25% menurunkan untungnya ($66). Di BNB 15m
+  penyaring yang sama hanya mengurangi pembelian (11 → 4 per hari) tanpa mengubah hasil, jadi tidak dipakai di sana. BTC
+  dan ETH praktis tidak pernah seri.
 - **Satu pembelian per koin per waktu selesai.** Ronde 5m dan 15m yang selesai bersamaan memakai harga akhir yang sama,
   jadi dua pembelian di sana sama saja dengan satu taruhan $10. Market 1 jam punya jatah sendiri: ia membeli lebih awal
   (sejak sisa 10 menit), dan bila jatahnya digabung, pembelian BNB 5m yang lebih terbukti jadi terhalang. Di gladi 10
