@@ -410,6 +410,22 @@ if ! grep -q '^BOT_RUTIN_SERI=' "$ENV_FILE"; then
     echo "Penyaring seri dipasang: di BNB 5 menit, pembelian yang rawan seri dilewati (lebih jarang membeli, terutama saat BNB sepi)."
   fi
 fi
+# Sekali saja (permintaan pemilik 26 Des: "yang bisa menguntungkan yang mana", lalu langsung memakai uang asli). Aturan
+# beli Mode Rutin menjadi "arah kuat", dan uang asli hanya di BTC 5 & 15 menit: satu-satunya yang terbukti untung di
+# uji 3-25 Des (README, "Hasil uji"). Menggantikan aturan selisih harga di BNB, yang ternyata impas. Order yang tidak
+# terisi dicoba lagi maksimal 3x (sebelumnya 2x), seperti di uji. Jumlah taruhan, batas rugi harian, Telegram, dan uang
+# asli atau simulasi (BOT_EDGE_NYATA) tidak berubah.
+if ! grep -q '^BOT_RUTIN_ATURAN=' "$ENV_FILE"; then
+  sed -i -e '/^# Taruhan TETAP (BOT_RUTIN_TARUHAN dolar), dibeli begitu/c\# Taruhan TETAP (BOT_RUTIN_TARUHAN dolar). Aturan belinya (BOT_RUTIN_ATURAN):\n# kuat = di 3 menit terakhir, bila peluang model minimal BOT_RUTIN_PELUANG persen (0 = 85), harga app minimal 3 poin\n#   di bawahnya, dan tetap layak bila pasar 1,5x lebih liar. Baris SELISIH, UNTUNG, dan SERI tidak dipakai.\n# celah = begitu tiga syarat ini terpenuhi (di uji hasilnya impas):' \
+         -e 's/^BOT_RUTIN_TARUHAN=/BOT_RUTIN_ATURAN=kuat\nBOT_RUTIN_TARUHAN=/' "$ENV_FILE"
+  grep -q '^BOT_RUTIN_ATURAN=' "$ENV_FILE" || echo "BOT_RUTIN_ATURAN=kuat" >> "$ENV_FILE"
+  if grep -q '^BOT_RUTIN=ya' "$ENV_FILE"; then
+    sed -i -e 's/^BOT_EDGE_NYATA_ASET=.*/BOT_EDGE_NYATA_ASET=BTC-5M,BTC-15M/' \
+           -e 's/^BOT_ORDER_ULANG=2[[:space:]]*$/BOT_ORDER_ULANG=3/' "$ENV_FILE"
+    echo "Aturan beli baru: arah kuat (peluang minimal 85%), di 3 menit terakhir."
+    echo "Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-), market lain di simulasi."
+  fi
+fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering
 # disalin/dibagikan untuk minta bantuan).

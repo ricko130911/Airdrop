@@ -1,35 +1,36 @@
 """Mode Rutin (BOT_RUTIN=ya): taruhan kecil yang tetap, mis. $5, di market kripto 5m/15m/1h.
 
-Aturan belinya di ``edge.assess_routine``: harga app + biaya minimal 5 poin di bawah PELUANG GABUNGAN dan untung
-20-150% bila menang. Di market 5 menit pembelian yang rawan seri dilewati. Harga murah (di bawah 53 sen) kebanyakan
-muncul sesaat setelah arah berbalik di Binance, saat harga app belum menyusul; menebak SEBELUM arahnya berbalik
-terbukti rugi di uji. Dengan BOT_RUTIN_PELUANG=90 bot hanya membeli saat peluangnya minimal 90% (lebih sering menang,
-jauh lebih jarang membeli). Paling banyak satu pembelian per koin per waktu selesai (5m/15m yang selesai bersamaan
-memakai harga akhir yang sama); market 1 jam punya jatah sendiri. Modul ini menghitung peluang itu, belajar dari
-hasilnya, dan menjaga:
+Dua aturan beli (BOT_RUTIN_ATURAN), keduanya di ``edge.assess_routine``. Paling banyak satu pembelian per koin per
+waktu selesai (5m/15m yang selesai bersamaan memakai harga akhir yang sama); market 1 jam punya jatah sendiri.
 
-  1. PELUANG GABUNGAN. Harga app adalah penebak terbaik, tetapi tidak di semua market sempurna. Di BNB 5m
-     favorit menang lebih sering daripada harganya, dan model masih menambah informasi:
+"kuat" (bawaan). Arahnya sudah kuat di menit-menit terakhir (peluang model minimal 85%), tetapi harga app masih minimal
+3 poin di bawahnya, dan tetap layak bila pasar 1,5x lebih liar. Ini syarat Edge scan yang dipakai bot sejak awal, tanpa
+Kelly dan tanpa jeda setelah kalah. Hasil ujinya: README, "Hasil uji".
+
+"celah" (dipakai 25-26 Des 2026): harga app + biaya minimal 5 poin di bawah PELUANG GABUNGAN dan untung 20-150% bila
+menang; di market 5 menit pembelian yang rawan seri dilewati. Terbukti IMPAS di harga yang benar-benar tampil, jadi
+tidak dipakai lagi untuk uang asli. Dengan BOT_RUTIN_PELUANG=90 hanya membeli saat peluang gabungannya minimal 90%.
+
+Modul ini menghitung peluang gabungan itu, belajar dari hasilnya, dan menjaga:
+
+  1. PELUANG GABUNGAN (aturan celah). Harga app adalah penebak terbaik, tetapi tidak di semua market sempurna:
          logit(q) = a + m * (logit(model) - logit(app)) + s * logit(app)
      m = seberapa jauh ikut model saat berbeda dari app; s > 1 = favorit terlalu murah di app. Titik awalnya
-     (``START``) dari 182 jam transaksi asli Predict.fun di blockchain (15-25 Des 2026), per market, dengan harga
-     koin yang sama seperti yang dibaca bot (harga tengah order book, lihat binance.py).
+     (``START``) dari 182 jam transaksi asli Predict.fun di blockchain (15-25 Des 2026), per market.
      KOREKSI 26 Des: ±15% ronde di data itu ternyata milik koin lain, jadi m terlalu besar (BNB 5m 0,59; yang
-     benar 0,31 ±0,08, dan 0,14-0,17 bila harga app-nya baru 2-5 detik). Di harga yang benar-benar tampil aturan
-     ini impas, belum terbukti untung (README, "Hasil uji"). ``START`` belum diganti: dengan bobot yang benar bot
-     hampir tidak pernah membeli, jadi itu keputusan pemilik bot.
+     benar 0,31 ±0,08, dan 0,14-0,17 bila harga app-nya baru 2-5 detik). ``START`` tidak diganti: dengan bobot yang
+     benar aturan ini hampir tidak pernah membeli.
   2. BELAJAR DARI SEMUA RONDE. Di sisa waktu tertentu (``MARKS``) model, harga app dan hasil akhirnya dicatat
      di ``data/peluang.csv``, dibeli atau tidak. Tiap jam bobot tiap market dihitung ulang dari catatannya; data
-     lama pelan-pelan dilupakan. Bila celahnya menutup, bot berhenti membeli sendiri; bila celah baru muncul
-     di market lain, market itu mulai membeli (uang asli tetap hanya market di BOT_EDGE_NYATA_ASET).
-  3. BELAJAR DARI PEMBELIAN SENDIRI. Bot memilih saat peluangnya terlihat paling bagus, dan di saat seperti itu
-     hitungannya bisa terlalu optimis. Geseran ini mulai sedikit di bawah hitungan lalu mengikuti pembelian
-     yang terisi; pembelian yang jadinya tidak menguntungkan ditahan.
-  4. REM. Bila hasil taruhan terakhir (semua market uang asli) jelas merugi, uang asli istirahat, aturan yang
-     sama lanjut di simulasi, dan uang asli jalan lagi sendiri setelah hasilnya pulih.
-  5. ADU ATURAN. Dicatat juga, tanpa uang, apa hasilnya bila aturannya lain (``RULES``: juga membeli yang rawan seri,
-     tanpa harga murah, selisih 7 poin, peluang minimal 88% atau 90%) atau tanpa belajar. Aturan selisih harga dan
-     aturan peluang minimal dicatat dengan namanya sendiri (``rule_key``), jadi saat diganti hasilnya tidak tercampur.
+     lama pelan-pelan dilupakan.
+  3. BELAJAR DARI PEMBELIAN SENDIRI (aturan celah). Bot memilih saat peluangnya terlihat paling bagus, dan di saat
+     seperti itu hitungannya bisa terlalu optimis. Geseran ini mulai sedikit di bawah hitungan lalu mengikuti
+     pembelian yang terisi; pembelian yang jadinya tidak menguntungkan ditahan.
+  4. REM (kedua aturan). Bila hasil taruhan terakhir (semua market uang asli) jelas merugi, uang asli istirahat, aturan
+     yang sama lanjut di simulasi, dan uang asli jalan lagi sendiri setelah hasilnya pulih.
+  5. ADU ATURAN. Dicatat juga, tanpa uang, apa hasilnya bila syaratnya lain (``RULES``): aturan kuat dengan peluang
+     minimal 80%, 85% atau 90%; aturan celah juga membeli yang rawan seri, tanpa harga murah, dst. Tiap aturan
+     dicatat dengan namanya sendiri (``rule_key``), jadi saat diganti hasilnya tidak tercampur.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 
-from .edge import EdgeSettings, EdgeView, assess_routine, with_fee
+from .edge import BLEND, STRONG, EdgeSettings, EdgeView, assess_routine, with_fee
 from .learning import HALF_LIFE, expit, fit, logit
 from .ledger import DRAW, OPEN, WIN
 from .rounds import DURATIONS, is_candle, tf_of
@@ -72,19 +73,31 @@ PENDING_MAX = 2 * 3600.0
 # Rem: 150 taruhan terakhir (maks 4 hari, minimal 60). Rugi sejauh 1,5 simpangan baku dari impas -> istirahat.
 BRAKE_WINDOW, BRAKE_LAST, BRAKE_MIN = 4 * 86400.0, 150, 60
 REST_Z, RESUME_Z = -1.5, -0.8
-# Adu aturan: kunci di kolom lolos -> (nama di laporan, syaratnya). Penyaring seri mengikuti aturan yang dipakai,
-# kecuali di "murah": aturan yang dipakai sampai 26 Des, juga membeli yang rawan seri.
-_SURE = {"routine_gap": 0.04, "routine_gain_min": 0.05, "routine_gain_max": 0.50, "routine_end": 45.0}
-_OFTEN = {"routine_sure": 0.0, "routine_gap": 0.05, "routine_gain_min": 0.20, "routine_gain_max": 1.50, "routine_end": 30.0}
-RULES = {"murah": ("tanpa saring", {**_OFTEN, "routine_tie": 0.0}),
+# Adu aturan: kunci di kolom lolos -> (nama di laporan, syaratnya); yang diadu hanya yang sejenis dengan aturan yang
+# dipakai (lihat ``rivals``). Penyaring seri mengikuti aturan yang dipakai, kecuali di "murah": aturan yang dipakai
+# sampai 26 Des, juga membeli yang rawan seri.
+_SURE = {"routine_rule": BLEND, "routine_gap": 0.04, "routine_gain_min": 0.05, "routine_gain_max": 0.50,
+         "routine_end": 45.0}
+_OFTEN = {"routine_rule": BLEND, "routine_sure": 0.0, "routine_gap": 0.05, "routine_gain_min": 0.20,
+          "routine_gain_max": 1.50, "routine_end": 30.0}
+RULES = {**{f"kuat{p}": (f"model ≥{p}%", {"routine_rule": STRONG, "routine_sure": p / 100}) for p in (80, 85, 90)},
+         "murah": ("tanpa saring", {**_OFTEN, "routine_tie": 0.0}),
          "celah": ("harga ≥53¢", {**_OFTEN, "routine_gain_max": 0.90}),
          "murah7": ("selisih ≥7", {**_OFTEN, "routine_gap": 0.07}),
          "pasti88": ("peluang ≥88%", {**_SURE, "routine_sure": 0.88}),
          "pasti90": ("peluang ≥90%", {**_SURE, "routine_sure": 0.90})}
 
 
+def rivals(s: EdgeSettings) -> dict[str, tuple[str, dict]]:
+    """Aturan di ``RULES`` yang sejenis dengan aturan yang dipakai."""
+    return {key: value for key, value in RULES.items() if value[1]["routine_rule"] == s.routine_rule}
+
+
 def rule_key(s: EdgeSettings) -> str:
-    """Nama pendek aturan yang dipakai: "celah" (selisih harga saja) atau mis. "pasti90" (peluang minimal 90%)."""
+    """Nama pendek aturan yang dipakai: "kuat85" (arah kuat, model minimal 85%), "celah" (selisih harga saja) atau
+    mis. "pasti90" (peluang gabungan minimal 90%)."""
+    if s.strong:
+        return f"kuat{s.strong_prob * 100:g}"
     return f"pasti{s.routine_sure * 100:g}" if s.routine_sure > 0 else "celah"
 
 
@@ -141,8 +154,9 @@ def fit_shift(points: list[tuple[float, float, float]]) -> float:
 def trial_marks(view: EdgeView, ask: float, app: float, q: float, market: str, s: EdgeSettings,
                 fee_bps: float | None, bought: bool) -> set[str]:
     """Aturan mana saja yang akan membeli saat ini. ``bought``: aturan yang dipakai."""
-    marks = {key for key, (_, rule) in RULES.items() if assess_routine(view, ask, q, replace(s, **rule), fee_bps).ok}
-    if assess_routine(view, ask, blend(START.get(market, FAIR), view.p_side, app), s, fee_bps).ok:
+    marks = {key for key, (_, rule) in rivals(s).items()
+             if assess_routine(view, ask, q, replace(s, **rule), fee_bps).ok}
+    if not s.strong and assess_routine(view, ask, blend(START.get(market, FAIR), view.p_side, app), s, fee_bps).ok:
         marks.add(f"awal-{rule_key(s)}")
     return marks | ({f"pakai-{rule_key(s)}"} if bought else set())
 
@@ -150,7 +164,9 @@ def trial_marks(view: EdgeView, ask: float, app: float, q: float, market: str, s
 def trial_names(s: EdgeSettings) -> dict[str, str]:
     """Baris adu aturan (kunci di catatan -> nama): yang dipakai dulu, lalu pembandingnya."""
     key = rule_key(s)
-    others = {k: name for k, (name, rule) in RULES.items() if any(getattr(s, f) != v for f, v in rule.items())}
+    if s.strong:
+        return {f"pakai-{key}": "dipakai ◀", **{k: name for k, (name, _) in rivals(s).items() if k != key}}
+    others = {k: name for k, (name, rule) in rivals(s).items() if any(getattr(s, f) != v for f, v in rule.items())}
     if "murah" in others and s.routine_gain_max < _OFTEN["routine_gain_max"]:
         others["murah"] = "harga ≥40¢"          # yang dipakai tidak membeli harga murah: itu beda utamanya
     return {f"pakai-{key}": "dipakai ◀", f"awal-{key}": "tanpa belajar", **others}
@@ -274,9 +290,10 @@ class RoutineBook:
                     Row(now, start, market, side, left, p, ask, app, q, REF if ref else "", tuple(sorted(passed))))
 
     def order(self, market: str, start: int, side: str, left: float, p: float, ask: float, app: float, q: float,
-              kind: str, now: float) -> Row:
-        """Catat pembelian ("asli" / "simulasi"). Ordernya ternyata gagal: ubah ``buy`` menjadi "gagal"."""
-        row = Row(now, start, market, side, left, p, ask, app, q, ORDER, buy=kind)
+              kind: str, now: float, learn: bool = True) -> Row:
+        """Catat pembelian ("asli" / "simulasi"). Ordernya ternyata gagal: ubah ``buy`` menjadi "gagal".
+        ``learn``: ikut mengoreksi peluang gabungan (hanya pembelian aturan celah)."""
+        row = Row(now, start, market, side, left, p, ask, app, q, ORDER if learn else "", buy=kind)
         with self.lock:
             self.pending.setdefault((market, start), []).append(row)
         return row
@@ -436,18 +453,19 @@ def routine_report(book: RoutineBook, real: list[dict], sim: list[dict], now: fl
     for b in real + sim:
         if is_rule(b, s):
             markets.setdefault((is_sim(b), b["aset"], int(b.get("durasi") or 300)), []).append(b)
-    show = live or [market_key("BNB", 300)]
+    show = live or [market_key("BTC" if s.strong else "BNB", 300)]
     mine = {name: [b for b in bets if is_rule(b, s)] for name, bets in (("real", real), ("sim", sim))}
     return {
         "hours": hours, "live": [label_of(k) for k in live], "rest": rest, "stake": s.routine_stake,
-        "rule": (f"peluang ≥{s.routine_sure * 100:g}%, selisih ≥{s.routine_gap * 100:g} poin" if s.routine_sure > 0
+        "rule": (f"arah kuat, model ≥{s.strong_prob * 100:g}%" if s.strong
+                 else f"peluang ≥{s.routine_sure * 100:g}%, selisih ≥{s.routine_gap * 100:g} poin" if s.routine_sure > 0
                  else f"selisih ≥{s.routine_gap * 100:g} poin, untung {s.gain_text}"),
-        "tie": s.routine_tie > 0,
+        "tie": s.routine_tie > 0 and not s.strong,
         **{name: {**tally(bets), "cheap": tally([b for b in bets if is_cheap(b)])} for name, bets in mine.items()},
         "old": tally([b for b in real if not is_rule(b, s)]), "failed": book.failed(since),
         "markets": [{"label": f"{a} {tf_of(d)}", "sim": x, **tally(markets[x, a, d])} for x, a, d in sorted(markets)],
         "show": [label_of(k) for k in show], "trials": trial_table([r for r in rows if r.market in show], s),
-        "learn": [book.state(k) for k in show],
+        "learn": [] if s.strong else [book.state(k) for k in show],
     }
 
 

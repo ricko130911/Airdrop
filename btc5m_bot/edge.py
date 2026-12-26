@@ -22,9 +22,9 @@ membeli sebesar taruhan minimal (mis. $2) dengan semua pemeriksaan lain tetap sa
 momentum, harga terburuk dari quote). Bila kemudian di ronde yang sama selisihnya membesar (>= 3 poin),
 bot MENAMBAH taruhan ukuran Kelly di sisi yang sama.
 
-"Mode Rutin" (``assess_routine``, BOT_RUTIN=ya) memakai aturan lain untuk market kripto 5m/15m/1h: taruhan
-kecil yang tetap, sering, saat harga app cukup jauh di bawah peluang gabungan (model + harga app). Lihat
-routine.py.
+"Mode Rutin" (``assess_routine``, BOT_RUTIN=ya) memakai taruhan kecil yang tetap di market kripto 5m/15m/1h. Aturan
+belinya (BOT_RUTIN_ATURAN): "kuat" = syarat 3 di atas dengan peluang model minimal 85%, atau "celah" = harga app cukup
+jauh di bawah peluang gabungan (model + harga app). Lihat routine.py.
 """
 
 from __future__ import annotations
@@ -34,6 +34,9 @@ import os
 from dataclasses import asdict, dataclass, replace
 
 TRUE_WORDS = ("1", "ya", "yes", "true", "on", "nyata")
+STRONG, BLEND = "kuat", "celah"            # aturan beli Mode Rutin (BOT_RUTIN_ATURAN)
+STRONG_PROB = 0.85                         # peluang model minimal aturan "kuat" bila BOT_RUTIN_PELUANG=0
+STRONG_READ = 0.80                         # aturan "kuat": harga app dibaca sejak peluang ini (untuk adu aturan)
 
 
 @dataclass
@@ -126,19 +129,25 @@ class EdgeSettings:
     # Setelah target untung harian (dashboard) tercapai: berhenti beli uang asli sampai besok, atau
     # tetap jalan bila BOT_TARGET_LANJUT=ya (target hanya ditampilkan).
     target_continue: bool = False
-    # Mode Rutin (BOT_RUTIN=ya): market kripto 5m/15m/1h membeli taruhan TETAP (routine_stake) saat harga app +
-    # biaya >= routine_gap di bawah peluang GABUNGAN (model dan harga app bersama-sama, lihat routine.py). Uang
-    # asli hanya untuk mode ini; saham & komoditas tetap Edge scan di simulasi. Tanpa Kelly, uji stres, jeda
-    # setelah kalah, rekor/rapor/masa uji. Dengan routine_sure > 0 bot hanya membeli saat peluangnya minimal
-    # segitu: lebih sering menang, jauh lebih jarang membeli. Hasil uji kedua cara: README, "Mode Rutin".
+    # Mode Rutin (BOT_RUTIN=ya): market kripto 5m/15m/1h membeli taruhan TETAP (routine_stake). Uang asli hanya
+    # untuk mode ini; saham & komoditas tetap Edge scan di simulasi. Tanpa Kelly, jeda setelah kalah,
+    # rekor/rapor/masa uji. Hasil uji aturannya: README, "Mode Rutin". Aturan belinya (routine_rule):
+    #   "kuat"  = ``assess_strong``: di ``strong_start`` detik terakhir, arah sudah kuat (peluang model >=
+    #             ``strong_prob``), harga app >= min_edge di bawahnya, dan tetap layak bila pasar ``stress`` kali
+    #             lebih liar.
+    #   "celah" = harga app + biaya >= routine_gap di bawah peluang GABUNGAN (model dan harga app bersama-sama, lihat
+    #             routine.py). Dengan routine_sure > 0 hanya saat peluang gabungannya minimal segitu.
     routine_mode: bool = False
+    routine_rule: str = STRONG
     routine_stake: float = 5.0
     routine_start: float = 285.0           # mulai membeli saat sisa <= ini; for_duration memilih per durasi
     routine_start_15m: float = 285.0       # bila 600, separuh pembeliannya jauh dari akhir ronde
     routine_start_1h: float = 600.0        # sepi: di 5 menit terakhir saja hanya ±1 pembelian per hari
     routine_end: float = 30.0              # berhenti membeli saat sisa < ini
     routine_prob: float = 0.55             # peluang model minimal: di bawah ini harga app tidak dibaca
-    routine_sure: float = 0.0              # peluang gabungan minimal, BOT_RUTIN_PELUANG dalam persen (0 = bebas)
+    # Peluang minimal, BOT_RUTIN_PELUANG dalam persen: peluang model (aturan kuat; 0 = STRONG_PROB) atau peluang
+    # gabungan (aturan celah; 0 = bebas).
+    routine_sure: float = 0.0
     routine_gap: float = 0.05              # peluang gabungan - (harga + biaya), BOT_RUTIN_SELISIH dalam poin
     routine_slip: float = 0.02             # order boleh terisi paling jauh segini di atas harga yang dilihat
     routine_give: float = 0.015            # dan paling banyak segini dari routine_gap boleh habis karenanya
@@ -209,6 +218,7 @@ class EdgeSettings:
             proof_bets=max(0, int(num("BOT_BUKTI_TARUHAN", d.proof_bets))),
             target_continue=(os.environ.get("BOT_TARGET_LANJUT", "") or "").strip().lower() in TRUE_WORDS,
             routine_mode=(os.environ.get("BOT_RUTIN", "") or "").strip().lower() in TRUE_WORDS,
+            routine_rule=BLEND if (os.environ.get("BOT_RUTIN_ATURAN", "") or "").strip().lower() == BLEND else STRONG,
             routine_stake=max(1.0, num("BOT_RUTIN_TARUHAN", d.routine_stake)),
             routine_sure=min(0.99, max(0.0, _fraction(num("BOT_RUTIN_PELUANG", d.routine_sure)))),
             routine_gap=min(0.2, max(0.01, num("BOT_RUTIN_SELISIH", d.routine_gap * 100) / 100)),
@@ -222,18 +232,39 @@ class EdgeSettings:
         start, routine = {900: (self.start_left_15m, self.routine_start_15m),
                           3600: (self.start_left_1h, self.routine_start_1h)}.get(
             int(round_seconds), (self.start_left, self.routine_start))
+        if self.strong:                    # jendela yang diuji, sama untuk semua durasi
+            routine = self.start_left
         most = float(round_seconds) - 1.0
         return replace(self, start_left=min(float(start), most), routine_start=min(float(routine), most),
                        routine_tie=self.routine_tie if int(round_seconds) == 300 else 0.0)
 
     @property
+    def strong(self) -> bool:
+        """Mode Rutin memakai aturan "kuat"."""
+        return self.routine_rule == STRONG
+
+    @property
+    def strong_prob(self) -> float:
+        """Peluang model minimal aturan "kuat"."""
+        return self.routine_sure or STRONG_PROB
+
+    @property
+    def strong_start(self) -> float:
+        """Aturan "kuat" membeli sejak sisa waktu ini (detik)."""
+        return min(self.start_left, self.routine_start)
+
+    @property
     def gain_text(self) -> str:
-        """Untung per pembelian Mode Rutin bila menang, mis. "20–150%"."""
+        """Untung per pembelian aturan "celah" bila menang, mis. "20–150%"."""
         return f"{self.routine_gain_min * 100:.0f}–{self.routine_gain_max * 100:.0f}%"
 
     @property
     def rule_text(self) -> str:
         """Syarat beli Mode Rutin dalam satu kalimat, lanjutan dari "beli $5 ..."."""
+        if self.strong:
+            return (f"di {self.strong_start / 60:g} menit terakhir bila arahnya sudah kuat: peluang model ≥ "
+                    f"{self.strong_prob * 100:g}%, harga app ≥ {self.min_edge * 100:g} poin di bawahnya, dan tetap "
+                    f"layak bila pasar {self.stress:g}x lebih liar")
         gap = f"{self.routine_gap * 100:g} poin"
         tie = " · 5m: yang rawan seri dilewati" if self.routine_tie > 0 else ""
         if self.routine_sure > 0:
@@ -284,6 +315,7 @@ class EdgeView:
     strike: float
     official_strike: bool
     live_price: bool
+    p_wild: float | None = None     # uji stres tanpa cadangan selisih harga resmi (None = sama dengan p_stress)
     p_raw: float | None = None      # peluang model asli bila p_side sudah dikoreksi hasil belajar
     p_tie: float = 0.0              # peluang seri: harga akhir di langkah harga yang sama dengan target
 
@@ -318,7 +350,7 @@ def assess(view: EdgeView, ask: float | None, s: EdgeSettings) -> Assessment:
         return Assessment(False, f"gagal uji stres: peluang saat pasar {s.stress:g}x lebih liar "
                                  f"{view.p_stress:.1%} < harga {ask:.0%}", edge)
     if view.momentum_z < -s.max_adverse_z:
-        return Assessment(False, f"BTC sedang bergerak cepat ke arah target (z {view.momentum_z:.1f}); tunggu",
+        return Assessment(False, f"harga sedang bergerak cepat ke arah target (z {view.momentum_z:.1f}); tunggu",
                           edge)
     limit = min(view.p_side - s.min_edge, view.p_stress - s.stress_buffer)
     return Assessment(True, f"selisih {edge * 100:+.1f} poin", edge, limit)
@@ -382,6 +414,8 @@ def precheck_routine(view: EdgeView, s: EdgeSettings) -> str | None:
         return "menunggu target resmi dari API"
     if not view.live_price:
         return "harga live WebSocket tidak tersedia"
+    if s.strong and view.p_side < min(s.strong_prob, STRONG_READ):
+        return f"arah belum kuat: peluang model {view.p_side:.1%} < {s.strong_prob:.0%}"
     if view.p_side < s.routine_prob:
         return f"arah belum jelas: peluang model {view.p_side:.0%} < {s.routine_prob:.0%}"
     return None
@@ -393,12 +427,28 @@ def tie_loss(p_tie: float, cost: float) -> float:
     return p_tie * max(cost - 0.5, 0.0) / cost
 
 
+def assess_strong(view: EdgeView, ask: float | None, s: EdgeSettings, fee_bps: float | None = None) -> Assessment:
+    """Mode Rutin, aturan "kuat": syarat ``assess`` dengan peluang model >= ``strong_prob`` dan jendela
+    ``strong_start``. Uji stresnya tanpa cadangan selisih harga resmi (``p_wild``): harga resmi hampir selalu sama
+    persis dengan harga Binance, dan di uji cadangan itu membuang separuh pembelian yang juga untung.
+    ``limit_price`` = harga efektif (termasuk biaya) termahal: ``routine_slip`` di atas harga yang dilihat."""
+    wild = view.p_stress if view.p_wild is None else view.p_wild
+    base = assess(replace(view, p_stress=wild), ask, replace(s, min_prob=s.strong_prob, start_left=s.strong_start))
+    if not base.ok or ask is None:
+        return base
+    why = f"harga app {ask:.0%}, peluang {view.p_side:.1%} (pasar {s.stress:g}x lebih liar: {wild:.1%})"
+    return Assessment(True, why, base.edge, with_fee(ask + s.routine_slip, fee_bps))
+
+
 def assess_routine(view: EdgeView, ask: float | None, q: float | None, s: EdgeSettings,
                    fee_bps: float | None = None, proven: float | None = None) -> Assessment:
-    """Mode Rutin: beli bila peluang gabungan ``q`` >= ``routine_sure``, harga + biaya >= ``routine_gap`` di
-    bawahnya, untungnya bila menang di dalam batas, dan tidak rawan seri (market 5 menit). ``proven``: ``q`` setelah
-    dikoreksi hasil pembelian sendiri (routine.py); pembelian yang menurut itu tidak menguntungkan ditahan.
+    """Mode Rutin. Aturan "kuat": lihat ``assess_strong``. Aturan "celah": beli bila peluang gabungan ``q`` >=
+    ``routine_sure``, harga + biaya >= ``routine_gap`` di bawahnya, untungnya bila menang di dalam batas, dan tidak
+    rawan seri (market 5 menit). ``proven``: ``q`` setelah dikoreksi hasil pembelian sendiri (routine.py); pembelian
+    yang menurut itu tidak menguntungkan ditahan.
     ``limit_price`` = harga efektif (termasuk biaya & slippage) termahal yang masih layak."""
+    if s.strong:
+        return assess_strong(view, ask, s, fee_bps)
     early = precheck_routine(view, s)
     if early:
         return Assessment(False, early)

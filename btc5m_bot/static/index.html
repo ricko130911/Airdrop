@@ -1697,6 +1697,7 @@ function renderEdge(e) {
   line.hidden = false;
   const adv = $("advice");
   const cfg = e.settings || {}, routine = !!cfg.routine_mode && !(e.basis || {}).relative;
+  const strong = routine && cfg.routine_rule === "kuat";      // aturan "arah kuat"; selain itu "selisih harga"
   const edgeTxt = routine
     ? `Mode Rutin: bot membeli ${money(cfg.routine_stake)} ${cfg.rule_text}. Kartu TEMBAK di atas tetap tampil sebagai info.`
     : "Strategi Edge scan: 3 menit terakhir tiap ronde, bot membandingkan harga jual di app dengan peluang model "
@@ -1708,7 +1709,7 @@ function renderEdge(e) {
   if (st.side && st.ask != null) {
     const parts = [document.createTextNode(`${st.side === "NAIK" ? "▲" : "▼"} ${st.side}: app `),
       el("b", "num", pct(st.ask, 0)), document.createTextNode(" vs model "), el("b", "num", pct(st.p, 1)),
-      document.createTextNode(st.q != null ? (routine ? " → peluang gabungan " : " → hasil belajar ") : routine ? "" : ` (stres ${pct(st.p_stress, 1)})`)];
+      document.createTextNode(st.q != null ? (routine ? " → peluang gabungan " : " → hasil belajar ") : routine && !strong ? "" : ` (stres ${pct(st.p_stress, 1)})`)];
     if (st.q != null) parts.push(el("b", "num", pct(st.q, 1)));
     const reason = st.reason || "";
     if (st.edge != null && !reason.startsWith("selisih")) parts.push(document.createTextNode(" · selisih "), el("b", "num", `${(st.edge * 100).toFixed(1)} poin`));
@@ -1724,13 +1725,17 @@ function renderEdge(e) {
     ne.classList.toggle("hot", !!st.ok); ne.classList.toggle("on", e.mode === "nyata" || e.mode === "simulasi");
   }
   if (routine) {
-    $("edgeRules").textContent = `Aturan Mode Rutin: taruhan tetap ${money(cfg.routine_stake)}, dibeli saat sisa `
-      + `${cfg.routine_start}–${cfg.routine_end} dtk ${cfg.rule_text}. Selisihnya dihitung setelah biaya. Peluang gabungan dihitung dari model dan harga app; bobotnya dipelajari per market dari `
-      + `hasil semua ronde dan dari pembelian bot sendiri. Di market yang harganya sudah pas (mis. BTC & ETH 5m) bot hampir tidak pernah membeli. `
-      + (cfg.routine_tie > 0 ? "Seri (harga akhir sama dengan target) hanya dibayar 50¢, jadi pembelian yang peluang serinya besar dilewati. " : "")
-      + `Harga murah (40–53¢) dibeli sesaat setelah arah berbalik di Binance, sebelum harga app menyusul. Paling banyak satu pembelian per koin per waktu selesai; market 1 jam punya jatah sendiri. `
-      + `Tidak ada yang pasti menang: di harga 47¢ satu kekalahan tertutup oleh ±1 kemenangan, di 68¢ oleh ±2, di 83¢ oleh ±5. Rem otomatis: bila 60+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di simulasi sampai pulih. `
-      + `Batas rugi harian dan target harian tetap berlaku; tidak ada jeda setelah kalah.`;
+    const common = "Paling banyak satu pembelian per koin per waktu selesai; market 1 jam punya jatah sendiri. ",
+      tail = "Rem otomatis: bila 60+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di simulasi sampai pulih. "
+        + "Batas rugi harian dan target harian tetap berlaku; tidak ada jeda setelah kalah.";
+    $("edgeRules").textContent = strong
+      ? `Aturan Mode Rutin (arah kuat): beli taruhan tetap ${money(cfg.routine_stake)} ${cfg.rule_text}. Berhenti ${cfg.end_left} detik sebelum ronde selesai. `
+        + `Order batal bila harga app naik lebih dari ${(cfg.routine_slip * 100).toFixed(0)}¢ atau peluangnya turun ke bawah harga itu; yang tidak terisi dicoba lagi. `
+        + common + `Tidak ada yang pasti menang: di harga 78¢ satu kekalahan tertutup oleh ±4 kemenangan. ` + tail
+      : `Aturan Mode Rutin (selisih harga): taruhan tetap ${money(cfg.routine_stake)}, dibeli saat sisa ${cfg.routine_start}–${cfg.routine_end} dtk ${cfg.rule_text}. `
+        + `Selisihnya dihitung setelah biaya. Peluang gabungan dihitung dari model dan harga app; bobotnya dipelajari per market dari hasil semua ronde dan dari pembelian bot sendiri. `
+        + (cfg.routine_tie > 0 ? "Seri (harga akhir sama dengan target) hanya dibayar 50¢, jadi pembelian yang peluang serinya besar dilewati. " : "")
+        + common + `Tidak ada yang pasti menang: di harga 47¢ satu kekalahan tertutup oleh ±1 kemenangan, di 68¢ oleh ±2, di 83¢ oleh ±5. ` + tail;
     renderRoutine();
     return;
   }
@@ -1780,7 +1785,7 @@ function renderRoutine() {
   const mine = (S.assets || []).filter((a) => a.routine), lines = [], none = [], learn = [];
   for (const a of mine) {
     const r = a.routine, sim = !r.live || !!r.rest, t = sim ? r.sim : r.real;
-    if (r.live) learn.push(r.learn);
+    if (r.live && r.learn) learn.push(r.learn);      // kosong: aturannya tidak memakai peluang gabungan
     if (!t.bought && !r.failed) { none.push(a.label); continue; }
     lines.push(`${sim ? "🧪" : "💰"} ${a.label}: ${t.bought} beli`
       + (t.price ? ` · ${t.wins}/${t.losses}${t.draws ? "/" + t.draws + " seri" : ""}${t.losses ? ` (${(t.wins / t.losses).toFixed(1)}:1)` : ""} ${smoney(t.pnl)} · menang ${pct(t.rate, 0)}, impas ${pct(t.price, 0)}` : "") + (r.failed ? ` · order gagal ${r.failed}` : ""));

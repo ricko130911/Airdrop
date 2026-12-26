@@ -69,7 +69,7 @@ def _routine_lines(edge: dict, assets: list[dict]) -> list[str]:
         r = a.get("routine")
         if not r:
             continue
-        if r["live"]:
+        if r["live"] and r["learn"]:             # None: aturannya tidak memakai peluang gabungan
             learn.append(r["learn"])
         t = r["real"] if r["live"] and not r.get("rest") else r["sim"]
         if not t["bought"] and not r["failed"]:

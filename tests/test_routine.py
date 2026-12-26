@@ -1,4 +1,5 @@
-"""Mode Rutin (BOT_RUTIN): taruhan kecil tetap saat harga app cukup jauh di bawah peluang gabungan (model + harga app)."""
+"""Mode Rutin (BOT_RUTIN): taruhan kecil tetap. Aturan "kuat" (bawaan): arah sudah kuat di 3 menit terakhir. Aturan
+"celah": harga app cukup jauh di bawah peluang gabungan (model + harga app)."""
 import csv
 import random
 import time
@@ -19,9 +20,10 @@ from btc5m_bot.simlog import sim_report
 from btc5m_bot.status import format_status
 
 ROUND = 1796190300
-MODE = EdgeSettings(live=True, live_assets=("BTC", "ETH"), routine_mode=True)
+MODE = EdgeSettings(live=True, live_assets=("BTC", "ETH"), routine_mode=True, routine_rule="celah")
+STRONG = EdgeSettings(live=True, live_assets=("BTC-5M", "BTC-15M"), routine_mode=True)
 SURE = replace(MODE, **R.RULES["pasti90"][1])       # BOT_RUTIN_PELUANG=90: hanya saat hampir pasti
-RULE = "edge-rutin-celah"
+RULE, STRONG_RULE = "edge-rutin-celah", "edge-rutin-kuat85"
 GAP = (0.0, 0.59, 1.12)                  # bobot market yang punya celah (BNB 5m)
 
 
@@ -200,10 +202,13 @@ def test_env(monkeypatch):
     s = EdgeSettings.from_env()
     assert (s.routine_mode, s.routine_stake, s.routine_sure, s.routine_gap, s.routine_digest, s.routine_prob) == \
         (True, 3.0, 0.93, 0.04, True, 0.55)
-    monkeypatch.setenv("BOT_EDGE_NYATA_ASET", "BNB-5M,BNB-15M,BNB-1H")    # bawaan installer: tiga market uang asli
+    monkeypatch.setenv("BOT_EDGE_NYATA_ASET", "BTC-5M,BTC-15M")           # bawaan installer: dua market uang asli
     s = EdgeSettings.from_env()
-    assert [m for m in ("BNB-5m", "BNB-15m", "BNB-1h", "BTC-5m", "ETH-1h") if s.wants_real(m[:3], m, "KRIPTO")] == \
-        ["BNB-5m", "BNB-15m", "BNB-1h"]
+    assert [m for m in ("BTC-5m", "BTC-15m", "BTC-1h", "BNB-5m", "ETH-15m") if s.wants_real(m[:3], m, "KRIPTO")] == \
+        ["BTC-5m", "BTC-15m"]
+    for text, want in {"": "kuat", "kuat": "kuat", " Celah ": "celah", "ngawur": "kuat"}.items():
+        monkeypatch.setenv("BOT_RUTIN_ATURAN", text)
+        assert EdgeSettings.from_env().routine_rule == want, text
     for text, want in {"0.88": 0.88, "0": 0.0, "100": 0.99, "ngawur": 0.0}.items():
         monkeypatch.setenv("BOT_RUTIN_PELUANG", text)
         assert EdgeSettings.from_env().routine_sure == pytest.approx(want), text
@@ -215,6 +220,53 @@ def test_env(monkeypatch):
         monkeypatch.setenv("BOT_RUTIN_UNTUNG", text)
         s = EdgeSettings.from_env()
         assert (s.routine_gain_min, s.routine_gain_max) == want, text
+
+
+# ---------------------------------------------------------------------- aturan "kuat"
+def _strong(p=0.90, left=120.0, wild=0.84, **kw):
+    return _view(p=p, left=left, p_wild=wild, **{"p_stress": 0.78, **kw})
+
+
+def test_strong_rule_buys_a_clear_direction_that_is_still_cheap():
+    s = STRONG.for_duration(300)
+    ok = assess_routine(_strong(), 0.80, None, s)
+    assert ok.ok and ok.edge == pytest.approx(0.10) and ok.limit_price == pytest.approx(with_fee(0.82))
+    assert ok.reason == "harga app 80%, peluang 90.0% (pasar 1.5x lebih liar: 84.0%)"
+    for view, ask, why in ((_strong(p=0.849), 0.80, "peluang model 84.9% < 85%"),
+                           (_strong(), 0.88, "selisih +2.0 poin < 3 poin"),
+                           (_strong(p=0.95), 0.69, "tidak wajar"),
+                           (_strong(wild=0.80), 0.80, "gagal uji stres"),
+                           (_strong(z=-2.1), 0.80, "bergerak cepat ke arah target"),
+                           (_strong(left=181), 0.80, "di luar jendela"),
+                           (_strong(left=9), 0.80, "di luar jendela"),
+                           (_strong(official_strike=False), 0.80, "target resmi"),
+                           (_strong(live_price=False), 0.80, "WebSocket"),
+                           (_strong(), None, "tidak ada penjual")):
+        got = assess_routine(view, ask, None, s)
+        assert not got.ok and why in got.reason, (why, got.reason)
+    # cadangan selisih harga resmi (p_stress) tidak dipakai; tanpa p_wild barulah p_stress yang dilihat
+    assert not assess_routine(_strong(wild=None), 0.80, None, s).ok
+    assert "selisih +26.0 poin tidak wajar" in assess_routine(_strong(p=0.86), 0.60, None, s).reason
+    assert assess_routine(_strong(p=0.82), 0.75, None, replace(s, routine_sure=0.80)).ok      # BOT_RUTIN_PELUANG=80
+    assert "< 90%" in assess_routine(_strong(p=0.89), 0.80, None, replace(s, routine_sure=0.90)).reason
+
+
+def test_strong_rule_uses_the_last_three_minutes_everywhere():
+    for seconds in (300, 900, 3600):
+        s = STRONG.for_duration(seconds)
+        assert (s.routine_start, s.strong_start, s.end_left) == (180.0, 180.0, 10.0), seconds
+        assert assess_routine(_strong(left=180), 0.80, None, s).ok and assess_routine(_strong(left=10), 0.80, None, s).ok
+    assert STRONG.rule_text == STRONG.for_duration(900).rule_text == (
+        "di 3 menit terakhir bila arahnya sudah kuat: peluang model ≥ 85%, harga app ≥ 3 poin di bawahnya, "
+        "dan tetap layak bila pasar 1.5x lebih liar")
+    assert MODE.for_duration(300).routine_start == 285.0                        # aturan celah tidak berubah
+
+
+def test_strong_rule_reads_the_app_from_eighty_percent():
+    s = STRONG.for_duration(300)
+    assert precheck_routine(_strong(p=0.80), s) is None                         # dibaca untuk adu aturan ≥80%
+    assert precheck_routine(_strong(p=0.799), s) == "arah belum kuat: peluang model 79.9% < 85%"
+    assert precheck_routine(_strong(p=0.78), replace(s, routine_sure=0.75)) is None
 
 
 # ---------------------------------------------------------------------- catatan & belajar
@@ -371,7 +423,7 @@ def test_trials_count_one_buy_per_coin_per_end_time():
     assert marks(_view(), 0.70, 0.79, True) == {"pakai-celah", "awal-celah", "celah", "murah", "murah7"}
     assert marks(_view(), 0.70, 0.76) == {"awal-celah", "celah", "murah"}
     assert marks(_view(p=0.58), 0.45, 0.53, True) == {"pakai-celah", "awal-celah", "murah", "murah7"}      # harga murah
-    assert marks(_view(p=0.96), 0.80, 0.935, True, SURE) == {"pakai-pasti90", "awal-pasti90", *R.RULES}
+    assert marks(_view(p=0.96), 0.80, 0.935, True, SURE) == {"pakai-pasti90", "awal-pasti90", *R.rivals(SURE)}
     assert marks(_view(p=0.95), 0.84, 0.92, True, SURE) == {"pakai-pasti90", "awal-pasti90", "pasti88", "pasti90"}
     assert marks(_view(left=40), 0.70, 0.79) == {"awal-celah", "celah", "murah", "murah7"}      # yang lain berhenti di 45 detik
     assert marks(_view(p=0.76), 0.755, 0.76) == set()
@@ -428,6 +480,37 @@ def test_report_text_fits_phone_screen():
     assert "aturan: peluang ≥90%, selisih ≥4 poin" in sure and max(len(line) for line in sure.splitlines()) <= 44
     empty = format_routine(routine_report(RoutineBook(), [], sim, now, 24, MODE, [], "rem"), "26-12 09:00")
     assert "0 catatan ronde" in empty and "rem otomatis" in empty and "tidak dipakai" in empty and "Adu" not in empty
+
+
+def test_strong_rule_trials_and_report():
+    s = STRONG.for_duration(300)
+
+    def marks(p, bought=False):
+        return trial_marks(_strong(p=p), 0.75, 0.745, 0.80, "BTC", s, 200, bought)
+
+    assert marks(0.82) == {"kuat80"} and marks(0.86, True) == {"kuat80", "kuat85", "pakai-kuat85"}
+    assert marks(0.91, True) == {"kuat80", "kuat85", "kuat90", "pakai-kuat85"}
+    assert R.trial_names(s) == {"pakai-kuat85": "dipakai ◀", "kuat80": "model ≥80%", "kuat90": "model ≥90%"}
+    assert (R.rule_key(s), R.rule_source(s)) == ("kuat85", STRONG_RULE)
+    assert R.rule_key(replace(s, routine_sure=0.88)) == "kuat88"
+    book, now = RoutineBook(), ROUND + 400 * 300.0
+    for i in range(40):
+        start = ROUND + i * 300
+        book.see("BTC", start, "NAIK", 118, 0.91, 0.75, 0.745, 0.80, marks(0.91, True), start + 182)
+        book.settle("BTC", start, "NAIK" if i % 5 else "TURUN", start + 300)
+    real = _bets(32, 8, price=0.76, source=STRONG_RULE) + _bets(14, 9, asset="BNB")
+    sim = _bets(5, 2, asset="ETH", source=f"simulasi-{STRONG_RULE}")
+    rep = routine_report(book, real, sim, now, 0, STRONG, ["BTC", "BTC 15m"])
+    assert (rep["real"]["bought"], rep["sim"]["bought"], rep["old"]["bought"], rep["learn"]) == (40, 7, 23, [])
+    text = format_routine(rep, "26-12 16:00")
+    for part in ("aturan: arah kuat, model ≥85%", "💰 UANG ASLI: 40 pembelian", "dipakai di: BTC 5m, BTC 15m",
+                 "aturan lain: 14/9", "🧪 SIMULASI: 7 pembelian", "Adu aturan BTC 5m+15m (tanpa uang, $5):",
+                 "dipakai ◀", "model ≥80%", "model ≥90%"):
+        assert part in text, part
+    assert "Belajar" not in text and "seri dilewati" not in text and "tanpa belajar" not in text
+    assert max(len(line) for line in text.splitlines()) <= 44
+    empty = format_routine(routine_report(RoutineBook(), [], [], now, 24, STRONG, []), "26-12 16:00")
+    assert "tidak dipakai" in empty and max(len(line) for line in empty.splitlines()) <= 44
 
 
 def test_tally_counts_ties_as_half():
@@ -767,6 +850,88 @@ def test_not_enough_liquidity_is_skipped_not_shrunk(fake_api, tmp_path):
     assert fake_api.orders == [] and eng.ledger.bets == [] and "likuiditas" in eng.edge_status["reason"]
 
 
+def _strong_engine(fake_api, tmp_path, p=0.90, price=0.80, **kw):
+    eng, clock = _engine(fake_api, tmp_path, price=price)
+    eng.edge = replace(STRONG, **kw).for_duration(300)
+    _look(eng, p, p_stress=0.78, p_wild=0.86)
+    return eng, clock
+
+
+def test_engine_stress_probability_with_and_without_the_reserve(fake_api, tmp_path):
+    eng, _ = _engine(fake_api, tmp_path)
+    eng.step()
+    view = eng.edge_view
+    assert view.side == "NAIK" and 0.5 < view.p_stress < view.p_wild <= view.p_side
+
+
+def test_strong_rule_end_to_end(fake_api, tmp_path):
+    eng, clock = _strong_engine(fake_api, tmp_path)
+    checks = []
+    eng._edge_scan(checks=checks)
+    bet = eng.ledger.bets[0]
+    assert (bet["sumber"], bet["jumlah"], bet["sisi"]) == (STRONG_RULE, 5.0, "NAIK") and len(fake_api.orders) == 1
+    assert (eng.edge_status["p_stress"], eng.edge_status["q"]) == (0.86, None)
+    eng._edge_scan(checks=checks)                                         # satu pembelian per ronde
+    assert len(fake_api.orders) == 1 and eng.edge_status["reason"] == "sudah membeli di ronde ini"
+    _fill(eng, checks, shares=6.2)
+    assert len(eng.telegram.msgs) == 1 and "BELI" in eng.telegram.msgs[0] and "peluang 90.0%" in eng.telegram.msgs[0]
+    _finish(eng, clock)
+    assert eng.ledger.bets[0]["status"] == "MENANG" and "MENANG!" in eng.telegram.msgs[1]
+    assert [(r.learn, r.buy) for r in eng.routine.rows if r.buy] == [("", "asli")]    # peluang gabungan tidak dikoreksi
+    info = eng.routine_info()
+    assert info["learn"] is None and info["live"]
+    text = format_status({**eng.snapshot(full=True), "assets": [{"label": eng.label, "routine": info}]})
+    assert "🔁 Mode Rutin: beli $5.00 di 3 menit terakhir bila arahnya sudah kuat" in text and "Belajar" not in text
+    assert "BTC 5m 💰 24 jam: 1 beli · 1/0" in text
+
+
+def test_strong_rule_waits_until_the_direction_is_strong(fake_api, tmp_path):
+    eng, clock = _strong_engine(fake_api, tmp_path, p=0.79)
+    eng._edge_scan(checks=[])
+    assert eng.edge_status["reason"] == "arah belum kuat: peluang model 79.0% < 85%" and "ask" not in eng.edge_status
+    _look(eng, 0.84, p_wild=0.82)
+    fake_api.price = 0.75
+    eng._edge_scan(checks=[])                                             # harga app dibaca, tapi belum dibeli
+    assert "peluang model 84.0% < 85%" in eng.edge_status["reason"] and eng.edge_status["ask"] == pytest.approx(0.75)
+    assert [r.passed for r in eng.routine.pending["BTC", ROUND]] == [("kuat80",)] and fake_api.orders == []
+    clock.t = ROUND + 100                                                 # sisa 200 detik: belum 3 menit terakhir
+    _look(eng, 0.95, left=200.0, p_wild=0.92)
+    before = len(fake_api.calls)
+    eng._edge_scan(checks=[])
+    assert "menunggu jendela beli (sisa <= 180 dtk)" in eng.edge_status["reason"] and len(fake_api.calls) == before
+
+
+def test_strong_rule_cancels_only_below_the_price(fake_api, tmp_path):
+    """Batal sebelum dikirim hanya bila peluang terbarunya sudah di bawah harga yang dilihat."""
+    eng, _ = _strong_engine(fake_api, tmp_path)
+    real_quote, fresh = eng.trader.api.quote, 0.79
+
+    def quote(*a, **kw):                                                  # peluang berubah selama meminta quote
+        _look(eng, p=fresh)
+        return real_quote(*a, **kw)
+
+    eng.trader.api.quote = quote
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and not eng.current.edge_done and eng.edge_misses == {"turun": 1}
+    assert "peluang turun 90.0% -> 79.0% sebelum order dikirim" in eng.edge_status["reason"]
+    fresh = 0.81                                                          # turun 9 poin, tapi masih di atas harganya
+    _look(eng, 0.90, p_wild=0.86)
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1
+
+
+def test_strong_rule_retries_until_the_last_seconds(fake_api, tmp_path):
+    for second, again in ((275, True), (287, True), (289, False)):
+        eng, clock = _strong_engine(fake_api, tmp_path / str(second))
+        fake_api.history_status = "FAILED"
+        checks = []
+        eng._edge_scan(checks=checks)
+        clock.t = ROUND + second
+        eng._check_order(checks[0], checks)
+        assert (not eng.current.edge_done, eng.current.order_retries) == (again, int(again)), second
+        assert eng.telegram.msgs == []
+
+
 def test_simulation_is_silent_and_stocks_never_real(fake_api, tmp_path):
     eng, clock = _engine(fake_api, tmp_path, live=False)
     assert eng.edge_mode() == "simulasi"
@@ -954,8 +1119,25 @@ def test_sim_report_keeps_routine_apart(tmp_path):
     assert [m["label"] for m in rep["markets"]] == ["BTC 5m", "BTC 5m rutin"]
 
 
+def test_cli_report_strong_rule(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("BOT_RUTIN_ATURAN", raising=False)
+    for k, v in {"BOT_RUTIN": "ya", "BOT_EDGE_NYATA": "ya", "BOT_EDGE_NYATA_ASET": "BTC-5M,BTC-15M"}.items():
+        monkeypatch.setenv(k, v)
+    led = Ledger(str(tmp_path))
+    led.add_bet(ROUND, "NAIK", 5.0, 6.4, now=ROUND + 200, source=STRONG_RULE, order_id="x", duration=300)
+    led.add_bet(ROUND, "NAIK", 5.0, 7.0, now=ROUND + 200, source=RULE, order_id="y", asset="BNB", duration=300)
+    led.settle_round(ROUND, 100.0, 101.0, asset="BTC", duration=300)
+    led.settle_round(ROUND, 100.0, 99.0, asset="BNB", duration=300)
+    assert main(["rutin", "--data", str(tmp_path), "--env-file", str(tmp_path / "tidak-ada"), "--jam", "0"]) == 0
+    out = capsys.readouterr().out
+    assert "aturan: arah kuat, model ≥85%" in out and "UANG ASLI: 1 pembelian" in out and "hasil +$1.40" in out
+    assert "aturan lain: 0/1 · −$5.00" in out and "dipakai di: BTC 5m, BTC 15m" in out and "Belajar" not in out
+    assert max(len(x) for x in out.splitlines()) <= 44
+
+
 def test_cli_report(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("BOT_RUTIN", "ya")
+    monkeypatch.setenv("BOT_RUTIN_ATURAN", "celah")
     monkeypatch.setenv("BOT_EDGE_NYATA", "ya")
     monkeypatch.setenv("BOT_EDGE_NYATA_ASET", "BNB-5M")
     args = ["rutin", "--data", str(tmp_path), "--env-file", str(tmp_path / "tidak-ada"), "--jam", "0"]

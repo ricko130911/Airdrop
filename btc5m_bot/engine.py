@@ -785,7 +785,7 @@ class BotEngine:
                          for ledger in (self.ledger, self.sim_ledger))
             self._routine_info = (key, {"live": live, "hours": hours, "real": real, "sim": sim,
                                         "failed": self.routine.failed(since, market=market),
-                                        "learn": self.routine.state(market)})
+                                        "learn": None if self.edge.strong else self.routine.state(market)})
         return {**self._routine_info[1], "rest": self.routine_rest() if live else ""}
 
     def mode_note(self) -> str:
@@ -1182,12 +1182,15 @@ class BotEngine:
         if app is not None and q is not None:
             self.routine.see(market, rs.start, side, left, view.p_side, ask, app, q,
                              trial_marks(view, ask, app, q, market, e, fee, verdict.ok), self.clock.now())
+        if e.strong:                     # aturan "kuat" memakai peluang model, bukan peluang gabungan
+            q, app = view.p_side, app if app is not None else ask
+            status["p_stress"] = view.p_wild
         if ask is not None and self.learner is not None and view.p_side >= e.min_prob and left <= e.start_left:
             self.learner.see(self.asset, self.cfg.round_seconds, rs.start, side, left, view.p_side, view.p_stress,
                              ask, assess(view, ask, e).ok, self.clock.now())
         if rs.edge_done:
             return stop(bought)
-        status.update({"ask": ask, "app": app, "q": q, "edge": verdict.edge, "ok": verdict.ok})
+        status.update({"ask": ask, "app": app, "q": None if e.strong else q, "edge": verdict.edge, "ok": verdict.ok})
         ledger = self.ledger if real else self.sim_ledger
         blocked = self._target_reason(ledger, mode)
         if blocked or not verdict.ok:
@@ -1248,7 +1251,9 @@ class BotEngine:
             if now is None or now.round_start != rs.start:
                 return "ronde berganti sebelum order dikirim"
             p = now.p_side if now.side == view.side else 1.0 - now.p_side
-            if p < view.p_side - e.routine_drop:
+            # Aturan "kuat": peluangnya sudah jauh di atas harga, jadi baru batal bila tidak lagi di atas harga itu
+            # (di uji, batal saat turun 3 poin membuang seperempat untungnya).
+            if p < (ask if e.strong else view.p_side - e.routine_drop):
                 return f"peluang turun {view.p_side:.1%} -> {p:.1%} sebelum order dikirim"
             return ""
 
@@ -1270,7 +1275,7 @@ class BotEngine:
             return
         now, real = self.clock.now(), result["status"] == "TERKIRIM"
         row = self.routine.order(market_key(self.asset, self.cfg.round_seconds), rs.start, view.side, left,
-                                 view.p_side, ask, app, q, "asli" if real else "simulasi", now)
+                                 view.p_side, ask, app, q, "asli" if real else "simulasi", now, learn=not e.strong)
         bet = ledger.add_bet(rs.start, view.side, stake, result["shares"], now=now,
                              source=("" if real else "simulasi-") + rule_source(e),
                              order_id=str(result.get("order_id") or "") or None, asset=self.asset,
@@ -1656,7 +1661,8 @@ class BotEngine:
             return False
         if rs.order_retries >= self.edge.order_retries:
             return False
-        last = self.edge.routine_end if info.get("tier") == "rutin" else self.edge.end_left + 2
+        last = (self.edge.routine_end if info.get("tier") == "rutin" and not self.edge.strong
+                else self.edge.end_left + 2)
         if rs.end - self.clock.now() < last:
             return False
         rs.order_retries += 1
@@ -1818,6 +1824,7 @@ class BotEngine:
             worst_price = price - buffer if side == NAIK else price + buffer
             p_stress_up = prob_up(max(worst_price, 1e-9), target, left, used * self.edge.stress, cfg.df)
             p_stress = p_stress_up if side == NAIK else 1.0 - p_stress_up
+            p_wild_up = prob_up(price, target, left, used * self.edge.stress, cfg.df)
             half = rs.tie_step / 2
             p_tie = (prob_up(price, target - half, left, used, cfg.df)
                      - prob_up(price, target + half, left, used, cfg.df)) if half > 0 else 0.0
@@ -1829,7 +1836,8 @@ class BotEngine:
                                       p_side=p_side, p_stress=p_stress, momentum_z=z, price=price,
                                       strike=strike, official_strike=rs.strike_api is not None
                                       and rs.strike_manual is None,
-                                      live_price=source == "ws", p_tie=p_tie)
+                                      live_price=source == "ws", p_tie=p_tie,
+                                      p_wild=p_wild_up if side == NAIK else 1.0 - p_wild_up)
 
         with self.lock:
             self.state = {
