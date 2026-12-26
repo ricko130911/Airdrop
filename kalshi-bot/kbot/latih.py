@@ -27,6 +27,19 @@ def save(path, data):
     os.replace(path + ".tmp", path)
 
 
+def patient(fn, *a):
+    """Ulangi pelan-pelan saat kena batas kecepatan API."""
+    for attempt in range(8):
+        try:
+            return fn(*a)
+        except (KalshiError, requests.RequestException) as e:
+            if attempt == 7 or (isinstance(e, KalshiError)
+                                and e.status not in (400, 429)
+                                and e.status < 500):
+                raise
+            time.sleep(5 * (attempt + 1))
+
+
 def fetch_markets(api, series, path, days):
     since = time.time() - days * 86400
     old = {}
@@ -35,7 +48,7 @@ def fetch_markets(api, series, path, days):
             old = {m["t"]: m for m in json.load(f)}
     cur, ms = "", []
     while True:
-        page, cur = api.markets(series, "settled", 1000, cur)
+        page, cur = patient(api.markets, series, "settled", 1000, cur)
         ms += [m for m in page if m.open_ts >= since]
         if not cur or page[-1].open_ts < since:
             break
@@ -46,14 +59,7 @@ def fetch_markets(api, series, path, days):
     todo = [rows[i:i + GROUP] for i in range(0, len(rows), GROUP)]
     todo = [g for g in todo if any("q" not in m for m in g)]
     for i, g in enumerate(todo):
-        for attempt in range(6):
-            try:
-                got = api.candles([m["t"] for m in g], g[0]["o"], g[-1]["c"])
-                break
-            except (KalshiError, requests.RequestException):
-                time.sleep(5 * (attempt + 1))
-        else:
-            continue
+        got = patient(api.candles, [m["t"] for m in g], g[0]["o"], g[-1]["c"])
         for m in g:
             m["q"] = {str((c["end_period_ts"] - m["o"]) // 60): [
                 float(c["yes_bid"]["close_dollars"] or 0),
