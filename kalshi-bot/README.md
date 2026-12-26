@@ -143,7 +143,9 @@ bisa menunjukkannya.
    biasanya bergerak.
 3. **Otak.** Satu otak untuk semua koin kripto. Awalnya = harga pasar, lalu
    bergeser hanya sejauh ada buktinya. Yang ditimbang: ketegasan harga pasar,
-   model, momentum, dan arus beli/jual 2 menit di Binance.
+   model, momentum, dan arus beli/jual 2 menit di Binance. Harga pasar dihitung
+   dari harga yang masih berlaku untuk 20 kontrak; sisa kecil di harga terbaik
+   (kadang hanya 0,01 kontrak) tidak dihitung.
 4. **Masuk.** Kalau untung harapan setelah biaya >= `MIN_EDGE` (1 sen). Satu
    posisi per pasar, ditahan sampai selesai.
 

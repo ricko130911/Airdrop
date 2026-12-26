@@ -210,7 +210,9 @@ def probe(api, wait=20, more=90):
                 pass
         note()
         if btc.sure:
-            print("✓ Harga resmi BTC sama persis dengan Kalshi")
+            print("✓ Harga resmi BTC sama persis dengan Kalshi"
+                  + (f"\n  (nomor detiknya digeser {btc.shift})"
+                     if btc.shift else ""))
             lost = [c for c in LEAD if index_name(c) not in ws.first]
             if lost:
                 print(f"! Belum ada harga resmi untuk {', '.join(lost)}")
@@ -218,7 +220,8 @@ def probe(api, wait=20, more=90):
         print("✗ Harga resmi " + (
             f"beda {btc.off * 1e4:.2f} bp dari REST" if btc.off is not None else
             "tidak datang dari Kalshi" if not ws.first else
-            "belum sempat dicocokkan" if ws.fill >= 60 else
+            "belum bisa dicocokkan\n  (jamnya beda "
+            f"{btc.index[0] - time.time():+.0f} detik)" if ws.fill >= 60 else
             f"baru terkumpul {ws.fill} dari 60 detik"))
         print("  Untuk itu bot tetap memakai cara lama.")
     except KeyboardInterrupt:

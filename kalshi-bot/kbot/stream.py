@@ -118,8 +118,8 @@ class Stream:
             return None
         at, book = self.seen, self.made(b)
         # Harga beli di atas harga jual = ada kabar yang terlewat.
-        crossed = book.yes_asks and book.no_asks and book.spread < -1e-9
-        return None if crossed else (at, book)
+        up, down = book.top
+        return None if up and down and up + down < 1 - 1e-9 else (at, book)
 
     def made(self, b):
         with self.lock:

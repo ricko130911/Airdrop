@@ -24,7 +24,7 @@ const fmts = {};
 export const price = (v, d) => v == null ? "–" :
   (fmts[d] ||= new Intl.NumberFormat("en-US", {minimumFractionDigits: d, maximumFractionDigits: d})).format(v);
 export const cent = v => v == null ? "–" : (Math.round(v * 1000) / 10).toFixed(v * 100 % 1 > .04 && v * 100 % 1 < .96 ? 1 : 0) + "¢";
-export const qty = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "jt" : n >= 1e3 ? (n / 1e3).toFixed(1) + "rb" : Math.round(n) + "";
+export const qty = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "jt" : n >= 1e3 ? (n / 1e3).toFixed(1) + "rb" : n > 0 && n < 1 ? "<1" : Math.round(n) + "";
 export const usd = v => (v < 0 ? "-$" : "+$") + Math.abs(v).toFixed(2);
 export const wib = (t, s) => new Date(t * 1000).toLocaleTimeString("id-ID",
   {hour: "2-digit", minute: "2-digit", second: s ? "2-digit" : undefined, timeZone: "Asia/Jakarta"});

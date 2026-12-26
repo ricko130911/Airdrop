@@ -19,7 +19,7 @@ import requests
 
 from . import strategy as st, web
 from .feed import Asset, Binance, index_name
-from .kalshi import Kalshi, KalshiError, fee
+from .kalshi import Kalshi, KalshiError, fee, price_for
 from .learner import NORMAL, Learner, Score, features
 from .model import (AVG, clamp, eff_seconds, fair_prob, logloss, logit,
                     norm_cdf, outlook, sigmoid)
@@ -458,7 +458,7 @@ class Engine:
         if book.spread > c.max_spread:
             return "lebar"
         asks = {"yes": book.yes_asks, "no": book.no_asks}
-        good = [asks[s][0][0] for s, (w, unit) in bets.items()
+        good = [price_for(asks[s], 1) for s, (w, unit) in bets.items()
                 if w - unit >= c.min_edge]
         if not good:
             return "kurang"

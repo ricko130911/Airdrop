@@ -576,13 +576,13 @@ def test_probe_compares_with_rest_and_explains(net, monkeypatch, capsys):
     api.live = lambda event: twap_points(xs, T0)
     monkeypatch.setattr(kunci, "PAUSE", 0.02)
 
-    def run(first, off=1.0, coins=("BRTI",), full=False):
+    def run(first, off=1.0, coins=("BRTI",), full=False, late=0):
         """Uji sambungan selagi harga resmi datang mulai detik `first`."""
         def ticks():
             until(lambda: s.clients and stream.INDEX in s.clients[0]["sid"])
             for i in range(first, 1000):
                 for name in coins:
-                    s.tick(name, T0 + i, xs[i] * off, sum(
+                    s.tick(name, T0 + i + late, xs[i] * off, sum(
                         xs[i - 60:i]) / 60 if full else None)
             while s.clients:  # order book tetap bergerak
                 s.change(t, "yes", .30, 5)
@@ -605,6 +605,8 @@ def test_probe_compares_with_rest_and_explains(net, monkeypatch, capsys):
     assert "! Belum ada harga resmi untuk ETH, SOL" in out
     assert "✗ Harga resmi baru terkumpul 19 dari 60" in run(980)
     assert "✗ Harga resmi beda" in run(900, off=1.0003)
+    assert "nomor detiknya digeser -1" in run(900, late=1)
+    assert "✗ Harga resmi belum bisa dicocokkan" in run(900, late=9000)
     assert "✗ Harga resmi tidak datang" in run(1000)
 
 

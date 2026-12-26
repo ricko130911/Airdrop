@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 log = logging.getLogger("kalshi")
 PROD = "https://api.elections.kalshi.com"
 ROOT = "/trade-api/v2"
+ENOUGH = 20  # kontrak; harga terbaik yang isinya kurang dari ini hanya sisa
 
 
 class KalshiError(Exception):
@@ -78,6 +79,20 @@ class Market:
         return self.ticker.split("-")[0]
 
 
+def price_for(levels, n=ENOUGH):
+    """Harga beli terburuk untuk `n` kontrak; None kalau tidak ada penjual.
+
+    Harga terbaik sering tinggal sisa (0,01 kontrak pun masih tercatat) sesaat
+    sebelum pasar pindah. Pasar yang seluruhnya tipis: harga terbaiknya.
+    """
+    have = 0.0
+    for price, qty in levels:
+        have += qty
+        if have >= n:
+            return price
+    return levels[0][0] if levels else None
+
+
 @dataclass
 class Book:
     """Level terbaik dulu: [(harga beli, jumlah)] untuk membeli YES dan NO."""
@@ -105,9 +120,10 @@ class Book:
 
     @property
     def mid(self):
+        """Harga pasar; sisa kecil di harga terbaik tidak dihitung."""
         if not self.yes_asks or not self.no_asks:
             return None
-        return (self.yes_asks[0][0] + 1 - self.no_asks[0][0]) / 2
+        return self.lean
 
     @property
     def lean(self):
@@ -118,13 +134,13 @@ class Book:
         """
         if not self.yes_asks and not self.no_asks:
             return None
-        up = self.yes_asks[0][0] if self.yes_asks else 1.0
-        down = self.no_asks[0][0] if self.no_asks else 1.0
-        return (up + 1 - down) / 2
+        up, down = price_for(self.yes_asks), price_for(self.no_asks)
+        return ((1.0 if up is None else up) + 1
+                - (1.0 if down is None else down)) / 2
 
     @property
     def spread(self):
-        return self.yes_asks[0][0] + self.no_asks[0][0] - 1
+        return price_for(self.yes_asks) + price_for(self.no_asks) - 1
 
 
 class Kalshi:

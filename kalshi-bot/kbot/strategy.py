@@ -2,7 +2,7 @@
 import math
 from dataclasses import dataclass
 
-from .kalshi import fee
+from .kalshi import fee, price_for
 from .model import logit, sigmoid
 
 
@@ -50,7 +50,7 @@ def options(book, p_up, sd, cfg, rate):
     for side, p, levels in (("yes", p_yes, book.yes_asks),
                             ("no", p_no, book.no_asks)):
         if levels:
-            price = levels[0][0]
+            price = price_for(levels, 1)  # bot hanya membeli kontrak utuh
             out.append((side, p, price + rate * price * (1 - price), levels))
     return out
 

@@ -396,6 +396,21 @@ def test_dashboard_shows_the_official_price_as_it_is(make):
     assert seen[1]["model"] > seen[0]["model"]
 
 
+def test_crumbs_are_not_the_market_price():
+    """Dari data asli: harga terbaik kadang hanya berisi 0,01 kontrak."""
+    b = Book([(.39, .3), (.40, .4), (.45, 500)], [(.62, 800)])
+    assert b.top == (.39, .62)  # yang ditampilkan tetap sama dengan Kalshi
+    assert b.mid == b.lean == pytest.approx((.45 + .38) / 2)
+    assert b.spread == pytest.approx(.07)
+    (_, _, unit, _), _ = st.options(b, .5, 0, Config(), .07)
+    assert unit == pytest.approx(.45 + .07 * .45 * .55)
+    # Pasar yang seluruhnya tipis dan sisi yang kosong: seperti sebelumnya.
+    assert Book([(.40, 9)], [(.61, 9)]).mid == pytest.approx(.395)
+    assert Book([], [(.02, 9)]).mid is None
+    assert Book([], [(.02, 9)]).lean == pytest.approx(.99)
+    assert Book([], []).lean is None
+
+
 def test_learns_every_minute_and_restores_brain(make):
     e = make()
     play(e, T0 + 100, 300)
