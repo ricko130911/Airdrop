@@ -65,26 +65,40 @@ Diuji 26 Des 2026 pada 11.903 pasar nyata (BTC 45 hari, 8 koin lain 10 hari).
 Tiap pasar ditebak dulu, baru hasilnya dilihat. Semua angka sudah dipotong
 biaya Kalshi. Koin di ronde yang sama dihitung sebagai satu bukti.
 
-| | Hasil | Kekuatan bukti |
+- **Uji cepat** (`kbot latih`): harga acuan diperkirakan dari Binance per menit.
+- **Uji setia**: meniru yang bot lihat saat berjalan, dari harga resmi Kalshi
+  per detik. Ini yang lebih dekat ke kenyataan.
+
+| | Uji cepat | Uji setia |
 |---|---|---|
-| Ketepatan lawan harga pasar | sedikit lebih baik (+680 poin) | t = 2,3 |
-| Transaksi simulasi, syarat bawaan | 1.569 transaksi, +2,4 sen per kontrak | t = 2,2 |
-| BTC saja | 406 transaksi, -1,6 sen per kontrak | t = -0,8 |
+| Ketepatan lawan harga pasar | +680 poin (t = 2,3) | +546 poin (t = 1,9) |
+| Semua transaksi simulasi | 1.569 kali, +2,43 sen per kontrak (t = 2,2) | 1.001 kali, +0,85 sen (t = 0,6) |
+| 8 koin selain BTC | 1.163 kali, +3,83 sen (t = 3,1) | 631 kali, +2,87 sen (t = 1,8) |
+| BTC saja | 406 kali, -1,59 sen (t = -0,8) | 370 kali, -2,60 sen (t = -1,3) |
 
-**Ini menjanjikan, tapi belum terbukti** (batas bot: t = 3), karena:
+Di uji setia, $100 menjadi $117 dalam 10 hari terakhir: 5 hari untung, 5 hari
+rugi, dan saldo sempat turun 17%.
 
-- Cara di atas dipilih dari 35 lebih percobaan, jadi angkanya cenderung
+**Untungnya belum terbukti** (batas bot: t = 3), dan kenyataannya bisa lebih
+buruk dari tabel di atas:
+
+- Cara kerja bot dipilih dari 35 lebih percobaan, jadi angkanya cenderung
   terlalu bagus.
 - **Untungnya bergantung pada kecepatan.** Dengan data telat 1 detik, sisa
-  untung per kontrak turun dari 3,3 menjadi 1,4 sen; telat 2 detik, hampir
-  habis. Uji riwayat tidak menghitung keterlambatan ini. Simulasi langsung
-  menghitungnya.
+  untung per kontrak di uji cepat turun dari 3,3 menjadi 1,4 sen; telat 2 detik,
+  hampir habis. Kedua uji menganggap order selalu terisi seketika. Simulasi
+  langsung tidak.
 - Pasar bisa berubah kapan saja.
 
 Yang sudah dicoba dan **tidak** dipakai karena tidak terbukti membantu: order
 antre (maker), memilih koin/arah dari hasil transaksi sebelumnya, rem otomatis,
-batas risiko per ronde, momentum hitungan detik, rumus volatilitas lain, dan
-ketimpangan antrean di order book.
+batas risiko per ronde, momentum hitungan detik, rumus volatilitas lain,
+ketimpangan antrean di order book, dan melatih ulang otak dengan harga resmi per
+detik.
+
+Yang terukur membantu tapi belum dipasang: harga resmi **tanpa telat** membuat
+tebakan lebih tepat (t = 2,2 lawan cara sekarang). Kalshi hanya memberikannya
+lewat sambungan WebSocket, yang butuh API key.
 
 ## Cara kerja
 
