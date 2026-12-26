@@ -215,7 +215,7 @@ def render(cfg, db, now=None, cols=W):
     out.append(box(f" Status: {word} {paint('d', f'(t={t:+.1f})')}", w))
     opened = [k for k, s in smart.items() if s["gate"]]
     sig = sum(s["sig"] for s in smart.values())
-    out.append(box(" Izin uang asli: " + (
+    out.append(box(" Uang asli penuh: " + (
         paint("g", " ".join(map(label, opened))) if opened else
         paint("y", "terkunci") + paint("d", f" ({sig} sinyal)")), w))
     lag, ws = v.get("lag"), v.get("ws") or {}

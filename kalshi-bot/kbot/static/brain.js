@@ -150,7 +150,7 @@ function learned() {
   set(proof[0].v, count(k)); set(proof[0].sub, `perlu ${count(least)}`); fill(proof[0], k / least);
   set(proof[1].v, "t = " + sure.toFixed(1)); set(proof[1].sub, `terbukti mulai ${goal}`); fill(proof[1], sure / goal);
   set($("proofT"), (k ? `Rata-rata ${signed(avg * 100)}¢ per kontrak setelah biaya. ` : "Belum ada transaksi yang selesai. ") + (me.gate[0] ?
-    `Izin uang asli untuk ${name(coin)}: terbuka.` : `Izin uang asli untuk ${name(coin)}: terkunci (${me.gate[1]}).`));
+    `Uang asli ukuran penuh untuk ${name(coin)}: terbuka.` : `Uang asli ukuran penuh untuk ${name(coin)}: terkunci (${me.gate[1]}).`));
   const wide = (1 / mind.scale - 1) * 100;
   set($("scale"), Math.abs(wide) < .5 ? "Gerak harga sejauh ini sesuai perkiraan awal." :
     `Dari pengalaman, harga bergerak ${Math.abs(wide).toFixed(0)}% ${wide < 0 ? "lebih sempit" : "lebih lebar"} dari perkiraan awal. Hitungan model sudah dikoreksi.`);
