@@ -9,7 +9,7 @@ import pytest
 from btc5m_bot import routine as R
 from btc5m_bot import telegram as T
 from btc5m_bot.cli import main
-from btc5m_bot.edge import EdgeSettings, EdgeView, app_price, assess_routine, precheck_routine, with_fee
+from btc5m_bot.edge import EdgeSettings, EdgeView, app_price, assess_routine, precheck_routine, tie_loss, with_fee
 from btc5m_bot.learning import expit, logit
 from btc5m_bot.ledger import Ledger
 from btc5m_bot.model import MinuteVol, calibrated_sigma, prob_up
@@ -111,13 +111,32 @@ def test_sure_rule_buys_only_when_almost_certain():
         assert 10 * (1 / limit - 1) > (1 if q < 0.93 else 0.5) and q - limit >= 0.025 - 1e-9
 
 
+def test_purchases_that_may_tie_are_skipped_in_5m():
+    """Seri dibayar 50¢. Dilewati bila perkiraan rugi karena seri >= 1,5% taruhan: di harga 70 sen itu peluang seri 5%."""
+    assert tie_loss(0.10, 0.80) == pytest.approx(0.0375) and tie_loss(0.10, 0.50) == tie_loss(0.10, 0.45) == 0
+    cost = with_fee(0.70)
+    border = 0.015 * cost / (cost - 0.5)
+    assert 0.050 < border < 0.052
+    for p_tie, ok in ((0.0, True), (border - 1e-6, True), (border + 1e-6, False), (0.14, False)):
+        assert assess_routine(_view(p_tie=p_tie), 0.70, 0.78, MODE).ok is ok, p_tie
+    assert "rawan seri (peluang seri 14%), dilewati" in assess_routine(_view(p_tie=0.14), 0.70, 0.78, MODE).reason
+    assert assess_routine(_view(p=0.60, p_tie=0.40), 0.47, 0.60, MODE).ok       # 50 sen ke bawah: seri tidak merugikan
+    assert assess_routine(_view(p=0.65, p_tie=0.08), 0.58, 0.66, MODE).ok       # makin mahal harganya makin ketat
+    assert not assess_routine(_view(p=0.92, p_tie=0.08), 0.80, 0.90, MODE).ok
+    # hanya market 5 menit; BOT_RUTIN_SERI=0 mematikannya
+    assert [MODE.for_duration(d).routine_tie for d in (300, 900, 3600)] == [0.015, 0.0, 0.0]
+    assert MODE.for_duration(300).rule_text.endswith("bila menang · 5m: yang rawan seri dilewati")
+    for rule in (MODE.for_duration(900), replace(MODE, routine_tie=0.0)):
+        assert assess_routine(_view(p_tie=0.40), 0.70, 0.78, rule).ok and rule.rule_text.endswith("bila menang")
+
+
 def test_each_rule_has_its_own_name_and_text():
     assert R.rule_source(MODE) == RULE and R.rule_source(SURE) == "edge-rutin-pasti90"
     assert R.rule_source(replace(MODE, routine_sure=0.885)) == "edge-rutin-pasti88.5"
     mine, other = ({"sumber": f"simulasi-{x}"} for x in (RULE, "edge-rutin-pasti90"))
     assert R.is_rule(mine, MODE) and not R.is_rule(other, MODE) and R.is_rule(other, SURE)
     assert MODE.rule_text == ("begitu harga app ≥ 5 poin di bawah peluang gabungan (model + harga app) · "
-                              "untung 20–150% bila menang")
+                              "untung 20–150% bila menang · 5m: yang rawan seri dilewati")
     assert "hanya bila peluangnya ≥ 90%" in SURE.rule_text and "≥ 4 poin di bawahnya" in SURE.rule_text
     assert MODE.to_dict()["rule_text"] == MODE.rule_text                        # dipakai dashboard & btc5m-live
 
@@ -169,9 +188,10 @@ def test_fee_default_is_two_percent():
 
 def test_env(monkeypatch):
     for k in ("BOT_RUTIN", "BOT_RUTIN_TARUHAN", "BOT_RUTIN_PELUANG", "BOT_RUTIN_SELISIH", "BOT_RUTIN_TELEGRAM",
-              "BOT_RUTIN_UNTUNG"):
+              "BOT_RUTIN_UNTUNG", "BOT_RUTIN_SERI"):
         monkeypatch.delenv(k, raising=False)
     s = EdgeSettings.from_env()
+    assert s.routine_tie == 0.015
     assert (s.routine_mode, s.routine_stake, s.routine_sure, s.routine_gap, s.routine_digest, s.gain_text) == \
         (False, 5.0, 0.0, 0.05, False, "20–150%")
     for k, v in {"BOT_RUTIN": "ya", "BOT_RUTIN_TARUHAN": "3", "BOT_RUTIN_PELUANG": "93", "BOT_RUTIN_SELISIH": "4",
@@ -187,6 +207,9 @@ def test_env(monkeypatch):
     for text, want in {"0.88": 0.88, "0": 0.0, "100": 0.99, "ngawur": 0.0}.items():
         monkeypatch.setenv("BOT_RUTIN_PELUANG", text)
         assert EdgeSettings.from_env().routine_sure == pytest.approx(want), text
+    for text, want in {"0": 0.0, "2": 0.02, "1.25": 0.0125, "-1": 0.0, "ngawur": 0.015, "": 0.015}.items():
+        monkeypatch.setenv("BOT_RUTIN_SERI", text)
+        assert EdgeSettings.from_env().routine_tie == pytest.approx(want), text
     for text, want in {"5-50": (0.05, 0.5), "50–80%": (0.5, 0.8), "80-50": (0.5, 0.8), "20-90": (0.2, 0.9),
                        "ngawur": (0.2, 1.5), "50": (0.2, 1.5), "1-2": (0.2, 1.5), "10-500": (0.1, 2.0)}.items():
         monkeypatch.setenv("BOT_RUTIN_UNTUNG", text)
@@ -352,6 +375,7 @@ def test_trials_count_one_buy_per_coin_per_end_time():
     assert marks(_view(p=0.95), 0.84, 0.92, True, SURE) == {"pakai-pasti90", "awal-pasti90", "pasti88", "pasti90"}
     assert marks(_view(left=40), 0.70, 0.79) == {"awal-celah", "celah", "murah", "murah7"}      # yang lain berhenti di 45 detik
     assert marks(_view(p=0.76), 0.755, 0.76) == set()
+    assert marks(_view(p_tie=0.14), 0.70, 0.79) == {"murah"}                     # rawan seri: hanya "tanpa saring" yang membeli
     rows = [Row(ROUND + 900 - left, end - seconds, key, "NAIK", left, 0.80, ask, ask - 0.01, 0.78, "", passed, won=won)
             for key, seconds, end, left, ask, passed, won in (
                 ("BNB 15m", 900, ROUND + 900, 400, 0.70, ("pakai-celah",), 1.0),
@@ -360,14 +384,15 @@ def test_trials_count_one_buy_per_coin_per_end_time():
                 ("BNB 1h", 3600, ROUND + 900, 500, 0.75, ("murah7",), 1.0),                # 1 jam: jatahnya sendiri
                 ("ETH", 300, ROUND + 900, 200, 0.70, ("pakai-celah",), 0.0))]
     table = {t["at"]: t for t in trial_table(rows, MODE)}
-    assert list(table) == ["pakai-celah", "awal-celah", "celah", "murah7", "pasti88", "pasti90"]    # tidak dobel dengan yang dipakai
+    assert list(table) == ["pakai-celah", "awal-celah", "murah", "celah", "murah7", "pasti88", "pasti90"]
     mine = table["pakai-celah"]
     assert (mine["name"], mine["rounds"], mine["rate"]) == ("dipakai ◀", 2, 0.5) and table["murah7"]["rounds"] == 2
     assert mine["pnl"] == pytest.approx(5 / with_fee(0.70) - 10, abs=0.01)
     assert mine["price"] == pytest.approx(with_fee(0.70)) and table["pasti90"]["price"] is None
-    assert [t["at"] for t in trial_table(rows, SURE)] == ["pakai-pasti90", "awal-pasti90", "celah", "murah", "murah7", "pasti88"]
+    assert [t["at"] for t in trial_table(rows, SURE)] == ["pakai-pasti90", "awal-pasti90", "murah", "celah", "murah7", "pasti88"]
     old = R.trial_names(replace(MODE, routine_gain_max=0.90))                    # BOT_RUTIN_UNTUNG=20-90: dibanding yang baru
-    assert "celah" not in old and old["murah"] == "harga ≥40¢" and "murah" not in R.trial_names(MODE)
+    assert "celah" not in old and old["murah"] == R.trial_names(SURE)["murah"] == "harga ≥40¢"
+    assert table["murah"]["name"] == "tanpa saring" and "murah" not in R.trial_names(replace(MODE, routine_tie=0.0))
 
 
 def test_report_text_fits_phone_screen():
@@ -389,7 +414,8 @@ def test_report_text_fits_phone_screen():
                  "order gagal 1", "aturan lain: 14/9", "dipakai di: BNB 5m", "🧪 SIMULASI: 24 pembelian", "🧪 BNB 15m",
                  "🧠 Belajar BNB 5m:", "400 catatan ronde", "percaya model", "koreksi dari 0 pembelian: -0.8 poin",
                  "Adu aturan BNB 5m (tanpa uang, $5):", "dipakai ◀", "tanpa belajar", "peluang ≥88%", "selisih ≥7",
-                 "aturan: selisih ≥5 poin, untung 20–150%", "harga <53¢: 2/1 · +$6.28", "harga ≥53¢"):
+                 "aturan: selisih ≥5 poin, untung 20–150%", "\n5m: yang rawan seri dilewati\n", "tanpa saring",
+                 "harga <53¢: 2/1 · +$6.28", "harga ≥53¢"):
         assert part in text, part
     assert max(len(line) for line in text.splitlines()) <= 44
     three = format_routine(routine_report(book, real, sim, now, 0, MODE, ["BNB", "BNB 15m", "BNB 1h"]), "26-12 09:00")
@@ -545,6 +571,18 @@ def test_waits_for_window_and_price(fake_api, tmp_path):
     eng._edge_scan(checks=[])
     assert fake_api.orders == [] and "di luar jendela beli" in eng.edge_status["reason"]
     assert len(fake_api.calls) > before
+
+
+def test_waits_while_a_tie_is_likely(fake_api, tmp_path):
+    """Harga dekat target: dilewati dan dicatat untuk "tanpa saring". Setelah menjauh, ronde yang sama tetap bisa dibeli."""
+    eng, clock = _engine(fake_api, tmp_path)
+    _look(eng, p_tie=0.14)
+    eng._edge_scan(checks=[])
+    assert fake_api.orders == [] and "rawan seri (peluang seri 14%), dilewati" in eng.edge_status["reason"]
+    assert [r.passed for r in eng.routine.pending["BTC", ROUND]] == [("murah",)] and eng.telegram.msgs == []
+    _look(eng, p_tie=0.04)
+    eng._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1 and "pakai-celah" in {k for r in eng.routine.pending["BTC", ROUND] for k in r.passed}
 
 
 def test_app_already_right_means_no_purchase(fake_api, tmp_path):

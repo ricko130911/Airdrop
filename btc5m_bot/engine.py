@@ -65,6 +65,7 @@ class RoundState:
     # Market 1 jam dinilai dari harga transaksi dan NAIK menang bila sama; bot memantau harga TENGAH order book, jadi
     # batas untuk modelnya setengah langkah harga di bawah target (BNB: 5 sen).
     half_tick: float = 0.0
+    tie_step: float = 0.0           # langkah harga koin: seri bila harga akhirnya di langkah target (0 = tidak bisa seri)
     small_done: bool = False        # tembakan kecil sudah dikirim di ronde ini
     hedge_done: bool = False        # balik arah (beli sisi lawan) sudah dikirim di ronde ini
     small_side: str | None = None
@@ -1817,6 +1818,9 @@ class BotEngine:
             worst_price = price - buffer if side == NAIK else price + buffer
             p_stress_up = prob_up(max(worst_price, 1e-9), target, left, used * self.edge.stress, cfg.df)
             p_stress = p_stress_up if side == NAIK else 1.0 - p_stress_up
+            half = rs.tie_step / 2
+            p_tie = (prob_up(price, target - half, left, used, cfg.df)
+                     - prob_up(price, target + half, left, used, cfg.df)) if half > 0 else 0.0
             change = self.hist.change(5)
             z = 0.0
             if change is not None and sigma > 0:
@@ -1825,7 +1829,7 @@ class BotEngine:
                                       p_side=p_side, p_stress=p_stress, momentum_z=z, price=price,
                                       strike=strike, official_strike=rs.strike_api is not None
                                       and rs.strike_manual is None,
-                                      live_price=source == "ws")
+                                      live_price=source == "ws", p_tie=p_tie)
 
         with self.lock:
             self.state = {
@@ -1869,6 +1873,8 @@ class BotEngine:
             try:
                 if rs.candle:
                     rs.half_tick = self.rest.tick(self.cfg.symbol) / 2
+                elif not rs.relative:
+                    rs.tie_step = self.rest.tick(self.cfg.symbol)
                 rs.strike_rest = self.rest.strike_for_round(self.cfg.symbol, rs.start, self.cfg.round_seconds)
             except BinanceError as exc:
                 self.emit("warning", f"Gagal ambil harga target dari REST: {exc}")

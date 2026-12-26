@@ -88,6 +88,7 @@ def test_stock_engine_uses_token_move_not_level(tmp_path):
     assert st["price"] == pytest.approx(token_path(clock.t) * ratio, rel=1e-9)
     assert st["proxy_price"] == pytest.approx(token_path(clock.t)) and st["relative"] is True
     assert st["p_up"] > 0.9                                      # token naik 0,15% -> NAIK
+    assert rs.tie_step == 0 and eng.edge_view.p_tie == 0         # harga tokennya bukan harga resmi
     assert not [e for e in events if e["type"] == "warning"]     # beda level bukan "target berbeda"
     # ronde selesai tanpa harga akhir API: harga akhir token dikalikan rasio yang sama
     run_until(eng, clock, ROUND + 900 + 5, dt=1.0)

@@ -280,13 +280,14 @@ simulasi dijalankan dulu.
 
 ### Mode Rutin: sering membeli, $5 di BNB 5 menit, 15 menit & 1 jam (sejak 26 Des)
 
-Bot membeli begitu harga app cukup jauh di bawah peluangnya. Pembeliannya sering dan harganya murah (rata-rata ±65¢),
+Bot membeli begitu harga app cukup jauh di bawah peluangnya. Pembeliannya sering dan harganya murah (rata-rata ±63¢),
 jadi kalah lebih sering daripada kalau hanya membeli saat hampir pasti, tetapi untung totalnya di uji paling besar.
 
 | Syarat | Nilai | Alasannya |
 |---|---|---|
 | Harga app di bawah peluang gabungan | harga + biaya minimal 5 poin di bawahnya | selisih inilah sumber untungnya |
-| Untung bila menang | 20–150% (harga 40–83¢ termasuk biaya) | rata-rata ±58%; di bawah 40¢ tidak terbukti untung |
+| Untung bila menang | 20–150% (harga 40–83¢ termasuk biaya) | rata-rata ±65%; di bawah 40¢ tidak terbukti untung |
+| Tidak rawan seri (hanya 5m) | perkiraan rugi karena seri di bawah 1,5% dari taruhan | seri hanya dibayar 50¢, dan ±7% ronde BNB 5m seri |
 | Peluang gabungan minimal | tidak ada (`BOT_RUTIN_PELUANG=0`) | diisi 90 = hanya membeli saat hampir pasti, lihat di bawah |
 | Arah menurut model | ≥ 55%, dan harga app maksimal 25 poin di bawah model | arah belum jelas atau data tertinggal: dilewati |
 | Harga app jelas | jarak penjual dan pembeli maksimal 10 sen | harga app = tengah keduanya |
@@ -302,7 +303,8 @@ jadi kalah lebih sering daripada kalau hanya membeli saat hampir pasti, tetapi u
 - **Belajar dari pembelian sendiri.** Bila pembelian yang terisi menang lebih jarang daripada hitungannya, peluangnya
   dikoreksi turun. Koreksi ini hanya bisa menahan pembelian.
 - **Hasil uji** di harga app asli, 182 jam, $5 per pembelian. "Uji silang": bobotnya tidak pernah melihat ronde ujinya.
-  "Gladi": alur order, belajar, dan batas harian lewat mesin bot yang sama dengan uang asli.
+  "Gladi": alur order, belajar, dan batas harian lewat mesin bot yang sama dengan uang asli. Tabel ini tanpa penyaring
+  seri, yang baru dipasang 26 Des (hasilnya di bawah).
 
   | Market dan cara uji | Pembelian per hari | Menang / seri / kalah | Hasil |
   |---|---|---|---|
@@ -327,9 +329,27 @@ jadi kalah lebih sering daripada kalau hanya membeli saat hampir pasti, tetapi u
 - **Kalah itu biasa di aturan ini.** Rata-rata 1 dari 4 pembelian kalah (−$5), di uji pernah 6–9 kali rugi beruntun, dan
   hasil total pernah turun $50–100 dari puncaknya. Satu kekalahan di harga 68¢ tertutup oleh ±2 kemenangan, di 47¢ oleh ±1.
 - **Seri** (harga akhir sama persis dengan target): kedua sisi dibayar separuh, 50¢ per lembar. Di harga 68¢ itu −$1,32,
-  di harga 47¢ +$0,32. Saat BNB sepi seri lebih sering (9% dari pembelian di jam-jam paling sepi, biasanya 6%), tetapi
-  kekalahannya tidak bertambah dan rata-ratanya tetap +$0,51 ±0,31 per pembelian. Sisi murahnya tetap terlalu mahal,
-  walau seri dibayar 50¢, jadi aturannya tidak dibedakan. Rata-ratanya baru impas bila seri mencapai ±18% pembelian.
+  di harga 47¢ +$0,32. Harga BNB melangkah $0,10, jadi ±7% ronde 5 menitnya seri. Seri tidak datang berkelompok: ronde
+  sebelumnya seri atau tidak, dan ramai atau sepinya market, hampir tidak memberi tahu apa-apa (2.465 ronde sejak 17 Des).
+- **Penyaring seri** (`BOT_RUTIN_SERI`, sejak 26 Des, hanya market 5 menit). Yang bisa dihitung adalah peluang seri ronde
+  yang sedang berjalan: makin dekat harga ke target dan makin sedikit waktunya, makin besar. Pembelian dilewati bila
+  peluang seri × bagian taruhan yang hilang bila seri ≥ 1,5%. Di harga 60¢ itu berarti peluang seri ≥ 9%, di 70¢ ≥ 5%, di
+  80¢ ≥ 4%; di 50¢ ke bawah seri tidak merugikan, jadi tidak disaring. Bila harganya lalu menjauh dari target, ronde yang
+  sama tetap bisa dibeli. Gladi 239 jam, BNB 5m + 15m, $5 per pembelian:
+
+  | | Tanpa penyaring | Dengan penyaring |
+  |---|---|---|
+  | Pembelian per hari | 105 | 71 |
+  | Menang / seri / kalah | 751 / 64 / 234 | 511 / 32 / 163 |
+  | Hilang karena seri per hari | $7,3 | $2,6 |
+  | Untung per pembelian | $0,73 | $0,98 |
+  | Untung per hari | $77 ±11 | $70 ±10 |
+  | Turun terdalam dari puncaknya | $51 | $31 |
+
+  Serinya separuh dan naik-turunnya lebih tenang, tetapi untung per harinya tidak bertambah: yang dilewati rata-rata
+  masih untung sedikit (selisihnya −$7 ±7 per hari, di uji silang malah +$21 ±14). Batas 2% menyisakan lebih banyak seri
+  (41) dengan untung yang sama, batas 1,25% menurunkan untungnya ($66). Di BNB 15m penyaring yang sama hanya mengurangi
+  pembelian (11 → 4 per hari) tanpa mengubah hasil, jadi tidak dipakai di sana. BTC dan ETH praktis tidak pernah seri.
 - **Satu pembelian per koin per waktu selesai.** Ronde 5m dan 15m yang selesai bersamaan memakai harga akhir yang sama,
   jadi dua pembelian di sana sama saja dengan satu taruhan $10. Market 1 jam punya jatah sendiri: ia membeli lebih awal
   (sejak sisa 10 menit), dan bila jatahnya digabung, pembelian BNB 5m yang lebih terbukti jadi terhalang. Di gladi 10
@@ -352,8 +372,9 @@ jadi kalah lebih sering daripada kalau hanya membeli saat hampir pasti, tetapi u
   ±2 menit bila jaringan terganggu. Order yang tidak terisi bukan pembelian, jadi tidak dikabarkan (jumlahnya ada di
   `btc5m-rutin`). Penolakan dari API, mis. saldo habis, dikabarkan paling banyak sekali per jam.
 - **`btc5m-rutin`** menampilkan aturan yang dipakai, hasilnya, apa yang sudah dipelajari, dan adu aturan dengan aturan
-  lain di ronde yang sama tanpa uang (tanpa harga di bawah 53¢, selisih 7 poin, peluang minimal 88% dan 90%, tanpa
-  belajar). Hasil aturan selisih harga dan aturan peluang minimal dicatat terpisah, jadi tidak tercampur.
+  lain di ronde yang sama tanpa uang (tanpa penyaring seri = `tanpa saring`, tanpa harga di bawah 53¢, selisih 7 poin,
+  peluang minimal 88% dan 90%, tanpa belajar). Hasil aturan selisih harga dan aturan peluang minimal dicatat terpisah,
+  jadi tidak tercampur.
 
 ```bash
 BOT_RUTIN=ya                  # tidak = kembali ke Edge scan biasa
@@ -361,6 +382,7 @@ BOT_RUTIN_TARUHAN=5           # jumlah tetap per pembelian (tidak pernah di atas
 BOT_RUTIN_PELUANG=0           # peluang gabungan minimal (%), 0 = bebas
 BOT_RUTIN_SELISIH=5           # harga app minimal segini poin di bawah peluang gabungan
 BOT_RUTIN_UNTUNG=20-150       # untung (%) bila menang; 20-90 = tanpa harga di bawah 53 sen
+BOT_RUTIN_SERI=1.5            # 5m: lewati bila perkiraan rugi karena seri >= segini (% taruhan); 0 = tidak disaring
 BOT_RUTIN_TELEGRAM=semua      # ringkas = satu ringkasan per jam
 BOT_EDGE_NYATA_ASET=BNB-5M,BNB-15M,BNB-1H   # market uang asli
 # lanjutan: BOT_MODEL_KOREKSI=tidak mematikan koreksi volatilitas model 5 & 15 menit

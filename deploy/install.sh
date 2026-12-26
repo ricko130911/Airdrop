@@ -315,6 +315,7 @@ if ! grep -q '^BOT_RUTIN_SELISIH=' "$ENV_FILE"; then
 #      peluang gabungan = model + harga app, bobotnya dipelajari dari hasil tiap ronde;
 #   2. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawahnya;
 #   3. untung bila menang di antara BOT_RUTIN_UNTUNG persen (20-150 = harga 40-83 sen).
+# Market 5 menit: dilewati bila perkiraan rugi karena seri minimal BOT_RUTIN_SERI persen dari taruhan (0 = tidak disaring).
 # Satu pembelian per koin per waktu selesai (market 1 jam punya jatah sendiri). Batas rugi & target harian tetap
 # berlaku. Rem otomatis: bila 60 taruhan terakhir atau lebih jelas rugi, uang asli istirahat dan lanjut di
 # simulasi sampai pulih.
@@ -324,6 +325,7 @@ BOT_RUTIN_TARUHAN=5
 BOT_RUTIN_PELUANG=0
 BOT_RUTIN_SELISIH=5
 BOT_RUTIN_UNTUNG=20-150
+BOT_RUTIN_SERI=1.5
 # Telegram order uang asli: semua = tiap pembelian & hasil, ringkas = satu pesan per jam
 BOT_RUTIN_TELEGRAM=semua
 ENVRUTIN
@@ -398,6 +400,15 @@ if ! grep -q '^BOT_MIGRASI_SATU_JAM=' "$ENV_FILE"; then
     echo "BNB 1 jam ditambahkan. Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-)"
   fi
   echo "BOT_MIGRASI_SATU_JAM=selesai" >> "$ENV_FILE"
+fi
+# BOT_RUTIN_SERI (penyaring seri di market 5 menit) baru ada sejak 26 Des (permintaan pemilik: seri di BNB menghabiskan
+# untungnya). Tanpa baris ini bot tetap memakai 1.5; barisnya ditambahkan supaya mudah diubah. 0 = tidak disaring.
+if ! grep -q '^BOT_RUTIN_SERI=' "$ENV_FILE"; then
+  sed -i -e '/^#   3\. untung bila menang di antara BOT_RUTIN_UNTUNG/a\# Market 5 menit: dilewati bila perkiraan rugi karena seri minimal BOT_RUTIN_SERI persen dari taruhan (0 = tidak disaring).' \
+         -e '/^BOT_RUTIN_UNTUNG=/a\BOT_RUTIN_SERI=1.5' "$ENV_FILE"
+  if grep -q '^BOT_RUTIN=ya' "$ENV_FILE"; then
+    echo "Penyaring seri dipasang: di BNB 5 menit, pembelian yang rawan seri dilewati."
+  fi
 fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering

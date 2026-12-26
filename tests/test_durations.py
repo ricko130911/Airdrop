@@ -95,6 +95,7 @@ def test_engine_hour_round_follows_the_candle(tmp_path):
         clock.t += 1
         eng.step()
     assert seen and all(s == pytest.approx(464.25) for s in seen) and eng.edge_view.side == "NAIK"
+    assert (eng.edge_view.p_tie, rs.tie_step) == (0.0, 0.0)            # market 1 jam tidak bisa seri
 
     # Selesai: 5 detik setelah jamnya, tidak menunggu harga resmi yang baru keluar 11 menit kemudian.
     eng.ledger.add_bet(HOUR, "NAIK", 5.0, 7.0, asset="BTC", duration=3600)
@@ -106,6 +107,36 @@ def test_engine_hour_round_follows_the_candle(tmp_path):
     eng._settle_pending(clock.t)
     assert eng.pending == [] and eng.history[-1]["outcome"] == "NAIK"  # tutup = buka
     assert [b["status"] for b in eng.ledger.bets if b["ronde_mulai_epoch"] == HOUR] == ["MENANG"]
+
+
+def test_tie_chance_from_the_price_step(tmp_path):
+    """BNB 5m: harganya melangkah $0,10, jadi harga akhir seri bila berhenti di langkah yang sama dengan target."""
+    asked, far = [], [0.0]
+    eng, clock = make_engine(lambda t: 840.0 + far[0] + wiggle(t) / 100, ROUND - 10, tmp_path)
+    eng.rest.tick = lambda symbol: asked.append(symbol) or 0.1
+    eng.rest.strike_for_round = lambda symbol, start, length=300: 840.0
+    eng.bootstrap()
+
+    def tie(left):
+        clock.t = ROUND + 300 - left
+        eng.step()
+        return eng.edge_view.p_tie
+
+    run_until(eng, clock, ROUND - 1, dt=1.0)
+    asked.clear()
+    run_until(eng, clock, ROUND + 20, dt=1.0)
+    assert eng.current.tie_step == 0.1 and len(asked) == 1             # dibaca sekali per ronde, bukan tiap detik
+    seen = {}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("btc5m_bot.engine.prob_up",
+                      lambda price, strike, *a: seen.setdefault(round(strike, 4), prob_up(price, strike, *a)))
+        early = tie(250)
+    assert early == pytest.approx(seen[839.95] - seen[840.05]) and 0.02 < early < 0.9
+    assert tie(40) > early                                             # masih di target, waktunya makin sedikit
+    far[0] = 1.0
+    assert tie(35) < 0.01                                              # sudah 10 langkah dari target
+    eng.current.tie_step = 0.0
+    assert tie(34) == 0.0
 
 
 def test_only_hour_rounds_skip_the_wait_for_the_official_price(tmp_path):

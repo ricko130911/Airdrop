@@ -148,6 +148,10 @@ class EdgeSettings:
     # sesaat setelah arah berbalik di Binance, saat harga app belum menyusul.
     routine_gain_min: float = 0.20
     routine_gain_max: float = 1.50
+    # Seri (harga akhir = target) dibayar 50¢ untuk kedua sisi. Harga BNB melangkah $0,10, jadi ±7% ronde 5 menitnya
+    # seri. Dilewati bila perkiraan ruginya karena seri (lihat ``tie_loss``) minimal segini dari taruhan.
+    # BOT_RUTIN_SERI dalam persen, 0 = tidak disaring. Hanya market 5 menit (lihat for_duration).
+    routine_tie: float = 0.015
     routine_digest: bool = False           # Telegram: ringkasan tiap jam, bukan pesan tiap pembelian & hasil
 
     @classmethod
@@ -208,6 +212,7 @@ class EdgeSettings:
             routine_stake=max(1.0, num("BOT_RUTIN_TARUHAN", d.routine_stake)),
             routine_sure=min(0.99, max(0.0, _fraction(num("BOT_RUTIN_PELUANG", d.routine_sure)))),
             routine_gap=min(0.2, max(0.01, num("BOT_RUTIN_SELISIH", d.routine_gap * 100) / 100)),
+            routine_tie=min(0.5, max(0.0, num("BOT_RUTIN_SERI", d.routine_tie * 100) / 100)),
             routine_digest=(os.environ.get("BOT_RUTIN_TELEGRAM", "") or "semua").strip().lower() == "ringkas",
             **dict(zip(("routine_gain_min", "routine_gain_max"), _gain_range(os.environ.get("BOT_RUTIN_UNTUNG")))),
         )
@@ -218,7 +223,8 @@ class EdgeSettings:
                           3600: (self.start_left_1h, self.routine_start_1h)}.get(
             int(round_seconds), (self.start_left, self.routine_start))
         most = float(round_seconds) - 1.0
-        return replace(self, start_left=min(float(start), most), routine_start=min(float(routine), most))
+        return replace(self, start_left=min(float(start), most), routine_start=min(float(routine), most),
+                       routine_tie=self.routine_tie if int(round_seconds) == 300 else 0.0)
 
     @property
     def gain_text(self) -> str:
@@ -229,10 +235,12 @@ class EdgeSettings:
     def rule_text(self) -> str:
         """Syarat beli Mode Rutin dalam satu kalimat, lanjutan dari "beli $5 ..."."""
         gap = f"{self.routine_gap * 100:g} poin"
+        tie = " · 5m: yang rawan seri dilewati" if self.routine_tie > 0 else ""
         if self.routine_sure > 0:
             return (f"hanya bila peluangnya ≥ {self.routine_sure * 100:g}% (model + harga app) dan harga app ≥ {gap} "
-                    f"di bawahnya · untung {self.gain_text} bila menang")
-        return f"begitu harga app ≥ {gap} di bawah peluang gabungan (model + harga app) · untung {self.gain_text} bila menang"
+                    f"di bawahnya · untung {self.gain_text} bila menang{tie}")
+        return (f"begitu harga app ≥ {gap} di bawah peluang gabungan (model + harga app) · untung {self.gain_text} "
+                f"bila menang{tie}")
 
     def wants_real(self, asset: str, market: str, group: str) -> bool:
         """BOT_EDGE_NYATA_ASET menyebut market ini: nama aset, market (mis. BTC-5m), grup, atau SEMUA."""
@@ -277,6 +285,7 @@ class EdgeView:
     official_strike: bool
     live_price: bool
     p_raw: float | None = None      # peluang model asli bila p_side sudah dikoreksi hasil belajar
+    p_tie: float = 0.0              # peluang seri: harga akhir di langkah harga yang sama dengan target
 
 
 @dataclass
@@ -378,12 +387,18 @@ def precheck_routine(view: EdgeView, s: EdgeSettings) -> str | None:
     return None
 
 
+def tie_loss(p_tie: float, cost: float) -> float:
+    """Perkiraan bagian taruhan yang hilang karena seri: peluang seri x yang hilang bila seri (lembar seharga ``cost``
+    dibayar 50¢). Di harga 50¢ ke bawah seri tidak merugikan."""
+    return p_tie * max(cost - 0.5, 0.0) / cost
+
+
 def assess_routine(view: EdgeView, ask: float | None, q: float | None, s: EdgeSettings,
                    fee_bps: float | None = None, proven: float | None = None) -> Assessment:
     """Mode Rutin: beli bila peluang gabungan ``q`` >= ``routine_sure``, harga + biaya >= ``routine_gap`` di
-    bawahnya, dan untungnya bila menang di dalam batas. ``proven``: ``q`` setelah dikoreksi hasil pembelian
-    sendiri (routine.py); pembelian yang menurut itu tidak menguntungkan ditahan. ``limit_price`` = harga efektif
-    (termasuk biaya & slippage) termahal yang masih layak."""
+    bawahnya, untungnya bila menang di dalam batas, dan tidak rawan seri (market 5 menit). ``proven``: ``q`` setelah
+    dikoreksi hasil pembelian sendiri (routine.py); pembelian yang menurut itu tidak menguntungkan ditahan.
+    ``limit_price`` = harga efektif (termasuk biaya & slippage) termahal yang masih layak."""
     early = precheck_routine(view, s)
     if early:
         return Assessment(False, early)
@@ -407,6 +422,8 @@ def assess_routine(view: EdgeView, ask: float | None, q: float | None, s: EdgeSe
         return Assessment(False, f"{price}: untungnya hanya {gain:.0%} bila menang (< {s.routine_gain_min:.0%})", edge)
     if gain > s.routine_gain_max + 1e-9:
         return Assessment(False, f"{price}: terlalu murah, untung {gain:.0%} (> {s.routine_gain_max:.0%})", edge)
+    if s.routine_tie > 0 and tie_loss(view.p_tie, cost) >= s.routine_tie:
+        return Assessment(False, f"{price}: rawan seri (peluang seri {view.p_tie:.0%}), dilewati", edge)
     if proven is not None and proven < cost:
         return Assessment(False, f"ditahan: dari hasil pembelian sendiri peluangnya {proven:.1%}, di bawah harga "
                                  f"{cost:.1%}", edge)
