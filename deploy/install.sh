@@ -422,11 +422,24 @@ if ! grep -q '^BOT_RUTIN_ATURAN=' "$ENV_FILE"; then
   if grep -q '^BOT_RUTIN=ya' "$ENV_FILE"; then
     sed -i -e 's/^BOT_EDGE_NYATA_ASET=.*/BOT_EDGE_NYATA_ASET=BTC-5M,BTC-15M/' \
            -e 's/^BOT_ORDER_ULANG=2[[:space:]]*$/BOT_ORDER_ULANG=3/' "$ENV_FILE"
-    echo "Aturan beli baru: arah kuat (peluang minimal 85%), di 3 menit terakhir."
+    echo "Aturan beli baru: arah kuat, di 3 menit terakhir."
     echo "Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-), market lain di simulasi."
   fi
 fi
 chmod 600 "$ENV_FILE"
+# Aturan beli yang berlaku sekarang, dibaca dari pengaturan dan dicetak di akhir supaya mudah dicocokkan.
+# BOT_RUTIN_PELUANG: 0 = 85 (aturan kuat); boleh ditulis 88 atau 0.88.
+nilai() { { grep "^$1=" "$ENV_FILE" || true; } | tail -1 | cut -d= -f2- | tr -d '[:space:]'; }
+RULE_LINES="Mode Rutin mati (BOT_RUTIN di $ENV_FILE)"
+if [ "$(nilai BOT_RUTIN)" = "ya" ]; then
+  RULE_LINES="harga app di bawah peluang gabungan"
+  if [ "$(nilai BOT_RUTIN_ATURAN)" != "celah" ]; then
+    RULE_LINES="arah kuat, peluang minimal $(awk -v p="$(nilai BOT_RUTIN_PELUANG)" \
+      'BEGIN { p += 0; if (p <= 0) p = 85; else if (p <= 1) p *= 100; print p }')%"
+  fi
+  RULE_LINES="$RULE_LINES, \$$(nilai BOT_RUTIN_TARUHAN) per beli
+  Uang asli : $(nilai BOT_EDGE_NYATA) untuk $(nilai BOT_EDGE_NYATA_ASET)"
+fi
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering
 # disalin/dibagikan untuk minta bantuan).
 if [ "$NEW_PASS" -eq 1 ]; then
@@ -604,6 +617,8 @@ cat <<DONE
   Dashboard : https://$DOMAIN
   User      : admin
   Password  : $PASS_LINE
+
+  Aturan    : $RULE_LINES
 
   Log bot   : journalctl -u $SERVICE -f
   Restart   : systemctl restart $SERVICE
