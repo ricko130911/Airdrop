@@ -1,4 +1,4 @@
-"""python -m kbot [run|status|pantau|cek|kunci|web|latih]"""
+"""python -m kbot [run|status|pantau|cek|kunci|asli|simulasi|web|latih]"""
 import json
 import logging
 import sys
@@ -17,6 +17,8 @@ HELP = """Perintah:
   python -m kbot pantau   dasbor langsung
   python -m kbot cek      tes koneksi, API key, saldo, WebSocket
   python -m kbot kunci    pasang API key Kalshi
+  python -m kbot asli     uji uang asli kecil, dengan batas rugi
+  python -m kbot simulasi berhenti memakai uang asli
   python -m kbot web      alamat website
   python -m kbot latih    uji otak bot di riwayat terbaru"""
 
@@ -81,7 +83,8 @@ def load_seeds():
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
-    if cmd not in ("run", "status", "pantau", "cek", "kunci", "latih", "web"):
+    if cmd not in ("run", "status", "pantau", "cek", "kunci", "asli",
+                   "simulasi", "latih", "web"):
         print(HELP)
         return
     cfg = config.load()
@@ -93,6 +96,9 @@ def main():
     elif cmd == "kunci":
         from .kunci import main as install_key
         install_key(cfg)
+    elif cmd in ("asli", "simulasi"):
+        from . import asli
+        (asli.main if cmd == "asli" else asli.stop)(cfg)
     elif cmd == "web":
         import subprocess
         if not cfg.web_port:

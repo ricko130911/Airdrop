@@ -34,6 +34,9 @@ class Config:
     # Gerbang uang asli
     gate_trades: int = 100
     gate_t: float = 3.0            # ketat: banyak pasar diuji sekaligus
+    # Uji uang asli kecil, dinyalakan dengan `kbot asli`
+    trial_usd: float = 0.0         # rugi total paling banyak segini; 0 = mati
+    trial_from: float = 0.0        # dihitung sejak detik ini
 
 
 def load(path=None):

@@ -1,6 +1,7 @@
 """Klien REST Kalshi (order V2, harga dolar fixed-point)."""
 import base64
 import datetime as dt
+import json
 import logging
 import threading
 import time
@@ -20,10 +21,41 @@ ROOT = "/trade-api/v2"
 ENOUGH = 20  # kontrak; harga terbaik yang isinya kurang dari ini hanya sisa
 
 
+REFUSED = {
+    "insufficient_balance": "saldo di bursa kripto kurang",
+    "insufficient_shard_balance": "bursa kripto belum pernah diisi saldo",
+    "permission_denied": "API key ini tidak boleh membeli",
+    "trading_is_paused": "Kalshi sedang menghentikan perdagangan",
+    "exchange_is_paused": "Kalshi sedang menghentikan bursa",
+    "market_inactive": "pasarnya tidak sedang buka",
+    "TRADING_BLOCKED": "akun ini tidak boleh bertransaksi; hubungi Kalshi",
+    "too_many_requests": "terlalu banyak permintaan sekaligus"}
+
+
 class KalshiError(Exception):
     def __init__(self, status, body):
         super().__init__(f"HTTP {status}: {body[:300]}")
-        self.status = status
+        self.status, self.code = status, ""
+        try:
+            d = json.loads(body)
+            self.code = (d.get("error") or d).get("code") or ""
+        except (ValueError, AttributeError):
+            pass
+
+    @property
+    def refused(self):
+        """Pasti ditolak? 408 dan 5xx: order mungkin tetap diproses."""
+        return 400 <= self.status < 500 and self.status != 408
+
+    @property
+    def reason(self):
+        """Alasan penolakan order yang bisa dibaca pengguna."""
+        if self.code in REFUSED:
+            return REFUSED[self.code]
+        if self.status == 403:  # kalimat panjang dengan garis bawah
+            return "lokasi atau akun tidak diizinkan: " + (
+                self.code.replace("_", " ") or str(self))[:200]
+        return self.code or str(self)[:120]
 
 
 def load_key(pem):
@@ -286,19 +318,37 @@ class Kalshi:
                        {"exchange_index": exchange_index}, auth=True)
         return float(r["balance_dollars"])
 
-    def position(self, ticker):
-        """Kontrak bersih: + untuk YES, - untuk NO."""
-        r = self._call("GET", "/portfolio/positions", {"ticker": ticker},
-                       auth=True)
-        for p in r.get("market_positions", []):
-            if p["ticker"] == ticker:
-                return float(p["position_fp"])
-        return 0.0
+    def outcome(self, ticker, side, client_id):
+        """Nasib satu order menurut catatan transaksi Kalshi.
 
-    def buy(self, ticker, side, count, price, client_id):
+        -> (jumlah terisi, harga rata-rata sisi itu, total biaya), atau None
+        kalau order itu tidak tercatat. KalshiError kalau terisi tapi
+        rinciannya belum lengkap: catatannya menyusul beberapa saat.
+        """
+        r = self._call("GET", "/portfolio/orders",
+                       {"ticker": ticker, "limit": 200}, auth=True)
+        o = next((o for o in r["orders"]
+                  if o.get("client_order_id") == client_id), None)
+        if not o:
+            return None
+        n, oid = float(o["fill_count_fp"]), o["order_id"]
+        if n <= 0:
+            return 0.0, 0.0, 0.0
+        r = self._call("GET", "/portfolio/fills", {"order_id": oid}, auth=True)
+        got = [(float(f["count_fp"]), float(f[f"{side}_price_dollars"]),
+                float(f["fee_cost"])) for f in r["fills"]
+               if f["order_id"] == oid]
+        if sum(q for q, _, _ in got) < n - 1e-9:
+            raise KalshiError(503, "rincian transaksi belum lengkap")
+        return (n, sum(q * p for q, p, _ in got) / n,
+                sum(cost for _, _, cost in got))
+
+    def buy(self, ticker, side, count, price, client_id, shard):
         """Beli YES/NO dengan IOC: terisi seketika atau batal, tak menggantung.
 
         Tidak pernah diulang otomatis, supaya timeout tak jadi order ganda.
+        shard: bursa tempat pasar ini; menyebutnya lebih cepat daripada
+        menyuruh Kalshi mencarinya.
         Hasil: (jumlah terisi, harga rata-rata sisi itu, total biaya).
         """
         yes = side == "yes"
@@ -307,8 +357,8 @@ class Kalshi:
             "side": "bid" if yes else "ask", "count": f"{count:.2f}",
             "price": f"{price if yes else 1 - price:.4f}",
             "time_in_force": "immediate_or_cancel",
-            "self_trade_prevention_type": "taker_at_cross"},
-            auth=True, tries=1)
+            "self_trade_prevention_type": "taker_at_cross",
+            "exchange_index": shard}, auth=True, tries=1)
         n = float(r["fill_count"])
         if n <= 0:
             return 0.0, 0.0, 0.0

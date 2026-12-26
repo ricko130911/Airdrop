@@ -50,6 +50,10 @@ class Engine:
         self.trained = {}       # seri -> jumlah pasar latihan sebelum langsung
         self.returns = {}       # seri -> [(ronde, laba)] sinyal simulasi
         self.proof = {}         # kelompok -> [jumlah, rata-rata, t]
+        self.ready = ("tunggu", "menunggu simulasi")  # syarat uji uang asli
+        self.sent = {}          # hitungan order asli selama uji
+        self.checks = {}        # ticker -> order asli yang belum dicocokkan
+        self.refused = None     # alasan order asli terakhir ditolak
         self.gates = {}         # seri -> (boleh uang asli, alasan)
         self.sim = {"since": 0, "proof": 0}
         self.purse = Score()    # laba simulasi, transaksi demi transaksi
@@ -138,8 +142,9 @@ class Engine:
                        for r in self.db.q(f"SELECT ticker FROM {table} "
                                           "WHERE ts>?", time.time() - 7200)}
         self.waiting = self.db.pending(time.time() + 900)
-        for r in self.db.q("SELECT * FROM trades WHERE status='sent'"):
-            self.reconcile(r["id"], r["ticker"], r["side"], r["price"])
+        for r in self.db.q("SELECT * FROM trades WHERE pnl IS NULL AND "
+                           "status IN ('sent','unsure')"):
+            self.reconcile(r["id"], r["ticker"], r["side"])
         log.info("Mulai. mode=%s, %d seri, %d dengan harga cepat, "
                  "%d pasar dipelajari", self.cfg.mode, len(self.series),
                  sum(a.fast for a in self.assets.values()),
@@ -159,6 +164,10 @@ class Engine:
             self.db.put("sim", sim)
         self.sim = sim
         self.purse, self.tries = Score(), self.db.get("tries", [0, 0])
+        self.sent = self.db.get("sent", {})
+        if self.sent.get("from") != self.cfg.trial_from:
+            self.sent = {"from": self.cfg.trial_from, "sent": 0, "filled": 0,
+                         "checked": 0, "same": 0}
         for r in self.db.q("SELECT pnl FROM trades WHERE mode='paper' AND "
                            "pnl IS NOT NULL AND ts>=? ORDER BY ts",
                            sim["since"]):
@@ -173,6 +182,8 @@ class Engine:
             n = len(pairs)
             self.proof[g] = [n, sum(v for _, v in pairs) / max(n, 1),
                              st.strength(pairs)]
+            if g == "kripto":
+                self.ready = st.trial_gate(pairs, self.cfg)
             for t in ts:
                 self.gates[t] = st.gate(
                     pairs, [v for _, v in self.returns[t]], self.cfg)
@@ -229,9 +240,14 @@ class Engine:
                     log.debug("Arus %s gagal: %s", t, e)
 
     def do_cash(self):
-        """Saldo uang asli disiapkan di latar supaya order tak menunggu."""
+        """Saldo uang asli disiapkan di latar supaya order tak menunggu.
+
+        Hanya bursa yang pasarnya boleh dibeli: yang lain bisa saja kosong,
+        dan Kalshi membatasi pertanyaan saldo satu kali per detik.
+        """
         if self.cfg.mode == "live":
-            for i in {m.exchange_index for m in self.open_markets(time.time())}:
+            for i in {m.exchange_index for m in self.open_markets(time.time())
+                      if self.permit(m)[0]}:
                 self.cash[i] = self.api.balance(i)
 
     def open_markets(self, now):
@@ -355,6 +371,8 @@ class Engine:
         if done:
             self.judge()
             self.think()
+        if self.checks:
+            self.recheck(now)
         for m in self.open_markets(now):
             try:
                 self.evaluate(m, now)
@@ -480,15 +498,33 @@ class Engine:
         """Sisa batas rugi hari ini, posisi terbuka dihitung rugi penuh."""
         since = self.sim["since"] if mode == "paper" else 0
         today = max(since, day_start(now, self.cfg.tz))
-        return (self.cfg.daily_loss_usd + self.db.total(mode, today)
+        left = (self.cfg.daily_loss_usd + self.db.total(mode, today)
                 - self.db.open_risk(mode, since))
+        if mode == "live" and self.cfg.trial_usd > 0:
+            left = min(left, self.trial_left())
+        return left
+
+    def trial_left(self):
+        """Sisa batas rugi uji uang asli. Order baru tak pernah melewatinya."""
+        return (self.cfg.trial_usd + self.db.total("live", self.cfg.trial_from)
+                - self.db.open_risk("live"))
+
+    def permit(self, m):
+        """Boleh memakai uang asli di pasar ini? -> (boleh, alasan)"""
+        if self.cfg.trial_usd <= 0:
+            return self.gates[m.series]
+        if self.group(m.series) != "kripto":
+            return False, "uji uang asli hanya untuk kripto"
+        return self.ready[0] == "aktif", self.ready[1]
 
     def maybe_trade(self, m, book, p, sd, now, rate):
+        if m.ticker in self.checks:
+            return  # order asli sebelumnya di pasar ini belum dicocokkan
         # Bukti tetap dikumpulkan walau saldo simulasi hampir habis.
         s = st.decide(book, p, sd, self.cfg, rate, max(self.paper_cash(), 50.0))
         if not s:
             return
-        ok, why = self.gates[m.series]
+        ok, why = self.permit(m)
         self.retry_at[m.ticker] = now + 1
         self.track(m)
         avg = None
@@ -530,14 +566,17 @@ class Engine:
         cash = self.cash.get(i)
         if cash is None:
             cash = self.api.balance(i)
-        s = st.decide(book, p, sd, self.cfg, rate, cash)
+        s = st.decide(book, p, sd, self.cfg, rate, cash,
+                      one=self.cfg.trial_usd > 0)
         if not s:
             log.warning("Saldo live kurang di shard %d ($%.2f)", i, cash)
             return None
         unit = s.price + rate * s.price * (1 - s.price)
-        n = min(s.count, int(min(self.room("live", now), cash) / unit))
+        room = self.room("live", now)
+        n = min(s.count, int(min(room, cash) / unit))
         if n < 1:
-            log.warning("Batas rugi harian tercapai; tidak masuk")
+            log.warning("Order asli dilewati: saldo $%.2f, sisa batas rugi "
+                        "$%.2f, perlu $%.2f", cash, room, unit)
             return None
         self.cash[i] = cash - n * unit
         self.traded.add(m.ticker)
@@ -547,55 +586,108 @@ class Engine:
                   m.ticker, now, "live", s.side, n, s.price,
                   fee(s.price, n, rate), s.p, "sent")
         try:
-            got, price, fees = self.api.buy(m.ticker, s.side, n, s.price, tid)
+            got, price, fees = self.api.buy(m.ticker, s.side, n, s.price, tid,
+                                            i)
         except Exception as e:
-            if isinstance(e, KalshiError) and 400 <= e.status < 500:
+            if isinstance(e, KalshiError) and e.refused:
                 log.error("Order ditolak: %s", e)
+                self.refused = e.reason
                 self.close_empty(tid)
                 return None
             log.error("Hasil order tak jelas: %s", e)
-            return s.price if self.reconcile(
-                tid, m.ticker, s.side, s.price) else None
-        if got <= 0:  # pasti tidak terisi: aman dicoba lagi, seperti simulasi
+            filled = self.reconcile(tid, m.ticker, s.side)
+            self.count(sent=1, filled=filled)
+            return s.price if filled else None
+        self.refused = None
+        self.count(sent=1, filled=got > 0)
+        self.checks[m.ticker] = (now + 1, tid, s.side, (got, price, fees), 1)
+        if got <= 0:  # boleh dicoba lagi, setelah dicocokkan
             log.info("Order live tidak terisi")
-            self.db.q("DELETE FROM trades WHERE id=?", tid)
             self.traded.discard(m.ticker)
             self.cash[i] = cash
             return 0.0
         self.db.q("UPDATE trades SET count=?,price=?,fees=?,status='filled' "
                   "WHERE id=?", got, price, fees, tid)
-        log.info("ORDER LIVE %s %s %.0f @%.3f", m.ticker, s.side, got, price)
+        log.info("ORDER LIVE %s %s %g @%.3f", m.ticker, s.side, got, price)
         return price
+
+    def count(self, **more):
+        for k, v in more.items():
+            self.sent[k] += v
+        self.db.put("sent", self.sent)
+
+    def recheck(self, now):
+        """Cocokkan order asli dengan catatan transaksi Kalshi.
+
+        Order berikutnya di pasar yang sama menunggu ini. Tanpanya, satu
+        jawaban "tidak terisi" yang keliru membuat bot membeli terus. Selama
+        belum jelas, modalnya tetap dihitung terpakai.
+        """
+        for t, (due, tid, side, said, tries) in list(self.checks.items()):
+            if now < due:
+                continue
+            try:
+                real, clear = self.api.outcome(t, side, tid), tries >= 5
+            except NET as e:
+                log.warning("Cek order gagal: %s", e)
+                real, clear = None, False
+            if real is None and not clear:  # belum tercatat, atau tak terbaca
+                self.checks[t] = (now + (2 if tries < 5 else 20), tid, side,
+                                  said, tries + 1)
+                continue
+            del self.checks[t]
+            if real is None:
+                log.warning("Order %s tidak ada di catatan Kalshi", t)
+                self.traded.add(t)  # jangan menumpuk order yang tak terbaca
+            else:
+                # Jawaban order hanya memuat rata-rata per kontrak.
+                near = 2e-4 * max(1.0, real[0])
+                same = all(abs(a - b) < near for a, b in zip(real, said))
+                self.count(checked=1, same=same,
+                           filled=(real[0] > 0) - (said[0] > 0))
+                if not same:
+                    log.error("Order %s: jawaban %s, catatan %s", t, said, real)
+            n, price, fees = real or said
+            if n > 0:
+                self.traded.add(t)
+                self.db.q("UPDATE trades SET count=?,price=?,fees=?,"
+                          "status='filled' WHERE id=?", n, price, fees, tid)
+            else:
+                self.db.q("DELETE FROM trades WHERE id=?", tid)
 
     def close_empty(self, tid):
         self.db.q("UPDATE trades SET count=0,fees=0,pnl=0,status='empty' "
                   "WHERE id=?", tid)
 
-    def reconcile(self, tid, ticker, side, price):
-        """Tanya bursa posisi sebenarnya. -> True kalau (mungkin) terisi."""
+    def reconcile(self, tid, ticker, side):
+        """Jawaban order hilang: tanya bursa. -> True kalau (mungkin) terisi.
+
+        Yang dicari order itu sendiri, bukan posisi pasarnya: pengguna bisa
+        saja punya posisi sendiri di pasar yang sama.
+        """
         for i in range(4):
             time.sleep(1 + i)
             try:
-                pos = self.api.position(ticker)
-                n = pos if side == "yes" else -pos
-                if n > 0:
-                    self.db.q("UPDATE trades SET count=?,fees=?,"
-                              "status='filled' WHERE id=?", n,
-                              fee(price, n), tid)
-                    return True
-                if i == 3 and self.api.market(ticker).status in ("active",
-                                                                 "open"):
-                    self.close_empty(tid)
-                    return False
+                found = self.api.outcome(ticker, side, tid)
             except NET as e:
-                log.warning("Cek posisi gagal: %s", e)
+                log.warning("Cek order gagal: %s", e)
+                continue
+            if found and found[0] > 0:
+                self.db.q("UPDATE trades SET count=?,price=?,fees=?,"
+                          "status='filled' WHERE id=?", *found, tid)
+                return True
+            # Belum tercatat? Daftar order Kalshi bisa terlambat sebentar.
+            if found or i == 3:
+                self.close_empty(tid)
+                return False
         self.db.q("UPDATE trades SET status='unsure' WHERE id=?", tid)
-        log.error("Posisi %s belum pasti; cek manual di Kalshi", ticker)
+        log.error("Order %s belum pasti; cek manual di Kalshi", ticker)
         return True
 
     # --- hasil & belajar ---
     def finish(self, m):
         t = m.ticker
+        self.checks.pop(t, None)
         if self.db.one("SELECT result FROM markets WHERE ticker=?", t):
             return
         y = 1 if m.result == "yes" else 0
@@ -686,7 +778,8 @@ class Engine:
                 "guesses": self.guesses,
                 "rows": [r for t, r in self.rows.items() if t in live],
                 "lag": max(ages) if ages else None,
-                "ws": self.stream.info() if self.stream else None}
+                "ws": self.stream.info() if self.stream else None,
+                "trial": self.stats.get("trial")}
         if now - self.saved >= 1:  # untuk dasbor terminal; hemat tulis disk
             self.saved = now
             self.db.put("view", view)
@@ -707,6 +800,22 @@ class Engine:
         self.snap = json.dumps({**view, "rows": rows, "stats": self.stats},
                                separators=(",", ":"))
 
+    def trial(self):
+        """Keadaan uji uang asli untuk dasbor; None kalau tidak dinyalakan."""
+        c = self.cfg
+        if c.mode != "live" or c.trial_usd <= 0:
+            return None
+        left, (state, why) = self.trial_left(), self.ready
+        if state == "aktif" and left < c.min_price:
+            state, why = "penuh", "batas rugi terpakai posisi terbuka"
+            if left + self.db.open_risk("live") < c.min_price:
+                state, why = "habis", "berhenti: batas rugi tercapai"
+        n, win = self.db.tally("live", c.trial_from)
+        return {"state": state, "why": why, "usd": c.trial_usd,
+                "left": min(left, c.trial_usd),  # saat untung tetap penuh
+                "total": self.db.total("live", c.trial_from), "n": n,
+                "win": win, **self.sent, "refused": self.refused}
+
     def summary(self, now):
         """Angka hasil & kecerdasan untuk website."""
         q = self.db.q
@@ -720,6 +829,7 @@ class Engine:
         diffs = self.db.diffs()
         c = self.cfg
         return {"at": now, "mode": c.mode, "money": money,
+                "trial": self.trial(),
                 "start": c.paper_balance, "brain": self.brain_at,
                 "rules": {k: getattr(c, k) for k in (
                     "min_edge", "max_spread", "min_price", "max_price",

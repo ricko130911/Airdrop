@@ -132,14 +132,16 @@ function fillRow(r) {
 }
 
 /* ---------- bagian lain ---------- */
+const TRIAL = {tunggu: ["Menunggu", "gold"], jeda: ["Jeda", "gold"], habis: ["Berhenti", "down"]};
 function stats(d) {
-  const s = d.stats, live = s.mode === "live", m = s.money[live ? "live" : "paper"];
+  const s = d.stats, trial = s.trial, live = s.mode === "live" && !trial, m = s.money[live ? "live" : "paper"];
   const open = Object.values(d.smart).filter(x => x.gate).length, brain = verdict(s.tested, s.t, s.rules.gate_t), sign = v => v < 0 ? "down" : v > 0 ? "up" : "";
   const list = [live ? ["Uang asli total", usd(m.total), sign(m.total)] : ["Saldo simulasi", "$" + (s.start + m.total).toFixed(2), "sky"],
     [live ? "Uang asli hari ini" : "Laba hari ini", usd(m.today), sign(m.today)],
     ["Transaksi / menang", m.n + (m.n ? " / " + Math.round(m.win / m.n * 100) + "%" : ""), ""],
     ["Kecerdasan bot", brain[0], brain[1]], ["Pasar dipelajari", count(d.learned), ""],
-    ["Izin uang asli", open ? open + " pasar terbuka" : "Terkunci", open ? "up" : "gold"]];
+    trial ? ["Uji uang asli", ...trial.refused ? ["Ditolak", "down"] : TRIAL[trial.state] || [usd(trial.total), sign(trial.total) || "up"]] :
+      ["Izin uang asli", open ? open + " pasar terbuka" : "Terkunci", open ? "up" : "gold"]];
   const box = $("stats");
   while (box.children.length < list.length) { const e = el("div"); e.append(el("span"), el("b")); box.append(e); }
   list.forEach(([a, b, c], i) => { const e = box.children[i]; set(e.children[0], a); set(e.children[1], b); e.children[1].className = c; });
@@ -152,7 +154,7 @@ function trades(d) {
     const e = el("div", "deal"), up = t.side === "yes", c = t.ticker.split("-")[0].slice(2, -3), who = el("span");
     who.append(el("b", "", short(c)), " ", el("small", t.mode === "live" ? "gold" : "dim", t.mode === "live" ? "uang asli" : "simulasi")); who.firstChild.style.color = color(c);
     e.append(el("span", "dim num", wib(t.ts)), who,
-      el("span", "num " + (up ? "up" : "down"), `${up ? "UP" : "DOWN"} ${Math.round(t.count)}×${cent(t.price)}`),
+      el("span", "num " + (up ? "up" : "down"), `${up ? "UP" : "DOWN"} ${+t.count.toFixed(2)}×${cent(t.price)}`),
       el("span", "num " + (t.pnl == null ? "gold" : t.pnl < 0 ? "down" : "up"), t.pnl == null ? "berjalan" : usd(t.pnl)));
     box.append(e);
   }

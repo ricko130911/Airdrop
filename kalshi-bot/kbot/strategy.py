@@ -55,7 +55,11 @@ def options(book, p_up, sd, cfg, rate):
     return out
 
 
-def decide(book, p_up, sd, cfg, rate, bankroll):
+def decide(book, p_up, sd, cfg, rate, bankroll, one=False):
+    """Sisi, harga, dan jumlah yang layak dibeli; None kalau tidak ada.
+
+    one: tepat satu kontrak, berapa pun saldonya (uji uang asli).
+    """
     if book.mid is None or book.spread > cfg.max_spread:
         return None
     best = None
@@ -65,7 +69,7 @@ def decide(book, p_up, sd, cfg, rate, bankroll):
             continue
         cap = min(bankroll * cfg.max_trade_pct, cfg.max_trade_usd)
         stake = min(bankroll * cfg.kelly * edge / (1 - unit), cap)
-        if stake < unit <= cap:
+        if one or stake < unit <= cap:
             stake = unit  # saldo kecil: minimal satu kontrak
         n, _, limit = walk(levels, p, cfg, rate, stake)
         n = int(n + 1e-9)
@@ -144,6 +148,20 @@ def gate(group, own, cfg):
     if sum(own) <= 0:
         return False, "pasar ini sendiri belum untung"
     return True, f"terbukti untung (t={t:.1f})"
+
+
+def trial_gate(group, cfg):
+    """Boleh mulai uji uang asli? -> (keadaan, keterangan)
+
+    Syaratnya ringan: simulasinya sudah cukup banyak dan yang terakhir tidak
+    rugi. Ini bukan bukti untung, hanya tanda bahwa bot bekerja wajar.
+    """
+    n, least = len(group), cfg.gate_trades
+    if n < least:
+        return "tunggu", f"menunggu simulasi {n}/{least}"
+    if sum(v for _, v in group[-least:]) <= 0:
+        return "jeda", f"jeda: {least} simulasi terakhir rugi"
+    return "aktif", "aktif"
 
 
 def shadow_return(price, rate, won):

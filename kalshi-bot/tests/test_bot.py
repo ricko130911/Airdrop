@@ -238,7 +238,8 @@ SER = {"KXBTC15M": ("BTC", True), "KXGOLD15M": ("GOLD", False),
 class FakeApi:
     def __init__(self):
         self.result, self.status, self.orders = "", "active", []
-        self.mode, self.pos, self.closed = "fill", 0.0, set()
+        self.mode, self.found, self.closed = "fill", "sama", set()
+        self.said = None
         self.book = Book([(0.50, 1000)], [(0.51, 1000)])
 
     def series_15m(self):
@@ -269,13 +270,25 @@ class FakeApi:
     def balance(self, i):
         return 1000.0
 
-    def position(self, t):
-        return self.pos
+    def outcome(self, t, side, cid):
+        """Catatan transaksi Kalshi; biasanya sama dengan jawaban order."""
+        if self.found == "gagal":
+            raise KalshiError(503, "x")
+        return self.said if self.found == "sama" else self.found
 
-    def buy(self, ticker, side, count, price, cid):
+    def buy(self, *order):
+        self.said = self.answer(*order)
+        return self.said
+
+    def answer(self, ticker, side, count, price, cid, shard):
         self.orders.append((ticker, side, count, price))
+        assert shard == 2  # bursa pasar itu, supaya Kalshi tak perlu mencari
         if self.mode == "timeout":
             raise ConnectionError("timeout")
+        if self.mode == "408":
+            raise KalshiError(408, '{"error":{"code":"context_canceled"}}')
+        if self.mode == "part":
+            return 0.4, price, fee(price, 0.4)
         if self.mode == "reject":
             raise KalshiError(400, "x")
         if self.mode == "crash":
@@ -540,11 +553,17 @@ def test_live_one_order_per_market(make):
     assert len(r) == 1 and r[0]["status"] == "filled"
 
 
-@pytest.mark.parametrize("pos,status,count", [(7.0, "filled", 7), (0, "empty", 0)])
-def test_live_timeout_is_reconciled_not_resent(make, pos, status, count):
+@pytest.mark.parametrize("mode", ["timeout", "408"])
+@pytest.mark.parametrize("found,status,count", [
+    ((7.0, .49, 0.12), "filled", 7), ((0.0, 0.0, 0.0), "empty", 0),
+    (None, "empty", 0),
+    ("gagal", "unsure", 19)])
+def test_live_timeout_is_reconciled_not_resent(make, mode, found, status,
+                                               count):
+    """Jawaban hilang bukan berarti ditolak: tanyakan nasib order itu."""
     e = live(make)
     prove(e)
-    e.api.mode, e.api.pos = "timeout", pos
+    e.api.mode, e.api.found = mode, found
     play(e)
     assert len(e.api.orders) == 1
     r = live_trades(e)[0]
@@ -565,12 +584,80 @@ def test_live_unfilled_order_is_retried_like_simulation(make):
     prove(e)
     e.api.mode = "miss"
     play(e, n=5)
-    assert len(e.api.orders) > 1 and not live_trades(e)
-    assert e.db.open_risk("live") == 0 and not e.db.q("SELECT * FROM signals")
+    assert len(e.api.orders) > 1 and not e.db.q("SELECT * FROM signals")
     e.api.mode, missed = "fill", len(e.api.orders)
+    e.recheck(T0 + 109)  # yang terakhir baru dihapus setelah dicocokkan
+    assert not live_trades(e) and not e.checks
     play(e, T0 + 110)
     assert len(e.api.orders) == missed + 1 and len(live_trades(e)) == 1
     assert e.db.one("SELECT price FROM signals") == live_trades(e)[0]["price"]
+
+
+@pytest.mark.parametrize("mode,record,row", [
+    ("miss", (3.0, .5, .06), (3, .5, .06)),    # jawaban salah: ternyata terisi
+    ("fill", (19.0, .49, .3), (19, .49, .3)),  # harga dan biaya sebenarnya
+    ("fill", (0.0, 0.0, 0.0), None),           # ternyata tidak terisi
+    ("fill", None, (19, .5, fee(.5, 19)))])    # catatannya tak pernah muncul
+def test_kalshi_records_win_over_the_order_reply(make, mode, record, row):
+    """Satu jawaban keliru tidak boleh membuat bot membeli berkali-kali."""
+    e = live(make)
+    prove(e)
+    e.api.mode, e.api.found = mode, record
+    play(e, n=3)
+    assert len(e.api.orders) == 1
+    play(e, T0 + 103)
+    got = live_trades(e)
+    assert [(r["count"], r["price"], r["fees"]) for r in got] == [
+        row] * bool(row) and len(e.api.orders) == 1 and not e.checks
+    assert (e.sent["checked"], e.sent["same"]) == (record is not None, 0)
+    assert e.sent["filled"] == bool(row)
+
+
+def test_missing_record_stops_retries_in_that_market(make):
+    """Nasib order tak terbaca: satu order saja, bukan satu per detik."""
+    e = live(make)
+    prove(e)
+    e.api.mode, e.api.found = "miss", None
+    play(e, n=60)
+    assert len(e.api.orders) == 1 and not live_trades(e) and not e.checks
+
+
+def test_unreadable_record_keeps_the_money_reserved(make):
+    """Kalshi tak terjangkau: tunggu, jangan anggap ordernya kosong."""
+    e = live(make)
+    prove(e)
+    e.api.mode, e.api.found = "miss", "gagal"
+    play(e, n=60)
+    assert len(e.api.orders) == 1 and e.checks
+    assert e.db.open_risk("live") == pytest.approx(19 * .5 + fee(.5, 19))
+    e.api.found = (19.0, .5, .3)  # ternyata terisi
+    play(e, T0 + 160)
+    assert live_trades(e)[0]["fees"] == .3 and not e.checks
+    e.api.found = "gagal"
+    e.checks["KXBTC15M-1"] = (0, "x", "yes", (0.0, 0.0, 0.0), 1)
+    e.api.result, e.api.status = "yes", "finalized"
+    play(e, T0 + 910, 9)
+    assert not e.checks and e.db.total("live") == pytest.approx(19 * .5 - .3)
+
+
+def test_matching_records_are_counted(make):
+    e = live(make)
+    prove(e)
+    play(e)
+    assert e.sent == {"from": 0, "sent": 1, "filled": 1, "checked": 1, "same": 1}
+    assert e.db.get("sent") == e.sent
+
+
+def test_balance_is_only_asked_where_money_may_be_used(make):
+    e = live(make, only="")
+    asked = []
+    e.api.balance = lambda i: asked.append(i) or 50.0
+    play(e, n=2)
+    e.do_cash()
+    assert asked == [] and e.cash == {}
+    prove(e)
+    e.do_cash()
+    assert asked == [2] and e.cash == {2: 50.0}
 
 
 def test_crash_right_after_sending_never_orders_twice(make):
@@ -603,10 +690,11 @@ def test_order_payload(monkeypatch):
         return {"fill_count": "3.00", "average_fill_price": "0.4000",
                 "average_fee_paid": "0.0168"}
     monkeypatch.setattr(k, "_call", call)
-    n, price, fees = k.buy("T", "no", 3, 0.61, "id")
+    n, price, fees = k.buy("T", "no", 3, 0.61, "id", 2)
     # Beli NO @0.61 = jual YES @0.39; terisi di YES 0.40 = NO 0.60.
     assert sent["side"] == "ask" and sent["price"] == "0.3900"
     assert sent["tries"] == 1 and sent["time_in_force"] == "immediate_or_cancel"
+    assert sent["exchange_index"] == 2
     assert (n, round(price, 4), round(fees, 4)) == (3, 0.6, 0.0504)
 
 

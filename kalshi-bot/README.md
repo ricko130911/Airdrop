@@ -25,6 +25,8 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | `kbot status` | ringkasan sekali |
 | `kbot kunci` | pasang API key Kalshi: sambungan jadi lebih cepat |
 | `kbot cek` | tes koneksi, API key, saldo, WebSocket |
+| `kbot asli` | uji uang asli kecil, dengan batas rugi |
+| `kbot simulasi` | berhenti memakai uang asli |
 | `kbot log` | log berjalan |
 | `kbot henti` / `mulai` / `ulang` | kontrol bot |
 | `kbot perbarui` | ambil versi terbaru |
@@ -39,7 +41,8 @@ Dengan API key, Kalshi mengirim perubahan begitu terjadi:
 | Order book | ditanya 5 kali per detik | dikirim tiap ada perubahan |
 | Harga resmi | dihitung mundur dari TWAP, telat sampai 18 detik | harga aslinya, 1-5 kali per detik |
 
-1. Buat API key di kalshi.com/account/profile. Izin baca (*read*) sudah cukup.
+1. Buat API key di kalshi.com/account/profile. Izin baca (*read*) sudah cukup;
+   untuk uang asli perlu juga izin tulis (*write*).
 2. Jalankan `kbot kunci` di VPS, tempel Key ID, lalu tempel seluruh kunci
    privat. Kalau kuncinya berupa file di VPS, ketik saja alamat filenya.
 
@@ -176,8 +179,49 @@ saldo, jadi dengan $100 sekitar $2 per pasar.
 
 ## Uang asli
 
-1. Pasang API key yang boleh membeli (izin baca dan tulis) dengan `kbot kunci`.
-2. Isi `MODE=live` di `.env`, lalu `kbot ulang` dan `kbot cek`.
+Mati sampai dinyalakan sendiri. Perlu API key yang boleh membeli (izin baca dan
+tulis, dipasang dengan `kbot kunci`) dan saldo di bursa kripto Kalshi. Saldo
+Kalshi terbagi per bursa (*shard*): kalau `kbot cek` menunjukkan $0, pindahkan
+dulu di kalshi.com/account/exchange-indexes.
+
+Periksa sendiri apakah Kalshi boleh dipakai menurut hukum setempat, dan jangan
+pakai uang yang tidak siap hilang.
+
+### Uji kecil: `kbot asli`
+
+Untuk mencoba uang asli tanpa menunggu bukti penuh:
+
+- **1 kontrak** per pasar kripto (di bawah $1), sekali per ronde
+- **batas rugi total** dipilih sendiri, bawaannya $5. Posisi terbuka dihitung
+  rugi penuh, jadi ruginya tidak bisa melewati batas itu
+- mulai sendiri setelah 100 transaksi simulasi selesai (1 sampai 2 hari), dan
+  jeda selama 100 transaksi simulasi terakhir merugi
+
+Perintah itu memeriksa izin dan saldo, meminta batas rugi, lalu menunggu kata
+SETUJU. Sesudah itu ia mengirim satu order uji seharga 1 sen yang tidak mungkin
+terisi. Kalau Kalshi menolaknya, tidak ada yang diubah.
+
+Tiap order asli dicocokkan dengan catatan transaksi Kalshi sebelum bot membeli
+lagi di pasar yang sama. Hasilnya ada di `kbot status` dan di halaman Otak bot.
+Simulasi $100 tetap berjalan di sebelahnya. Berhenti kapan saja dengan
+`kbot simulasi`; kontrak yang sudah terbeli selesai sendiri.
+
+**Satu hari simulasi bukan bukti untung.** Hitungan dari 10 hari terakhir uji
+setia (990 transaksi, harga resmi seketika, order dianggap selalu terisi):
+
+| | Kalau bot sebagus uji itu | Kalau bot sebenarnya impas |
+|---|---|---|
+| 1 hari simulasi berakhir untung | 63% | 51% |
+| Uji $5 masih untung setelah 7 hari | 52% | 33% |
+| Batas rugi $5 habis dalam 7 hari | 41% | 54% |
+
+Jadi anggap batas rugi itu biaya percobaan. Yang dibuktikan uji ini adalah hal
+yang tidak bisa dilihat dari simulasi: apakah order asli benar-benar terisi di
+harga itu.
+
+### Penuh: `MODE=live`
+
+Isi `MODE=live` dan `TRIAL_USD=0` di `.env`, lalu `kbot ulang` dan `kbot cek`.
 
 Order asli baru dikirim setelah simulasi **terbukti untung**: minimal 100
 transaksi semua koin, t >= 3, dan koin itu sendiri tidak sedang rugi. Izinnya
@@ -185,13 +229,10 @@ menutup lagi kalau 100 transaksi terakhir merugi. Batas bawaan: $10 atau 2%
 saldo per pasar, dan rugi maksimum $30 per hari untuk semua pasar (dihitung
 ulang tiap 00:00 WIB).
 
-Saldo Kalshi terbagi per *shard*. Kalau `kbot cek` menunjukkan $0, pindahkan
-saldo dulu. Periksa sendiri apakah Kalshi boleh dipakai menurut hukum setempat.
-Jangan pakai uang yang tidak siap hilang.
-
 ## Belum teruji
 
-- Order uang asli: baru diuji dengan server tiruan.
+- Order uang asli: baru diuji dengan akun tiruan. Order uji di `kbot asli`
+  adalah bukti pertamanya di Kalshi yang sebenarnya.
 - Komoditas, indeks, forex: baru diuji dengan data tiruan, karena bursanya
   tutup saat bot dibuat (akhir pekan).
 

@@ -108,6 +108,26 @@ def table(rows, wide):
     return out
 
 
+def trial(t):
+    """Keadaan uji uang asli, dua atau tiga baris."""
+    if not t:
+        return [paint("d", " menyiapkan…")]
+    going = t["state"] == "aktif"
+    out = [" " + paint("g" if going else "y", "aktif" if going else t["why"]),
+           paint("d", f" sisa batas rugi ${max(0, t['left']):.2f} "
+                      f"dari ${t['usd']:.2f}")]
+    if t["sent"]:
+        out.append(paint("d", f" order terkirim {t['sent']}, "
+                              f"terisi {t['filled']}"))
+    if t["checked"]:
+        out.append(" " + paint(
+            "d" if t["same"] == t["checked"] else "r",
+            f"cocok dengan catatan Kalshi: {t['same']}/{t['checked']}"))
+    if t["refused"]:
+        out.append(" " + paint("r", f"ditolak: {t['refused']}"[:W - 4]))
+    return out
+
+
 def render(cfg, db, now=None, cols=W):
     now = now or time.time()
     wide = cols >= 87
@@ -151,15 +171,20 @@ def render(cfg, db, now=None, cols=W):
         for i in range(0, len(cells), per):
             out.append(box("".join(cells[i:i + per]), w))
     out.append(rule(title="HASIL", w=w))
-    modes = ("live", "paper") if cfg.mode == "live" else ("paper",)
+    real = cfg.mode == "live" or db.tally("live")[0]
+    modes = ("live", "paper") if real else ("paper",)
     sim = (db.get("sim") or {}).get("since", 0)
+    test = cfg.mode == "live" and cfg.trial_usd > 0
     for mode in modes:
-        since = 0 if mode == "live" else sim
+        since = sim if mode == "paper" else cfg.trial_from if test else 0
         cnt, win = db.tally(mode, since)
         total = db.total(mode, since)
-        name = "UANG ASLI" if mode == "live" else (
-            f"SALDO SIMULASI ${cfg.paper_balance + total:,.2f}")
+        name = (f"SALDO SIMULASI ${cfg.paper_balance + total:,.2f}"
+                if mode == "paper" else "UJI UANG ASLI" if test else
+                "UANG ASLI")
         out.append(box(f" {paint('w', name)}", w))
+        if mode == "live" and test and alive:
+            out += [box(x, w) for x in trial(v.get("trial") or {})]
         today = db.total(mode, max(since, day_start(now, cfg.tz)))
         out.append(box(f" hari ini {usd(today)} · total {usd(total)}", w))
         rate = f"{win / cnt:.0%}" if cnt else "—"
@@ -173,7 +198,7 @@ def render(cfg, db, now=None, cols=W):
         side = paint("g", "UP  ") if r["side"] == "yes" else paint("r", "DOWN")
         res = usd(r["pnl"]) if r["pnl"] is not None else paint("y", "berjalan")
         out.append(box(f" {paint('d', when)} {coin:<5} {side} "
-                       f"{r['count']:.0f}×{cents(r['price'])} "
+                       f"{r['count']:.4g}×{cents(r['price'])} "
                        f"{paint('o', 'ASLI ') if r['mode'] == 'live' else ''}{res}",
                        w))
     out.append(rule(title="OTAK BOT", w=w))

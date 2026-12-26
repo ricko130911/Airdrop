@@ -130,11 +130,29 @@ def save(kid, pem, key_path, env):
         path.rename(spare)
         print(f"  Kunci lama dipindah ke {spare}")
     write(path, pem)
+    settings(env, KEY_ID=kid, KEY_PATH=path)
+
+
+def settings(env, **values):
+    """Ganti atau tambah pengaturan di .env; baris lain tidak disentuh."""
     lines = env.read_text().splitlines() if env.exists() else []
-    for name, value in (("KEY_ID", kid), ("KEY_PATH", path)):
+    for name, value in values.items():
         lines = [x for x in lines if not re.match(rf"\s*{name}\s*=", x)]
         lines.append(f"{name}={value}")
     write(env, ("\n".join(lines) + "\n").encode())
+
+
+def restart():
+    """Muat ulang layanan bot, kalau bot ini memang dipasang di sini."""
+    if shutil.which("systemctl") and Path(
+            "/etc/systemd/system/kbot.service").exists():
+        subprocess.run(["systemctl", "restart", "kbot"], check=False)
+        print("✓ Bot dimuat ulang")
+
+
+def can_buy(scopes):
+    """Izin API key cukup untuk membeli? Kosong = izin penuh."""
+    return not scopes or bool({"write", "write::trade"} & scopes)
 
 
 def insist(call, *args, tries=4):
@@ -248,7 +266,7 @@ def main(cfg, env=config.BASE / ".env"):
     print("\nMemeriksa ke Kalshi…", flush=True)
     try:
         name, scopes = api.key_info()
-        full = not scopes or any(s.startswith("write") for s in scopes)
+        full = can_buy(scopes)
         print(f"✓ Kalshi menerima kunci ini{f' ({name})' if name else ''}")
         print("  Izin: " + ("baca dan beli" if full else "hanya baca"))
         if cfg.mode == "live" and not full:
@@ -265,10 +283,9 @@ def main(cfg, env=config.BASE / ".env"):
         probe(api)
     except (requests.RequestException, KalshiError, ValueError) as e:
         print(f"• Uji terhenti: {str(e)[:120]}")
-    if shutil.which("systemctl") and Path(
-            "/etc/systemd/system/kbot.service").exists():
-        subprocess.run(["systemctl", "restart", "kbot"], check=False)
-        print("✓ Bot dimuat ulang")
-    print("\nMode: " + ("UANG ASLI. Order baru dikirim setelah bukti untung."
-                         if cfg.mode == "live" else
-                         "simulasi. Bot tidak akan membeli apa pun."))
+    restart()
+    print("\nMode: " + ("simulasi. Bot tidak akan membeli apa pun."
+                         if cfg.mode != "live" else
+                         f"uji uang asli, batas rugi ${cfg.trial_usd:.2f}."
+                         if cfg.trial_usd > 0 else
+                         "UANG ASLI. Order baru dikirim setelah bukti untung."))
