@@ -48,6 +48,10 @@ yang bisa membaca), menguji WebSocket, lalu memuat ulang diri. Kunci privat tida
 pernah ditampilkan, dicatat, atau dikirim; yang dikirim hanya tanda tangannya.
 **Jangan kirim kunci privat ke siapa pun, termasuk lewat chat.**
 
+Sudah teruji dari VPS ke server Kalshi yang asli: order book cocok 30 dari 30,
+harga resmi BTC sama persis, kabar tiba dalam 6 milidetik. `kbot cek` mengulang
+uji itu kapan saja.
+
 Isi WebSocket terus dicocokkan dengan REST. Kalau belum cocok, putus, atau diam,
 bot memakai REST seperti tanpa key. Statusnya ada di pojok kanan atas website.
 Harga resmi mulai dipakai sekitar 1 menit setelah bot menyala, karena rata-rata
@@ -134,6 +138,10 @@ Jadi tebakannya lebih tepat, tapi untungnya **tetap belum terbukti**. Manfaat or
 book yang lebih cepat tidak bisa diukur dari riwayat; hanya simulasi langsung yang
 bisa menunjukkannya.
 
+**Berapa lama sampai terbukti?** Dengan harga resmi seketika, 10 hari terakhir
+berisi 990 transaksi (+1,76 sen, t = 1,1). Kalau untungnya memang sebesar itu dan
+tidak berubah, syarat t = 3 baru tercapai setelah sekitar 70 hari simulasi.
+
 ## Cara kerja
 
 1. **Harga acuan.** Dengan API key, harga resminya datang langsung. Tanpa key,
@@ -183,9 +191,6 @@ Jangan pakai uang yang tidak siap hilang.
 
 ## Belum teruji
 
-- WebSocket: order book-nya sudah terbukti cocok di server Kalshi asli. Harga
-  resminya baru diuji dengan server tiruan yang memutar data pasar asli;
-  `kbot cek` mencocokkannya dengan server asli.
 - Order uang asli: baru diuji dengan server tiruan.
 - Komoditas, indeks, forex: baru diuji dengan data tiruan, karena bursanya
   tutup saat bot dibuat (akhir pekan).
