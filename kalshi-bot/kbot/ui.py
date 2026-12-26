@@ -1,99 +1,219 @@
-"""Tampilan terminal, muat di layar HP (42 kolom)."""
-import os
+"""Dasbor terminal: tabel semua pasar, muat di layar HP (44 kolom)."""
+import datetime as dt
+import re
+import shutil
 import sys
 import time
+import unicodedata
+from zoneinfo import ZoneInfo
 
 from . import strategy as st
 from .engine import day_start
-from .learner import NAMES, Learner
 from .store import Store
 
-W = 42
-C = {"r": "\033[31m", "g": "\033[32m", "y": "\033[33m", "c": "\033[36m",
-     "b": "\033[1m", "d": "\033[2m", "0": "\033[0m"}
+W = 44
+C = {"r": "38;5;203", "g": "38;5;48", "y": "38;5;220", "c": "38;5;45",
+     "m": "38;5;177", "w": "1;97", "d": "38;5;244", "o": "38;5;214",
+     "line": "38;5;238"}
+COLOR = {"BTC": "38;5;214", "ETH": "38;5;105", "SOL": "38;5;141",
+         "XRP": "38;5;117", "DOGE": "38;5;179", "BNB": "38;5;220",
+         "HYPE": "38;5;86", "ZEC": "38;5;221", "NEAR": "38;5;48",
+         "GOLD": "38;5;220", "SILVER": "38;5;252"}
+NAMES = {"GOLD": "EMAS", "SILVER": "PERAK", "PLATINUM": "PLATI",
+         "PALLADIUM": "PALLA", "NATGAS": "GAS", "COPPER": "TMBGA",
+         "COFFEE": "KOPI", "INX": "SP500", "NDQ": "NDX", "DJIA": "DOW"}
+ANSI = re.compile(r"\033\[[0-9;]*m")
+use_color = True
 
 
 def paint(k, s):
-    return f"{C[k]}{s}{C['0']}" if sys.stdout.isatty() else s
+    return f"\033[{C.get(k, k)}m{s}\033[0m" if use_color else s
+
+
+def width(s):
+    return sum(2 if unicodedata.east_asian_width(c) == "W" else 1
+               for c in ANSI.sub("", s))
+
+
+def pad(s, n, right=False):
+    gap = " " * max(0, n - width(s))
+    return gap + s if right else s + gap
 
 
 def usd(v):
     return paint("g" if v >= 0 else "r", f"{'+' if v >= 0 else '-'}${abs(v):.2f}")
 
 
-def bar(p, w=20):
-    n = round(p * w)
-    return "█" * n + "░" * (w - n)
+def price(v, digits):
+    return "—" if v is None else f"{v:,.{digits}f}"
 
 
-def render(cfg, db, now=None):
+def cents(v):
+    if v is None:
+        return "—"
+    c = v * 100
+    return f"{c:.0f}¢" if abs(c - round(c)) < 1e-6 else f"{c:.1f}¢"
+
+
+def rule(left="├", mid="─", right="┤", title="", w=W):
+    t = f" {title} " if title else ""
+    return (paint("line", left + mid) + paint("c", t)
+            + paint("line", mid * (w - 3 - len(t)) + right))
+
+
+def box(s, w=W):
+    return paint("line", "│") + pad(s, w - 2) + paint("line", "│")
+
+
+def label(coin):
+    if coin.startswith("USD") and len(coin) == 6:
+        return coin[3:]
+    if coin.endswith("USD"):
+        return coin[:3]
+    return NAMES.get(coin, coin.replace("RATE", ""))[:5]
+
+
+def table(rows, wide):
+    """Satu baris per pasar. Kolom tambahan muncul kalau layar lebar."""
+    head = f" {'ASET':<5}{'TARGET':>10}{'TWAP60s':>10}{'UP':>6}{'DOWN':>6}"
+    head += f"{'BOT':>4}"
+    if wide:
+        head += f"{'HARGA':>12}{'SELISIH':>9}{'PASAR':>7}{'MODEL':>7}{'EDGE':>6}"
+    out = [paint("d", head)]
+    for r in rows:
+        k, tw = r["strike"], r["twap"]
+        up = None if not k or tw is None else tw >= k
+        tone = "d" if up is None else "g" if up else "r"
+        mark = " " if up is None else "▲" if up else "▼"
+        p = r.get("bot")
+        line = (paint(tone, mark)
+                + pad(paint(COLOR.get(r["coin"], "1;97"), label(r["coin"])), 5)
+                + pad(paint("w", price(k, r["digits"])), 10, True)
+                + pad(paint(tone, price(tw, r["digits"])), 10, True)
+                + pad(paint("g", cents(r["up"])), 6, True)
+                + pad(paint("r", cents(r["down"])), 6, True)
+                + pad(paint("o" if r["traded"] else "m",
+                            "—" if p is None else f"{p * 100:.0f}"), 4, True))
+        if wide:
+            diff = "—" if up is None else f"{(tw / k - 1) * 1e4:+.1f}bp"
+            mk, md = r.get("market"), r.get("model")
+            edge = "—"
+            if p is not None and r["up"] and r["down"]:
+                edge = f"{max(p - r['up'], 1 - p - r['down']) * 100:+.1f}"
+            line += (f"{price(r['spot'], r['digits']):>12}"
+                     + pad(paint(tone, diff), 9, True)
+                     + f"{'—' if mk is None else f'{mk:.0%}':>7}"
+                     + f"{'—' if md is None else f'{md:.0%}':>7}{edge:>6}")
+        out.append(line)
+    return out
+
+
+def render(cfg, db, now=None, cols=W):
     now = now or time.time()
-    out = []
-    add = out.append
+    wide = cols >= 87
+    w = 87 if wide else W
     v = db.get("view") or {}
-    alive = now - v.get("ts", 0) < 60
-    add(paint("b", "₿ KALSHI BTC 15 MENIT".ljust(W - 9))
-        + paint("g" if alive else "r", "● AKTIF" if alive else "● MATI"))
-    add("─" * W)
-    if alive and v.get("strike"):
-        left = max(0, int(v["close"] - now))
-        add(f"Target  ${v['strike']:,.2f}   sisa {left // 60}:{left % 60:02d}")
-        if v.get("spot"):
-            d = v["spot"] - v["strike"]
-            add(f"BRTI±   ${v['spot']:,.2f}   {d:+,.2f}")
-        for name, key in (("Pasar", "market"), ("Model", "model"),
-                          ("Bot", "bot")):
-            if v.get(key) is not None:
-                add(f"{name:<6}{bar(v[key])} UP {v[key]:.0%}")
-        add(paint("d", v.get("note", "")))
-    else:
-        add("Menunggu pasar / data...")
-    add("─" * W)
-    ok, why = st.gate(db.returns(), cfg)
+    alive = now - v.get("ts", 0) < 30
+    zone = ZoneInfo(cfg.tz)
+    clock = dt.datetime.fromtimestamp(now, zone).strftime("%H:%M:%S")
+    out = [paint("line", "╭" + "─" * (w - 2) + "╮")]
+    state = paint("g", "● AKTIF") if alive else paint("r", "● MATI ")
+    out.append(box(pad(paint("o", " ⚡KBOT ") + paint("w", "KALSHI 15 MENIT"),
+                       w - 18) + state + paint("d", f" {clock}"), w))
+    left = 900 - now % 900
+    n = w - 10
+    done = round((900 - left) / 900 * n)
+    tone = "g" if left > 300 else "y" if left > 60 else "r"
+    out.append(box(" " + paint("w", f"{int(left // 60):02d}:{int(left % 60):02d}")
+                   + " " + paint(tone, "━" * done)
+                   + paint("line", "━" * (n - done)), w))
+    rows = v.get("rows", []) if alive else []
+    main = [r for r in rows if not r["coin"].startswith("CRYPTO")]
+    race = [r for r in rows if r["coin"].startswith("CRYPTO")]
+    crypto = sorted((r for r in main if r["avg60"]),
+                    key=lambda r: (list(COLOR).index(r["coin"])
+                                   if r["coin"] in COLOR else 99, r["coin"]))
+    other = sorted((r for r in main if not r["avg60"]), key=lambda r: r["coin"])
+    if not rows:
+        out += [rule(w=w), box(" Menunggu data..." if alive else
+                               " Bot tidak berjalan. Ketik: kbot mulai", w)]
+    for title, part in (("KRIPTO", crypto),
+                        ("KOMODITAS·INDEKS·FOREX", other)):
+        if part:
+            out.append(rule(title=f"{title} ({len(part)})", w=w))
+            out += [box(x, w) for x in table(part, wide)]
+    if race:
+        out.append(rule(title="LOMBA KOIN 15 MENIT", w=w))
+        cells = [f" {r['name'][:5]:<5}" + pad(paint("g", cents(r["up"])), 6, True)
+                 + " " + pad(paint("r", cents(r["down"])), 6, True) + "  "
+                 for r in sorted(race, key=lambda r: -(r["up"] or 0))]
+        per = max(1, (w - 2) // 21)
+        for i in range(0, len(cells), per):
+            out.append(box("".join(cells[i:i + per]), w))
+    out.append(rule(title="HASIL", w=w))
     modes = ("live", "paper") if cfg.mode == "live" else ("paper",)
     for mode in modes:
-        n, w = db.q("SELECT COUNT(*),COALESCE(SUM(pnl>0),0) FROM trades WHERE "
-                    "mode=? AND count>0 AND pnl IS NOT NULL", mode)[0]
-        add(paint("c", "UANG ASLI" if mode == "live" else "SIMULASI"))
-        add(f"  Hari ini {usd(db.total(mode, day_start(now)))}"
-            f"   Total {usd(db.total(mode))}")
-        add(f"  Transaksi {n}, menang {w / n if n else 0:.0%}")
-    add("Gerbang uang asli: " + paint("g" if ok else "y",
-                                      "TERBUKA" if ok else "TERTUTUP"))
-    add(paint("d", "  " + why))
-    add("─" * W)
-    rows = db.q("SELECT ll_market m, ll_bot b FROM markets WHERE ll_bot IS NOT "
-                "NULL ORDER BY close_ts DESC LIMIT 500")
-    L = Learner(db.get("learner"))
-    add(paint("c", "KECERDASAN") + f"  {L.n} pasar dipelajari")
-    if rows:
-        diff = [r["m"] - r["b"] for r in rows]
-        t = st.tstat(diff)
-        verdict = ("lebih pintar dari pasar" if t > 2 else
-                   "kalah dari pasar" if t < -2 else "setara pasar")
-        add(f"  {len(rows)} pasar terakhir: {verdict}")
-        add(paint("d", f"  selisih {sum(diff) / len(diff):+.4f} (t={t:.1f})"))
-    add(paint("d", "  " + "  ".join(f"{n[:5]} {w:+.2f}" for n, w in
-                                    list(zip(NAMES, L.w))[:3])))
-    last = db.q("SELECT * FROM trades WHERE count>0 ORDER BY ts DESC LIMIT 5")
-    if last:
-        add("─" * W)
+        cnt, win = db.q("SELECT COUNT(*),COALESCE(SUM(pnl>0),0) FROM trades "
+                        "WHERE mode=? AND count>0 AND pnl IS NOT NULL", mode)[0]
+        name = "UANG ASLI" if mode == "live" else "SIMULASI "
+        out.append(box(f" {paint('w', name)} hari ini "
+                       f"{usd(db.total(mode, day_start(now)))} total "
+                       f"{usd(db.total(mode))}", w))
+        rate = f"{win / cnt:.0%}" if cnt else "—"
+        out.append(box(paint("d", f" {cnt} transaksi selesai · menang {rate}"), w))
+    last = db.q("SELECT * FROM trades WHERE count>0 ORDER BY ts DESC LIMIT 4")
     for r in last:
-        res = usd(r["pnl"]) if r["pnl"] is not None else "terbuka"
-        add(f"{time.strftime('%d/%m %H:%M', time.localtime(r['ts']))} "
-            f"{'UP  ' if r['side'] == 'yes' else 'DOWN'} {r['count']:.0f}x"
-            f"{r['price'] * 100:.0f}¢ {'$' if r['mode'] == 'live' else 's'} {res}")
+        when = dt.datetime.fromtimestamp(r["ts"], zone).strftime("%H:%M")
+        coin = label(r["ticker"].split("-")[0].removeprefix("KX")
+                     .removesuffix("15M"))
+        side = paint("g", "UP  ") if r["side"] == "yes" else paint("r", "DOWN")
+        res = usd(r["pnl"]) if r["pnl"] is not None else paint("y", "berjalan")
+        out.append(box(f" {paint('d', when)} {coin:<5} {side} "
+                       f"{r['count']:.0f}×{cents(r['price'])} "
+                       f"{paint('o', 'ASLI ') if r['mode'] == 'live' else ''}{res}",
+                       w))
+    out.append(rule(title="OTAK BOT", w=w))
+    smart = v.get("smart", {})
+    seen = sum(s["n"] for s in smart.values())
+    diffs = [r[0] for r in db.q(
+        "SELECT ll_market-ll_bot FROM markets WHERE ll_bot IS NOT NULL "
+        "ORDER BY close_ts DESC LIMIT 2000")]
+    t = st.tstat(diffs)
+    word = (paint("y", "mengumpulkan bukti") if len(diffs) < 200 else
+            paint("g", "mengalahkan pasar") if t > 2 else
+            paint("r", "kalah dari pasar") if t < -2 else
+            paint("y", "setara pasar"))
+    out.append(box(f" {seen:,} pasar dipelajari", w))
+    out.append(box(f" Status: {word} {paint('d', f'(t={t:+.1f})')}", w))
+    opened = [k for k, s in smart.items() if s["gate"]]
+    sig = sum(s["sig"] for s in smart.values())
+    out.append(box(" Izin uang asli: " + (
+        paint("g", " ".join(map(label, opened))) if opened else
+        paint("y", "terkunci") + paint("d", f" ({sig} sinyal)")), w))
+    lag = v.get("lag")
+    if lag is not None:
+        out.append(box(paint("d", f" {v['series']} seri dipantau · data "
+                                  f"{lag:.1f} dtk lalu"), w))
+    out.append(paint("line", "╰" + "─" * (w - 2) + "╯"))
     return "\n".join(out)
 
 
 def show(cfg, watch=False):
+    global use_color
+    use_color = sys.stdout.isatty()
     db = Store(f"{cfg.data_dir}/kbot.db")
-    while True:
-        text = render(cfg, db)
-        if watch:
-            os.system("clear")
-        print(text)
-        if not watch:
-            return
-        print(paint("d", "Ctrl+C untuk keluar (bot tetap jalan)"))
-        time.sleep(2)
+    if not watch:
+        print(render(cfg, db, cols=shutil.get_terminal_size((W, 24)).columns))
+        return
+    sys.stdout.write("\033[?1049h\033[?25l")  # layar alternatif, tanpa kursor
+    try:
+        while True:
+            size = shutil.get_terminal_size((W, 40))
+            lines = render(cfg, db, cols=size.columns).split("\n")
+            # Potong agar tak menggulung; timpa di tempat supaya tak berkedip.
+            lines = lines[:size.lines - 1] + [paint("d", "Ctrl+C keluar")]
+            sys.stdout.write("\033[H" + "\033[K\n".join(lines) + "\033[K\033[J")
+            sys.stdout.flush()
+            time.sleep(0.5)
+    finally:
+        sys.stdout.write("\033[?25h\033[?1049l")

@@ -11,7 +11,9 @@ class Config:
     mode: str = "paper"            # paper | live
     key_id: str = ""
     key_path: str = ""
-    series: str = "KXBTC15M"
+    only: str = ""                 # mis. "BTC,ETH"; kosong = semua pasar
+    tz: str = "Asia/Jakarta"
+    live_every: float = 15.0       # detik antar ambil TWAP per pasar
     data_dir: str = str(BASE / "data")
     paper_balance: float = 1000.0
     # Ukuran posisi
@@ -29,7 +31,7 @@ class Config:
     max_left: int = 840
     # Gerbang uang asli
     gate_trades: int = 100
-    gate_t: float = 2.5
+    gate_t: float = 3.0            # ketat: banyak pasar diuji sekaligus
 
 
 def load(path=None):

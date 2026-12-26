@@ -1,40 +1,22 @@
-# Bot Kalshi BTC 15 Menit
+# KBOT: Bot Kalshi 15 Menit
 
-Bot otomatis untuk pasar `KXBTC15M` di Kalshi. Memantau harga, menghitung
-peluang UP/DOWN, belajar dari setiap hasil, dan (kalau diizinkan) membeli
-sendiri.
+Memantau **semua** pasar 15 menit di Kalshi sekaligus, menghitung peluang
+UP/DOWN, belajar dari setiap hasil, dan (kalau diizinkan) membeli sendiri.
 
-## Baca dulu: hasil uji
+- **Kripto** (24 jam): BTC, ETH, SOL, XRP, DOGE, BNB, HYPE, ZEC, NEAR
+- **Komoditas, indeks, forex** (hanya saat jam bursa): emas, perak, minyak,
+  gas, S&P 500, Nasdaq, USD/JPY, dan lainnya
+- **Lomba koin**: hanya ditampilkan, tidak diperdagangkan
 
-Diuji pada **4.177 pasar nyata** (10 Nov – 26 Des 2026), tiap pasar ditebak
-sebelum hasilnya dilihat:
+Seri baru di Kalshi ditemukan otomatis setiap kali bot dimulai.
 
-| | Kesalahan tebakan (kecil = bagus) |
-|---|---|
-| Harga pasar Kalshi | 0,4683 |
-| Model saja | 0,4722 |
-| Bot (pasar + model + belajar) | 0,4680 |
-
-Bot **setara** pasar, belum terbukti lebih pintar (t = 1,2; butuh > 2).
-
-- Syarat masuk bawaan: hanya 2 transaksi (keduanya kalah), terlalu sedikit untuk
-  disimpulkan.
-- Syarat dilonggarkan (`MIN_EDGE=0`, `DOUBT=0`): 2.601 transaksi, rata-rata
-  **rugi** 0,23 sen per kontrak setelah biaya.
-
-Jadi **tidak ada dasar untuk menjanjikan laba $100–500 per hari**. Karena itu
-uang asli dikunci "gerbang bukti".
-
-## Pasang di VPS (Ubuntu 24.04)
+## Pasang / perbarui di VPS (Ubuntu 24.04)
 
 ```bash
 apt-get install -y git
-git clone -b claude/youthful-dijkstra-igzljs https://github.com/ricko130911/Airdrop.git
-bash Airdrop/kalshi-bot/install.sh
+cd ~ && { [ -d Airdrop ] || git clone -b claude/youthful-dijkstra-igzljs https://github.com/ricko130911/Airdrop.git; }
+cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/install.sh
 ```
-
-Bot langsung berjalan dalam mode simulasi dan hidup lagi sendiri setelah
-reboot.
 
 | Perintah | Guna |
 |---|---|
@@ -43,19 +25,50 @@ reboot.
 | `kbot cek` | tes koneksi, API key, saldo |
 | `kbot log` | log berjalan |
 | `kbot henti` / `mulai` / `ulang` | kontrol bot |
-| `kbot latih` | uji & latih ulang dari riwayat (±20 menit) |
+| `kbot perbarui` | ambil versi terbaru |
+| `kbot latih` | uji & latih ulang dari riwayat (lama) |
+
+## Membaca dasbor
+
+| Kolom | Arti |
+|---|---|
+| TARGET | target resmi Kalshi, presisi penuh |
+| TWAP60s | rata-rata 60 detik terakhir; penentu hasil pasar kripto |
+| UP / DOWN | harga beli (ask) sekarang |
+| BOT | peluang UP menurut bot (%); oranye = bot sudah masuk |
+
+▲ hijau: TWAP di atas target. ▼ merah: di bawah. Untuk komoditas, indeks, dan
+forex, kolom TWAP60s berisi harga terakhir, karena pasar itu selesai di harga
+penutupan. Putar HP ke lanskap (87+ kolom) untuk kolom harga, selisih, peluang
+pasar, model, dan edge.
+
+## Hasil uji
+
+Diuji 26 Des 2026 pada 11.903 pasar nyata (BTC 45 hari, 8 koin lain 10 hari).
+Tiap pasar ditebak sebelum hasilnya dilihat.
+
+- **Ketepatan:** setara harga pasar. Satu dari 9 koin (NEAR) sedikit lebih baik
+  (t = 2,3), tapi dari 9 uji, satu seperti ini wajar muncul karena kebetulan.
+- **Transaksi dengan syarat bawaan:** 0. Tidak ada peluang yang cukup besar
+  untuk menutup biaya dan keraguan.
+- **Syarat dilonggarkan** (`MIN_EDGE=0`, `DOUBT=0`): BTC rugi 0,54 sen per
+  kontrak dari 2.227 transaksi; koin lain naik-turun di sekitar nol.
+- **Menit terakhir** (275 pasar, data per detik): juga tidak ada keunggulan.
+
+Jadi **belum ada dasar untuk menjanjikan laba harian**. Karena itu uang asli
+dikunci sampai terbukti.
 
 ## Cara kerja
 
-1. **Harga.** Pasar selesai pada rata-rata BRTI 60 detik terakhir. Bot memakai
-   Coinbase per 2 detik, dikoreksi dengan data BRTI publik dari Kalshi.
-2. **Model.** Menghitung peluang dari jarak ke target, sisa waktu, dan
-   volatilitas saat ini.
-3. **Belajar.** Tebakan awal = harga pasar. Setelah tiap pasar selesai, bobot
-   digeser ke arah yang terbukti benar. `seed.json` berisi bekal 4.177 pasar.
+1. **Harga acuan.** Kalshi membuka TWAP 60 detik per detik. Bot menghitung
+   mundur harga acuan per detik dari situ, lalu memakai Binance (2x per detik)
+   untuk detik-detik terbaru.
+2. **Model.** Peluang dari jarak ke target, sisa waktu, dan volatilitas.
+3. **Belajar.** Tiap pasar punya otak sendiri. Awalnya = harga pasar; bobot
+   bergeser hanya kalau hasil nyata membuktikan pasar salah.
 4. **Masuk.** Hanya jika untung harapan setelah biaya dan keraguan
-   >= `MIN_EDGE`. Maksimum satu posisi per pasar, ditahan sampai selesai.
-   Wajar kalau bot diam berhari-hari.
+   >= `MIN_EDGE`. Satu posisi per pasar, ditahan sampai selesai. Wajar kalau
+   bot diam lama.
 
 ## Uang asli
 
@@ -63,21 +76,20 @@ reboot.
    `/root/kalshi.key`, lalu `chmod 600 /root/kalshi.key`.
 2. Isi `KEY_ID` dan `MODE=live` di `.env`, lalu `kbot ulang` dan `kbot cek`.
 
-Meski `MODE=live`, order asli baru dikirim setelah gerbang terbuka: minimal
-100 sinyal di harga nyata, untung, dan t >= 2,5. Gerbang menutup lagi otomatis
-kalau 100 sinyal terakhir merugi. Batas bawaan: $10 atau 2% saldo per pasar,
-berhenti saat rugi $30 per hari (hari UTC).
+Order asli baru dikirim setelah gerbang **pasar itu** terbuka: minimal 100
+sinyal di harga nyata, untung, dan t >= 3. Gerbang menutup lagi kalau 100
+sinyal terakhir merugi. Batas bawaan: $10 atau 2% saldo per pasar, dan rugi
+maksimum $30 per hari untuk semua pasar (reset 07:00 WIB).
 
-Saldo Kalshi terbagi per *shard*. Kalau `kbot cek` menunjukkan saldo BTC 15
-menit $0, pindahkan saldo dulu.
-
-Periksa sendiri apakah Kalshi boleh Anda pakai menurut hukum setempat dan
-perjanjian anggota Kalshi. Jangan pakai uang yang tidak siap hilang.
+Saldo Kalshi terbagi per *shard*. Kalau `kbot cek` menunjukkan $0, pindahkan
+saldo dulu. Periksa sendiri apakah Kalshi boleh dipakai menurut hukum setempat.
+Jangan pakai uang yang tidak siap hilang.
 
 ## Belum teruji
 
-Pengiriman order uang asli hanya diuji dengan server tiruan sesuai dokumentasi
-API Kalshi, belum dengan akun sungguhan.
+- Order uang asli: baru diuji dengan server tiruan.
+- Komoditas, indeks, forex: baru diuji dengan data tiruan, karena bursanya
+  tutup saat bot dibuat (akhir pekan).
 
 ## Pengembang
 

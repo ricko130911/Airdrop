@@ -1,80 +1,203 @@
-"""Perkiraan harga BRTI detik ini.
+"""Harga acuan tiap aset, detik demi detik.
 
-Kalshi membuka rata-rata BRTI 60 detik terakhir secara publik, tapi rata-rata
-itu tertinggal ~30 detik dari harga sekarang. Maka harga Coinbase dipakai untuk
-detik ini, lalu dikoreksi dengan selisih (basis) terhadap BRTI.
+Kalshi membuka TWAP 60 detik per detik, tapi TWAP tertinggal dari harga
+sekarang. Karena TWAP(t) - TWAP(t-1) = (x(t) - x(t-60)) / 60, harga acuan asli
+x(t) bisa dihitung mundur (`unroll`). Binance dipakai untuk detik-detik setelah
+data Kalshi terakhir, dikoreksi basis terhadap x(t).
 """
-import collections
-import logging
+import math
 import statistics
-import time
+import threading
 
 import requests
 
-log = logging.getLogger("feed")
-CB = "https://api.exchange.coinbase.com/products/BTC-USD"
+from .model import Vol
+
+BIN = "https://data-api.binance.vision/api/v3"
 
 
-class Feed:
+def unroll(avgs):
+    """TWAP 60 detik per detik -> harga acuan per detik.
+
+    Rumus selisih menentukan x kecuali 60 nilai awal. Nilai awal dipilih yang
+    membuat x paling mulus, lalu digeser agar rata-ratanya cocok lagi.
+    Butuh minimal ~5 menit data; 59 nilai pertama tidak dipakai.
+    """
+    n = len(avgs)
+    x = [0.0] * n
+    for t in range(60, n):
+        x[t] = x[t - 60] + 60 * (avgs[t] - avgs[t - 1])
+    s, m = [0.0] * 60, [0] * 60
+    for t in range(61, n):
+        s[t % 60] -= x[t] - x[t - 1]
+        m[t % 60] += 1
+    d = [a / b for a, b in zip(s, m)]
+    mean = sum(d) / 60
+    c = [0.0] * 60
+    for k in range(1, 60):
+        c[k] = c[k - 1] + d[k] - mean
+    y = [x[t] + c[t % 60] for t in range(n)]
+    off = statistics.mean(avgs[t] - sum(y[t - 59:t + 1]) / 60
+                          for t in range(120, n, 7))
+    return [v + off for v in y]
+
+
+class Asset:
+    """Keadaan harga satu aset. Aman dipakai antar-thread."""
+
+    def __init__(self, avg60=True):
+        self.avg60 = avg60
+        self.lock = threading.Lock()
+        self.ref = {}        # detik -> harga acuan (dari Kalshi)
+        self.twap = {}       # detik -> TWAP persis dari Kalshi
+        self.ticks = {}      # detik -> harga Binance
+        self.closes = {}     # menit -> penutupan
+        self.last_ref = 0
+        self.basis = None
+        self.vol = Vol()
+        self.fast = False    # punya harga cepat dari Binance
+
+    # --- masukan ---
+    def seed(self, minute_closes):
+        with self.lock:
+            for minute, p in minute_closes:
+                self.vol.add_close(p)
+                self.closes[minute] = p
+            self.fast = True
+
+    def on_tick(self, price, now):
+        sec, minute = int(now), int(now // 60)
+        with self.lock:
+            prev = max(self.ticks) if self.ticks else None
+            if prev is not None and prev // 60 < minute:
+                done = prev // 60
+                if done not in self.closes:
+                    if done - 1 not in self.closes:
+                        self.vol.last = None  # lubang data: jangan dihitung
+                    self.vol.add_close(self.ticks[prev])
+                    self.closes[done] = self.ticks[prev]
+                for d, keep in ((self.ticks, sec - 900),
+                                (self.closes, minute - 30)):
+                    for k in [k for k in d if k < keep]:
+                        del d[k]
+            self.ticks[sec] = price
+
+    def on_live(self, points):
+        """points: [(detik, nilai)] dari Kalshi, 1 per detik."""
+        if len(points) < 300:
+            return
+        # Ambil potongan terakhir yang tidak bolong.
+        cut = len(points) - 1
+        while cut > 0 and points[cut][0] - points[cut - 1][0] == 1:
+            cut -= 1
+        points = points[cut:]
+        if len(points) < 300:
+            return
+        secs = [int(t) for t, _ in points]
+        vals = [v for _, v in points]
+        ref = unroll(vals) if self.avg60 else vals
+        skip = 60 if self.avg60 else 0
+        with self.lock:
+            self.ref = dict(zip(secs[skip:], ref[skip:]))
+            if self.avg60:
+                self.twap = dict(zip(secs[-120:], vals[-120:]))
+            self.last_ref = secs[-1]
+            if self.fast:
+                ds = [self.ref[t] - self.ticks[t] for t in secs[-120:]
+                      if t in self.ticks and t in self.ref]
+                if len(ds) >= 5:
+                    self.basis = statistics.median(ds)
+            else:
+                v = Vol()
+                for t in secs[skip:]:
+                    if t % 60 == 59:
+                        v.add_close(self.ref[t])
+                self.vol = v
+
+    # --- keluaran ---
+    def _spot(self, now):
+        if self.fast and self.ticks and self.basis is not None:
+            t = max(self.ticks)
+            if now - t <= 4 and now - self.last_ref <= 90:
+                return self.ticks[t] + self.basis
+        if self.ref and now - self.last_ref <= 5:
+            return self.ref[self.last_ref]
+        return None
+
+    def spot(self, now):
+        """Harga acuan sekarang, atau None kalau datanya basi."""
+        with self.lock:
+            return self._spot(now)
+
+    def _mean(self, start, end, now):
+        """Rata-rata harga acuan pada detik (start, end]."""
+        spot = self._spot(now)
+        tot = n = 0
+        last = None
+        for t in range(int(start) + 1, int(end) + 1):
+            if t in self.ref:
+                last = self.ref[t]
+            elif t in self.ticks and self.basis is not None:
+                last = self.ticks[t] + self.basis
+            elif last is None:
+                last = spot
+            if last is None:
+                return None
+            tot += last
+            n += 1
+        return tot / n if n else None
+
+    def mean(self, start, end, now):
+        with self.lock:
+            return self._mean(start, end, now)
+
+    def twap60(self, now):
+        """TWAP 60 detik; persis dari Kalshi kalau masih segar."""
+        with self.lock:
+            if not self.avg60:
+                return self._spot(now)
+            if self.twap and now - self.last_ref <= 2.5:
+                return self.twap[self.last_ref]
+            if now - self.last_ref > 90:
+                return None
+            return self._mean(int(now) - 60, int(now), now)
+
+    def momentum(self, now):
+        """Return 5 menit terakhir dalam satuan simpangan baku."""
+        with self.lock:
+            s = self.vol.sigma
+            if not s:
+                return 0.0
+            src = self.ticks if self.fast else self.ref
+            if not src:
+                return 0.0
+            then = int(now) - 300
+            old = next((src[t] for t in range(then, then - 10, -1)
+                        if t in src), None) or self.closes.get(then // 60)
+            if not old:
+                return 0.0
+            return math.log(src[max(src)] / old) / (s * math.sqrt(300))
+
+
+class Binance:
     def __init__(self):
         self.http = requests.Session()
-        self.ticks = collections.deque(maxlen=1200)  # (ts, harga Coinbase)
-        self.basis = 0.0
-        self.basis_ok = False
-        self.basis_ts = 0.0
 
-    def candles(self):
-        """Penutupan 1 menit, lama ke baru (untuk volatilitas awal)."""
-        r = self.http.get(CB + "/candles", params={"granularity": 60}, timeout=8)
+    def closes(self, coin, limit=600):
+        """[(menit, penutupan)] atau [] kalau koin tak ada di Binance."""
+        r = self.http.get(BIN + "/klines", timeout=8, params={
+            "symbol": coin + "USDT", "interval": "1m", "limit": limit})
+        if r.status_code == 400:
+            return []
         r.raise_for_status()
-        return [(k[0], float(k[4])) for k in sorted(r.json())]
+        # Lilin terakhir belum selesai.
+        return [(k[0] // 60000, float(k[4])) for k in r.json()[:-1]
+                if float(k[5]) > 0]
 
-    def poll(self, now=None):
-        r = self.http.get(CB + "/ticker", timeout=4)
+    def prices(self, coins):
+        syms = ",".join(f'"{c}USDT"' for c in coins)
+        r = self.http.get(BIN + "/ticker/bookTicker", timeout=4,
+                          params={"symbols": f"[{syms}]"})
         r.raise_for_status()
-        d = r.json()
-        self.add((float(d["bid"]) + float(d["ask"])) / 2, now or time.time())
-
-    def add(self, price, ts):
-        self.ticks.append((ts, price))
-
-    def avg(self, start, end):
-        """Rata-rata Coinbase; None kalau cakupannya bolong."""
-        xs = [p for t, p in self.ticks if start < t <= end]
-        if len(xs) < max(1, (end - start) / 5):
-            return None
-        return sum(xs) / len(xs)
-
-    def update_basis(self, series, now=None):
-        """series: [(detik, rata-rata 60 detik BRTI)] dari Kalshi."""
-        now = now or time.time()
-        diffs = []
-        for t, v in series[-30:]:
-            a = self.avg(t - 60, t)
-            if a is not None and now - t < 90:
-                diffs.append(v - a)
-        if len(diffs) >= 5:
-            self.basis = statistics.median(diffs)
-            self.basis_ok, self.basis_ts = True, now
-
-    def spot(self, now=None):
-        """BRTI perkiraan, atau None kalau data basi / basis belum ada."""
-        now = now or time.time()
-        if not self.ticks or now - self.ticks[-1][0] > 6:
-            return None
-        if not self.basis_ok or now - self.basis_ts > 120:
-            return None
-        return self.ticks[-1][1] + self.basis
-
-    def avg_since(self, start, now=None):
-        a = self.avg(start, now or time.time())
-        return None if a is None else a + self.basis
-
-    def change(self, seconds, now=None):
-        """log-return selama `seconds` terakhir (0 kalau belum cukup data)."""
-        import math
-        now = now or time.time()
-        old = [p for t, p in self.ticks if t <= now - seconds]
-        if not old or not self.ticks:
-            return 0.0
-        return math.log(self.ticks[-1][1] / old[-1])
+        return {d["symbol"][:-4]: (float(d["bidPrice"]) + float(d["askPrice"])) / 2
+                for d in r.json() if float(d["bidPrice"]) > 0}

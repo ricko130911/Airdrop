@@ -2,6 +2,7 @@
 import base64
 import datetime as dt
 import logging
+import threading
 import time
 from dataclasses import dataclass
 
@@ -41,13 +42,26 @@ class Market:
     status: str
     result: str
     exchange_index: int
+    digits: int = 2
+    name: str = ""
 
     @classmethod
     def parse(cls, m):
-        k = m.get("floor_strike")
+        # floor_strike kadang dibulatkan (DOGE); custom_strike yang persis.
+        extra = m.get("custom_strike") or {}
+        k = extra.get("floor_strike") or m.get("floor_strike")
+        if m.get("strike_type") != "greater_or_equal":
+            k = None
         return cls(m["ticker"], m["event_ticker"], parse_ts(m["open_time"]),
                    parse_ts(m["close_time"]), float(k) if k else None,
-                   m["status"], m.get("result") or "", m.get("exchange_index", 0))
+                   m["status"], m.get("result") or "",
+                   m.get("exchange_index", 0),
+                   int(extra.get("round_digits") or 2),
+                   m.get("yes_sub_title") or "")
+
+    @property
+    def series(self):
+        return self.ticker.split("-")[0]
 
 
 @dataclass
@@ -82,6 +96,8 @@ class Kalshi:
         self.key_id = key_id
         self.key = None
         self.http = requests.Session()
+        self.lock = threading.Lock()
+        self.tokens, self.refill = 200.0, time.time()
         if key_id and key_path:
             with open(key_path, "rb") as f:
                 self.key = serialization.load_pem_private_key(f.read(), None)
@@ -101,10 +117,24 @@ class Kalshi:
                 "KALSHI-ACCESS-TIMESTAMP": ts,
                 "KALSHI-ACCESS-SIGNATURE": base64.b64encode(sig).decode()}
 
+    def throttle(self, cost, urgent):
+        """Jaga di bawah batas Kalshi (200 token/detik). Order tak antre."""
+        while True:
+            with self.lock:
+                now = time.time()
+                self.tokens = min(200.0, self.tokens + (now - self.refill) * 150)
+                self.refill = now
+                if urgent or self.tokens >= cost:
+                    self.tokens -= cost
+                    return
+            time.sleep(0.03)
+
     def _call(self, method, path, params=None, body=None, auth=False, tries=3):
         path = ROOT + path
         for i in range(tries):
             last = i == tries - 1
+            self.throttle(50 if path.endswith("candlesticks") else 10,
+                          method != "GET")
             try:
                 r = self.http.request(
                     method, self.base + path, params=params, json=body,
@@ -131,18 +161,37 @@ class Kalshi:
     def market(self, ticker):
         return Market.parse(self._call("GET", f"/markets/{ticker}")["market"])
 
-    def book(self, ticker):
-        return Book.parse(self._call("GET", f"/markets/{ticker}/orderbook",
-                                     {"depth": 20}))
+    def by_tickers(self, tickers):
+        r = self._call("GET", "/markets", {"tickers": ",".join(tickers),
+                                           "limit": len(tickers)})
+        return [Market.parse(m) for m in r["markets"]]
 
-    def fee_rate(self, series):
-        s = self._call("GET", f"/series/{series}")["series"]
-        if not str(s.get("fee_type", "")).startswith("quadratic"):
-            raise KalshiError(0, f"jenis biaya tak dikenal: {s.get('fee_type')}")
-        return 0.07 * float(s.get("fee_multiplier", 1))
+    def books(self, tickers):
+        """Buku order banyak pasar dalam SATU permintaan."""
+        r = self._call("GET", "/markets/orderbooks", {"tickers": tickers},
+                       tries=1)
+        return {b["ticker"]: Book.parse(b) for b in r["orderbooks"]}
 
-    def brti_avg(self, event):
-        """[(detik, rata-rata BRTI 60 detik terakhir)] selama 1 jam terakhir."""
+    def series_15m(self):
+        """Semua seri 15 menit di Kalshi, ditemukan otomatis."""
+        out = []
+        for cat in ("Crypto", "Commodities", "Financials"):
+            r = self._call("GET", "/series", {"category": cat})
+            for s in r["series"] or []:
+                t = s["ticker"]
+                if s.get("frequency") != "fifteen_min" or t.endswith("TEST"):
+                    continue
+                if not str(s.get("fee_type", "")).startswith("quadratic"):
+                    continue
+                src = [x["name"] for x in s.get("settlement_sources") or []]
+                out.append({
+                    "ticker": t, "rate": 0.07 * float(s["fee_multiplier"]),
+                    "coin": t.removeprefix("KX").removesuffix("15M"),
+                    "avg60": "CF Benchmarks" in src})
+        return out
+
+    def live(self, event):
+        """[(detik, nilai)] 1 jam: TWAP 60 detik (kripto) / harga (lainnya)."""
         d = self._call("GET", f"/live_data/events/{event}", tries=1)
         return [(p["t"] / 1000, float(p["v"]))
                 for p in d["live_data"]["details"]["timeseries"]]

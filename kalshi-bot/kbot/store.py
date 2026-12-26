@@ -26,6 +26,7 @@ class Store:
         self.db = sqlite3.connect(path, timeout=10, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(SCHEMA)
 
     def q(self, sql, *a):
@@ -51,9 +52,10 @@ class Store:
             "SELECT ticker FROM markets WHERE result IS NULL AND close_ts<? "
             "AND close_ts>? ORDER BY close_ts", now, now - 3 * 86400)]
 
-    def returns(self):
+    def returns(self, series):
         return [r[0] for r in self.q(
-            "SELECT ret FROM signals WHERE ret IS NOT NULL ORDER BY ts")]
+            "SELECT ret FROM signals WHERE ret IS NOT NULL AND ticker LIKE ? "
+            "ORDER BY ts", series + "-%")]
 
     def total(self, mode, since=0):
         return self.one("SELECT COALESCE(SUM(pnl),0) FROM trades "

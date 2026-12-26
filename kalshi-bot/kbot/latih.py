@@ -1,4 +1,4 @@
-"""Unduh riwayat Kalshi + Coinbase, uji jujur, lalu simpan bekal belajar.
+"""Unduh riwayat Kalshi + Binance, uji jujur, lalu simpan bekal belajar.
 
 Setiap pasar ditebak DULU sebelum hasilnya dipelajari, jadi angka laporan
 bukan hasil mencontek. Unduhan bisa dilanjutkan kalau terputus.
@@ -11,12 +11,10 @@ import time
 import requests
 
 from . import strategy as st
-from .config import BASE
-from .engine import logloss
-from .feed import CB
+from .feed import BIN
 from .kalshi import Kalshi, KalshiError
-from .learner import NAMES, Learner, features
-from .model import Vol, clamp, fair_prob
+from .learner import Learner, features
+from .model import Vol, clamp, fair_prob, logloss
 
 GROUP = 25
 
@@ -34,10 +32,22 @@ def patient(fn, *a):
             return fn(*a)
         except (KalshiError, requests.RequestException) as e:
             if attempt == 7 or (isinstance(e, KalshiError)
-                                and e.status not in (400, 429)
+                                and e.status != 429
                                 and e.status < 500):
                 raise
             time.sleep(5 * (attempt + 1))
+
+
+def groups(rows, limit=9500):
+    """Kelompokkan pasar; Kalshi membatasi pasar x menit <= 10.000."""
+    out, g = [], []
+    for m in rows:
+        if g and (len(g) >= GROUP
+                  or (len(g) + 1) * (m["c"] - g[0]["o"]) / 60 > limit):
+            out.append(g)
+            g = []
+        g.append(m)
+    return out + ([g] if g else [])
 
 
 def fetch_markets(api, series, path, days):
@@ -56,7 +66,7 @@ def fetch_markets(api, series, path, days):
                    {"t": m.ticker, "o": int(m.open_ts), "c": int(m.close_ts),
                     "k": m.strike, "r": m.result} for m in ms),
                   key=lambda m: m["o"])
-    todo = [rows[i:i + GROUP] for i in range(0, len(rows), GROUP)]
+    todo = groups(rows)
     todo = [g for g in todo if any("q" not in m for m in g)]
     for i, g in enumerate(todo):
         got = patient(api.candles, [m["t"] for m in g], g[0]["o"], g[-1]["c"])
@@ -66,24 +76,24 @@ def fetch_markets(api, series, path, days):
                 float(c["yes_ask"]["close_dollars"] or 0)]
                 for c in got.get(m["t"], [])}
         save(path, rows)
-        print(f"\rKalshi {i + 1}/{len(todo)}  ", end="", flush=True)
-        time.sleep(3)
-    print()
+        time.sleep(1)
     return rows
 
 
-def fetch_coinbase(start, end):
+def fetch_prices(coin, start, end):
+    """Lilin 1 menit Binance: {detik: [low, high, open, close]}."""
     out, http = {}, requests.Session()
-    for a in range(start // 60 * 60, end, 18000):
+    for a in range(start // 60 * 60, end, 60000):
         for attempt in range(5):
-            r = http.get(CB + "/candles", params={
-                "granularity": 60, "start": a, "end": a + 299 * 60}, timeout=15)
+            r = http.get(BIN + "/klines", timeout=15, params={
+                "symbol": coin + "USDT", "interval": "1m", "limit": 1000,
+                "startTime": a * 1000, "endTime": (a + 59940) * 1000})
             if r.ok:
                 break
             time.sleep(2 * (attempt + 1))
         r.raise_for_status()
-        out.update({c[0]: c[1:5] for c in r.json()})
-        time.sleep(0.12)
+        out.update({k[0] // 1000: [float(k[i]) for i in (3, 2, 1, 4)]
+                    for k in r.json()})
     return out
 
 
@@ -134,23 +144,33 @@ def replay(rows, coin, cfg, rate=0.07):
     return learner, diffs, rets, {k: v / max(1, n) for k, v in sums.items()}
 
 
-def main(cfg, days=44):
+def main(cfg, days=30, only=None):
     api = Kalshi()
     os.makedirs(cfg.data_dir, exist_ok=True)
-    rows = fetch_markets(api, cfg.series, f"{cfg.data_dir}/riwayat.json", days)
-    print("Mengunduh harga Coinbase...")
-    coin = fetch_coinbase(rows[0]["o"] - 12 * 3600, rows[-1]["c"])
-    learner, diffs, rets, ll = replay(rows, coin, cfg,
-                                      api.fee_rate(cfg.series))
-    print(f"\n{len(diffs)} pasar diuji. Kesalahan tebakan (kecil = bagus):")
-    for k, v in ll.items():
-        print(f"  {k:<6}{v:.4f}")
-    print(f"Bot vs pasar: t={st.tstat(diffs):.2f} (>2 berarti lebih pintar)")
-    if rets:
-        print(f"Transaksi: {len(rets)}, laba/kontrak "
-              f"${sum(rets) / len(rets):+.4f}, t={st.tstat(rets):.2f}")
-    else:
-        print("Transaksi: 0 (tidak ada peluang yang menutup biaya)")
-    print("Bobot:", {k: round(w, 3) for k, w in zip(NAMES, learner.w)})
-    save(str(BASE / "seed.json"), learner.state())
-    print("Bekal belajar disimpan ke seed.json")
+    seed_path = f"{cfg.data_dir}/seed.json"
+    seeds = {}
+    if os.path.exists(seed_path):
+        with open(seed_path) as f:
+            seeds = json.load(f)
+    print(f"{'ASET':<6}{'PASAR':>6}{'t-PINTAR':>9}{'TRADE':>6}{'¢/KTRK':>8}{'t':>5}")
+    for s in patient(api.series_15m):
+        coin = s["coin"]
+        if not s["avg60"] or (only and coin not in only):
+            continue
+        rows = fetch_markets(api, s["ticker"],
+                             f"{cfg.data_dir}/riwayat-{coin}.json", days)
+        rows = [m for m in rows if m["k"]]
+        if len(rows) < 100:
+            continue
+        try:
+            px = fetch_prices(coin, rows[0]["o"] - 12 * 3600, rows[-1]["c"])
+        except requests.RequestException:
+            print(f"{coin}: tidak ada data harga")
+            continue
+        learner, diffs, rets, _ = replay(rows, px, cfg, s["rate"])
+        avg = sum(rets) / len(rets) * 100 if rets else 0
+        print(f"{coin:<6}{len(diffs):>6}{st.tstat(diffs):>9.2f}"
+              f"{len(rets):>6}{avg:>+8.2f}{st.tstat(rets):>5.1f}", flush=True)
+        seeds[s["ticker"]] = learner.state()
+        save(seed_path, seeds)
+    print("t-PINTAR > 2 = bot menebak lebih baik dari harga pasar")

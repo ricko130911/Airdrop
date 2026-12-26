@@ -38,17 +38,19 @@ def eff_seconds(t_left):
     return t_left ** 3 / (3 * AVG ** 2)
 
 
-def fair_prob(spot, strike, sigma, t_left, avg_so_far=None):
+def fair_prob(spot, strike, sigma, t_left, avg_so_far=None, avg60=True):
     """Peluang UP. sigma = volatilitas per akar-detik (log-return).
 
     avg_so_far: rata-rata harga sejak 60 detik terakhir dimulai; hanya
-    dipakai kalau t_left < 60.
+    dipakai kalau t_left < 60. avg60=False: pasar selesai di harga penutupan
+    (komoditas, indeks, forex), bukan rata-rata 60 detik.
     """
     mean = spot
-    if t_left < AVG and avg_so_far is not None:
+    if avg60 and t_left < AVG and avg_so_far is not None:
         t = max(0.0, t_left)
         mean = (avg_so_far * (AVG - t) + spot * t) / AVG
-    sd = spot * sigma * math.sqrt(eff_seconds(t_left))
+    sd = spot * sigma * math.sqrt(
+        eff_seconds(t_left) if avg60 else max(0.0, t_left))
     if sd <= 0:
         return 1.0 if mean >= strike else 0.0
     return norm_cdf((mean - strike) / sd)
@@ -78,3 +80,7 @@ class Vol:
             return None
         v = self.mix * self.vf + (1 - self.mix) * self.vs
         return max(math.sqrt(v / 60), 1e-6)
+
+
+def logloss(p, y):
+    return -math.log(clamp(p if y else 1 - p))

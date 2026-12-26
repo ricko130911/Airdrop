@@ -5,8 +5,10 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+import requests
+
 from . import config, ui
-from .kalshi import Kalshi
+from .kalshi import Kalshi, KalshiError
 
 HELP = """Perintah:
   python -m kbot run      jalankan bot
@@ -27,20 +29,27 @@ def setup_log(cfg):
 
 def check(cfg):
     api = Kalshi(cfg.key_id, cfg.key_path)
-    ms, _ = api.markets(cfg.series)
-    print(f"✓ Kalshi terhubung, {len(ms)} pasar terbuka")
-    from .feed import Feed
-    print(f"✓ Coinbase terhubung, {len(Feed().candles())} lilin")
+    ms, _ = api.markets("KXBTC15M")
+    print(f"✓ Kalshi terhubung, {len(api.series_15m())} seri 15 menit")
+    from .feed import Binance
+    print(f"✓ Binance terhubung, BTC ${Binance().prices(['BTC'])['BTC']:,.2f}")
     if not api.key:
         print("• API key belum diisi (tidak perlu untuk MODE=paper)")
         return
     shard = ms[0].exchange_index if ms else 0
     here, total = api.balance(shard), api.balance(None)
     print(f"✓ API key valid. Saldo ${total:.2f}")
-    print(f"  Bisa dipakai di BTC 15 menit: ${here:.2f}")
+    print(f"  Bisa dipakai di pasar kripto 15 menit: ${here:.2f}")
     if here < 1 <= total:
-        print("! Saldo ada di shard lain. Lakukan 1 transaksi kecil BTC 15"
-              "\n  menit lewat situs, atau pindahkan saldo antar shard.")
+        print("! Saldo ada di shard lain; pindahkan dulu antar shard.")
+
+
+def load_seeds(cfg):
+    out = {}
+    for p in (config.BASE / "seed.json", Path(cfg.data_dir) / "seed.json"):
+        if p.exists():
+            out.update(json.loads(p.read_text()))
+    return out
 
 
 def main():
@@ -50,7 +59,10 @@ def main():
         return
     cfg = config.load()
     if cmd == "cek":
-        check(cfg)
+        try:
+            check(cfg)
+        except (requests.RequestException, KalshiError, OSError, ValueError) as e:
+            raise SystemExit(f"✗ {str(e)[:200]}")
     elif cmd == "latih":
         from .latih import main as train
         train(cfg)
@@ -64,9 +76,7 @@ def main():
     else:
         from .engine import Engine
         setup_log(cfg)
-        seed = config.BASE / "seed.json"
-        Engine(cfg, seed=json.loads(seed.read_text())
-               if seed.exists() else None).run()
+        Engine(cfg, seeds=load_seeds(cfg)).run()
 
 
 if __name__ == "__main__":

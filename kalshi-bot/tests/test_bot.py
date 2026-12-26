@@ -3,15 +3,14 @@ import random
 
 import pytest
 
-from kbot import strategy as st
+from kbot import strategy as st, ui
 from kbot.config import Config
 from kbot.engine import Engine
-from kbot.feed import Feed
+from kbot.feed import Asset, unroll
 from kbot.kalshi import Book, Kalshi, KalshiError, Market, fee
 from kbot.learner import Learner, features
 from kbot.model import eff_seconds, fair_prob, sigmoid
 from kbot.store import Store
-from kbot.ui import render
 
 T0 = 1_790_000_000 // 900 * 900
 
@@ -81,48 +80,104 @@ def test_decide_sides_limits_and_no_edge():
 
 def test_gate():
     cfg = Config()
-    good = [0.5, -0.3] * 60
+    good = [0.5, -0.3] * 100
     assert not st.gate(good[:50], cfg)[0]
     assert st.gate(good, cfg)[0]
     assert not st.gate([0.5, -0.5] * 100, cfg)[0]
     assert not st.gate([0.5] * 500 + [-0.3] * 100, cfg)[0]
 
 
-def test_feed_basis_and_staleness():
-    f = Feed()
-    for i in range(200):
-        f.add(100.0, T0 + i)
-    now = T0 + 199
-    assert f.spot(now) is None
-    f.update_basis([(T0 + i, 103.0) for i in range(150, 199)], now)
-    assert f.spot(now) == pytest.approx(103)
-    assert f.avg_since(now - 30, now) == pytest.approx(103)
-    assert f.spot(now + 30) is None
+def path(n, sigma=0.8, seed=4):
+    r, x, out = random.Random(seed), 1000.0, []
+    for _ in range(n):
+        x += r.gauss(0, sigma)
+        out.append(x)
+    return out
+
+
+def twap_points(xs, start):
+    return [(start + i, sum(xs[i - 59:i + 1]) / 60) for i in range(59, len(xs))]
+
+
+def test_unroll_recovers_price_from_twap():
+    xs = path(1500)
+    got = unroll([v for _, v in twap_points(xs, 0)])
+    err = [abs(a - b) for a, b in zip(got[60:], xs[59 + 60:])]
+    # Beda rata-rata < 1 langkah detik; TWAP mentah melesetnya jauh lebih besar.
+    assert sum(err) / len(err) < 0.8
+
+
+def test_asset_spot_twap_and_staleness():
+    a, xs = Asset(), path(1500)
+    a.seed([(T0 // 60 - 100 + i, 1000 + i % 3) for i in range(75)])
+    for i, x in enumerate(xs):
+        a.on_tick(x - 5, T0 + i + 0.2)  # Binance lebih rendah $5
+    now = T0 + len(xs) - 0.5
+    assert a.spot(now) is None
+    pts = twap_points(xs[:-10], T0)     # data Kalshi telat 10 detik
+    a.on_live(pts)
+    assert a.spot(now) == pytest.approx(xs[-1], abs=1.0)
+    assert a.twap60(now) == pytest.approx(sum(xs[-60:]) / 60, abs=0.5)
+    a.on_live(twap_points(xs, T0))
+    assert a.twap60(now) == twap_points(xs, T0)[-1][1]  # persis Kalshi
+    assert a.spot(now + 30) is None
+
+
+def test_asset_without_average_uses_last_price():
+    a = Asset(avg60=False)
+    a.on_live([(T0 + i, 10 + i / 1000) for i in range(3600)])
+    assert a.spot(T0 + 3600) == pytest.approx(13.599)
+    assert a.vol.sigma > 0
+
+
+def test_close_price_markets_have_more_variance():
+    assert fair_prob(101, 100, 1e-3, 60, avg60=False) < fair_prob(
+        101, 100, 1e-3, 60)
+
+
+def test_exact_strike_beats_rounded():
+    m = Market.parse({
+        "ticker": "KXDOGE15M-X-15", "event_ticker": "E",
+        "open_time": "2026-12-26T14:00:00Z",
+        "close_time": "2026-12-26T14:15:00Z", "floor_strike": 0.04926,
+        "strike_type": "greater_or_equal", "status": "active",
+        "custom_strike": {"floor_strike": "0.0492606", "round_digits": "7"}})
+    assert (m.strike, m.digits, m.series) == (0.0492606, 7, "KXDOGE15M")
+
+
+SER = {"KXBTC15M": ("BTC", True), "KXGOLD15M": ("GOLD", False),
+       "KXCRYPTOLEAD15M": ("CRYPTOLEAD", True)}
 
 
 class FakeApi:
     def __init__(self):
         self.result, self.status, self.orders = "", "active", []
-        self.mode, self.pos = "fill", 0.0
+        self.mode, self.pos, self.closed = "fill", 0.0, set()
 
-    def mk(self):
-        return Market("T", "E", T0, T0 + 900, 100.0, self.status,
-                      self.result, 2)
+    def series_15m(self):
+        return [{"ticker": t, "rate": 0.07, "coin": c, "avg60": a}
+                for t, (c, a) in SER.items()]
 
-    def markets(self, *a, **k):
-        return [self.mk()], ""
+    def mk(self, s):
+        return Market(f"{s}-1", s, T0, T0 + 900,
+                      None if "LEAD" in s else 100.0, self.status,
+                      self.result, 2, 2, "BTC")
+
+    def markets(self, s, *a):
+        return ([] if s in self.closed else [self.mk(s)]), ""
 
     def market(self, t):
-        return self.mk()
+        return self.mk(t.split("-")[0])
 
-    def book(self, t):
-        return Book([(0.50, 1000)], [(0.51, 1000)])
+    def by_tickers(self, ts):
+        return [self.market(t) for t in ts]
 
-    def brti_avg(self, e):
-        return []
+    def books(self, ts):
+        return {t: Book([(0.50, 1000)], [(0.51, 1000)]) for t in ts}
 
-    def fee_rate(self, s):
-        return 0.07
+    def live(self, event):
+        now = int(clock[0])
+        return [(now - 600 + i, 100.3 if i % 2 else 100.31) for i in range(601)]
 
     def balance(self, i):
         return 1000.0
@@ -131,7 +186,7 @@ class FakeApi:
         return self.pos
 
     def buy(self, ticker, side, count, price, cid):
-        self.orders.append((side, count, price))
+        self.orders.append((ticker, side, count, price))
         if self.mode == "timeout":
             raise ConnectionError("timeout")
         if self.mode == "reject":
@@ -139,32 +194,33 @@ class FakeApi:
         return count, price, fee(price, count)
 
 
-class FakeFeed(Feed):
-    price = 100.5
-
-    def candles(self):
+class FakePrices:
+    def closes(self, coin):
         r = random.Random(5)
-        return [(T0 - 60 * (300 - i), 100 * math.exp(r.gauss(0, 5e-4)))
-                for i in range(299)]
+        return [(T0 // 60 - 300 + i, 100 * math.exp(r.gauss(0, 5e-4)))
+                for i in range(300)]
 
-    def poll(self, now=None):
-        self.add(self.price, now)
+    def prices(self, coins):
+        return {c: 100.2 for c in coins}
 
-    def update_basis(self, series, now=None):
-        self.basis_ok, self.basis_ts = True, now
+
+clock = [T0]
 
 
 @pytest.fixture
 def make(tmp_path, monkeypatch):
+    clock[0] = T0 + 1
     monkeypatch.setattr("kbot.engine.time.sleep", lambda s: None)
+    monkeypatch.setattr("kbot.engine.time.time", lambda: clock[0])
     # Pembelajar yang percaya model, supaya ada sinyal.
     seed = Learner().state()
     seed["w"] = [1.0, 0.8, 0, 0, 0]
     seed["P"] = [[0.0] * 5 for _ in range(5)]
 
     def f(**kw):
-        cfg = Config(data_dir=str(tmp_path), **kw)
-        e = Engine(cfg, FakeApi(), FakeFeed(), Store(tmp_path / "a.db"), seed)
+        cfg = Config(**{"data_dir": str(tmp_path), "only": "BTC", **kw})
+        e = Engine(cfg, FakeApi(), FakePrices(), Store(tmp_path / "a.db"),
+                   {"KXBTC15M": seed})
         e.start()
         return e
     return f
@@ -172,13 +228,16 @@ def make(tmp_path, monkeypatch):
 
 def play(e, start=T0 + 100, n=30):
     for i in range(n):
-        e.tick(start + 2 * i)
+        clock[0] = start + i
+        e.do_ticks()
+        e.do_markets()
+        e.do_live()
+        e.do_books()
+        e.step(clock[0])
 
 
 def prove(e):
-    for i in range(120):
-        e.db.q("INSERT INTO signals VALUES(?,?,?,?,?,?)", f"old{i}", i, "yes",
-               0.5, 0.6, 0.5 if i % 2 else -0.3)
+    e.returns["KXBTC15M"] = [0.5, -0.3] * 100
 
 
 def test_paper_full_cycle(make):
@@ -188,16 +247,50 @@ def test_paper_full_cycle(make):
     assert len(ts) == 1 and ts[0]["mode"] == "paper" and ts[0]["side"] == "yes"
     assert e.api.orders == []
     e.api.result, e.api.status = "yes", "finalized"
-    e.tick(T0 + 920)
+    play(e, T0 + 910, 3)
     assert e.db.total("paper") > 0
-    assert e.db.pending(T0 + 2000) == []
-    assert e.learner.n == 1 and e.db.get("learner")["n"] == 1
-    assert len(e.db.returns()) == 1
-    assert max(map(len, render(e.cfg, e.db, T0 + 921).split("\n"))) <= 46
+    assert e.waiting == [] and e.db.pending(T0 + 2000) == []
+    assert e.db.get("learner:KXBTC15M")["n"] == 1
+    assert len(e.returns["KXBTC15M"]) == len(e.db.returns("KXBTC15M")) == 1
+
+
+def test_restart_resumes_and_does_not_reenter(make):
+    e = make()
+    play(e)
+    e2 = make()
+    assert "KXBTC15M-1" in e2.traded and "KXBTC15M-1" in e2.waiting
+    play(e2, T0 + 140)
+    assert len(e2.db.q("SELECT * FROM trades")) == 1
+
+
+def test_all_series_shown_and_layout_fits(make):
+    e = make(only="")
+    play(e)
+    e.publish(clock[0])
+    rows = {r["coin"]: r for r in e.db.get("view")["rows"]}
+    assert set(rows) == {"BTC", "GOLD", "CRYPTOLEAD"}
+    assert rows["CRYPTOLEAD"].get("bot") is None
+    for cols, w in ((44, 44), (120, 87)):
+        text = ui.render(e.cfg, e.db, clock[0], cols)
+        assert {ui.width(x) for x in text.split("\n")} == {w}
+
+
+def test_weekend_closed_series_are_scanned_rarely(make):
+    e = make(only="")
+    e.api.closed = {"KXGOLD15M"}
+    calls = []
+    orig = e.api.markets
+    e.api.markets = lambda s, *a: (calls.append(s), orig(s, *a))[1]
+    play(e, n=60)
+    assert calls.count("KXGOLD15M") <= 1
 
 
 def live(make, **kw):
     return make(mode="live", key_id="k", key_path="p", **kw)
+
+
+def live_trades(e):
+    return e.db.q("SELECT * FROM trades WHERE mode='live'")
 
 
 def test_live_needs_gate(make):
@@ -211,7 +304,7 @@ def test_live_one_order_per_market(make):
     prove(e)
     play(e)
     assert len(e.api.orders) == 1
-    r = e.db.q("SELECT * FROM trades WHERE mode='live'")
+    r = live_trades(e)
     assert len(r) == 1 and r[0]["status"] == "filled"
 
 
@@ -222,7 +315,7 @@ def test_live_timeout_is_reconciled_not_resent(make, pos, status, count):
     e.api.mode, e.api.pos = "timeout", pos
     play(e)
     assert len(e.api.orders) == 1
-    r = e.db.q("SELECT * FROM trades WHERE mode='live'")[0]
+    r = live_trades(e)[0]
     assert (r["status"], r["count"]) == (status, count)
 
 
@@ -257,3 +350,13 @@ def test_order_payload(monkeypatch):
     assert sent["side"] == "ask" and sent["price"] == "0.3900"
     assert sent["tries"] == 1 and sent["time_in_force"] == "immediate_or_cancel"
     assert (n, round(price, 4), round(fees, 4)) == (3, 0.6, 0.0504)
+
+
+def test_history_groups_respect_candle_limit():
+    from kbot.latih import groups
+    rows = [{"o": T0 + i * 900 + (30000 if i > 40 else 0)} for i in range(100)]
+    for r in rows:
+        r["c"] = r["o"] + 900
+    gs = groups(rows)
+    assert sum(gs, []) == rows
+    assert all(len(g) * (g[-1]["c"] - g[0]["o"]) / 60 <= 9500 for g in gs)

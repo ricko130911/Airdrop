@@ -6,7 +6,7 @@ DIR=$PWD
 [ "$(id -u)" = 0 ] || { echo "Jalankan sebagai root"; exit 1; }
 
 apt-get update -qq
-apt-get install -y -qq python3-venv >/dev/null
+apt-get install -y -qq python3-venv tzdata >/dev/null
 [ -d .venv ] || python3 -m venv .venv
 .venv/bin/pip install -q -r requirements.txt
 [ -f .env ] || cp .env.example .env
@@ -16,7 +16,7 @@ timedatectl set-ntp true || true   # tanda tangan API butuh jam akurat
 
 cat > /etc/systemd/system/kbot.service <<EOF
 [Unit]
-Description=Kalshi BTC 15 menit
+Description=Bot Kalshi 15 menit
 After=network-online.target
 Wants=network-online.target
 
@@ -38,6 +38,7 @@ case "\${1:-pantau}" in
   mulai) systemctl start kbot ;;
   henti) systemctl stop kbot; echo "Bot berhenti" ;;
   ulang) systemctl restart kbot; echo "Bot dimuat ulang" ;;
+  perbarui) git pull --ff-only && exec ./install.sh ;;
   log)   journalctl -u kbot -n 50 -f ;;
   *)     exec .venv/bin/python -m kbot "\${1:-pantau}" ;;
 esac
@@ -46,6 +47,6 @@ chmod +x /usr/local/bin/kbot
 systemctl daemon-reload
 systemctl enable -q kbot
 systemctl restart kbot
-.venv/bin/python -m kbot cek
+.venv/bin/python -m kbot cek || echo "! Cek koneksi gagal; lihat: kbot log"
 echo
 echo "Selesai. Ketik: kbot"
