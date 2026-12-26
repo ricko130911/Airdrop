@@ -1,7 +1,9 @@
+import json
 import math
 import random
 
 import pytest
+import requests
 
 from kbot import strategy as st, ui
 from kbot.config import Config
@@ -360,3 +362,54 @@ def test_history_groups_respect_candle_limit():
     gs = groups(rows)
     assert sum(gs, []) == rows
     assert all(len(g) * (g[-1]["c"] - g[0]["o"]) / 60 <= 9500 for g in gs)
+
+
+@pytest.fixture
+def site(make):
+    from kbot import web
+    e = make(only="")
+    play(e)
+    e.publish(clock[0])
+    s = web.serve(e, 0, "rahasia", "127.0.0.1")
+    yield f"http://127.0.0.1:{s.server_address[1]}", e
+    e.stop.set()
+    s.shutdown()
+    s.server_close()
+
+
+def test_website_is_locked_without_key(site):
+    url, _ = site
+    for p in ("/", "/app.js", "/hist", "/stream", "/?k=salah", "/%2e%2e/web.py"):
+        assert requests.get(url + p, timeout=5).status_code == 403
+    r = requests.get(url, cookies={"kbot": "sal\u00e4h".encode().decode("latin1")},
+                     timeout=5)
+    assert r.status_code == 403
+
+
+def test_website_streams_complete_rows(site):
+    url, e = site
+    s = requests.Session()
+    r = s.get(url + "/?k=rahasia", timeout=5)
+    assert r.status_code == 200 and "k=" not in r.url
+    assert s.get(url + "/../config.py", timeout=5).status_code == 404
+    with s.get(url + "/stream", stream=True, timeout=5) as r:
+        line = next(r.iter_lines(chunk_size=1)).decode()
+    d = json.loads(line.removeprefix("data: "))
+    btc = next(x for x in d["rows"] if x["coin"] == "BTC")
+    assert btc["strike"] == 100.0 and btc["spot"] and btc["twap"]
+    assert btc["asks"] == [[0.5, 1000]] and btc["depth"] == [1000, 1000]
+    assert 0 < btc["bot"] < 1
+    assert d["stats"]["money"]["paper"]["n"] == 0
+    assert "rahasia" not in line
+    assert set(s.get(url + "/hist", timeout=5).json()) == {
+        "KXBTC15M-1", "KXGOLD15M-1"}
+
+
+def test_chart_history_matches_twap():
+    a, xs = Asset(), path(1500)
+    pts = twap_points(xs, T0)
+    a.on_live(pts)
+    h = a.history(T0 + 600, T0 + 1499)
+    exact = dict(pts)
+    assert len(h) == 300
+    assert max(abs(v - exact[t]) for t, _, v in h) < 0.05

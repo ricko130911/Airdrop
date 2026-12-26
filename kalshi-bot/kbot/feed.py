@@ -162,6 +162,20 @@ class Asset:
                 return None
             return self._mean(int(now) - 60, int(now), now)
 
+    def history(self, start, now, step=3):
+        """[[detik, harga, TWAP]] untuk grafik, sejak `start`."""
+        with self.lock:
+            out, run = [], 0.0
+            first = int(start) - 59
+            for t in range(first, int(now) + 1):
+                run += self.ref.get(t, 0.0)
+                run -= self.ref.get(t - 60, 0.0) if t - 60 >= first else 0.0
+                full = t in self.ref and (not self.avg60 or t - 59 in self.ref)
+                if t >= start and t % step == 0 and full:
+                    out.append([t, self.ref[t],
+                                run / 60 if self.avg60 else self.ref[t]])
+            return out
+
     def momentum(self, now):
         """Return 5 menit terakhir dalam satuan simpangan baku."""
         with self.lock:

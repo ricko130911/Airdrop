@@ -13,6 +13,7 @@ class Config:
     key_path: str = ""
     only: str = ""                 # mis. "BTC,ETH"; kosong = semua pasar
     tz: str = "Asia/Jakarta"
+    web_port: int = 8088           # 0 = matikan website
     live_every: float = 15.0       # detik antar ambil TWAP per pasar
     data_dir: str = str(BASE / "data")
     paper_balance: float = 1000.0

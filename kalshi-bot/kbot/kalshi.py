@@ -97,6 +97,7 @@ class Kalshi:
         self.key = None
         self.http = requests.Session()
         self.lock = threading.Lock()
+        self.cats = {}
         self.tokens, self.refill = 200.0, time.time()
         if key_id and key_path:
             with open(key_path, "rb") as f:
@@ -176,8 +177,11 @@ class Kalshi:
         """Semua seri 15 menit di Kalshi, ditemukan otomatis."""
         out = []
         for cat in ("Crypto", "Commodities", "Financials"):
-            r = self._call("GET", "/series", {"category": cat})
-            for s in r["series"] or []:
+            # Kategori yang sudah berhasil tak diminta ulang saat coba lagi.
+            if cat not in self.cats:
+                self.cats[cat] = self._call(
+                    "GET", "/series", {"category": cat}, tries=5)["series"]
+            for s in self.cats[cat] or []:
                 t = s["ticker"]
                 if s.get("frequency") != "fifteen_min" or t.endswith("TEST"):
                     continue

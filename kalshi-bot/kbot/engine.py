@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
-from . import strategy as st
+from . import strategy as st, web
 from .feed import Asset, Binance
 from .kalshi import Kalshi, KalshiError, fee
 from .learner import Learner, features
@@ -52,6 +52,8 @@ class Engine:
         self.rows = {}          # ticker -> baris dasbor
         self.cash = {}
         self.pool = ThreadPoolExecutor(6)
+        self.snap = "{}"        # JSON siap kirim untuk website
+        self.stats = {}
         self.stop = threading.Event()
 
     # --- persiapan ---
@@ -367,10 +369,50 @@ class Engine:
                 "sig": len(self.returns[t])}
         ages = [now - at for t, (at, _) in list(self.books.items())
                 if t in live]
-        self.db.put("view", {
-            "ts": now, "rows": [r for t, r in self.rows.items() if t in live],
-            "smart": smart, "series": len(self.series),
-            "lag": max(ages) if ages else None})
+        view = {"ts": now, "smart": smart, "series": len(self.series),
+                "rows": [r for t, r in self.rows.items() if t in live],
+                "lag": max(ages) if ages else None}
+        self.db.put("view", view)
+        if now - self.stats.get("at", 0) >= 2:
+            self.stats = self.summary(now)
+        rows = []
+        for t, r in self.rows.items():
+            if t not in live:
+                continue
+            at, b = self.books.get(t, (0, None))
+            ok = b is not None and now - at < 5
+            rows.append({**r, "ticker": t,
+                         "asks": b.yes_asks[:6] if ok else [],
+                         "nos": b.no_asks[:6] if ok else [],
+                         "depth": [round(sum(q for _, q in b.yes_asks)),
+                                   round(sum(q for _, q in b.no_asks))]
+                         if ok else [0, 0]})
+        self.snap = json.dumps({**view, "rows": rows, "stats": self.stats},
+                               separators=(",", ":"))
+
+    def summary(self, now):
+        """Angka hasil & kecerdasan untuk website."""
+        q = self.db.q
+        money = {}
+        for mode in ("live", "paper"):
+            n, win = q("SELECT COUNT(*),COALESCE(SUM(pnl>0),0) FROM trades "
+                       "WHERE mode=? AND count>0 AND pnl IS NOT NULL", mode)[0]
+            money[mode] = {"n": n, "win": win, "total": self.db.total(mode),
+                           "today": self.db.total(mode, day_start(now))}
+        diffs = [r[0] for r in q(
+            "SELECT ll_market-ll_bot FROM markets WHERE ll_bot IS NOT NULL "
+            "ORDER BY close_ts DESC LIMIT 2000")]
+        return {"at": now, "mode": self.cfg.mode, "money": money,
+                "tested": len(diffs), "t": st.tstat(diffs),
+                "trades": [dict(r) for r in q(
+                    "SELECT ticker,ts,mode,side,count,price,pnl FROM trades "
+                    "WHERE count>0 ORDER BY ts DESC LIMIT 8")]}
+
+    def history(self):
+        """Riwayat grafik semua pasar aktif (dipanggil thread website)."""
+        now = time.time()
+        return {m.ticker: self.assets[m.series].history(m.open_ts, now)
+                for m in self.open_markets(now) if m.strike}
 
     # --- jalan terus ---
     def _loop(self, name, fn, every):
@@ -389,6 +431,12 @@ class Engine:
             self.stop.wait(max(0.05, delay - (time.time() - t0)))
 
     def run(self):
+        if self.cfg.web_port:
+            try:
+                web.serve(self, self.cfg.web_port, web.token(self.db))
+                log.info("Website aktif di port %d", self.cfg.web_port)
+            except OSError as e:
+                log.error("Website gagal: %s", e)  # bot tetap jalan
         while True:
             try:
                 self.start()

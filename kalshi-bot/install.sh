@@ -44,9 +44,15 @@ case "\${1:-pantau}" in
 esac
 EOF
 chmod +x /usr/local/bin/kbot
+PORT=$(sed -n 's/^WEB_PORT=\([0-9]*\).*/\1/p' .env)
+PORT=${PORT:-8088}
+if [ "$PORT" != 0 ] && command -v ufw >/dev/null && ufw status | grep -q "^Status: active"; then
+  ufw allow "$PORT/tcp" >/dev/null && echo "Firewall: port $PORT dibuka untuk website"
+fi
 systemctl daemon-reload
 systemctl enable -q kbot
 systemctl restart kbot
 .venv/bin/python -m kbot cek || echo "! Cek koneksi gagal; lihat: kbot log"
 echo
-echo "Selesai. Ketik: kbot"
+.venv/bin/python -m kbot web
+echo "Dasbor terminal: kbot   Tautan website: kbot web"

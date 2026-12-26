@@ -21,6 +21,7 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | Perintah | Guna |
 |---|---|
 | `kbot` | dasbor langsung |
+| `kbot web` | tautan website |
 | `kbot status` | ringkasan sekali |
 | `kbot cek` | tes koneksi, API key, saldo |
 | `kbot log` | log berjalan |
@@ -28,7 +29,23 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | `kbot perbarui` | ambil versi terbaru |
 | `kbot latih` | uji & latih ulang dari riwayat (lama) |
 
-## Membaca dasbor
+## Website
+
+Ketik `kbot web` di VPS, lalu buka tautannya di browser HP. Setelah dibuka
+sekali, browser itu ingat; berikutnya cukup `http://IP-VPS:8088`.
+
+- **Kartu / Tabel**: harga target, live, TWAP 60 detik, ask UP/DOWN, kedalaman
+  order book, peluang dan arah bot untuk tiap pasar.
+- **Grafik**: garis hijau/merah = harga live, putih = TWAP, kuning putus-putus =
+  target, blok ungu = 60 detik penentu hasil.
+- Garis putih di batang peluang = peluang menurut pasar.
+- Hanya untuk melihat; tidak ada tombol order. Jangan bagikan tautan `?k=...`,
+  karena siapa pun yang memilikinya bisa melihat. Sambungannya HTTP biasa,
+  belum terenkripsi.
+- Matikan dengan `WEB_PORT=0` di `.env`, lalu `kbot ulang`.
+- Tidak bisa dibuka? Izinkan TCP 8088 di firewall panel Vultr, kalau dipakai.
+
+## Membaca dasbor terminal
 
 | Kolom | Arti |
 |---|---|

@@ -15,6 +15,7 @@ HELP = """Perintah:
   python -m kbot status   ringkasan sekali
   python -m kbot pantau   dasbor langsung
   python -m kbot cek      tes koneksi, API key, saldo
+  python -m kbot web      tautan website
   python -m kbot latih    uji & latih ulang dari riwayat"""
 
 
@@ -54,7 +55,7 @@ def load_seeds(cfg):
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
-    if cmd not in ("run", "status", "pantau", "cek", "latih"):
+    if cmd not in ("run", "status", "pantau", "cek", "latih", "web"):
         print(HELP)
         return
     cfg = config.load()
@@ -63,6 +64,15 @@ def main():
             check(cfg)
         except (requests.RequestException, KalshiError, OSError, ValueError) as e:
             raise SystemExit(f"✗ {str(e)[:200]}")
+    elif cmd == "web":
+        import subprocess
+        from .store import Store
+        from .web import token
+        key = token(Store(f"{cfg.data_dir}/kbot.db"))
+        ips = subprocess.run(["hostname", "-I"], capture_output=True,
+                             text=True).stdout.split()
+        print("Buka di browser (jangan bagikan tautan ini):")
+        print(f"http://{ips[0] if ips else 'IP-VPS'}:{cfg.web_port}/?k={key}")
     elif cmd == "latih":
         from .latih import main as train
         train(cfg)
