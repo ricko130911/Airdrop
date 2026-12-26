@@ -319,7 +319,8 @@ yang dipakai bot sejak awal Desember, tetapi taruhannya tetap dan tidak ada jeda
   | BTC 15m | +6,8% ±4,3 | uang asli, ±5 pembelian per hari |
   | ETH 5m | +2,1% ±2,4 | simulasi |
   | ETH 15m | −7,4% ±7,7 | simulasi |
-  | BNB 5m & 15m | sekitar 0% | simulasi |
+  | BNB 5m & 15m | 0% ±1,6 | simulasi |
+  | BNB 5m & 15m, minimal 88% | +3,2% ±1,7, tetapi 0–1% bila ordernya terisi satu blok lebih lambat | simulasi |
   | 1 jam | belum diuji | simulasi |
 
 - **Peluang minimal lain** (`BOT_RUTIN_PELUANG`, BTC 5m + 15m). `0` berarti 85:
@@ -330,6 +331,9 @@ yang dipakai bot sejak awal Desember, tetapi taruhannya tetap dan tidak ada jeda
   | `0` (85) | 37 | 4,7 : 1 | +$10,6 | $37 |
   | `88` | 28 | 6,7 : 1 | +$12,3 | $23 |
   | `90` | 22 | 6,9 : 1 | +$7,7 | $32 |
+
+  Nilai `88` juga digladi lewat mesin bot: 186 pembelian (17 per hari), 161 menang / 25 kalah (6,4 : 1), +9,1% ±4,2 per
+  dolar, +$7,9 per hari. Dengan anggapan pengisian yang lebih ketat: +7,2% sampai +9,7% per dolar.
 
 - **Kalah itu biasa.** Rata-rata harganya 78¢: menang +$1,4, kalah −$5. Kira-kira 1 dari 6 pembelian kalah, dan satu
   kekalahan tertutup oleh ±4 kemenangan.
@@ -373,6 +377,8 @@ Hasilnya **impas**, jadi tidak dipakai lagi untuk uang asli:
 | Untung per hari | −$0,9 ±7,7 | +$0,2 ±5,7 |
 | Turun terdalam dari puncaknya | $82 | $63 |
 
+- **Hanya saat hampir pasti** (peluang gabungan minimal 90% atau 88%) juga tidak untung: 142 menang / 21 kalah dan
+  −$2,9 ±2,4 per hari, atau 180 / 33 dan −$5,0 ±3,0 per hari.
 - **Kenapa dulu terlihat untung ±$70–97 per hari.** (1) Koin tiap market ditebak dari gerak harganya, dan ±15% tebakannya
   salah. (2) Bila sesudah keputusan beli tidak ada transaksi, ordernya dianggap terisi di harga terakhir + 1 poin, padahal
   harga nyata berikutnya rata-rata 3,6 poin lebih mahal. Sekarang koin dikenali dari sumber harga resminya, dan order hanya
