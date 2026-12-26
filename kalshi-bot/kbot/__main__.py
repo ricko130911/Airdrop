@@ -2,6 +2,7 @@
 import json
 import logging
 import sys
+import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -15,8 +16,8 @@ HELP = """Perintah:
   python -m kbot status   ringkasan sekali
   python -m kbot pantau   dasbor langsung
   python -m kbot cek      tes koneksi, API key, saldo
-  python -m kbot web      tautan website
-  python -m kbot latih    uji & latih ulang dari riwayat"""
+  python -m kbot web      alamat website
+  python -m kbot latih    uji otak bot di riwayat terbaru"""
 
 
 def setup_log(cfg):
@@ -28,12 +29,30 @@ def setup_log(cfg):
                             backupCount=3)])
 
 
+def speed(fn, n=5):
+    """Waktu bolak-balik yang biasa, dalam milidetik."""
+    took = []
+    for _ in range(n):
+        t = time.perf_counter()
+        fn()
+        took.append(time.perf_counter() - t)
+    return sorted(took)[n // 2] * 1000
+
+
 def check(cfg):
     api = Kalshi(cfg.key_id, cfg.key_path)
     ms, _ = api.markets("KXBTC15M")
     print(f"✓ Kalshi terhubung, {len(api.series_15m())} seri 15 menit")
     from .feed import Binance
-    print(f"✓ Binance terhubung, BTC ${Binance().prices(['BTC'])['BTC']:,.2f}")
+    bin_ = Binance()
+    print(f"✓ Binance terhubung, BTC ${bin_.prices(['BTC'])['BTC']:,.2f}")
+    if ms:
+        near = speed(lambda: api.books([ms[0].ticker]))
+        print(f"✓ Kecepatan: Kalshi {near:.0f} ms, "
+              f"Binance {speed(lambda: bin_.prices(['BTC'])):.0f} ms")
+        if near > 150:
+            print("! VPS ini jauh dari server Kalshi. Bot butuh cepat; VPS di "
+                  "Amerika Serikat lebih baik.")
     if not api.key:
         print("• API key belum diisi (tidak perlu untuk MODE=paper)")
         return
@@ -45,12 +64,10 @@ def check(cfg):
         print("! Saldo ada di shard lain; pindahkan dulu antar shard.")
 
 
-def load_seeds(cfg):
-    out = {}
-    for p in (config.BASE / "seed.json", Path(cfg.data_dir) / "seed.json"):
-        if p.exists():
-            out.update(json.loads(p.read_text()))
-    return out
+def load_seeds():
+    """Bekal belajar dari riwayat, ikut di repo."""
+    p = config.BASE / "seed.json"
+    return json.loads(p.read_text()) if p.exists() else {}
 
 
 def main():
@@ -66,13 +83,12 @@ def main():
             raise SystemExit(f"✗ {str(e)[:200]}")
     elif cmd == "web":
         import subprocess
-        from .store import Store
-        from .web import token
-        key = token(Store(f"{cfg.data_dir}/kbot.db"))
+        if not cfg.web_port:
+            raise SystemExit("Website dimatikan (WEB_PORT=0 di .env)")
         ips = subprocess.run(["hostname", "-I"], capture_output=True,
                              text=True).stdout.split()
-        print("Buka di browser (jangan bagikan tautan ini):")
-        print(f"http://{ips[0] if ips else 'IP-VPS'}:{cfg.web_port}/?k={key}")
+        print(f"Buka di browser: "
+              f"http://{ips[0] if ips else 'IP-VPS'}:{cfg.web_port}")
     elif cmd == "latih":
         from .latih import main as train
         train(cfg)
@@ -86,7 +102,7 @@ def main():
     else:
         from .engine import Engine
         setup_log(cfg)
-        Engine(cfg, seeds=load_seeds(cfg)).run()
+        Engine(cfg, seeds=load_seeds()).run()
 
 
 if __name__ == "__main__":

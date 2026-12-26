@@ -21,27 +21,27 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | Perintah | Guna |
 |---|---|
 | `kbot` | dasbor langsung |
-| `kbot web` | tautan website |
+| `kbot web` | alamat website |
 | `kbot status` | ringkasan sekali |
 | `kbot cek` | tes koneksi, API key, saldo |
 | `kbot log` | log berjalan |
 | `kbot henti` / `mulai` / `ulang` | kontrol bot |
 | `kbot perbarui` | ambil versi terbaru |
-| `kbot latih` | uji & latih ulang dari riwayat (lama) |
+| `kbot latih` | uji otak bot di riwayat terbaru (lama) |
 
 ## Website
 
-Ketik `kbot web` di VPS, lalu buka tautannya di browser HP. Setelah dibuka
-sekali, browser itu ingat; berikutnya cukup `http://IP-VPS:8088`.
+Buka `http://IP-VPS:8088` di browser. Tidak perlu kunci.
 
 - **Kartu / Tabel**: harga target, live, TWAP 60 detik, ask UP/DOWN, kedalaman
   order book, peluang dan arah bot untuk tiap pasar.
+- **Otak bot**: apa yang dilihat bot, seberapa besar tiap alasan menggeser
+  tebakannya, kenapa ia membeli atau tidak, bukti untung, apa saja yang sudah
+  dipelajari, dan rapor harian. Ketuk arah bot di kartu untuk langsung ke sini.
 - **Grafik**: garis hijau/merah = harga live, putih = TWAP, kuning putus-putus =
   target, blok ungu = 60 detik penentu hasil.
-- Garis putih di batang peluang = peluang menurut pasar.
-- Hanya untuk melihat; tidak ada tombol order. Jangan bagikan tautan `?k=...`,
-  karena siapa pun yang memilikinya bisa melihat. Sambungannya HTTP biasa,
-  belum terenkripsi.
+- Hanya untuk melihat; tidak ada tombol order dan tidak ada data rahasia. Tapi
+  siapa pun yang tahu alamatnya bisa ikut melihat, termasuk hasil transaksi.
 - Matikan dengan `WEB_PORT=0` di `.env`, lalu `kbot ulang`.
 - Tidak bisa dibuka? Izinkan TCP 8088 di firewall panel Vultr, kalau dipakai.
 
@@ -62,30 +62,59 @@ pasar, model, dan edge.
 ## Hasil uji
 
 Diuji 26 Des 2026 pada 11.903 pasar nyata (BTC 45 hari, 8 koin lain 10 hari).
-Tiap pasar ditebak sebelum hasilnya dilihat.
+Tiap pasar ditebak dulu, baru hasilnya dilihat. Semua angka sudah dipotong
+biaya Kalshi. Koin di ronde yang sama dihitung sebagai satu bukti.
 
-- **Ketepatan:** setara harga pasar. Satu dari 9 koin (NEAR) sedikit lebih baik
-  (t = 2,3), tapi dari 9 uji, satu seperti ini wajar muncul karena kebetulan.
-- **Transaksi dengan syarat bawaan:** 0. Tidak ada peluang yang cukup besar
-  untuk menutup biaya dan keraguan.
-- **Syarat dilonggarkan** (`MIN_EDGE=0`, `DOUBT=0`): BTC rugi 0,54 sen per
-  kontrak dari 2.227 transaksi; koin lain naik-turun di sekitar nol.
-- **Menit terakhir** (275 pasar, data per detik): juga tidak ada keunggulan.
+| | Hasil | Kekuatan bukti |
+|---|---|---|
+| Ketepatan lawan harga pasar | sedikit lebih baik (+680 poin) | t = 2,3 |
+| Transaksi simulasi, syarat bawaan | 1.569 transaksi, +2,4 sen per kontrak | t = 2,2 |
+| BTC saja | 406 transaksi, -1,6 sen per kontrak | t = -0,8 |
 
-Jadi **belum ada dasar untuk menjanjikan laba harian**. Karena itu uang asli
-dikunci sampai terbukti.
+**Ini menjanjikan, tapi belum terbukti** (batas bot: t = 3), karena:
+
+- Cara di atas dipilih dari 35 lebih percobaan, jadi angkanya cenderung
+  terlalu bagus.
+- **Untungnya bergantung pada kecepatan.** Dengan data telat 1 detik, sisa
+  untung per kontrak turun dari 3,3 menjadi 1,4 sen; telat 2 detik, hampir
+  habis. Uji riwayat tidak menghitung keterlambatan ini. Simulasi langsung
+  menghitungnya.
+- Pasar bisa berubah kapan saja.
+
+Yang sudah dicoba dan **tidak** dipakai karena tidak terbukti membantu: order
+antre (maker), memilih koin/arah dari hasil transaksi sebelumnya, rem otomatis,
+batas risiko per ronde, momentum hitungan detik, rumus volatilitas lain, dan
+ketimpangan antrean di order book.
 
 ## Cara kerja
 
 1. **Harga acuan.** Kalshi membuka TWAP 60 detik per detik. Bot menghitung
-   mundur harga acuan per detik dari situ, lalu memakai Binance (2x per detik)
-   untuk detik-detik terbaru.
-2. **Model.** Peluang dari jarak ke target, sisa waktu, dan volatilitas.
-3. **Belajar.** Tiap pasar punya otak sendiri. Awalnya = harga pasar; bobot
-   bergeser hanya kalau hasil nyata membuktikan pasar salah.
-4. **Masuk.** Hanya jika untung harapan setelah biaya dan keraguan
-   >= `MIN_EDGE`. Satu posisi per pasar, ditahan sampai selesai. Wajar kalau
-   bot diam lama.
+   mundur harga acuan per detik dari situ, lalu memakai Binance (beberapa kali
+   per detik) untuk detik-detik terbaru.
+2. **Model.** Peluang dari jarak ke target, sisa waktu, dan seberapa liar harga
+   biasanya bergerak.
+3. **Otak.** Satu otak untuk semua koin kripto. Awalnya = harga pasar, lalu
+   bergeser hanya sejauh ada buktinya. Yang ditimbang: ketegasan harga pasar,
+   model, momentum, dan arus beli/jual 2 menit di Binance.
+4. **Masuk.** Kalau untung harapan setelah biaya >= `MIN_EDGE` (1 sen). Satu
+   posisi per pasar, ditahan sampai selesai.
+
+Bot bekerja dan belajar tanpa henti:
+
+| Kapan | Yang terjadi |
+|---|---|
+| tiap detik | harga, order book, dan selisih Kalshi-Binance diperbarui; peluang semua pasar dihitung ulang |
+| tiap menit | belajar: apakah harga pasar menyusul dugaan bot? |
+| tiap 15 menit | belajar dari hasil akhir ronde, dan seberapa jauh harga biasanya bergerak |
+| tiap hari | rapor harian; pelajaran lama pelan-pelan memudar (separuh dalam 36 hari) |
+
+## Simulasi $100
+
+Saldo awal diatur `PAPER_BALANCE` di `.env`; kalau diganti lalu `kbot ulang`,
+simulasi mulai lagi dari angka itu. Simulasinya dibuat seperti order sungguhan:
+begitu bot memutuskan membeli, buku order terbaru diambil lagi dari Kalshi, dan
+kalau harganya sudah naik, order dianggap tidak terisi. Tiap posisi maksimal 2%
+saldo, jadi dengan $100 sekitar $2 per pasar.
 
 ## Uang asli
 
@@ -93,10 +122,11 @@ dikunci sampai terbukti.
    `/root/kalshi.key`, lalu `chmod 600 /root/kalshi.key`.
 2. Isi `KEY_ID` dan `MODE=live` di `.env`, lalu `kbot ulang` dan `kbot cek`.
 
-Order asli baru dikirim setelah gerbang **pasar itu** terbuka: minimal 100
-sinyal di harga nyata, untung, dan t >= 3. Gerbang menutup lagi kalau 100
-sinyal terakhir merugi. Batas bawaan: $10 atau 2% saldo per pasar, dan rugi
-maksimum $30 per hari untuk semua pasar (reset 07:00 WIB).
+Order asli baru dikirim setelah simulasi **terbukti untung**: minimal 100
+transaksi semua koin, t >= 3, dan koin itu sendiri tidak sedang rugi. Izinnya
+menutup lagi kalau 100 transaksi terakhir merugi. Batas bawaan: $10 atau 2%
+saldo per pasar, dan rugi maksimum $30 per hari untuk semua pasar (dihitung
+ulang tiap 00:00 WIB).
 
 Saldo Kalshi terbagi per *shard*. Kalau `kbot cek` menunjukkan $0, pindahkan
 saldo dulu. Periksa sendiri apakah Kalshi boleh dipakai menurut hukum setempat.

@@ -1,7 +1,8 @@
 """Mesin utama: semua pasar 15 menit Kalshi sekaligus.
 
 Thread jaringan (harga, buku order, TWAP, daftar pasar) hanya memperbarui
-memori. Keputusan, belajar, dan SQLite hanya di thread utama (`step`).
+memori lalu membangunkan thread utama. Keputusan, belajar, dan SQLite hanya di
+thread utama (`step`).
 """
 import datetime as dt
 import json
@@ -10,23 +11,27 @@ import math
 import threading
 import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from zoneinfo import ZoneInfo
 
 import requests
 
 from . import strategy as st, web
 from .feed import Asset, Binance
 from .kalshi import Kalshi, KalshiError, fee
-from .learner import Learner, features
-from .model import AVG, clamp, fair_prob, logloss
+from .learner import NORMAL, Learner, Score, features
+from .model import (AVG, clamp, eff_seconds, fair_prob, logloss, logit,
+                    norm_cdf, outlook, sigmoid)
 from .store import Store
 
 log = logging.getLogger("bot")
 NET = (requests.RequestException, KalshiError, KeyError, ValueError, IndexError)
 
 
-def day_start(now):
-    d = dt.datetime.fromtimestamp(now, dt.timezone.utc)
+def day_start(now, tz):
+    """Awal hari ini menurut jam setempat."""
+    d = dt.datetime.fromtimestamp(now, ZoneInfo(tz))
     return d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
@@ -39,8 +44,15 @@ class Engine:
         self.seeds = seeds or {}
         self.series = {}        # ticker seri -> info
         self.assets = {}        # ticker seri -> Asset
-        self.learners = {}
-        self.returns = {}       # seri -> laba sinyal bayangan
+        self.brains = {}        # kelompok -> Learner, dipakai bersama
+        self.scores = {}        # seri -> Score lawan harga pasar
+        self.trained = {}       # seri -> jumlah pasar latihan sebelum langsung
+        self.returns = {}       # seri -> [(ronde, laba)] sinyal simulasi
+        self.proof = {}         # kelompok -> [jumlah, rata-rata, t]
+        self.gates = {}         # seri -> (boleh uang asli, alasan)
+        self.sim = {"since": 0, "proof": 0}
+        self.purse = Score()    # laba simulasi, transaksi demi transaksi
+        self.tries = [0, 0]     # order simulasi: dicoba, terisi
         self.markets = {}       # ticker pasar aktif -> Market
         self.books = {}         # ticker -> (waktu, Book)
         self.results = {}       # ticker -> Market yang sudah selesai
@@ -48,15 +60,27 @@ class Engine:
         self.live_at = {}       # ticker -> kapan TWAP terakhir diambil
         self.scan_at = {}       # seri -> kapan pasar dicari lagi
         self.sampled = {}       # ticker -> menit catatan terakhir
+        self.notes = {}         # ticker -> isi catatan terakhir
+        self.changed = set()    # kelompok yang otaknya belum disimpan
         self.traded = set()     # ticker yang sudah punya sinyal
+        self.retry_at = {}      # ticker -> kapan boleh mencoba beli lagi
+        self.guesses = 0        # tebakan yang dihitung sejak bot menyala
         self.rows = {}          # ticker -> baris dasbor
-        self.cash = {}
+        self.cash = {}          # shard -> saldo uang asli
         self.pool = ThreadPoolExecutor(6)
         self.snap = "{}"        # JSON siap kirim untuk website
+        self.saved = 0
         self.stats = {}
+        self.brain = "{}"       # JSON isi otak, berubah tiap ada pelajaran
+        self.brain_at = 0
         self.stop = threading.Event()
+        self.wake = threading.Event()  # ada data baru: segera hitung ulang
 
     # --- persiapan ---
+    def group(self, series):
+        """Kripto berbagi satu otak; komoditas, indeks, forex satu otak lain."""
+        return "kripto" if self.series[series]["avg60"] else "lain"
+
     def start(self):
         try:
             found = self.api.series_15m()
@@ -73,11 +97,15 @@ class Engine:
                 continue
             self.series[t] = s
             self.assets[t] = Asset(s["avg60"])
-            state = self.db.get(f"learner:{t}")
-            if state is None and t == "KXBTC15M":
-                state = self.db.get("learner")  # dari versi satu pasar
-            self.learners[t] = Learner(state or self.seeds.get(t))
-            self.returns[t] = self.db.returns(t)
+            self.scores[t] = Score(self.seeds.get("scores", {}).get(t))
+            self.trained[t] = self.scores[t].n
+            self.returns[t] = []
+        for g in {self.group(t) for t in self.series}:
+            state = self.db.get(f"brain:{g}")
+            self.brains[g] = Learner(
+                state or self.seeds.get("brains", {}).get(g))
+            if not state:
+                self.relearn(g)
         for t, s in self.series.items():
             if not s["avg60"] or s["coin"].startswith("CRYPTO"):
                 continue
@@ -88,15 +116,89 @@ class Engine:
                 continue
             if closes and time.time() / 60 - closes[-1][0] < 5:
                 self.assets[t].seed(closes)
-        self.traded = {r[0] for r in self.db.q(
-            "SELECT ticker FROM signals WHERE ts>?", time.time() - 7200)}
+        for t, d in self.db.q(
+                "SELECT ticker, ll_market-ll_bot FROM markets "
+                "WHERE ll_bot IS NOT NULL ORDER BY close_ts"):
+            if t.split("-")[0] in self.scores:
+                self.scores[t.split("-")[0]].add(100 * d)
+        self.open_account()
+        for t, o, v in self.db.proof(self.sim["proof"]):
+            if t.split("-")[0] in self.returns:
+                self.returns[t.split("-")[0]].append((o, v))
+        self.judge()
+        self.think()
+        # Termasuk order yang sudah dikirim tapi bot keburu mati.
+        self.traded = {r[0] for table in ("signals", "trades")
+                       for r in self.db.q(f"SELECT ticker FROM {table} "
+                                          "WHERE ts>?", time.time() - 7200)}
         self.waiting = self.db.pending(time.time() + 900)
         for r in self.db.q("SELECT * FROM trades WHERE status='sent'"):
             self.reconcile(r["id"], r["ticker"], r["side"], r["price"])
         log.info("Mulai. mode=%s, %d seri, %d dengan harga cepat, "
                  "%d pasar dipelajari", self.cfg.mode, len(self.series),
                  sum(a.fast for a in self.assets.values()),
-                 sum(x.n for x in self.learners.values()))
+                 sum(x.n for x in self.brains.values()))
+
+    def open_account(self):
+        """Saldo simulasi mulai baru kalau PAPER_BALANCE diganti.
+
+        Bukti untung tetap berlaku; yang dihitung hanya sinyal sejak
+        simulasi memakai buku terbaru (lihat maybe_trade).
+        """
+        sim = self.db.get("sim") or {}
+        if sim.get("start") != self.cfg.paper_balance:
+            now = time.time()
+            sim = {"start": self.cfg.paper_balance, "since": now,
+                   "proof": sim.get("proof", now)}
+            self.db.put("sim", sim)
+        self.sim = sim
+        self.purse, self.tries = Score(), self.db.get("tries", [0, 0])
+        for r in self.db.q("SELECT pnl FROM trades WHERE mode='paper' AND "
+                           "pnl IS NOT NULL AND ts>=? ORDER BY ts",
+                           sim["since"]):
+            self.purse.add(r[0])
+
+    def judge(self):
+        """Nilai ulang: sudah terbukti untung? pasar mana boleh uang asli?"""
+        for g in self.brains:
+            ts = [t for t in self.series if self.group(t) == g]
+            pairs = sorted((r for t in ts for r in self.returns[t]),
+                           key=lambda r: r[0])
+            n = len(pairs)
+            self.proof[g] = [n, sum(v for _, v in pairs) / max(n, 1),
+                             st.strength(pairs)]
+            for t in ts:
+                self.gates[t] = st.gate(
+                    pairs, [v for _, v in self.returns[t]], self.cfg)
+
+    def relearn(self, g):
+        """Belum ada otak tersimpan: ulangi semua pelajaran di database."""
+        brain = self.brains[g]
+        done = [r for r in self.db.q(
+            "SELECT ticker, close_ts, result FROM markets "
+            "WHERE result IN ('yes','no') ORDER BY close_ts")
+            if r["ticker"].split("-")[0] in self.series
+            and self.group(r["ticker"].split("-")[0]) == g]
+        size = Counter(r["close_ts"] for r in done)
+        for r in done:
+            notes = []
+            for s in self.db.q("SELECT * FROM samples WHERE ticker=? "
+                               "ORDER BY ts", r["ticker"]):
+                x, p, left = json.loads(s["x"]), s["p_model"], r["close_ts"] - s["ts"]
+                if len(x) == 5:  # catatan versi lama: tanpa skala dan arus
+                    p = clamp(norm_cdf(NORMAL.inv_cdf(clamp(p)) * brain.scale))
+                    x = features(s["p_market"], p, x[2], left)
+                notes.append((x, self.secs(g, left), p))
+            for a, b in zip(notes, notes[1:]):
+                brain.learn_move(a[:2], b[:2], size[r["close_ts"]])
+            brain.learn_end([n[0] for n in notes], [n[2] for n in notes],
+                            int(r["result"] == "yes"), size[r["close_ts"]])
+        self.changed.add(g)
+
+    @staticmethod
+    def secs(g, left):
+        """Detik gerak acak yang masih menentukan hasil."""
+        return eff_seconds(left) if g == "kripto" else max(0.0, left)
 
     # --- pekerjaan jaringan (thread) ---
     def do_ticks(self):
@@ -108,6 +210,23 @@ class Engine:
         now = time.time()
         for coin, p in px.items():
             fast[coin].on_tick(p, now)
+        self.wake.set()
+
+    def do_flow(self):
+        """Arus beli/jual di Binance: siapa yang lebih agresif 2 menit ini."""
+        for t, a in list(self.assets.items()):
+            if a.fast:
+                try:
+                    a.flow = (time.time(),
+                              self.prices.flow(self.series[t]["coin"]))
+                except NET as e:
+                    log.debug("Arus %s gagal: %s", t, e)
+
+    def do_cash(self):
+        """Saldo uang asli disiapkan di latar supaya order tak menunggu."""
+        if self.cfg.mode == "live":
+            for i in {m.exchange_index for m in self.open_markets(time.time())}:
+                self.cash[i] = self.api.balance(i)
 
     def open_markets(self, now):
         return [m for m in list(self.markets.values())
@@ -119,6 +238,7 @@ class Engine:
         for i in range(0, len(ts), 100):
             for t, b in self.api.books(ts[i:i + 100]).items():
                 self.books[t] = (time.time(), b)
+        self.wake.set()
 
     def do_live(self):
         """Ambil TWAP Kalshi; lebih sering di menit terakhir."""
@@ -175,8 +295,8 @@ class Engine:
                     self.results[m.ticker] = m
         for t, m in list(self.markets.items()):
             if now > m.close_ts + 1200:
-                for d in (self.markets, self.books, self.live_at,
-                          self.sampled, self.rows):
+                for d in (self.markets, self.books, self.live_at, self.notes,
+                          self.sampled, self.rows, self.retry_at):
                     d.pop(t, None)
 
     def _scan(self, series):
@@ -189,13 +309,29 @@ class Engine:
     # --- keputusan (thread utama) ---
     def step(self, now=None):
         now = now or time.time()
-        for t in list(self.results):
+        done = list(self.results)
+        for t in done:
             self.finish(self.results.pop(t))
+        if done:
+            self.judge()
+            self.think()
         for m in self.open_markets(now):
             try:
                 self.evaluate(m, now)
             except NET as e:
                 log.warning("%s: %s", m.ticker, e)
+        if self.changed and now - self.brain_at > 5:
+            for g in self.changed:
+                self.db.put(f"brain:{g}", self.brains[g].state())
+            self.changed.clear()
+            self.think()
+
+    def peers(self, m):
+        """Banyak pasar sekelompok yang dipelajari di ronde yang sama."""
+        near = [r[0].split("-")[0] for r in self.db.q(
+            "SELECT ticker FROM markets WHERE close_ts=?", m.close_ts)]
+        g = self.group(m.series)
+        return max(1, sum(self.group(s) == g for s in near if s in self.series))
 
     def evaluate(self, m, now):
         info = self.series[m.series]
@@ -209,29 +345,79 @@ class Engine:
                "twap": twap, "avg60": a.avg60,
                "up": book.yes_asks[0][0] if fresh and book.yes_asks else None,
                "down": book.no_asks[0][0] if fresh and book.no_asks else None,
-               "traded": m.ticker in self.traded}
+               "traded": m.ticker in self.traded,
+               "why": "data" if m.strike else "target"}
         self.rows[m.ticker] = row
         sigma = a.vol.sigma
-        if not (fresh and m.strike and spot and sigma) or book.mid is None \
-                or book.spread > 0.10:
+        lean = book.lean if fresh else None
+        if lean is None or not (m.strike and spot and sigma):
             return
         avg = None
         if a.avg60 and left < AVG:
             avg = a.mean(m.close_ts - AVG, now, now)
-        model = clamp(fair_prob(spot, m.strike, sigma, left, avg, a.avg60))
-        x = features(book.mid, model, a.momentum(now), left)
-        p, sd = self.learners[m.series].predict(x)
-        row.update(market=book.mid, model=model, bot=p)
+        g = self.group(m.series)
+        brain = self.brains[g]
+        calm = sigma / brain.scale  # volatilitas yang sudah dikoreksi pengalaman
+        model = clamp(fair_prob(spot, m.strike, calm, left, avg, a.avg60))
+        mom, push = a.momentum(now), a.push(now)
+        x = features(lean, model, mom, left, push)
+        p, sd = brain.predict(x)
+        self.guesses += 1
+        mean, move = outlook(spot, calm, left, avg, a.avg60)
+        bets = {s: [round(w, 4), round(unit, 4)] for s, w, unit, _ in
+                st.options(book, p, sd, self.cfg, info["rate"])}
+        row.update(
+            market=lean, model=round(model, 4), bot=round(p, 4),
+            push=[round(v, 4) for v in brain.explain(x)],
+            doubt=round(abs(p - sigmoid(logit(p) - sd)), 4),
+            gap=round(mean - m.strike, m.digits + 1),
+            move=round(move, m.digits + 1), flow=round(push, 3),
+            mom=round(mom * sigma * math.sqrt(300) * 100, 4),
+            bets=[bets.get("yes"), bets.get("no")],
+            why=self.reason(m, book, left, bets, now))
+        if book.mid is None or book.spread > 0.10:
+            return  # harga pasar tak jelas: jangan dipelajari atau dibeli
         minute = int(left // 60)
         if minute != self.sampled.get(m.ticker) \
                 and 30 <= left <= self.cfg.max_left:
             self.sampled[m.ticker] = minute
             self.track(m)
             self.db.q("INSERT INTO samples VALUES(?,?,?,?,?,?)", m.ticker, now,
-                      json.dumps(x), book.mid, model, p)
-        if self.cfg.min_left <= left <= self.cfg.max_left \
-                and m.ticker not in self.traded:
+                      json.dumps([round(v, 6) for v in x]), book.mid, model, p)
+            note, last = (x, self.secs(g, left)), self.notes.get(m.ticker)
+            self.notes[m.ticker] = note
+            if last:
+                brain.learn_move(last, note, self.peers(m))
+                self.changed.add(g)
+        # Keunggulan dari kecepatan hilang dalam 1-2 detik: data harus baru.
+        quick = now - at < 1 and (not a.fast or now - a.tick_at < 1)
+        if quick and self.cfg.min_left <= left <= self.cfg.max_left \
+                and m.ticker not in self.traded \
+                and now >= self.retry_at.get(m.ticker, 0):
             self.maybe_trade(m, book, p, sd, now, info["rate"])
+
+    def reason(self, m, book, left, bets, now):
+        """Kenapa bot masuk atau tidak saat ini (kode untuk website)."""
+        c = self.cfg
+        if m.ticker in self.traded:
+            return "masuk"
+        if now < self.retry_at.get(m.ticker, -9) + 2:
+            return "lolos"
+        if left > c.max_left:
+            return "awal"
+        if left < c.min_left:
+            return "akhir"
+        if book.mid is None:
+            return "tipis"
+        if book.spread > c.max_spread:
+            return "lebar"
+        asks = {"yes": book.yes_asks, "no": book.no_asks}
+        good = [asks[s][0][0] for s, (w, unit) in bets.items()
+                if w - unit >= c.min_edge]
+        if not good:
+            return "kurang"
+        inside = any(c.min_price <= x <= c.max_price for x in good)
+        return "siap" if inside else "batas"
 
     def track(self, m):
         self.db.add_market(m)
@@ -240,45 +426,70 @@ class Engine:
 
     # --- transaksi ---
     def paper_cash(self):
-        return (self.cfg.paper_balance + self.db.total("paper")
-                - self.db.open_risk("paper"))
+        since = self.sim["since"]
+        return (self.cfg.paper_balance + self.db.total("paper", since)
+                - self.db.open_risk("paper", since))
 
     def room(self, mode, now):
         """Sisa batas rugi hari ini, posisi terbuka dihitung rugi penuh."""
-        return (self.cfg.daily_loss_usd + self.db.total(mode, day_start(now))
-                - self.db.open_risk(mode))
+        since = self.sim["since"] if mode == "paper" else 0
+        today = max(since, day_start(now, self.cfg.tz))
+        return (self.cfg.daily_loss_usd + self.db.total(mode, today)
+                - self.db.open_risk(mode, since))
 
     def maybe_trade(self, m, book, p, sd, now, rate):
-        s = st.decide(book, p, sd, self.cfg, rate, max(self.paper_cash(), 100.0))
+        # Bukti tetap dikumpulkan walau saldo simulasi hampir habis.
+        s = st.decide(book, p, sd, self.cfg, rate, max(self.paper_cash(), 50.0))
         if not s:
             return
-        ok, why = st.gate(self.returns[m.series], self.cfg)
+        ok, why = self.gates[m.series]
+        self.retry_at[m.ticker] = now + 1
         self.track(m)
+        avg = None
+        if self.cfg.mode == "live" and ok:
+            avg = self.live_buy(m, book, p, sd, now, rate)
+            n = s.count if avg else 0
+        if avg is None:
+            # Simulasi jujur: tanya buku TERBARU. Harga sudah pergi = lolos.
+            late = self.api.books([m.ticker]).get(m.ticker)
+            n, avg = st.fill(late, s) if late else (0, 0.0)
+        self.tries = [self.tries[0] + 1, self.tries[1] + (n > 0)]
+        self.db.put("tries", self.tries)
+        if not n:
+            log.debug("LOLOS %s %s @%.3f", m.ticker, s.side, s.price)
+            return
         self.traded.add(m.ticker)
         self.db.q("INSERT INTO signals VALUES(?,?,?,?,?,NULL)", m.ticker, now,
-                  s.side, s.avg, s.p)
-        log.info("SINYAL %s %s @%.3f p=%.3f edge=%.3f | gerbang: %s", m.ticker,
-                 s.side, s.avg, s.p, s.edge, why)
-        cost = s.count * s.avg + fee(s.avg, s.count, rate)
-        if cost <= self.room("paper", now):
+                  s.side, avg, s.p)
+        log.info("SINYAL %s %s @%.3f p=%.3f untung=%.3f | gerbang: %s",
+                 m.ticker, s.side, avg, s.p, s.edge, why)
+        fees = fee(avg, n, rate)
+        if n * avg + fees <= min(self.room("paper", now), self.paper_cash()):
             self.db.q("INSERT INTO trades VALUES(?,?,?,?,?,?,?,?,?,?,NULL)",
-                      uuid.uuid4().hex, m.ticker, now, "paper", s.side, s.count,
-                      s.avg, fee(s.avg, s.count, rate), s.p, "filled")
-        if self.cfg.mode == "live" and ok:
-            self.live_buy(m, book, p, sd, now, rate)
+                      uuid.uuid4().hex, m.ticker, now, "paper", s.side, n,
+                      avg, fees, s.p, "filled")
 
     def live_buy(self, m, book, p, sd, now, rate):
-        cash = self.api.balance(m.exchange_index)
+        """Kirim order asli -> harga rata-rata; 0 = tidak terisi, coba lagi.
+
+        None = tidak ada order asli (saldo, batas rugi, atau ditolak), jadi
+        hasilnya dinilai lewat simulasi.
+        """
+        i = m.exchange_index
+        cash = self.cash.get(i)
+        if cash is None:
+            cash = self.api.balance(i)
         s = st.decide(book, p, sd, self.cfg, rate, cash)
         if not s:
-            log.warning("Saldo live kurang di shard %d ($%.2f)",
-                        m.exchange_index, cash)
-            return
+            log.warning("Saldo live kurang di shard %d ($%.2f)", i, cash)
+            return None
         unit = s.price + rate * s.price * (1 - s.price)
-        n = min(s.count, int(self.room("live", now) / unit))
+        n = min(s.count, int(min(self.room("live", now), cash) / unit))
         if n < 1:
             log.warning("Batas rugi harian tercapai; tidak masuk")
-            return
+            return None
+        self.cash[i] = cash - n * unit
+        self.traded.add(m.ticker)
         tid = uuid.uuid4().hex
         # Dicatat SEBELUM dikirim, supaya crash/timeout tak bikin order ganda.
         self.db.q("INSERT INTO trades VALUES(?,?,?,?,?,?,?,?,?,?,NULL)", tid,
@@ -290,24 +501,27 @@ class Engine:
             if isinstance(e, KalshiError) and 400 <= e.status < 500:
                 log.error("Order ditolak: %s", e)
                 self.close_empty(tid)
-            else:
-                log.error("Hasil order tak jelas: %s", e)
-                self.reconcile(tid, m.ticker, s.side, s.price)
-            return
-        if got <= 0:
+                return None
+            log.error("Hasil order tak jelas: %s", e)
+            return s.price if self.reconcile(
+                tid, m.ticker, s.side, s.price) else None
+        if got <= 0:  # pasti tidak terisi: aman dicoba lagi, seperti simulasi
             log.info("Order live tidak terisi")
-            self.close_empty(tid)
-            return
+            self.db.q("DELETE FROM trades WHERE id=?", tid)
+            self.traded.discard(m.ticker)
+            self.cash[i] = cash
+            return 0.0
         self.db.q("UPDATE trades SET count=?,price=?,fees=?,status='filled' "
                   "WHERE id=?", got, price, fees, tid)
         log.info("ORDER LIVE %s %s %.0f @%.3f", m.ticker, s.side, got, price)
+        return price
 
     def close_empty(self, tid):
         self.db.q("UPDATE trades SET count=0,fees=0,pnl=0,status='empty' "
                   "WHERE id=?", tid)
 
     def reconcile(self, tid, ticker, side, price):
-        """Tanya bursa posisi sebenarnya. Tak pasti -> anggap terisi penuh."""
+        """Tanya bursa posisi sebenarnya. -> True kalau (mungkin) terisi."""
         for i in range(4):
             time.sleep(1 + i)
             try:
@@ -317,15 +531,16 @@ class Engine:
                     self.db.q("UPDATE trades SET count=?,fees=?,"
                               "status='filled' WHERE id=?", n,
                               fee(price, n), tid)
-                    return
+                    return True
                 if i == 3 and self.api.market(ticker).status in ("active",
                                                                  "open"):
                     self.close_empty(tid)
-                    return
+                    return False
             except NET as e:
                 log.warning("Cek posisi gagal: %s", e)
         self.db.q("UPDATE trades SET status='unsure' WHERE id=?", tid)
         log.error("Posisi %s belum pasti; cek manual di Kalshi", ticker)
+        return True
 
     # --- hasil & belajar ---
     def finish(self, m):
@@ -334,45 +549,95 @@ class Engine:
             return
         y = 1 if m.result == "yes" else 0
         rows = self.db.q("SELECT * FROM samples WHERE ticker=? ORDER BY ts", t)
-        learner = self.learners.get(m.series)
-        if learner and rows:
-            learner.learn_market([json.loads(r["x"]) for r in rows], y)
+        brain = None
+        if m.series in self.series:
+            g = self.group(m.series)
+            brain = self.brains[g]
+            brain.learn_end([json.loads(r["x"]) for r in rows],
+                            [r["p_model"] for r in rows], y, self.peers(m))
         n = len(rows)
         lm = sum(logloss(r["p_market"], y) for r in rows) / n if n else None
         lb = sum(logloss(r["p_bot"], y) for r in rows) / n if n else None
+        if n and m.series in self.scores:
+            self.scores[m.series].add(100 * (lm - lb))
         rate = self.series.get(m.series, {}).get("rate", 0.07)
         self.db.q("BEGIN")
-        if learner:
-            self.db.put(f"learner:{m.series}", learner.state())
+        if brain:
+            self.db.put(f"brain:{g}", brain.state())
         self.db.q("UPDATE markets SET result=?,ll_market=?,ll_bot=? "
                   "WHERE ticker=?", m.result, lm, lb, t)
         for s in self.db.q("SELECT * FROM signals WHERE ticker=?", t):
             ret = st.shadow_return(s["price"], rate, s["side"] == m.result)
             self.db.q("UPDATE signals SET ret=? WHERE ticker=?", ret, t)
-            self.returns.setdefault(m.series, []).append(ret)
+            if s["ts"] >= self.sim["proof"] and m.series in self.returns:
+                self.returns[m.series].append((m.close_ts, ret))
         for r in self.db.q("SELECT * FROM trades WHERE ticker=? AND pnl IS NULL",
                            t):
             v = st.pnl(r["side"], r["count"], r["price"], r["fees"], m.result)
             self.db.q("UPDATE trades SET pnl=? WHERE id=?", v, r["id"])
+            if r["mode"] == "paper" and r["ts"] >= self.sim["since"]:
+                self.purse.add(v)
             log.info("HASIL %s %s %s: $%+.2f", r["mode"], t, m.result, v)
         self.db.q("COMMIT")
         if t in self.waiting:
             self.waiting.remove(t)
 
     # --- dasbor ---
+    def think(self):
+        """Isi otak untuk website: koreksi, skor, rapor, pelajaran terakhir."""
+        brains = {g: {
+            "n": x.n, "steps": x.steps, "scale": round(x.scale, 3),
+            "beliefs": {k: [round(v, 4) for v in b]
+                        for k, b in x.beliefs().items()}}
+            for g, x in self.brains.items()}
+        coins = {self.series[t]["coin"]: {
+            "group": self.group(t), "trained": self.trained[t],
+            "score": {**s.state(), "t": round(s.t, 2)},
+            "gate": self.gates[t]} for t, s in self.scores.items()}
+        recent = [dict(r) for r in self.db.q(
+            "SELECT ticker, close_ts, result, ll_market, ll_bot FROM markets "
+            "WHERE ll_bot IS NOT NULL ORDER BY close_ts DESC, ticker LIMIT 18")]
+        self.brain_at = time.time()
+        self.brain = json.dumps(
+            {"brains": brains, "coins": coins, "recent": recent,
+             "proof": self.proof, "days": self.report(), "tries": self.tries,
+             "purse": {"start": self.cfg.paper_balance, **self.purse.state()}},
+            separators=(",", ":"))
+
+    def report(self):
+        """Rapor harian (waktu setempat): pasar, skor, transaksi, laba."""
+        now = time.time()
+        zone = dt.datetime.fromtimestamp(now, ZoneInfo(self.cfg.tz))
+        shift = zone.utcoffset().total_seconds()
+        days = {}
+        for d, n, v in self.db.q(
+                "SELECT CAST((close_ts+?)/86400 AS INT), COUNT(*), "
+                "SUM(ll_market-ll_bot) FROM markets WHERE ll_bot IS NOT NULL "
+                "AND close_ts>? GROUP BY 1", shift, now - 14 * 86400):
+            days[d] = [n, round(100 * v, 1), 0, 0.0]
+        for d, n, v in self.db.q(
+                "SELECT CAST((ts+?)/86400 AS INT), COUNT(*), SUM(pnl) FROM "
+                "trades WHERE mode='paper' AND pnl IS NOT NULL AND ts>? "
+                "GROUP BY 1", shift, max(self.sim["since"], now - 14 * 86400)):
+            days.setdefault(d, [0, 0.0, 0, 0.0])[2:] = [n, round(v, 2)]
+        return [[d * 86400, *days[d]] for d in sorted(days, reverse=True)]
+
     def publish(self, now):
         live = {m.ticker for m in self.open_markets(now)}
-        smart = {}
-        for t, x in self.learners.items():
-            smart[self.series[t]["coin"]] = {
-                "n": x.n, "gate": st.gate(self.returns[t], self.cfg)[0],
-                "sig": len(self.returns[t])}
+        smart = {self.series[t]["coin"]: {
+            "gate": self.gates[t][0], "sig": len(r)}
+            for t, r in self.returns.items() if t in self.series}
         ages = [now - at for t, (at, _) in list(self.books.items())
                 if t in live]
         view = {"ts": now, "smart": smart, "series": len(self.series),
+                "learned": sum(x.n for x in self.brains.values()),
+                "steps": sum(x.steps for x in self.brains.values()),
+                "guesses": self.guesses,
                 "rows": [r for t, r in self.rows.items() if t in live],
                 "lag": max(ages) if ages else None}
-        self.db.put("view", view)
+        if now - self.saved >= 1:  # untuk dasbor terminal; hemat tulis disk
+            self.saved = now
+            self.db.put("view", view)
         if now - self.stats.get("at", 0) >= 2:
             self.stats = self.summary(now)
         rows = []
@@ -394,19 +659,24 @@ class Engine:
         """Angka hasil & kecerdasan untuk website."""
         q = self.db.q
         money = {}
-        for mode in ("live", "paper"):
-            n, win = q("SELECT COUNT(*),COALESCE(SUM(pnl>0),0) FROM trades "
-                       "WHERE mode=? AND count>0 AND pnl IS NOT NULL", mode)[0]
-            money[mode] = {"n": n, "win": win, "total": self.db.total(mode),
-                           "today": self.db.total(mode, day_start(now))}
-        diffs = [r[0] for r in q(
-            "SELECT ll_market-ll_bot FROM markets WHERE ll_bot IS NOT NULL "
-            "ORDER BY close_ts DESC LIMIT 2000")]
-        return {"at": now, "mode": self.cfg.mode, "money": money,
-                "tested": len(diffs), "t": st.tstat(diffs),
+        for mode, since in (("live", 0), ("paper", self.sim["since"])):
+            n, win = self.db.tally(mode, since)
+            today = max(since, day_start(now, self.cfg.tz))
+            money[mode] = {"n": n, "win": win,
+                           "total": self.db.total(mode, since),
+                           "today": self.db.total(mode, today)}
+        diffs = self.db.diffs()
+        c = self.cfg
+        return {"at": now, "mode": c.mode, "money": money,
+                "start": c.paper_balance, "brain": self.brain_at,
+                "rules": {k: getattr(c, k) for k in (
+                    "min_edge", "max_spread", "min_price", "max_price",
+                    "min_left", "max_left", "gate_trades", "gate_t")},
+                "tested": len(diffs), "t": st.strength(diffs),
                 "trades": [dict(r) for r in q(
                     "SELECT ticker,ts,mode,side,count,price,pnl FROM trades "
-                    "WHERE count>0 ORDER BY ts DESC LIMIT 8")]}
+                    "WHERE count>0 AND (mode='live' OR ts>=?) "
+                    "ORDER BY ts DESC LIMIT 8", self.sim["since"])]}
 
     def history(self):
         """Riwayat grafik semua pasar aktif (dipanggil thread website)."""
@@ -433,7 +703,7 @@ class Engine:
     def run(self):
         if self.cfg.web_port:
             try:
-                web.serve(self, self.cfg.web_port, web.token(self.db))
+                web.serve(self, self.cfg.web_port)
                 log.info("Website aktif di port %d", self.cfg.web_port)
             except OSError as e:
                 log.error("Website gagal: %s", e)  # bot tetap jalan
@@ -444,14 +714,20 @@ class Engine:
             except NET as e:
                 log.error("Gagal mulai: %s (coba lagi)", e)
                 time.sleep(10)
-        for name, fn, every in (("harga", self.do_ticks, 0.5),
-                                ("buku", self.do_books, 0.7),
+        for name, fn, every in (("harga", self.do_ticks, 0.1),
+                                ("buku", self.do_books, 0.2),
+                                ("arus", self.do_flow, 3.0),
                                 ("twap", self.do_live, 0.5),
-                                ("pasar", self.do_markets, 1.0)):
+                                ("pasar", self.do_markets, 1.0),
+                                ("saldo", self.do_cash, 5.0)):
             threading.Thread(target=self._loop, args=(name, fn, every),
                              name=name, daemon=True).start()
+        shown = 0.0
         while True:
-            t0 = time.time()
-            self.step()
-            self.publish(time.time())
-            time.sleep(max(0.05, 0.4 - (time.time() - t0)))
+            self.wake.wait(0.25)
+            self.wake.clear()
+            now = time.time()
+            self.step(now)
+            if now - shown >= 0.4:
+                shown = now
+                self.publish(now)

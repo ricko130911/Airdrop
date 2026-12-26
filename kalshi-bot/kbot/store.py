@@ -10,6 +10,7 @@ CREATE INDEX IF NOT EXISTS i_samples ON samples(ticker);
 CREATE TABLE IF NOT EXISTS markets(
   ticker TEXT PRIMARY KEY, close_ts REAL, strike REAL, result TEXT,
   ll_market REAL, ll_bot REAL);
+CREATE INDEX IF NOT EXISTS i_close ON markets(close_ts);
 CREATE TABLE IF NOT EXISTS signals(
   ticker TEXT PRIMARY KEY, ts REAL, side TEXT, price REAL, p REAL, ret REAL);
 CREATE TABLE IF NOT EXISTS trades(
@@ -52,15 +53,28 @@ class Store:
             "SELECT ticker FROM markets WHERE result IS NULL AND close_ts<? "
             "AND close_ts>? ORDER BY close_ts", now, now - 3 * 86400)]
 
-    def returns(self, series):
-        return [r[0] for r in self.q(
-            "SELECT ret FROM signals WHERE ret IS NOT NULL AND ticker LIKE ? "
-            "ORDER BY ts", series + "-%")]
+    def diffs(self):
+        """[(ronde, logloss pasar - bot)] 2000 pasar terakhir."""
+        return [tuple(r) for r in self.q(
+            "SELECT close_ts, ll_market-ll_bot FROM markets "
+            "WHERE ll_bot IS NOT NULL ORDER BY close_ts DESC LIMIT 2000")]
+
+    def proof(self, since):
+        """[(ticker, ronde, laba per kontrak)] sinyal simulasi yang selesai."""
+        return self.q("SELECT ticker, close_ts, ret FROM signals "
+                      "JOIN markets USING(ticker) WHERE ret IS NOT NULL "
+                      "AND ts>=? ORDER BY close_ts", since)
 
     def total(self, mode, since=0):
         return self.one("SELECT COALESCE(SUM(pnl),0) FROM trades "
                         "WHERE mode=? AND ts>=?", mode, since)
 
-    def open_risk(self, mode):
+    def open_risk(self, mode, since=0):
         return self.one("SELECT COALESCE(SUM(count*price+fees),0) FROM trades "
-                        "WHERE mode=? AND pnl IS NULL", mode)
+                        "WHERE mode=? AND pnl IS NULL AND ts>=?", mode, since)
+
+    def tally(self, mode, since=0):
+        """(transaksi selesai, menang)"""
+        return tuple(self.q(
+            "SELECT COUNT(*), COALESCE(SUM(pnl>0),0) FROM trades WHERE mode=? "
+            "AND count>0 AND pnl IS NOT NULL AND ts>=?", mode, since)[0])

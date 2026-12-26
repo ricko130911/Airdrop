@@ -86,6 +86,19 @@ class Book:
         return (self.yes_asks[0][0] + 1 - self.no_asks[0][0]) / 2
 
     @property
+    def lean(self):
+        """Seperti `mid`, tapi sisi yang kosong dianggap berharga $1.
+
+        Menjelang tutup, sisi yang hampir pasti menang sering tak dijual lagi.
+        Hanya untuk ditampilkan; belajar dan membeli tetap butuh dua sisi.
+        """
+        if not self.yes_asks and not self.no_asks:
+            return None
+        up = self.yes_asks[0][0] if self.yes_asks else 1.0
+        down = self.no_asks[0][0] if self.no_asks else 1.0
+        return (up + 1 - down) / 2
+
+    @property
     def spread(self):
         return self.yes_asks[0][0] + self.no_asks[0][0] - 1
 
@@ -134,7 +147,9 @@ class Kalshi:
         path = ROOT + path
         for i in range(tries):
             last = i == tries - 1
-            self.throttle(50 if path.endswith("candlesticks") else 10,
+            # Biaya tiap permintaan menurut header x-ratelimit-cost.
+            cost = {"candlesticks": 50, "series": 100}
+            self.throttle(cost.get(path.rsplit("/", 1)[1], 10),
                           method != "GET")
             try:
                 r = self.http.request(

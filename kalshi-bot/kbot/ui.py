@@ -152,16 +152,20 @@ def render(cfg, db, now=None, cols=W):
             out.append(box("".join(cells[i:i + per]), w))
     out.append(rule(title="HASIL", w=w))
     modes = ("live", "paper") if cfg.mode == "live" else ("paper",)
+    sim = (db.get("sim") or {}).get("since", 0)
     for mode in modes:
-        cnt, win = db.q("SELECT COUNT(*),COALESCE(SUM(pnl>0),0) FROM trades "
-                        "WHERE mode=? AND count>0 AND pnl IS NOT NULL", mode)[0]
-        name = "UANG ASLI" if mode == "live" else "SIMULASI "
-        out.append(box(f" {paint('w', name)} hari ini "
-                       f"{usd(db.total(mode, day_start(now)))} total "
-                       f"{usd(db.total(mode))}", w))
+        since = 0 if mode == "live" else sim
+        cnt, win = db.tally(mode, since)
+        total = db.total(mode, since)
+        name = "UANG ASLI" if mode == "live" else (
+            f"SALDO SIMULASI ${cfg.paper_balance + total:,.2f}")
+        out.append(box(f" {paint('w', name)}", w))
+        today = db.total(mode, max(since, day_start(now, cfg.tz)))
+        out.append(box(f" hari ini {usd(today)} · total {usd(total)}", w))
         rate = f"{win / cnt:.0%}" if cnt else "—"
         out.append(box(paint("d", f" {cnt} transaksi selesai · menang {rate}"), w))
-    last = db.q("SELECT * FROM trades WHERE count>0 ORDER BY ts DESC LIMIT 4")
+    last = db.q("SELECT * FROM trades WHERE count>0 AND (mode='live' OR "
+                "ts>=?) ORDER BY ts DESC LIMIT 4", sim)
     for r in last:
         when = dt.datetime.fromtimestamp(r["ts"], zone).strftime("%H:%M")
         coin = label(r["ticker"].split("-")[0].removeprefix("KX")
@@ -174,16 +178,15 @@ def render(cfg, db, now=None, cols=W):
                        w))
     out.append(rule(title="OTAK BOT", w=w))
     smart = v.get("smart", {})
-    seen = sum(s["n"] for s in smart.values())
-    diffs = [r[0] for r in db.q(
-        "SELECT ll_market-ll_bot FROM markets WHERE ll_bot IS NOT NULL "
-        "ORDER BY close_ts DESC LIMIT 2000")]
-    t = st.tstat(diffs)
+    diffs = db.diffs()
+    t = st.strength(diffs)
     word = (paint("y", "mengumpulkan bukti") if len(diffs) < 200 else
-            paint("g", "mengalahkan pasar") if t > 2 else
-            paint("r", "kalah dari pasar") if t < -2 else
+            paint("g", "terbukti unggul") if t >= cfg.gate_t else
+            paint("g", "ada tanda unggul") if t >= 2 else
+            paint("r", "kalah dari pasar") if t <= -2 else
             paint("y", "setara pasar"))
-    out.append(box(f" {seen:,} pasar dipelajari", w))
+    out.append(box(f" {v.get('learned', 0):,} pasar dan "
+                   f"{v.get('steps', 0):,} menit dipelajari", w))
     out.append(box(f" Status: {word} {paint('d', f'(t={t:+.1f})')}", w))
     opened = [k for k, s in smart.items() if s["gate"]]
     sig = sum(s["sig"] for s in smart.values())

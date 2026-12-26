@@ -1,36 +1,7 @@
-"use strict";
-{
-const $ = id => document.getElementById(id);
-const el = (tag, cls, text) => {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text != null) e.textContent = text;
-  return e;
-};
-const set = (e, t) => { if (e.textContent !== t) e.textContent = t; };
-const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const COLOR = {BTC: "#ff9f1c", ETH: "#8c8cff", SOL: "#c06bff", XRP: "#4fc3ff", DOGE: "#ffd23f",
-  BNB: "#f5c518", HYPE: "#5cffd6", ZEC: "#ffb84d", NEAR: "#3dff9e", GOLD: "#ffd700",
-  SILVER: "#d5dcf5", WTI: "#ff7a59", BRENT: "#ff7a59", NATGAS: "#59c8ff", INX: "#6ea8ff", NDQ: "#5effe0"};
-const NAME = {BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", XRP: "XRP", DOGE: "Dogecoin", BNB: "BNB",
-  HYPE: "Hyperliquid", ZEC: "Zcash", NEAR: "NEAR", ADA: "Cardano", BCH: "Bitcoin Cash", TON: "TON",
-  GOLD: "Emas", SILVER: "Perak", PLATINUM: "Platinum", PALLADIUM: "Paladium", COPPER: "Tembaga",
-  COFFEE: "Kopi", NATGAS: "Gas alam", WTI: "Minyak WTI", BRENT: "Minyak Brent", INX: "S&P 500",
-  NDQ: "Nasdaq 100", DJIA: "Dow Jones"};
-const ORDER = Object.keys(NAME);
-const color = c => COLOR[c] || "#9fb4ff";
-const name = c => NAME[c] || (/^[A-Z]{6}$/.test(c) ? c.slice(0, 3) + "/" + c.slice(3) : c);
-const short = c => c.length === 6 ? (c.startsWith("USD") ? c.slice(3) : c.slice(0, 3)) : c.slice(0, 4);
-const fmts = {};
-const price = (v, d) => v == null ? "–" :
-  (fmts[d] ||= new Intl.NumberFormat("en-US", {minimumFractionDigits: d, maximumFractionDigits: d})).format(v);
-const cent = v => v == null ? "–" : (Math.round(v * 1000) / 10).toFixed(v * 100 % 1 > .04 && v * 100 % 1 < .96 ? 1 : 0) + "¢";
-const qty = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "jt" : n >= 1e3 ? (n / 1e3).toFixed(1) + "rb" : Math.round(n) + "";
-const usd = v => (v < 0 ? "-$" : "+$") + Math.abs(v).toFixed(2);
-const wib = (t, s) => new Date(t * 1000).toLocaleTimeString("id-ID",
-  {hour: "2-digit", minute: "2-digit", second: s ? "2-digit" : undefined, timeZone: "Asia/Jakarta"});
+import {$, el, set, calm, ORDER, color, name, short, price, cent, qty, usd, wib, pct, count, lead, verdict, keep} from "./util.js";
+import * as brain from "./brain.js";
 
-let data = null, seen = 0, skew = 0, view = "cards", sort = "fixed", lastOrder = "";
+let data = null, seen = 0, skew = 0, view = "cards", sure = false, lastOrder = "";
 const cards = new Map(), rowsT = new Map(), hist = new Map();
 const now = () => Date.now() / 1000 + skew;
 
@@ -40,7 +11,8 @@ function makeCard(r) {
   box.style.setProperty("--k", color(r.coin));
   const top = el("div", "top"), id = el("div");
   id.append(el("h2", "", name(r.coin)), el("small", "", "tutup " + wib(r.close)));
-  o.call = el("div", "call none"); o.callT = el("span", "", "menunggu");
+  o.call = el("button", "call none"); o.call.title = "Lihat cara bot berpikir"; o.call.onclick = () => { brain.pick(r.coin); go("brain"); };
+  o.callT = el("span", "", "menunggu");
   o.call.append(el("i"), o.callT);
   top.append(el("div", "coin num", short(r.coin)), id, o.call);
   const live = el("div", "live"); o.liveT = el("b", "", "–"); o.diff = el("span", "num");
@@ -76,10 +48,6 @@ function makeCard(r) {
 }
 const eye = new IntersectionObserver(es => es.forEach(e => { e.target._o.on = e.isIntersecting; }), {rootMargin: "80px"});
 
-function arrow(p) {
-  return p == null ? ["none", "menunggu", "--dim"] : p >= .55 ? ["", "UP " + Math.round(p * 100) + "%", "--up"] :
-    p <= .45 ? ["dn", "DOWN " + Math.round(100 - p * 100) + "%", "--down"] : ["none", "Seimbang", "--gold"];
-}
 function flash(o, k, v) {
   if (o["_" + k] !== undefined && o["_" + k] !== v) {
     const b = o[k + "B"]; b.classList.add("tick"); setTimeout(() => b.classList.remove("tick"), 90);
@@ -92,7 +60,7 @@ function fillCard(o, r) {
   o.box.classList.toggle("u", up === true); o.box.classList.toggle("d", up === false);
   set(o.target, price(r.strike, r.digits));
   flash(o, "up", r.up); flash(o, "down", r.down);
-  const [c, t, k] = arrow(r.bot);
+  const [c, t, k] = lead(r.bot);
   o.call.className = "call " + c; o.call.style.setProperty("--b", `var(${k})`); set(o.callT, t);
   const most = Math.max(1, ...r.asks.slice(0, 5).map(x => x[1]), ...r.nos.slice(0, 5).map(x => x[1]));
   o.lv.forEach((l, i) => [r.asks[i], r.nos[i]].forEach((x, s) => {
@@ -102,11 +70,11 @@ function fillCard(o, r) {
   }));
   set(o.dUp, "UP " + qty(r.depth[0])); set(o.dDn, "DOWN " + qty(r.depth[1]));
   const p = r.bot;
-  set(o.pU, p == null ? "–" : "UP " + (p * 100).toFixed(1) + "%");
-  set(o.pD, p == null ? "–" : "DOWN " + (100 - p * 100).toFixed(1) + "%");
+  set(o.pU, p == null ? "–" : "UP " + pct(p, 1));
+  set(o.pD, p == null ? "–" : "DOWN " + pct(1 - p, 1));
   o.duel.style.setProperty("--p", p ?? .5); o.duel.style.setProperty("--m", (r.market ?? .5) * 100 + "%");
-  set(o.mk, "Pasar " + (r.market == null ? "–" : Math.round(r.market * 100) + "%"));
-  set(o.md, r.traded ? "Bot sudah masuk" : "Model " + (r.model == null ? "–" : Math.round(r.model * 100) + "%"));
+  set(o.mk, "Pasar " + pct(r.market));
+  set(o.md, r.traded ? "Bot sudah masuk" : "Model " + pct(r.model));
 }
 
 /* ---------- grafik ---------- */
@@ -157,20 +125,19 @@ function fillRow(r) {
   set(d[3], price(r.twap, r.digits)); d[3].className = cls(r.twap);
   set(d[4], cent(r.up)); set(d[5], cent(r.down));
   o.mini.style.width = (tot ? r.depth[0] / tot * 100 : 50) + "%"; o.mini.parentNode.title = `UP ${qty(r.depth[0])} / DOWN ${qty(r.depth[1])}`;
-  set(d[7], r.bot == null ? "–" : (r.bot * 100).toFixed(1) + "%");
-  const [c, t, k] = arrow(r.bot); set(d[8], c === "none" ? t : (c ? "▼ " : "▲ ") + t.split(" ")[0]); d[8].style.color = `var(${k})`;
+  set(d[7], pct(r.bot, 1));
+  const [c, t, k] = lead(r.bot); set(d[8], c === "none" ? t : (c ? "▼ " : "▲ ") + t.split(" ")[0]); d[8].style.color = `var(${k})`;
   return o.tr;
 }
 
 /* ---------- bagian lain ---------- */
 function stats(d) {
   const s = d.stats, live = s.mode === "live", m = s.money[live ? "live" : "paper"];
-  const learned = Object.values(d.smart).reduce((a, x) => a + x.n, 0), open = Object.values(d.smart).filter(x => x.gate).length;
-  const brain = s.tested < 200 ? ["Mengumpulkan bukti", "gold"] : s.t > 2 ? ["Mengalahkan pasar", "up"] : s.t < -2 ? ["Kalah dari pasar", "down"] : ["Setara pasar", "gold"];
-  const list = [[live ? "Uang asli hari ini" : "Simulasi hari ini", usd(m.today), m.today < 0 ? "down" : "up"],
-    [live ? "Uang asli total" : "Simulasi total", usd(m.total), m.total < 0 ? "down" : "up"],
+  const open = Object.values(d.smart).filter(x => x.gate).length, brain = verdict(s.tested, s.t, s.rules.gate_t), sign = v => v < 0 ? "down" : v > 0 ? "up" : "";
+  const list = [live ? ["Uang asli total", usd(m.total), sign(m.total)] : ["Saldo simulasi", "$" + (s.start + m.total).toFixed(2), "sky"],
+    [live ? "Uang asli hari ini" : "Laba hari ini", usd(m.today), sign(m.today)],
     ["Transaksi / menang", m.n + (m.n ? " / " + Math.round(m.win / m.n * 100) + "%" : ""), ""],
-    ["Kecerdasan bot", brain[0], brain[1]], ["Pasar dipelajari", learned.toLocaleString("id-ID"), ""],
+    ["Kecerdasan bot", brain[0], brain[1]], ["Pasar dipelajari", count(d.learned), ""],
     ["Izin uang asli", open ? open + " pasar terbuka" : "Terkunci", open ? "up" : "gold"]];
   const box = $("stats");
   while (box.children.length < list.length) { const e = el("div"); e.append(el("span"), el("b")); box.append(e); }
@@ -181,8 +148,9 @@ function trades(d) {
   const box = $("trades"); box.replaceChildren();
   if (!d.stats.trades.length) box.append(el("p", "dim", "Belum ada transaksi. Bot hanya masuk kalau peluangnya cukup menutup biaya."));
   for (const t of d.stats.trades) {
-    const e = el("div", "deal"), up = t.side === "yes";
-    e.append(el("span", "dim num", wib(t.ts)), el("span", "", name(t.ticker.split("-")[0].slice(2, -3)) + (t.mode === "live" ? " (uang asli)" : " (simulasi)")),
+    const e = el("div", "deal"), up = t.side === "yes", c = t.ticker.split("-")[0].slice(2, -3), who = el("span");
+    who.append(el("b", "", short(c)), " ", el("small", t.mode === "live" ? "gold" : "dim", t.mode === "live" ? "uang asli" : "simulasi")); who.firstChild.style.color = color(c);
+    e.append(el("span", "dim num", wib(t.ts)), who,
       el("span", "num " + (up ? "up" : "down"), `${up ? "UP" : "DOWN"} ${Math.round(t.count)}×${cent(t.price)}`),
       el("span", "num " + (t.pnl == null ? "gold" : t.pnl < 0 ? "down" : "up"), t.pnl == null ? "berjalan" : usd(t.pnl)));
     box.append(e);
@@ -233,7 +201,7 @@ function onData(d) {
   data = d; seen = Date.now(); skew = d.ts - seen / 1000;
   const main = d.rows.filter(r => !r.coin.startsWith("CRYPTO"));
   const rank = r => { const i = ORDER.indexOf(r.coin); return i < 0 ? 99 : i; };
-  main.sort((a, b) => sort === "sure" ? Math.abs((b.bot ?? .5) - .5) - Math.abs((a.bot ?? .5) - .5) : rank(a) - rank(b) || a.coin.localeCompare(b.coin));
+  main.sort((a, b) => sure ? Math.abs((b.bot ?? .5) - .5) - Math.abs((a.bot ?? .5) - .5) : rank(a) - rank(b) || a.coin.localeCompare(b.coin));
   $("empty").hidden = main.length > 0;
   const keep = new Set(main.map(r => r.ticker));
   for (const [k, o] of cards) if (!keep.has(k)) { eye.unobserve(o.box); o.box.remove(); cards.delete(k); hist.delete(k); }
@@ -250,11 +218,11 @@ function onData(d) {
   if (need && Date.now() - histAt > 20000) loadHist();
   // Urutan "paling yakin" hanya digeser tiap 5 detik supaya tak melompat-lompat.
   const order = main.map(r => r.ticker).join();
-  if (order !== lastOrder && (sort === "fixed" || Date.now() - onData.at > 5000 || lastOrder === "")) {
+  if (order !== lastOrder && (!sure || Date.now() - onData.at > 5000 || lastOrder === "")) {
     lastOrder = order; onData.at = Date.now();
     for (const r of main) { $("cards").append(cards.get(r.ticker).box); $("tbody").append(rowsT.get(r.ticker).tr); }
   } else for (const r of main) if (!cards.get(r.ticker).box.isConnected) { $("cards").append(cards.get(r.ticker).box); $("tbody").append(rowsT.get(r.ticker).tr); }
-  tape(main); race(d.rows.filter(r => r.coin.startsWith("CRYPTO"))); stats(d); trades(d);
+  tape(main); race(d.rows.filter(r => r.coin.startsWith("CRYPTO"))); stats(d); trades(d); brain.update(main, d);
 }
 onData.at = 0;
 
@@ -289,6 +257,7 @@ function frame(ms) {
     set($("lag"), ok ? (data.lag == null ? data.series + " seri" : "data " + data.lag.toFixed(1) + " dtk") : "menyambung ulang");
   }
   const e = 1 - Math.exp(-dt * 7);
+  if (view === "brain") brain.frame(t, ms / 1000);
   for (const o of cards.values()) {
     const r = o.r;
     for (const [a, b] of [["live", r.spot], ["twap", r.twap]]) o[a] = b == null ? null : o[a] == null || calm ? b : o[a] + (b - o[a]) * e;
@@ -299,18 +268,24 @@ function frame(ms) {
   }
 }
 
-for (const [id, key] of [["view", "v"], ["sort", "s"]]) $(id).addEventListener("click", ev => {
-  const b = ev.target.closest("button"); if (!b) return;
-  for (const x of $(id).children) x.classList.toggle("on", x === b);
-  if (id === "view") { view = b.dataset[key]; $("cards").hidden = view !== "cards"; $("tablewrap").hidden = view === "cards"; }
-  else { sort = b.dataset[key]; lastOrder = ""; if (data) onData(data); }
-});
+function go(v) {
+  view = v; document.body.dataset.view = v; keep("view", v);
+  for (const b of $("view").children) b.classList.toggle("on", b.dataset.v === v);
+  $("cards").hidden = v !== "cards"; $("tablewrap").hidden = v !== "table"; $("sure").hidden = v === "brain";
+  brain.show(v === "brain"); scrollTo(0, 0);
+}
+$("view").onclick = ev => { const b = ev.target.closest("button"); if (b) go(b.dataset.v); };
+$("sure").onclick = () => {
+  sure = !sure; $("sure").classList.toggle("on", sure); $("sure").setAttribute("aria-pressed", sure);
+  lastOrder = ""; if (data) onData(data);
+};
 let src;
 function connect() {
-  src = new EventSource("stream");
+  src?.close(); src = new EventSource("stream");
   src.onmessage = m => { const d = JSON.parse(m.data); if (d.rows) onData(d); };
   // Browser menyambung ulang sendiri, kecuali koneksi benar-benar ditutup.
-  src.onerror = () => { if (src.readyState === 2) setTimeout(connect, 3000); };
+  src.onerror = () => { if (src.readyState === 2 && !document.hidden) setTimeout(connect, 3000); };
 }
-addEventListener("resize", size); size(); connect(); loadHist(); requestAnimationFrame(frame);
-}
+// Hemat kuota: berhenti mengalir selama halaman tidak dilihat.
+document.addEventListener("visibilitychange", () => { if (document.hidden) src.close(); else connect(); });
+addEventListener("resize", size); size(); connect(); loadHist(); go(["table", "brain"].includes(keep("view")) ? keep("view") : "cards"); requestAnimationFrame(frame);

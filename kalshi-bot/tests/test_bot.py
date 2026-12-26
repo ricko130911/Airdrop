@@ -7,11 +7,11 @@ import requests
 
 from kbot import strategy as st, ui
 from kbot.config import Config
-from kbot.engine import Engine
-from kbot.feed import Asset, unroll
+from kbot.engine import Engine, day_start
+from kbot.feed import Asset, flow, unroll
 from kbot.kalshi import Book, Kalshi, KalshiError, Market, fee
-from kbot.learner import Learner, features
-from kbot.model import eff_seconds, fair_prob, sigmoid
+from kbot.learner import Learner, Score, features
+from kbot.model import eff_seconds, fair_prob, logit, norm_cdf, sigmoid
 from kbot.store import Store
 
 T0 = 1_790_000_000 // 900 * 900
@@ -58,19 +58,81 @@ def test_learner_starts_at_market_and_learns_only_real_bias():
     assert Learner().predict(x)[0] == pytest.approx(0.4)
     rng = random.Random(3)
     model_right, market_right = Learner(), Learner()
-    for _ in range(3000):
+    for _ in range(4000):
         z = rng.gauss(0, 1)
         mk, md = sigmoid(z), sigmoid(z + rng.gauss(0, 0.6))
         f = features(mk, md, 0, 450)
-        model_right.learn_market([f], rng.random() < md)
-        market_right.learn_market([f], rng.random() < mk)
+        model_right.learn_end([f], [md], rng.random() < md)
+        market_right.learn_end([f], [md], rng.random() < mk)
     x = features(0.4, 0.6, 0, 450)
-    assert model_right.predict(x)[0] > 0.53
-    assert market_right.predict(x)[0] == pytest.approx(0.4, abs=0.04)
+    assert model_right.predict(x)[0] > 0.47
+    assert market_right.predict(x)[0] == pytest.approx(0.4, abs=0.03)
+
+
+def test_learner_learns_from_minute_moves_alone():
+    """Pasar yang pelan-pelan menyusul model memberi pelajaran tiap menit."""
+    rng, slow, fair = random.Random(4), Learner(), Learner()
+    for _ in range(1500):
+        now = rng.uniform(-1, 1)
+        gap = rng.choice([-0.6, 0.6])
+        for brain, catch in ((slow, 0.3), (fair, 0.0)):
+            nxt = now + catch * gap + rng.gauss(0, 0.15)
+            a = features(sigmoid(now), sigmoid(now + gap), 0, 480)
+            b = features(sigmoid(nxt), sigmoid(nxt), 0, 420)
+            brain.learn_move((a, 440.0), (b, 380.0))
+    x = features(0.5, 0.65, 0, 480)
+    assert slow.steps == 1500 and slow.n == 0
+    assert slow.predict(x)[0] > 0.52
+    assert fair.predict(x)[0] == pytest.approx(0.5, abs=0.01)
+
+
+def test_learner_corrects_price_swing():
+    rng, brain = random.Random(5), Learner()
+    for _ in range(8000):
+        z = rng.gauss(0, 1)
+        p = norm_cdf(z * brain.scale)
+        y = rng.random() < norm_cdf(1.3 * z)
+        brain._learn_scale([p], y, 1.0, 0.0)
+    assert brain.scale == pytest.approx(1.3, abs=0.1)
+
+
+def test_explanation_adds_up_and_state_survives():
+    rng, brain = random.Random(6), Learner()
+    assert all(v == 0 for v, _ in brain.beliefs().values())
+    for i in range(300):
+        xs = [features(rng.uniform(.2, .8), rng.uniform(.1, .9), rng.gauss(0, 1),
+                       600 - 60 * j, rng.uniform(-1, 1)) for j in range(3)]
+        brain.learn_move((xs[0], 560.0), (xs[1], 500.0), 9)
+        brain.learn_end(xs, [0.5] * 3, i % 3 > 0, 9)
+    x = features(0.3, 0.45, 1.2, 500, 0.4)
+    p, sd = brain.predict(x)
+    push = brain.explain(x)
+    assert len(push) == 5 and any(abs(v) > 1e-4 for v in push)
+    assert sum(push) == pytest.approx(p - 0.3, abs=1e-12) and sd > 0
+    again = Learner(json.loads(json.dumps(brain.state())))
+    assert again.predict(x) == brain.predict(x)
+
+
+def test_score_matches_tstat_and_stays_small():
+    rng, score = random.Random(7), Score()
+    vals = [rng.gauss(0.1, 2) for _ in range(5000)]
+    for v in vals:
+        score.add(v)
+    assert score.t == pytest.approx(st.tstat(vals))
+    assert len(score.pts) <= Score.MAX
+    assert score.pts[-1] == pytest.approx(
+        sum(vals[:len(score.pts) * score.step]), abs=0.01)
+
+
+def test_flow_is_a_rolling_two_minute_window():
+    mins = [(100, 100), (50, 0), (50, 50)]
+    assert flow(mins, 1.0) == pytest.approx(0.0)      # menit pertama habis
+    assert flow(mins, 0.5) == pytest.approx(1 / 3)    # 50 dari menit pertama
+    assert flow([(0, 0)] * 3, 0.5) == 0.0
 
 
 def test_decide_sides_limits_and_no_edge():
-    cfg = Config()
+    cfg = Config(min_edge=0.02, doubt=1.0)
     b = Book([(0.50, 1000)], [(0.51, 1000)])
     assert st.decide(b, 0.505, 0, cfg, 0.07, 1000) is None
     up = st.decide(b, 0.65, 0, cfg, 0.07, 1000)
@@ -80,13 +142,35 @@ def test_decide_sides_limits_and_no_edge():
     assert st.decide(b, 0.65, 1.0, cfg, 0.07, 1000) is None  # terlalu ragu
 
 
-def test_gate():
+def test_small_balance_buys_one_contract_within_limit():
+    b = Book([(0.50, 1000)], [(0.51, 1000)])
+    assert st.decide(b, 0.53, 0, Config(), 0.07, 60).count == 1
+    assert st.decide(b, 0.54, 0, Config(), 0.07, 20) is None  # 1 > 2% saldo
+
+
+def test_fill_only_at_prices_still_there():
+    s = st.decide(Book([(0.50, 1000)], [(0.51, 1000)]), 0.65, 0, Config(),
+                  0.07, 1000)
+    assert st.fill(Book([(0.53, 1000)], [(0.48, 1000)]), s) == (0, 0.0)
+    assert st.fill(Book([(0.48, 5), (0.50, 3)], []), s) == (
+        8, pytest.approx((5 * 0.48 + 3 * 0.50) / 8))
+
+
+def test_gate_needs_proof_across_rounds():
     cfg = Config()
+
+    def opened(vals, per=1, own=(1.0,)):
+        return st.gate([(i // per, v) for i, v in enumerate(vals)], own, cfg)[0]
     good = [0.5, -0.3] * 100
-    assert not st.gate(good[:50], cfg)[0]
-    assert st.gate(good, cfg)[0]
-    assert not st.gate([0.5, -0.5] * 100, cfg)[0]
-    assert not st.gate([0.5] * 500 + [-0.3] * 100, cfg)[0]
+    assert opened(good)
+    assert not opened(good[:98])                       # kurang sinyal
+    assert not opened([0.5, -0.5] * 100)               # tidak untung
+    assert not opened([0.5] * 500 + [-0.3] * 100)      # belakangan merugi
+    assert not opened(good, own=[-0.1]) and not opened(good, own=[])
+    # 9 koin yang untung bersama di 12 ronde bukan 108 bukti terpisah.
+    herd = [v for v in [0.5, -0.4] * 6 for _ in range(9)]
+    assert st.tstat(herd) > st.strength(
+        [(i // 9, v) for i, v in enumerate(herd)])
 
 
 def path(n, sigma=0.8, seed=4):
@@ -155,6 +239,7 @@ class FakeApi:
     def __init__(self):
         self.result, self.status, self.orders = "", "active", []
         self.mode, self.pos, self.closed = "fill", 0.0, set()
+        self.book = Book([(0.50, 1000)], [(0.51, 1000)])
 
     def series_15m(self):
         return [{"ticker": t, "rate": 0.07, "coin": c, "avg60": a}
@@ -175,7 +260,7 @@ class FakeApi:
         return [self.market(t) for t in ts]
 
     def books(self, ts):
-        return {t: Book([(0.50, 1000)], [(0.51, 1000)]) for t in ts}
+        return {t: self.book for t in ts}
 
     def live(self, event):
         now = int(clock[0])
@@ -193,6 +278,10 @@ class FakeApi:
             raise ConnectionError("timeout")
         if self.mode == "reject":
             raise KalshiError(400, "x")
+        if self.mode == "crash":
+            raise SystemExit
+        if self.mode == "miss":
+            return 0.0, 0.0, 0.0
         return count, price, fee(price, count)
 
 
@@ -205,6 +294,9 @@ class FakePrices:
     def prices(self, coins):
         return {c: 100.2 for c in coins}
 
+    def flow(self, coin):
+        return 0.25
+
 
 clock = [T0]
 
@@ -214,15 +306,14 @@ def make(tmp_path, monkeypatch):
     clock[0] = T0 + 1
     monkeypatch.setattr("kbot.engine.time.sleep", lambda s: None)
     monkeypatch.setattr("kbot.engine.time.time", lambda: clock[0])
-    # Pembelajar yang percaya model, supaya ada sinyal.
+    # Otak yang percaya model, supaya ada sinyal.
     seed = Learner().state()
-    seed["w"] = [1.0, 0.8, 0, 0, 0]
-    seed["P"] = [[0.0] * 5 for _ in range(5)]
+    seed["w"] = [0, 1.6, 0, 0, 0, 0]
 
     def f(**kw):
         cfg = Config(**{"data_dir": str(tmp_path), "only": "BTC", **kw})
         e = Engine(cfg, FakeApi(), FakePrices(), Store(tmp_path / "a.db"),
-                   {"KXBTC15M": seed})
+                   {"brains": {"kripto": seed}})
         e.start()
         return e
     return f
@@ -232,6 +323,7 @@ def play(e, start=T0 + 100, n=30):
     for i in range(n):
         clock[0] = start + i
         e.do_ticks()
+        e.do_flow()
         e.do_markets()
         e.do_live()
         e.do_books()
@@ -239,7 +331,8 @@ def play(e, start=T0 + 100, n=30):
 
 
 def prove(e):
-    e.returns["KXBTC15M"] = [0.5, -0.3] * 100
+    e.returns["KXBTC15M"] = [(i, v) for i, v in enumerate([0.5, -0.3] * 100)]
+    e.judge()
 
 
 def test_paper_full_cycle(make):
@@ -252,8 +345,98 @@ def test_paper_full_cycle(make):
     play(e, T0 + 910, 3)
     assert e.db.total("paper") > 0
     assert e.waiting == [] and e.db.pending(T0 + 2000) == []
-    assert e.db.get("learner:KXBTC15M")["n"] == 1
-    assert len(e.returns["KXBTC15M"]) == len(e.db.returns("KXBTC15M")) == 1
+    assert e.db.get("brain:kripto")["n"] == 1
+    assert len(e.returns["KXBTC15M"]) == len(e.db.proof(0)) == 1
+    assert e.returns["KXBTC15M"] == [tuple(e.db.proof(0)[0])[1:]]
+    assert e.proof["kripto"][0] == 1 and not e.gates["KXBTC15M"][0]
+
+
+def test_no_fill_when_price_already_moved(make):
+    e, seen = make(), Book([(0.50, 1000)], [(0.51, 1000)])
+    e.do_books = lambda: e.books.update({"KXBTC15M-1": (clock[0], seen)})
+    e.api.book = Book([(0.58, 1000)], [(0.43, 1000)])
+    play(e, n=6)
+    assert e.db.q("SELECT * FROM trades") == e.db.q("SELECT * FROM signals") == []
+    assert e.rows["KXBTC15M-1"]["why"] == "lolos"
+    assert e.tries[0] > 1 and e.tries[1] == 0
+    e.api.book = seen
+    play(e, T0 + 110, 6)
+    assert len(e.db.q("SELECT * FROM trades")) == 1
+
+
+def test_learns_every_minute_and_restores_brain(make):
+    e = make()
+    play(e, T0 + 100, 300)
+    assert len(e.db.q("SELECT * FROM samples")) == 6
+    assert e.brains["kripto"].steps == 5 and e.brains["kripto"].n == 0
+    e2 = make()
+    assert e2.brains["kripto"].state() == e.db.get("brain:kripto")
+
+
+def test_empty_side_still_shows_guess_but_never_buys_or_learns(make):
+    e = make()
+    e.api.book = Book([], [(0.02, 1000)])
+    play(e, T0 + 100, 5)
+    row = e.rows["KXBTC15M-1"]
+    assert row["bot"] > 0.9 and row["why"] == "tipis" and row["up"] is None
+    assert e.db.q("SELECT * FROM samples") == e.db.q("SELECT * FROM trades") == []
+
+
+def test_old_lessons_are_kept_after_update(make):
+    e = make()
+    old = [[logit(0.45), 0.3, 0.1, 1.0, 0.3 * (300 - 60 * i) / 900]
+           for i in range(3)]
+    for k in range(4):
+        t, end = f"KXBTC15M-old{k}", T0 - 900 * (k + 1)
+        e.db.q("INSERT INTO markets VALUES(?,?,100,'yes',0.8,0.7)", t, end)
+        for i, x in enumerate(old):
+            e.db.q("INSERT INTO samples VALUES(?,?,?,0.45,0.52,0.45)", t,
+                   end - 300 + 60 * i, json.dumps(x))
+    e.db.q("DELETE FROM kv WHERE k='brain:kripto'")
+    e2 = make()
+    assert (e2.brains["kripto"].n, e2.brains["kripto"].steps) == (4, 8)
+    assert e2.scores["KXBTC15M"].n == 4
+    days = json.loads(e2.brain)["days"]
+    assert sum(d[1] for d in days) == 4 and sum(d[2] for d in days) == 40
+
+
+def test_simulation_starts_at_new_balance_and_keeps_proof(make):
+    e = make()
+    # Peninggalan versi lama: rugi besar dari saldo $1000 dan sinyalnya.
+    t, end = "KXBTC15M-old", T0 - 900
+    e.db.q("DELETE FROM kv WHERE k='sim'")
+    e.db.q("INSERT INTO markets VALUES(?,?,100,'no',NULL,NULL)", t, end)
+    e.db.q("INSERT INTO signals VALUES(?,?,'yes',0.5,0.6,-0.52)", t, end - 300)
+    e.db.q("INSERT INTO trades VALUES('a',?,?,'paper','yes',40,0.5,0.7,0.6,"
+           "'filled',-20.7)", t, end - 300)
+    e = make()
+    e.publish(clock[0])
+    paper = e.stats["money"]["paper"]
+    assert e.paper_cash() == 100 and e.stats["start"] == 100
+    assert paper == {"n": 0, "win": 0, "total": 0, "today": 0}
+    assert e.stats["trades"] == [] and e.proof["kripto"][0] == 0
+    assert "SALDO SIMULASI $100.00" in ui.render(e.cfg, e.db, clock[0], 44)
+    # Transaksi baru dihitung, termasuk sesudah bot dimuat ulang.
+    play(e)
+    e.api.result, e.api.status = "yes", "finalized"
+    play(e, T0 + 910, 3)
+    cash = e.paper_cash()
+    assert cash > 100 and e.tries == [1, 1]
+    e = make()
+    assert e.paper_cash() == cash and e.proof["kripto"][0] == 1
+    purse = json.loads(e.brain)["purse"]
+    assert purse["n"] == 1 and purse["start"] == 100 and e.tries == [1, 1]
+    assert purse["total"] == pytest.approx(cash - 100, abs=1e-4)
+    # Saldo awal diganti: simulasi baru, bukti untung tetap.
+    e = make(paper_balance=250)
+    assert e.paper_cash() == 250 and e.proof["kripto"][0] == 1
+
+
+def test_day_starts_at_local_midnight():
+    # 26 Des 2026 18:00 UTC = 27 Des 01:00 WIB.
+    now = 1798308000
+    assert now - day_start(now, "Asia/Jakarta") == 3600
+    assert now - day_start(now, "UTC") == 18 * 3600
 
 
 def test_restart_resumes_and_does_not_reenter(make):
@@ -330,6 +513,32 @@ def test_live_rejected(make):
     assert e.db.open_risk("live") == 0
 
 
+def test_live_unfilled_order_is_retried_like_simulation(make):
+    e = live(make)
+    prove(e)
+    e.api.mode = "miss"
+    play(e, n=5)
+    assert len(e.api.orders) > 1 and not live_trades(e)
+    assert e.db.open_risk("live") == 0 and not e.db.q("SELECT * FROM signals")
+    e.api.mode, missed = "fill", len(e.api.orders)
+    play(e, T0 + 110)
+    assert len(e.api.orders) == missed + 1 and len(live_trades(e)) == 1
+    assert e.db.one("SELECT price FROM signals") == live_trades(e)[0]["price"]
+
+
+def test_crash_right_after_sending_never_orders_twice(make):
+    e = live(make)
+    prove(e)
+    e.api.mode = "crash"
+    with pytest.raises(SystemExit):
+        play(e)
+    assert len(e.api.orders) == 1 and live_trades(e)[0]["status"] == "sent"
+    e = live(make)
+    prove(e)
+    play(e, T0 + 140)
+    assert e.api.orders == [] and live_trades(e)[0]["status"] == "empty"
+
+
 def test_daily_loss_blocks_live(make):
     e = live(make)
     prove(e)
@@ -370,39 +579,48 @@ def site(make):
     e = make(only="")
     play(e)
     e.publish(clock[0])
-    s = web.serve(e, 0, "rahasia", "127.0.0.1")
+    s = web.serve(e, 0, "127.0.0.1")
     yield f"http://127.0.0.1:{s.server_address[1]}", e
     e.stop.set()
     s.shutdown()
     s.server_close()
 
 
-def test_website_is_locked_without_key(site):
+def test_website_opens_without_key_and_only_reads(site):
     url, _ = site
-    for p in ("/", "/app.js", "/hist", "/stream", "/?k=salah", "/%2e%2e/web.py"):
-        assert requests.get(url + p, timeout=5).status_code == 403
-    r = requests.get(url, cookies={"kbot": "sal\u00e4h".encode().decode("latin1")},
-                     timeout=5)
-    assert r.status_code == 403
+    home = requests.get(url, timeout=5)
+    assert home.status_code == 200 and "Otak bot" in home.text
+    for p in ("/app.js", "/brain.js", "/util.js", "/app.css", "/hist", "/brain"):
+        assert requests.get(url + p, timeout=5).status_code == 200, p
+    for p in ("/.env", "/web.py", "/%2e%2e/web.py", "/static/app.js", "/data"):
+        assert requests.get(url + p, timeout=5).status_code == 404, p
+    for method in ("POST", "PUT", "DELETE"):
+        assert requests.request(method, url, timeout=5).status_code == 501
+
+
+def first_event(url, **headers):
+    with requests.get(url + "/stream", stream=True, timeout=5,
+                      headers=headers) as r:
+        line = next(r.iter_lines(chunk_size=1)).decode()
+        return r.headers.get("Content-Encoding"), json.loads(line[6:])
 
 
 def test_website_streams_complete_rows(site):
-    url, e = site
-    s = requests.Session()
-    r = s.get(url + "/?k=rahasia", timeout=5)
-    assert r.status_code == 200 and "k=" not in r.url
-    assert s.get(url + "/../config.py", timeout=5).status_code == 404
-    with s.get(url + "/stream", stream=True, timeout=5) as r:
-        line = next(r.iter_lines(chunk_size=1)).decode()
-    d = json.loads(line.removeprefix("data: "))
+    url, _ = site
+    kind, d = first_event(url, **{"Accept-Encoding": "identity"})
+    assert kind is None
+    assert first_event(url, **{"Accept-Encoding": "gzip"}) == ("gzip", d)
     btc = next(x for x in d["rows"] if x["coin"] == "BTC")
     assert btc["strike"] == 100.0 and btc["spot"] and btc["twap"]
     assert btc["asks"] == [[0.5, 1000]] and btc["depth"] == [1000, 1000]
-    assert 0 < btc["bot"] < 1
+    assert 0 < btc["bot"] < 1 and btc["flow"] == 0.25 and len(btc["push"]) == 5
     assert d["stats"]["money"]["paper"]["n"] == 0
-    assert "rahasia" not in line
-    assert set(s.get(url + "/hist", timeout=5).json()) == {
+    assert d["stats"]["start"] == 100 and d["guesses"] > 0
+    assert set(requests.get(url + "/hist", timeout=5).json()) == {
         "KXBTC15M-1", "KXGOLD15M-1"}
+    k = requests.get(url + "/brain", timeout=5).json()
+    assert set(k["brains"]) == {"kripto", "lain"}
+    assert k["coins"]["BTC"]["group"] == "kripto"
 
 
 def test_chart_history_matches_twap():

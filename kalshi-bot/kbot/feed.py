@@ -8,6 +8,7 @@ data Kalshi terakhir, dikoreksi basis terhadap x(t).
 import math
 import statistics
 import threading
+import time
 
 import requests
 
@@ -42,6 +43,18 @@ def unroll(avgs):
     return [v + off for v in y]
 
 
+def flow(minutes, part):
+    """Arus beli/jual 2 menit terakhir: +1 = semua pembeli agresif, -1 = penjual.
+
+    minutes: [(volume, volume beli)] tiga menit, terlama dulu. part: bagian
+    menit terakhir yang sudah berjalan (0..1).
+    """
+    share = (1 - part, 1.0, 1.0)
+    vol = sum(w * v for w, (v, _) in zip(share, minutes))
+    buy = sum(w * b for w, (_, b) in zip(share, minutes))
+    return 2 * buy / vol - 1 if vol > 0 else 0.0
+
+
 class Asset:
     """Keadaan harga satu aset. Aman dipakai antar-thread."""
 
@@ -51,6 +64,8 @@ class Asset:
         self.ref = {}        # detik -> harga acuan (dari Kalshi)
         self.twap = {}       # detik -> TWAP persis dari Kalshi
         self.ticks = {}      # detik -> harga Binance
+        self.tick_at = 0.0   # kapan harga Binance terakhir masuk
+        self.flow = (0.0, 0.0)  # (kapan, arus beli/jual 2 menit)
         self.closes = {}     # menit -> penutupan
         self.last_ref = 0
         self.basis = None
@@ -81,6 +96,7 @@ class Asset:
                     for k in [k for k in d if k < keep]:
                         del d[k]
             self.ticks[sec] = price
+            self.tick_at = now
 
     def on_live(self, points):
         """points: [(detik, nilai)] dari Kalshi, 1 per detik."""
@@ -128,6 +144,11 @@ class Asset:
         """Harga acuan sekarang, atau None kalau datanya basi."""
         with self.lock:
             return self._spot(now)
+
+    def push(self, now):
+        """Arus beli/jual; 0 (netral) kalau datanya tidak ada atau basi."""
+        at, v = self.flow
+        return v if now - at < 20 else 0.0
 
     def _mean(self, start, end, now):
         """Rata-rata harga acuan pada detik (start, end]."""
@@ -207,6 +228,16 @@ class Binance:
         # Lilin terakhir belum selesai.
         return [(k[0] // 60000, float(k[4])) for k in r.json()[:-1]
                 if float(k[5]) > 0]
+
+    def flow(self, coin):
+        """Arus beli/jual 2 menit terakhir di Binance (lihat `flow`)."""
+        r = self.http.get(BIN + "/klines", timeout=4, params={
+            "symbol": coin + "USDT", "interval": "1m", "limit": 3})
+        r.raise_for_status()
+        k = r.json()
+        part = (time.time() - k[-1][0] / 1000) / 60
+        return flow([(float(x[5]), float(x[9])) for x in k],
+                    min(1.0, max(0.0, part)))
 
     def prices(self, coins):
         syms = ",".join(f'"{c}USDT"' for c in coins)

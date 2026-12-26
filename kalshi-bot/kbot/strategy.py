@@ -43,22 +43,32 @@ def walk(levels, p, cfg, rate, budget):
     return n, cost, limit
 
 
+def options(book, p_up, sd, cfg, rate):
+    """[(sisi, peluang menang aman, harga + biaya, level)] yang bisa dibeli."""
+    p_yes, p_no = safe_probs(p_up, sd, cfg.doubt)
+    out = []
+    for side, p, levels in (("yes", p_yes, book.yes_asks),
+                            ("no", p_no, book.no_asks)):
+        if levels:
+            price = levels[0][0]
+            out.append((side, p, price + rate * price * (1 - price), levels))
+    return out
+
+
 def decide(book, p_up, sd, cfg, rate, bankroll):
     if book.mid is None or book.spread > cfg.max_spread:
         return None
-    p_yes, p_no = safe_probs(p_up, sd, cfg.doubt)
     best = None
-    for side, p, levels in (("yes", p_yes, book.yes_asks),
-                            ("no", p_no, book.no_asks)):
-        price = levels[0][0]
-        unit = price + rate * price * (1 - price)
+    for side, p, unit, levels in options(book, p_up, sd, cfg, rate):
         edge = p - unit
         if edge < cfg.min_edge or unit >= 1:
             continue
-        stake = min(bankroll * cfg.kelly * edge / (1 - unit),
-                    bankroll * cfg.max_trade_pct, cfg.max_trade_usd)
+        cap = min(bankroll * cfg.max_trade_pct, cfg.max_trade_usd)
+        stake = min(bankroll * cfg.kelly * edge / (1 - unit), cap)
+        if stake < unit <= cap:
+            stake = unit  # saldo kecil: minimal satu kontrak
         n, _, limit = walk(levels, p, cfg, rate, stake)
-        n = int(n)
+        n = int(n + 1e-9)
         if n < 1:
             continue
         # Harga rata-rata untuk n kontrak bulat.
@@ -75,6 +85,22 @@ def decide(book, p_up, sd, cfg, rate, bankroll):
     return best
 
 
+def fill(book, s):
+    """Isi sinyal pada buku TERBARU: (jumlah, harga rata-rata).
+
+    Order butuh waktu sampai ke bursa. Kalau harganya sudah naik melewati
+    batas, order tidak terisi, sama seperti order IOC sungguhan.
+    """
+    n = paid = 0.0
+    for price, qty in book.yes_asks if s.side == "yes" else book.no_asks:
+        if price > s.price + 1e-9 or n >= s.count:
+            break
+        take = min(s.count - n, int(qty))
+        n += take
+        paid += take * price
+    return (int(n), paid / n) if n else (0, 0.0)
+
+
 def pnl(side, count, price, fees, result):
     return count * ((1.0 if side == result else 0.0) - price) - fees
 
@@ -88,21 +114,36 @@ def tstat(xs):
     return m / s * math.sqrt(n) if s > 0 else 0.0
 
 
-def gate(returns, cfg):
-    """Boleh pakai uang asli? returns = laba per kontrak sinyal bayangan.
+def strength(pairs):
+    """t-stat dari [(ronde, nilai)]; pasar di ronde yang sama = satu bukti.
 
-    Dibuka hanya setelah keunggulan terbukti di harga nyata; ditutup lagi
-    otomatis kalau 100 sinyal terakhir merugi.
+    Di bawah 10 ronde nilainya 0: segelintir hasil yang kebetulan mirip bisa
+    memberi angka besar tanpa arti.
     """
-    n = len(returns)
+    rounds = {}
+    for o, v in pairs:
+        rounds[o] = rounds.get(o, 0.0) + v
+    return tstat(list(rounds.values())) if len(rounds) >= 10 else 0.0
+
+
+def gate(group, own, cfg):
+    """Boleh pakai uang asli di sebuah pasar? -> (boleh, alasan)
+
+    group: [(ronde, laba per kontrak)] semua sinyal simulasi yang memakai otak
+    yang sama, urut waktu. own: laba sinyal pasar ini saja. Dibuka hanya
+    setelah terbukti untung di harga nyata; menutup sendiri kalau memburuk.
+    """
+    n = len(group)
     if n < cfg.gate_trades:
         return False, f"bukti {n}/{cfg.gate_trades} sinyal"
-    t = tstat(returns)
-    if sum(returns) <= 0 or t < cfg.gate_t:
-        return False, f"belum terbukti unggul (t={t:.1f}/{cfg.gate_t})"
-    if sum(returns[-100:]) <= 0:
+    t = strength(group)
+    if t < cfg.gate_t:
+        return False, f"belum terbukti untung (t={t:.1f}/{cfg.gate_t:g})"
+    if sum(v for _, v in group[-100:]) <= 0:
         return False, "100 sinyal terakhir merugi"
-    return True, f"terbukti unggul (t={t:.1f})"
+    if sum(own) <= 0:
+        return False, "pasar ini sendiri belum untung"
+    return True, f"terbukti untung (t={t:.1f})"
 
 
 def shadow_return(price, rate, won):

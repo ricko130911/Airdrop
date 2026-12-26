@@ -10,6 +10,12 @@ apt-get install -y -qq python3-venv tzdata >/dev/null
 [ -d .venv ] || python3 -m venv .venv
 .venv/bin/pip install -q -r requirements.txt
 [ -f .env ] || cp .env.example .env
+# Pembaruan ke simulasi $100: ganti angka bawaan lama, sekali saja. Angka yang
+# sudah Anda ubah sendiri tidak disentuh.
+if grep -q '^PAPER_BALANCE=1000$' .env; then
+  sed -i 's/^PAPER_BALANCE=1000$/PAPER_BALANCE=100/; s/^MIN_EDGE=0.02$/MIN_EDGE=0.01/; s/^DOUBT=1$/DOUBT=0/' .env
+  echo "Pengaturan: saldo simulasi sekarang \$100"
+fi
 chmod 600 .env
 [ ! -f /root/kalshi.key ] || chmod 600 /root/kalshi.key
 timedatectl set-ntp true || true   # tanda tangan API butuh jam akurat
@@ -55,4 +61,4 @@ systemctl restart kbot
 .venv/bin/python -m kbot cek || echo "! Cek koneksi gagal; lihat: kbot log"
 echo
 .venv/bin/python -m kbot web
-echo "Dasbor terminal: kbot   Tautan website: kbot web"
+echo "Dasbor terminal: kbot   Alamat website: kbot web"

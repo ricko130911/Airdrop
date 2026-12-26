@@ -16,15 +16,15 @@ class Config:
     web_port: int = 8088           # 0 = matikan website
     live_every: float = 15.0       # detik antar ambil TWAP per pasar
     data_dir: str = str(BASE / "data")
-    paper_balance: float = 1000.0
+    paper_balance: float = 100.0   # saldo simulasi
     # Ukuran posisi
     kelly: float = 0.25            # pecahan Kelly
     max_trade_usd: float = 10.0    # modal maksimum per pasar
     max_trade_pct: float = 0.02    # dan maksimum % saldo per pasar
     daily_loss_usd: float = 30.0   # rugi hari ini mencapai ini -> berhenti
     # Syarat masuk
-    min_edge: float = 0.02         # untung harapan minimum per kontrak ($)
-    doubt: float = 1.0             # potong peluang sebesar N simpangan baku
+    min_edge: float = 0.01         # untung harapan minimum per kontrak ($)
+    doubt: float = 0.0             # potong peluang sebesar N simpangan baku
     max_spread: float = 0.03
     min_price: float = 0.05
     max_price: float = 0.95

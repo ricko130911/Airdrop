@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
 <meta name="theme-color" content="#05040d">
 <title>KBOT Kalshi 15 menit</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2305040d'/%3E%3Cpath d='M18 3 7 18h8l-2 11 12-16h-8z' fill='%2327e0ff'/%3E%3C/svg%3E">
@@ -21,16 +22,61 @@
 <main>
   <section class="stats" id="stats"></section>
   <nav>
-    <div class="seg" id="view"><button data-v="cards" class="on">Kartu</button><button data-v="table">Tabel</button></div>
-    <div class="seg" id="sort"><button data-s="fixed" class="on">Urutan tetap</button><button data-s="sure">Paling yakin</button></div>
+    <div class="seg" id="view"><button data-v="cards" class="on">Kartu</button><button data-v="table">Tabel</button><button data-v="brain">Otak bot</button></div>
+    <button id="sure" aria-pressed="false">Paling yakin</button>
   </nav>
   <p id="empty">Menunggu data pasar dari bot…</p>
   <section id="cards"></section>
   <div id="tablewrap" hidden><table><thead><tr><th>Aset<th>Target<th>Live<th>TWAP 60s<th>Ask UP<th>Ask DOWN<th>Kedalaman<th>Peluang UP<th>Arah bot</tr></thead><tbody id="tbody"></tbody></table></div>
+  <section id="brain" hidden>
+    <div id="chips"></div>
+    <div class="left">
+      <article class="card" id="mind"><div class="in">
+        <h2 id="mindT">Cara bot berpikir</h2>
+        <div id="mesh">
+          <canvas id="wires" aria-hidden="true"></canvas>
+          <div class="col" id="senses"></div>
+          <div class="col" id="thoughts"></div>
+          <div id="core"><span id="coreD">menunggu</span><b id="coreP">–</b><small id="coreS"></small></div>
+        </div>
+        <p id="say"></p>
+        <details><summary>Arti tiap kotak</summary><dl>
+          <dt>Harga pasar<dd>Peluang UP menurut harga di order book Kalshi. Ini titik awal tebakan bot.
+          <dt>Jarak target<dd>Harga live dikurangi target. Di menit terakhir memakai perkiraan rata-rata 60 detik.
+          <dt>Gerak wajar<dd>Seberapa jauh harga biasanya masih bergerak sampai tutup.
+          <dt>Arus beli/jual<dd>Siapa yang lebih agresif di Binance 2 menit terakhir. Dari pengalaman, harga Kalshi sering bereaksi berlebihan lalu berbalik.
+          <dt>Pengalaman<dd>Jumlah pasar yang sudah dipelajari. Ini yang menentukan seberapa besar tiap pikiran dipercaya.
+          <dt>Model<dd>Peluang UP hasil hitungan bot sendiri dari jarak, gerak wajar, dan sisa waktu.
+          <dt>Momentum<dd>Pengaruh arah harga 5 menit terakhir.
+          <dt>Arus<dd>Pengaruh arus beli/jual itu pada tebakan.
+          <dt>Kebiasaan<dd>Kecenderungan tetap ke UP atau DOWN yang ditemukan dari pengalaman.
+          <dt>Angka poin<dd>Seberapa jauh pikiran itu menggeser tebakan dari harga pasar. Kalau dijumlahkan, hasilnya tebakan akhir bot.
+        </dl></details>
+      </div></article>
+      <section class="panel"><h2>Saldo simulasi</h2>
+        <div class="plot"><canvas id="purse" role="img" aria-label="Grafik saldo simulasi"></canvas><i class="tip" hidden></i></div>
+        <p id="purseT"></p></section>
+      <section class="panel"><h2>Skor lawan harga pasar</h2>
+        <p class="note">Tiap pasar selesai, bot dapat poin kalau tebakannya lebih dekat ke hasil daripada harga pasar, dan kehilangan poin kalau lebih jauh. Garis naik berarti makin pintar.</p>
+        <div class="plot"><canvas id="score" role="img" aria-label="Grafik skor bot lawan harga pasar"></canvas><i class="tip" hidden></i></div>
+        <p id="scoreT"></p></section>
+      <section class="panel"><h2>Baru dipelajari</h2>
+        <p class="note">Seberapa yakin bot dan pasar pada hasil yang ternyata benar, rata-rata selama ronde.</p><div id="feed"></div></section>
+    </div>
+    <div class="right">
+      <section class="panel"><h2>Keputusan sekarang</h2><p><b id="verdict">Menunggu</b> <span id="why"></span></p><div id="bets"></div></section>
+      <section class="panel"><h2>Bukti untung</h2><p class="note">Simulasi membeli di harga order book terbaru, seperti order sungguhan. Uang asli terkunci sampai hasilnya terbukti untung.</p><div id="proof"></div><p class="note" id="proofT"></p><p class="note" id="tries"></p></section>
+      <section class="panel"><h2>Belajar tanpa henti</h2><div id="pace"></div></section>
+      <section class="panel"><h2>Yang sudah dipelajari</h2><p class="note" id="shared"></p><div id="beliefs"></div><p class="note" id="scale"></p>
+        <p class="note">Garis tengah = keadaan awal, yaitu ikut harga pasar sepenuhnya. Titik = sekarang. Pita = rentang keraguan: selama masih menyentuh garis tengah, buktinya belum kuat.</p></section>
+      <section class="panel"><h2>Rapor harian</h2><p class="note" id="daysE">Belum ada. Rapor pertama muncul setelah satu ronde selesai.</p>
+        <div class="scroll"><table hidden><thead><tr><th>Hari<th>Pasar<th>Skor<th>Transaksi<th>Laba</tr></thead><tbody id="days"></tbody></table></div></section>
+    </div>
+  </section>
   <section id="race" class="panel" hidden><h2>Lomba koin: siapa naik paling tinggi?</h2><div id="lanes"></div></section>
   <section class="panel"><h2>Transaksi terakhir</h2><div id="trades"></div></section>
   <footer>Peluang bot adalah perkiraan, bukan jaminan. Situs ini hanya untuk melihat; tidak ada tombol order.</footer>
 </main>
-<script src="app.js"></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>
