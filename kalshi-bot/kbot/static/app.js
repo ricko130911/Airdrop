@@ -254,7 +254,9 @@ function frame(ms) {
     set($("next"), wib(t, true) + " WIB"); $("bar").style.transform = `scaleX(${left / 900})`;
     document.body.classList.toggle("hot", left < 60);
     const ok = old < 6000; $("dot").className = ok ? "ok" : "bad"; set($("state"), ok ? "Langsung" : "Terputus");
-    set($("lag"), ok ? (data.lag == null ? data.series + " seri" : "data " + data.lag.toFixed(1) + " dtk") : "menyambung ulang");
+    const ws = data.ws; $("lag").className = ok && ws?.on ? "sky" : "";
+    set($("lag"), !ok ? "menyambung ulang" : ws?.on ? "WebSocket" + (ws.ms == null ? "" : " " + ws.ms + " ms") :
+      ws ? "REST: " + ws.why : data.lag == null ? data.series + " seri" : "data " + data.lag.toFixed(1) + " dtk");
   }
   const e = 1 - Math.exp(-dt * 7);
   if (view === "brain") brain.frame(t, ms / 1000);

@@ -23,11 +23,34 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | `kbot` | dasbor langsung |
 | `kbot web` | alamat website |
 | `kbot status` | ringkasan sekali |
-| `kbot cek` | tes koneksi, API key, saldo |
+| `kbot kunci` | pasang API key Kalshi: sambungan jadi lebih cepat |
+| `kbot cek` | tes koneksi, API key, saldo, WebSocket |
 | `kbot log` | log berjalan |
 | `kbot henti` / `mulai` / `ulang` | kontrol bot |
 | `kbot perbarui` | ambil versi terbaru |
 | `kbot latih` | uji otak bot di riwayat terbaru (lama) |
+
+## Sambungan cepat (WebSocket)
+
+Dengan API key, Kalshi mengirim perubahan begitu terjadi:
+
+| | Tanpa key (REST) | Dengan key (WebSocket) |
+|---|---|---|
+| Order book | ditanya 5 kali per detik | dikirim tiap ada perubahan |
+| Harga resmi | dihitung mundur dari TWAP, telat sampai 18 detik | harga aslinya, 1-5 kali per detik |
+
+1. Buat API key di kalshi.com/account/profile. Izin baca (*read*) sudah cukup.
+2. Jalankan `kbot kunci` di VPS, tempel Key ID, lalu tempel seluruh kunci
+   privat. Kalau kuncinya berupa file di VPS, ketik saja alamat filenya.
+
+Bot memeriksa kunci itu ke Kalshi, menyimpannya di `/root/kalshi.key` (hanya root
+yang bisa membaca), menguji WebSocket, lalu memuat ulang diri. Kunci privat tidak
+pernah ditampilkan, dicatat, atau dikirim; yang dikirim hanya tanda tangannya.
+**Jangan kirim kunci privat ke siapa pun, termasuk lewat chat.**
+
+Isi WebSocket terus dicocokkan dengan REST. Kalau belum cocok, putus, atau diam,
+bot memakai REST seperti tanpa key. Statusnya ada di pojok kanan atas website.
+Matikan dengan `STREAM=0` di `.env`, lalu `kbot ulang`.
 
 ## Website
 
@@ -96,15 +119,23 @@ batas risiko per ronde, momentum hitungan detik, rumus volatilitas lain,
 ketimpangan antrean di order book, dan melatih ulang otak dengan harga resmi per
 detik.
 
-Yang terukur membantu tapi belum dipasang: harga resmi **tanpa telat** membuat
-tebakan lebih tepat (t = 2,2 lawan cara sekarang). Kalshi hanya memberikannya
-lewat sambungan WebSocket, yang butuh API key.
+Dengan harga resmi seperti dari WebSocket, uji setia yang sama menjadi:
+
+| Harga resmi tiba | Ketepatan lawan harga pasar | Transaksi simulasi |
+|---|---|---|
+| seketika | +677 poin (t = 2,2) | 1.164 kali, +1,62 sen (t = 1,2) |
+| telat 1 detik | +588 poin (t = 2,0) | 0,00 sen |
+
+Rata-rata meleset perkiraan harga turun sepertiga (1,63 menjadi 1,10 per 10.000).
+Jadi tebakannya lebih tepat, tapi untungnya **tetap belum terbukti**. Manfaat order
+book yang lebih cepat tidak bisa diukur dari riwayat; hanya simulasi langsung yang
+bisa menunjukkannya.
 
 ## Cara kerja
 
-1. **Harga acuan.** Kalshi membuka TWAP 60 detik per detik. Bot menghitung
-   mundur harga acuan per detik dari situ, lalu memakai Binance (beberapa kali
-   per detik) untuk detik-detik terbaru.
+1. **Harga acuan.** Dengan API key, harga resminya datang langsung. Tanpa key,
+   bot menghitungnya mundur dari TWAP 60 detik yang dibuka Kalshi. Binance
+   (beberapa kali per detik) dipakai untuk saat-saat sesudah harga resmi terakhir.
 2. **Model.** Peluang dari jarak ke target, sisa waktu, dan seberapa liar harga
    biasanya bergerak.
 3. **Otak.** Satu otak untuk semua koin kripto. Awalnya = harga pasar, lalu
@@ -117,7 +148,7 @@ Bot bekerja dan belajar tanpa henti:
 
 | Kapan | Yang terjadi |
 |---|---|
-| tiap detik | harga, order book, dan selisih Kalshi-Binance diperbarui; peluang semua pasar dihitung ulang |
+| tiap detik | harga, order book, dan selisih Kalshi-Binance diperbarui; peluang semua pasar dihitung ulang (sampai 25 kali per detik) |
 | tiap menit | belajar: apakah harga pasar menyusul dugaan bot? |
 | tiap 15 menit | belajar dari hasil akhir ronde, dan seberapa jauh harga biasanya bergerak |
 | tiap hari | rapor harian; pelajaran lama pelan-pelan memudar (separuh dalam 36 hari) |
@@ -132,9 +163,8 @@ saldo, jadi dengan $100 sekitar $2 per pasar.
 
 ## Uang asli
 
-1. Buat API key di kalshi.com/account/profile, simpan kunci privat di
-   `/root/kalshi.key`, lalu `chmod 600 /root/kalshi.key`.
-2. Isi `KEY_ID` dan `MODE=live` di `.env`, lalu `kbot ulang` dan `kbot cek`.
+1. Pasang API key yang boleh membeli (izin baca dan tulis) dengan `kbot kunci`.
+2. Isi `MODE=live` di `.env`, lalu `kbot ulang` dan `kbot cek`.
 
 Order asli baru dikirim setelah simulasi **terbukti untung**: minimal 100
 transaksi semua koin, t >= 3, dan koin itu sendiri tidak sedang rugi. Izinnya
@@ -148,6 +178,9 @@ Jangan pakai uang yang tidak siap hilang.
 
 ## Belum teruji
 
+- WebSocket: diuji dengan server tiruan yang mengikuti dokumentasi Kalshi dan
+  memutar data pasar asli. Di server aslinya baru teruji sampai penolakan kunci
+  yang salah; `kbot kunci` menguji sisanya dengan kunci Anda.
 - Order uang asli: baru diuji dengan server tiruan.
 - Komoditas, indeks, forex: baru diuji dengan data tiruan, karena bursanya
   tutup saat bot dibuat (akhir pekan).

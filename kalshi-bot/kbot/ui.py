@@ -193,10 +193,11 @@ def render(cfg, db, now=None, cols=W):
     out.append(box(" Izin uang asli: " + (
         paint("g", " ".join(map(label, opened))) if opened else
         paint("y", "terkunci") + paint("d", f" ({sig} sinyal)")), w))
-    lag = v.get("lag")
+    lag, ws = v.get("lag"), v.get("ws") or {}
     if lag is not None:
-        out.append(box(paint("d", f" {v['series']} seri dipantau · data "
-                                  f"{lag:.1f} dtk lalu"), w))
+        speed = (f"WebSocket {ws['ms'] or 0} ms" if ws.get("on") else
+                 f"REST: {ws['why']}" if ws else f"data {lag:.1f} dtk lalu")
+        out.append(box(paint("d", f" {v['series']} seri dipantau · {speed}"), w))
     out.append(paint("line", "╰" + "─" * (w - 2) + "╯"))
     return "\n".join(out)
 

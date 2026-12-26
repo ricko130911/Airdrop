@@ -4,17 +4,26 @@ Kalshi membuka TWAP 60 detik per detik, tapi TWAP tertinggal dari harga
 sekarang. Karena TWAP(t) - TWAP(t-1) = (x(t) - x(t-60)) / 60, harga acuan asli
 x(t) bisa dihitung mundur (`unroll`). Binance dipakai untuk detik-detik setelah
 data Kalshi terakhir, dikoreksi basis terhadap x(t).
+
+Dengan API key, x(t) yang persis datang langsung lewat WebSocket (`on_index`).
 """
 import math
 import statistics
 import threading
 import time
+from collections import deque
 
 import requests
 
 from .model import Vol
 
 BIN = "https://data-api.binance.vision/api/v3"
+# Harga resmi cenderung menyusul Binance: (bagian gerak Binance sesudah harga
+# resmi terakhir, bagian beda yang memang sudah ada). Diukur per koin dari total
+# 2.987 jam data per detik; hasilnya sama di paruh pertama dan kedua.
+LEAD = {"BTC": (1.0, .44), "ETH": (1.0, .60), "SOL": (.77, .52),
+        "XRP": (.87, .40), "DOGE": (.71, .30), "BNB": (.46, .35),
+        "HYPE": (.86, .33), "ZEC": (.97, .58), "NEAR": (.66, .25)}
 
 
 def unroll(avgs):
@@ -58,8 +67,9 @@ def flow(minutes, part):
 class Asset:
     """Keadaan harga satu aset. Aman dipakai antar-thread."""
 
-    def __init__(self, avg60=True):
+    def __init__(self, avg60=True, coin=""):
         self.avg60 = avg60
+        self.lead = LEAD.get(coin, (.8, .4))
         self.lock = threading.Lock()
         self.ref = {}        # detik -> harga acuan (dari Kalshi)
         self.twap = {}       # detik -> TWAP persis dari Kalshi
@@ -71,6 +81,14 @@ class Asset:
         self.basis = None
         self.vol = Vol()
         self.fast = False    # punya harga cepat dari Binance
+        # Harga resmi langsung dari WebSocket:
+        self.quotes = deque(maxlen=60)  # (kapan, harga Binance) terakhir
+        self.index = None    # (detik sumber, harga resmi, Binance saat itu)
+        self.exact = {}      # detik -> harga resmi persis
+        self.means = {}      # detik -> TWAP persis
+        self.gaps = deque(maxlen=120)  # resmi - Binance, 2 menit terakhir
+        self.shift = 0       # selisih penomoran detik terhadap REST
+        self.sure = False    # sudah terbukti sama dengan TWAP REST
 
     # --- masukan ---
     def seed(self, minute_closes):
@@ -97,6 +115,64 @@ class Asset:
                         del d[k]
             self.ticks[sec] = price
             self.tick_at = now
+            self.quotes.append((now, price))
+
+    def _quote(self, ts):
+        """Harga Binance pada saat `ts`, atau None."""
+        return next((p for at, p in reversed(self.quotes) if at <= ts), None)
+
+    def on_index(self, ts, price, mean=None):
+        """Harga resmi dari WebSocket pada detik sumber `ts`.
+
+        mean: rata-rata 60 detik SEBELUM harga ini; hanya ada di kanal yang
+        datang sekali per detik, dan hanya kanal itu yang menentukan hasil.
+        """
+        with self.lock:
+            if self.index and ts - self.index[0] > 30:
+                self.gaps.clear()  # sempat putus: beda lama tak berlaku lagi
+            then = self._quote(ts)
+            if not self.index or ts > self.index[0]:
+                self.index = (ts, price, then)
+            if mean is None:
+                return
+            sec = int(ts + 0.5) + self.shift
+            self.exact[sec], self.means[sec - 1] = price, mean
+            for d, keep in ((self.exact, 3600), (self.means, 120)):
+                if len(d) > keep + 60:
+                    for k in sorted(d)[:60]:
+                        del d[k]
+            if not self.sure:
+                return
+            self.ref[sec], self.twap[sec - 1] = price, mean
+            self._newest(sec)
+            if then:
+                self.gaps.append(price - then)
+                if len(self.gaps) >= 5:
+                    self.basis = statistics.median(self.gaps)
+
+    def _newest(self, sec):
+        """Catat detik terbaru; TWAP-nya digeser satu langkah dari sebelumnya."""
+        if sec >= self.last_ref:
+            self.last_ref, old = sec, self.ref.get(sec - 60)
+            step = (self.ref[sec] - old) / 60 if old else 0.0
+            self.twap[sec] = self.twap[sec - 1] + step
+
+    def _match(self, twap):
+        """Cocokkan TWAP WebSocket dengan TWAP REST, angka demi angka."""
+        found = []
+        for k in (0, -1, 1):
+            d = [abs(v / twap[s + k] - 1) for s, v in self.means.items()
+                 if s + k in twap]
+            if len(d) >= 5:
+                found.append((statistics.median(d), abs(k), k))
+        if not found:
+            return
+        off, _, k = min(found)
+        self.sure = off < 2e-5
+        if k:  # Kalshi menomori detiknya berbeda: ikuti REST
+            self.shift += k
+            self.exact = {s + k: v for s, v in self.exact.items()}
+            self.means = {s + k: v for s, v in self.means.items()}
 
     def on_live(self, points):
         """points: [(detik, nilai)] dari Kalshi, 1 per detik."""
@@ -115,13 +191,20 @@ class Asset:
         skip = 60 if self.avg60 else 0
         with self.lock:
             self.ref = dict(zip(secs[skip:], ref[skip:]))
+            self.last_ref = secs[-1]
             if self.avg60:
                 self.twap = dict(zip(secs[-120:], vals[-120:]))
-            self.last_ref = secs[-1]
+                self._match(self.twap)
+            if self.sure:
+                self.ref.update(self.exact)
+                self.twap.update(self.means)
+                self._newest(max(self.exact))
             if self.fast:
                 ds = [self.ref[t] - self.ticks[t] for t in secs[-120:]
                       if t in self.ticks and t in self.ref]
-                if len(ds) >= 5:
+                # Selama WebSocket hidup, on_index menghitungnya lebih tepat.
+                live = self.sure and self.index[0] > secs[-1] - 5
+                if len(ds) >= 5 and not (live and len(self.gaps) >= 5):
                     self.basis = statistics.median(ds)
             else:
                 v = Vol()
@@ -131,7 +214,22 @@ class Asset:
                 self.vol = v
 
     # --- keluaran ---
+    def solid(self, now):
+        """Harga WebSocket lengkap semenit terakhir: REST tak perlu sering."""
+        with self.lock:
+            return bool(
+                self.sure and self.fast and now - self.index[0] < 3
+                and all(t in self.exact for t in range(int(now) - 62,
+                                                       int(now) - 2)))
+
     def _spot(self, now):
+        if self.sure and now - self.index[0] < 3:
+            _, price, then = self.index
+            if not then or self.basis is None or now - self.tick_at > 2:
+                return price
+            move, gap = self.lead
+            return (price + move * (self.quotes[-1][1] - then)
+                    + gap * (then + self.basis - price))
         if self.fast and self.ticks and self.basis is not None:
             t = max(self.ticks)
             if now - t <= 4 and now - self.last_ref <= 90:

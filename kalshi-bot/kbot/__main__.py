@@ -1,4 +1,4 @@
-"""python -m kbot [run|status|pantau|cek|latih]"""
+"""python -m kbot [run|status|pantau|cek|kunci|web|latih]"""
 import json
 import logging
 import sys
@@ -15,7 +15,8 @@ HELP = """Perintah:
   python -m kbot run      jalankan bot
   python -m kbot status   ringkasan sekali
   python -m kbot pantau   dasbor langsung
-  python -m kbot cek      tes koneksi, API key, saldo
+  python -m kbot cek      tes koneksi, API key, saldo, WebSocket
+  python -m kbot kunci    pasang API key Kalshi
   python -m kbot web      alamat website
   python -m kbot latih    uji otak bot di riwayat terbaru"""
 
@@ -54,14 +55,22 @@ def check(cfg):
             print("! VPS ini jauh dari server Kalshi. Bot butuh cepat; VPS di "
                   "Amerika Serikat lebih baik.")
     if not api.key:
-        print("• API key belum diisi (tidak perlu untuk MODE=paper)")
+        print(f"• {api.key_error}. Bot tetap jalan (simulasi)."
+              "\n  Pasang agar lebih cepat: kbot kunci")
         return
+    from .kunci import explain, probe
     shard = ms[0].exchange_index if ms else 0
-    here, total = api.balance(shard), api.balance(None)
+    try:
+        here, total = api.balance(shard), api.balance(None)
+    except KalshiError as e:
+        print(f"✗ API key: {explain(e)}")
+        return
     print(f"✓ API key valid. Saldo ${total:.2f}")
     print(f"  Bisa dipakai di pasar kripto 15 menit: ${here:.2f}")
     if here < 1 <= total:
         print("! Saldo ada di shard lain; pindahkan dulu antar shard.")
+    if cfg.stream:
+        probe(api)
 
 
 def load_seeds():
@@ -72,7 +81,7 @@ def load_seeds():
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
-    if cmd not in ("run", "status", "pantau", "cek", "latih", "web"):
+    if cmd not in ("run", "status", "pantau", "cek", "kunci", "latih", "web"):
         print(HELP)
         return
     cfg = config.load()
@@ -81,6 +90,9 @@ def main():
             check(cfg)
         except (requests.RequestException, KalshiError, OSError, ValueError) as e:
             raise SystemExit(f"✗ {str(e)[:200]}")
+    elif cmd == "kunci":
+        from .kunci import main as install_key
+        install_key(cfg)
     elif cmd == "web":
         import subprocess
         if not cfg.web_port:

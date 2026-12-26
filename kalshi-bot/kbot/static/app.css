@@ -20,6 +20,7 @@ h1{font-size:22px;line-height:1;letter-spacing:.02em}
 .hot .clock b{color:var(--down);text-shadow:0 0 18px #ff3f7a;animation:beat 1s infinite}
 .state{text-align:right;font-size:13px}
 .state b{font:inherit}
+.state .sky{color:var(--sky)}
 #dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--gold);margin-right:6px}
 #dot.ok{background:var(--up);animation:ping 1.4s infinite}#dot.bad{background:var(--down)}
 .track{position:absolute;inset:auto 0 -1px;height:3px;background:var(--line)}

@@ -24,6 +24,7 @@ from .learner import NORMAL, Learner, Score, features
 from .model import (AVG, clamp, eff_seconds, fair_prob, logloss, logit,
                     norm_cdf, outlook, sigmoid)
 from .store import Store
+from .stream import Stream
 
 log = logging.getLogger("bot")
 NET = (requests.RequestException, KalshiError, KeyError, ValueError, IndexError)
@@ -54,7 +55,10 @@ class Engine:
         self.purse = Score()    # laba simulasi, transaksi demi transaksi
         self.tries = [0, 0]     # order simulasi: dicoba, terisi
         self.markets = {}       # ticker pasar aktif -> Market
-        self.books = {}         # ticker -> (waktu, Book)
+        self.books = {}         # ticker -> (waktu, Book) dari REST
+        self.stream = None      # sambungan WebSocket; None = tanpa API key
+        self.index = {}         # nama harga resmi -> Asset
+        self.check_at = 0       # kapan buku REST dicocokkan lagi
         self.results = {}       # ticker -> Market yang sudah selesai
         self.waiting = []       # ticker yang ditunggu hasilnya
         self.live_at = {}       # ticker -> kapan TWAP terakhir diambil
@@ -96,7 +100,10 @@ class Engine:
             if only and s["coin"] not in only:
                 continue
             self.series[t] = s
-            self.assets[t] = Asset(s["avg60"])
+            self.assets[t] = Asset(s["avg60"], s["coin"])
+            if s["avg60"]:
+                name = "BRTI" if s["coin"] == "BTC" else s["coin"] + "USD_RTI"
+                self.index[name] = self.assets[t]
             self.scores[t] = Score(self.seeds.get("scores", {}).get(t))
             self.trained[t] = self.scores[t].n
             self.returns[t] = []
@@ -232,12 +239,36 @@ class Engine:
         return [m for m in list(self.markets.values())
                 if m.open_ts <= now < m.close_ts]
 
+    def on_index(self, name, ts, price, mean):
+        """Harga resmi dari WebSocket."""
+        if name in self.index:
+            self.index[name].on_index(ts, price, mean)
+
+    def book(self, ticker):
+        """(kapan, Book) terbaru: WebSocket kalau sehat, kalau tidak REST."""
+        live = self.stream and self.stream.book(ticker)
+        return live or self.books.get(ticker, (0, None))
+
     def do_books(self):
-        now = time.time()
+        """Buku order lewat REST. Yang sudah datang lewat WebSocket cukup
+        dicocokkan tiap 5 detik."""
+        now, ws = time.time(), self.stream
         ts = [m.ticker for m in self.open_markets(now)]
+        if ws:
+            ws.want = frozenset(ts)
+            need = [t for t in ts if not ws.steady(t)]
+            if now < self.check_at:
+                ts = need
+            else:
+                self.check_at = now + 5
+            if not ts:
+                return
         for i in range(0, len(ts), 100):
+            asked = time.time()
             for t, b in self.api.books(ts[i:i + 100]).items():
                 self.books[t] = (time.time(), b)
+                if ws:
+                    ws.check(t, b, asked)
         self.wake.set()
 
     def do_live(self):
@@ -247,7 +278,10 @@ class Engine:
         for m in self.open_markets(now):
             if m.strike is None:
                 continue
-            every = 3.0 if m.close_ts - now < 75 else self.cfg.live_every
+            if self.assets[m.series].solid(now):
+                every = 300.0  # harga resminya sudah datang lewat WebSocket
+            else:
+                every = 3.0 if m.close_ts - now < 75 else self.cfg.live_every
             if now - self.live_at.get(m.ticker, 0) >= every:
                 due.append((self.live_at.get(m.ticker, 0), m))
         due.sort(key=lambda x: x[0])
@@ -338,7 +372,7 @@ class Engine:
         a = self.assets[m.series]
         left = m.close_ts - now
         spot, twap = a.spot(now), a.twap60(now)
-        at, book = self.books.get(m.ticker, (0, None))
+        at, book = self.book(m.ticker)
         fresh = book is not None and now - at < 5
         row = {"coin": info["coin"], "name": m.name, "close": m.close_ts,
                "strike": m.strike, "digits": m.digits, "spot": spot,
@@ -451,8 +485,13 @@ class Engine:
             n = s.count if avg else 0
         if avg is None:
             # Simulasi jujur: tanya buku TERBARU. Harga sudah pergi = lolos.
+            # Permintaan ini selama order sungguhan di jalan, dan harganya harus
+            # masih ada sesudahnya di buku WebSocket. Dipilih yang terburuk.
             late = self.api.books([m.ticker]).get(m.ticker)
-            n, avg = st.fill(late, s) if late else (0, 0.0)
+            live = self.stream and self.stream.book(m.ticker)
+            fills = [st.fill(b, s) for b in (late, live and live[1]) if b]
+            n, avg = (min(fills, key=lambda f: (f[0], -f[1])) if late
+                      else (0, 0.0))
         self.tries = [self.tries[0] + 1, self.tries[1] + (n > 0)]
         self.db.put("tries", self.tries)
         if not n:
@@ -627,14 +666,15 @@ class Engine:
         smart = {self.series[t]["coin"]: {
             "gate": self.gates[t][0], "sig": len(r)}
             for t, r in self.returns.items() if t in self.series}
-        ages = [now - at for t, (at, _) in list(self.books.items())
-                if t in live]
+        books = {t: self.book(t) for t in live}
+        ages = [now - at for at, b in books.values() if b]
         view = {"ts": now, "smart": smart, "series": len(self.series),
                 "learned": sum(x.n for x in self.brains.values()),
                 "steps": sum(x.steps for x in self.brains.values()),
                 "guesses": self.guesses,
                 "rows": [r for t, r in self.rows.items() if t in live],
-                "lag": max(ages) if ages else None}
+                "lag": max(ages) if ages else None,
+                "ws": self.stream.info() if self.stream else None}
         if now - self.saved >= 1:  # untuk dasbor terminal; hemat tulis disk
             self.saved = now
             self.db.put("view", view)
@@ -644,7 +684,7 @@ class Engine:
         for t, r in self.rows.items():
             if t not in live:
                 continue
-            at, b = self.books.get(t, (0, None))
+            at, b = books[t]
             ok = b is not None and now - at < 5
             rows.append({**r, "ticker": t,
                          "asks": b.yes_asks[:6] if ok else [],
@@ -722,6 +762,7 @@ class Engine:
                                 ("saldo", self.do_cash, 5.0)):
             threading.Thread(target=self._loop, args=(name, fn, every),
                              name=name, daemon=True).start()
+        self.link()
         shown = 0.0
         while True:
             self.wake.wait(0.25)
@@ -731,3 +772,14 @@ class Engine:
             if now - shown >= 0.4:
                 shown = now
                 self.publish(now)
+            # WebSocket bisa mengirim ratusan kabar per detik: hitung ulang
+            # paling sering 25 kali per detik supaya VPS kecil tetap ringan.
+            time.sleep(max(0.0, 0.04 - (time.time() - now)))
+
+    def link(self):
+        """Nyalakan WebSocket kalau ada API key."""
+        if self.cfg.stream and self.api.key:
+            self.stream = Stream(self.api, self.on_index, self.wake).start()
+        elif self.cfg.stream:
+            log.info("Tanpa WebSocket: %s. Pasang dengan: kbot kunci",
+                     self.api.key_error)

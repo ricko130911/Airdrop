@@ -5,11 +5,14 @@ import logging
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import requests
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
 log = logging.getLogger("kalshi")
 PROD = "https://api.elections.kalshi.com"
@@ -20,6 +23,17 @@ class KalshiError(Exception):
     def __init__(self, status, body):
         super().__init__(f"HTTP {status}: {body[:300]}")
         self.status = status
+
+
+def load_key(pem):
+    """Kunci privat dari isi file PEM. ValueError kalau tak bisa dipakai."""
+    try:
+        key = serialization.load_pem_private_key(pem, None)
+    except (ValueError, TypeError, UnsupportedAlgorithm):
+        raise ValueError("Kunci privat tidak bisa dibaca") from None
+    if not isinstance(key, (Ed25519PrivateKey, RSAPrivateKey)):
+        raise ValueError("Jenis kunci ini tidak dipakai Kalshi")
+    return key
 
 
 def parse_ts(s):
@@ -71,13 +85,23 @@ class Book:
     no_asks: list
 
     @classmethod
-    def parse(cls, d):
-        # Kalshi hanya mengirim bid. Ask YES = 1 - bid NO, dan sebaliknya.
+    def of(cls, yes_bids, no_bids):
+        """Kalshi hanya mengirim bid. Ask YES = 1 - bid NO, dan sebaliknya."""
         def flip(levels):
-            out = [(round(1 - float(p), 4), float(q)) for p, q in levels or []]
-            return sorted(out)
+            return sorted((round(1 - float(p), 4), float(q))
+                          for p, q in levels or ())
+        return cls(flip(no_bids), flip(yes_bids))
+
+    @classmethod
+    def parse(cls, d):
         b = d["orderbook_fp"]
-        return cls(flip(b.get("no_dollars")), flip(b.get("yes_dollars")))
+        return cls.of(b.get("yes_dollars"), b.get("no_dollars"))
+
+    @property
+    def top(self):
+        """Harga ask terbaik (YES, NO); None untuk sisi yang kosong."""
+        return tuple(x[0][0] if x else None
+                     for x in (self.yes_asks, self.no_asks))
 
     @property
     def mid(self):
@@ -107,18 +131,24 @@ class Kalshi:
     def __init__(self, key_id="", key_path=""):
         self.base = PROD
         self.key_id = key_id
-        self.key = None
+        self.key, self.key_error = None, "API key Kalshi belum diisi"
         self.http = requests.Session()
         self.lock = threading.Lock()
         self.cats = {}
         self.tokens, self.refill = 200.0, time.time()
         if key_id and key_path:
-            with open(key_path, "rb") as f:
-                self.key = serialization.load_pem_private_key(f.read(), None)
+            # Kunci rusak tak boleh menghentikan simulasi, yang tak butuh kunci.
+            try:
+                self.key = load_key(Path(key_path).read_bytes())
+            except OSError:
+                self.key_error = f"File kunci tidak bisa dibuka: {key_path}"
+            except ValueError as e:
+                self.key_error = str(e)
 
-    def _headers(self, method, path):
+    def sign(self, method, path):
+        """Header tanda tangan. path tanpa parameter, mis. /trade-api/v2/..."""
         if not self.key:
-            raise KalshiError(401, "API key Kalshi belum diisi")
+            raise KalshiError(401, self.key_error)
         ts = str(int(time.time() * 1000))
         msg = (ts + method + path).encode()
         if isinstance(self.key, Ed25519PrivateKey):
@@ -144,9 +174,9 @@ class Kalshi:
             time.sleep(0.03)
 
     def _call(self, method, path, params=None, body=None, auth=False, tries=3):
-        path = ROOT + path
-        for i in range(tries):
-            last = i == tries - 1
+        path, i = ROOT + path, 0
+        while True:
+            last = i >= tries - 1
             # Biaya tiap permintaan menurut header x-ratelimit-cost.
             cost = {"candlesticks": 50, "series": 100}
             self.throttle(cost.get(path.rsplit("/", 1)[1], 10),
@@ -154,18 +184,23 @@ class Kalshi:
             try:
                 r = self.http.request(
                     method, self.base + path, params=params, json=body,
-                    headers=self._headers(method, path) if auth else None,
+                    headers=self.sign(method, path) if auth else None,
                     timeout=8)
             except requests.RequestException:
                 if last:
                     raise
-                time.sleep(0.5 * (i + 1))
+                i += 1
+                time.sleep(0.5 * i)
                 continue
             if r.status_code < 300:
                 return r.json()
+            if r.status_code == 429 and self.key and not auth:
+                auth = True  # kuota alamat IP habis: pakai kuota akun sendiri
+                continue
             if last or (r.status_code != 429 and r.status_code < 500):
                 raise KalshiError(r.status_code, r.text)
-            time.sleep(1.5 * (i + 1))
+            i += 1
+            time.sleep(1.5 * i)
 
     # --- publik ---
     def markets(self, series, status="open", limit=5, cursor=""):
@@ -222,6 +257,14 @@ class Kalshi:
         return {m["market_ticker"]: m["candlesticks"] for m in r["markets"]}
 
     # --- akun ---
+    def key_info(self):
+        """Nama dan izin API key ini -> (nama, {izin}). Kosong = izin penuh."""
+        r = self._call("GET", "/api_keys", auth=True, tries=2)
+        for k in r["api_keys"]:
+            if k["api_key_id"] == self.key_id:
+                return k.get("name") or "", set(k.get("scopes") or [])
+        return "", None
+
     def balance(self, exchange_index):
         r = self._call("GET", "/portfolio/balance",
                        {"exchange_index": exchange_index}, auth=True)
