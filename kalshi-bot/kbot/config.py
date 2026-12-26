@@ -1,0 +1,59 @@
+"""Pengaturan dari file .env (lihat .env.example)."""
+import os
+from dataclasses import dataclass, fields
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent
+
+
+@dataclass
+class Config:
+    mode: str = "paper"            # paper | live
+    key_id: str = ""
+    key_path: str = ""
+    series: str = "KXBTC15M"
+    data_dir: str = str(BASE / "data")
+    paper_balance: float = 1000.0
+    # Ukuran posisi
+    kelly: float = 0.25            # pecahan Kelly
+    max_trade_usd: float = 10.0    # modal maksimum per pasar
+    max_trade_pct: float = 0.02    # dan maksimum % saldo per pasar
+    daily_loss_usd: float = 30.0   # rugi hari ini mencapai ini -> berhenti
+    # Syarat masuk
+    min_edge: float = 0.02         # untung harapan minimum per kontrak ($)
+    doubt: float = 1.0             # potong peluang sebesar N simpangan baku
+    max_spread: float = 0.03
+    min_price: float = 0.05
+    max_price: float = 0.95
+    min_left: int = 45             # detik sebelum tutup
+    max_left: int = 840
+    # Gerbang uang asli
+    gate_trades: int = 100
+    gate_t: float = 2.5
+
+
+def load(path=None):
+    path = Path(path or BASE / ".env")
+    env = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip()] = v.split(" #")[0].strip().strip("\"'")
+    c = Config()
+    for f in fields(Config):
+        v = os.environ.get("KBOT_" + f.name.upper(), env.get(f.name.upper()))
+        if v in (None, ""):
+            continue
+        t = type(getattr(c, f.name))
+        setattr(c, f.name, t(v))
+    c.mode = c.mode.lower()
+    if c.mode not in ("paper", "live"):
+        raise SystemExit("MODE harus 'paper' atau 'live'")
+    if c.mode == "live" and not (c.key_id and c.key_path):
+        raise SystemExit("MODE=live butuh KEY_ID dan KEY_PATH")
+    if not (0 < c.kelly <= 1 and 0 < c.max_trade_pct <= 1
+            and c.max_trade_usd > 0 and c.daily_loss_usd > 0):
+        raise SystemExit("Batas risiko di .env tidak masuk akal")
+    return c

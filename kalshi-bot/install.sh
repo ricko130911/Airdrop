@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Pasang bot sebagai layanan systemd (Ubuntu 24.04). Aman dijalankan ulang.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+DIR=$PWD
+[ "$(id -u)" = 0 ] || { echo "Jalankan sebagai root"; exit 1; }
+
+apt-get update -qq
+apt-get install -y -qq python3-venv >/dev/null
+[ -d .venv ] || python3 -m venv .venv
+.venv/bin/pip install -q -r requirements.txt
+[ -f .env ] || cp .env.example .env
+chmod 600 .env
+[ ! -f /root/kalshi.key ] || chmod 600 /root/kalshi.key
+timedatectl set-ntp true || true   # tanda tangan API butuh jam akurat
+
+cat > /etc/systemd/system/kbot.service <<EOF
+[Unit]
+Description=Kalshi BTC 15 menit
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=$DIR
+ExecStart=$DIR/.venv/bin/python -m kbot run
+Restart=always
+RestartSec=10
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /usr/local/bin/kbot <<EOF
+#!/usr/bin/env bash
+cd "$DIR"
+case "\${1:-pantau}" in
+  mulai) systemctl start kbot ;;
+  henti) systemctl stop kbot; echo "Bot berhenti" ;;
+  ulang) systemctl restart kbot; echo "Bot dimuat ulang" ;;
+  log)   journalctl -u kbot -n 50 -f ;;
+  *)     exec .venv/bin/python -m kbot "\${1:-pantau}" ;;
+esac
+EOF
+chmod +x /usr/local/bin/kbot
+systemctl daemon-reload
+systemctl enable -q kbot
+systemctl restart kbot
+.venv/bin/python -m kbot cek
+echo
+echo "Selesai. Ketik: kbot"
