@@ -232,15 +232,16 @@ class Akun:
     def __init__(self):
         self.orders, self.scopes, self.cash = [], {"read", "write"}, 30.28
         self.fail, self.top = None, Book([(.25, 9)], [(.76, 9)])
-        self.record = (0.0, 0.0, 0.0)
+        self.record, self.rounds = (0.0, 0.0, 0.0), 0
 
     def key_info(self):
         return "hp", self.scopes
 
     def markets(self, *a):
-        now = asli.time.time()
-        return [Market("KXBTC15M-1", "E", now - 60, now + 800, 1.0, "active",
-                       "", 2)], ""
+        now, self.rounds = asli.time.time(), self.rounds + 1
+        return [Market(f"KXBTC15M-{i}", "E", now + 900 * (i - self.rounds) - 60,
+                       now + 900 * (i - self.rounds) + 840, 1.0, "active", "",
+                       2) for i in range(5)], ""
 
     def balance(self, shard):
         assert shard == 2
@@ -290,7 +291,8 @@ def test_command_starts_the_trial(hp, capsys):
     assert abs(c.trial_from - asli.time.time()) < 5
     assert "# milik saya" in hp.env.read_text() and len(hp.restarts) == 1
     # Order ujinya di sisi termahal seharga 1 sen: tidak mungkin terisi.
-    assert hp.api.orders == [("KXBTC15M-1", "no", 1, 0.01, 2)]
+    # Di pasar yang buka saat itu, walau ronde berganti selama menjawab.
+    assert hp.api.orders == [("KXBTC15M-2", "no", 1, 0.01, 2)]
     text = capsys.readouterr().out
     assert "menunggu simulasi 0/100" in text and "kbot simulasi" in text
     assert "tidak ada yang dibeli" in text and "sudah menyala" not in text

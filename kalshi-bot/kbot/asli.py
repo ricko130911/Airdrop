@@ -24,6 +24,16 @@ def practice(cfg):
     return [(o, v) for t, o, v in db.proof(since) if t.split("-")[0] in coins]
 
 
+def open_btc(api):
+    """Pasar BTC yang sedang buka."""
+    now = time.time()
+    for m in insist(api.markets, "KXBTC15M", "open", 20)[0]:
+        if m.open_ts <= now < m.close_ts - 5:
+            return m
+    raise SystemExit("✗ Pasar BTC sedang tidak buka. Coba lagi\n"
+                     "  sebentar lagi. Tidak ada yang diubah.")
+
+
 def knock(api, m):
     """Kirim order sungguhan yang tidak mungkin terisi, lalu baca nasibnya.
 
@@ -85,12 +95,7 @@ def main(cfg, env=config.BASE / ".env"):
         if not can_buy(insist(api.key_info)[1]):
             raise SystemExit("✗ API key ini hanya boleh membaca. Buat yang\n"
                              "  boleh membeli, lalu: kbot kunci")
-        now = time.time()
-        m = next((m for m in insist(api.markets, "KXBTC15M", "open", 20)[0]
-                  if m.open_ts <= now < m.close_ts - 5), None)
-        if not m:
-            raise SystemExit("✗ Pasar BTC sedang tidak buka. Coba lagi nanti.")
-        cash = insist(api.balance, m.exchange_index)
+        cash = insist(api.balance, open_btc(api).exchange_index)
     except KalshiError as e:
         raise SystemExit(f"✗ {explain(e)}")
     except requests.RequestException as e:
@@ -121,7 +126,7 @@ def main(cfg, env=config.BASE / ".env"):
         raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
     print()
     try:
-        knock(api, m)
+        knock(api, open_btc(api))  # dicari lagi: ronde bisa sudah berganti
     except KalshiError as e:
         raise SystemExit(f"✗ Order uji ditolak:\n  {e.reason}\n"
                          "Tidak ada yang diubah.")
