@@ -99,7 +99,7 @@ def test_stock_engine_uses_token_move_not_level(tmp_path):
 def test_stock_waits_for_token_start_before_mixing_units(tmp_path):
     eng, clock = make_engine(token_path, ROUND - 10, tmp_path, symbol="NVDABUSDT", round_seconds=900)
     eng.bootstrap()
-    eng.rest.strike_for_round = lambda symbol, start: None       # harga token di awal ronde belum ada
+    eng.rest.strike_for_round = lambda symbol, start, length: None       # harga token di awal ronde belum ada
     clock.t = ROUND + 2
     eng.step()
     eng.current.strike_api = OFFICIAL

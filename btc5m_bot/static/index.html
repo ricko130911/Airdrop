@@ -1727,7 +1727,7 @@ function renderEdge(e) {
     $("edgeRules").textContent = `Aturan Mode Rutin: taruhan tetap ${money(cfg.routine_stake)}, dibeli saat sisa `
       + `${cfg.routine_start}–${cfg.routine_end} dtk ${cfg.rule_text} (selisihnya dihitung setelah biaya). Peluang gabungan dihitung dari model dan harga app; bobotnya dipelajari per market dari `
       + `hasil semua ronde dan dari pembelian bot sendiri. Di market yang harganya sudah pas (mis. BTC & ETH 5m) bot hampir tidak pernah membeli. `
-      + `Harga murah (40–53¢) dibeli sesaat setelah arah berbalik di Binance, sebelum harga app menyusul. Paling banyak satu pembelian per koin per waktu selesai. `
+      + `Harga murah (40–53¢) dibeli sesaat setelah arah berbalik di Binance, sebelum harga app menyusul. Paling banyak satu pembelian per koin per waktu selesai; market 1 jam punya jatah sendiri. `
       + `Tidak ada yang pasti menang: di harga 47¢ satu kekalahan tertutup oleh ±1 kemenangan, di 68¢ oleh ±2, di 83¢ oleh ±5. Rem otomatis: bila 60+ taruhan terakhir jelas merugi, uang asli istirahat dan dicoba di simulasi sampai pulih. `
       + `Batas rugi harian dan target harian tetap berlaku; tidak ada jeda setelah kalah.`;
     renderRoutine();

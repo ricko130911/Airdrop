@@ -1,16 +1,20 @@
 """Market 15 menit dan 1 jam (selain 5 menit) untuk BTC/ETH/BNB."""
 import os
+from types import SimpleNamespace
 
 import pytest
 
+from btc5m_bot.engine import RoundState
 from btc5m_bot.ledger import Ledger
-from btc5m_bot.rounds import parse_durations, round_bounds, tf_label, tf_of
+from btc5m_bot.model import prob_up
+from btc5m_bot.rounds import parse_durations, round_bounds, round_result, tf_label, tf_of
 from btc5m_bot.status import format_status
 from btc5m_bot.telegram import Telegram
 from btc5m_bot.web import Dashboard
 from test_engine_web import ROUND, make_engine, run_until, wiggle
 
 assert ROUND % 900 == 0 and ROUND % 3600 != 0          # ROUND = awal ronde 15 menit
+HOUR = ROUND - ROUND % 3600 + 3600                     # awal ronde 1 jam
 
 
 def test_parse_durations_and_labels():
@@ -42,6 +46,76 @@ def test_ledger_tracks_duration(tmp_path):
     assert summary["by_market"]["ETH-1h"]["open_amount"] == 10        # masih terbuka
     again = Ledger(str(tmp_path))                     # kolom durasi tersimpan di CSV
     assert sorted(b["durasi"] for b in again.bets) == [300, 900, 3600]
+
+
+def test_hour_market_has_no_tie(tmp_path):
+    """Candle 1 jam: harga tutup sama dengan harga buka = NAIK menang penuh. 5m & 15m: seri, dibayar separuh."""
+    assert [round_result(464.3, 464.3, s) for s in (300, 900, 3600)] == ["SERI", "SERI", "NAIK"]
+    assert [round_result(464.3, x, 3600) for x in (464.2, 464.4)] == ["TURUN", "NAIK"]
+    led = Ledger(str(tmp_path))
+    for duration in (900, 3600):
+        for side in ("NAIK", "TURUN"):
+            led.add_bet(HOUR, side, 5.0, 8.0, asset="BNB", duration=duration)
+        led.settle_round(HOUR, 464.3, 464.3, asset="BNB", duration=duration)
+    assert [(b["durasi"], b["status"], b["pnl"]) for b in sorted(led.bets, key=lambda b: b["id"])] == \
+        [(900, "SERI", -1.0), (900, "SERI", -1.0), (3600, "MENANG", 3.0), (3600, "KALAH", -5.0)]
+
+
+def test_engine_hour_round_follows_the_candle(tmp_path):
+    """BNB: harga buka candle 464,30 (transaksi), order book saat itu 464,30/464,40 (tengah 464,35)."""
+    eng, clock = make_engine(lambda t: 464.35 + wiggle(t) / 100, HOUR - 10, tmp_path, round_seconds=3600)
+    long_ago = HOUR - 100 * 3600
+    candle, asked = {long_ago: (460.0, 460.0), HOUR - 7200: (464.1, 464.1), HOUR: (464.3, 464.3)}, []
+
+    def value(start, at, which):
+        asked.append(at - clock.t)
+        return candle.get(start, (None, None))[which]
+
+    eng.rest.tick = lambda symbol: 0.1
+    eng.rest.candles_1h = lambda symbol, start, count=1: {s: v for s, v in candle.items() if s < HOUR}
+    eng.rest.strike_for_round = lambda symbol, start, length: value(start, start, 0)
+    eng.rest.final_for_round = lambda symbol, end, length: value(end - length, end, 1)
+    eng.feed.price_before = lambda ms: 464.35
+    left_open = [eng.ledger.add_bet(start, "NAIK", 5.0, 8.0, asset="BTC", duration=3600) for start in (long_ago, HOUR - 7200)]
+    eng.bootstrap()                                                    # bot mati saat ronde itu selesai: dari candle
+    assert [eng.ledger.get(b["id"])["status"] for b in left_open] == ["MENANG", "MENANG"]
+    assert eng.history[-1]["outcome"] == "NAIK" and long_ago not in {h["start"] for h in eng.history}
+
+    run_until(eng, clock, HOUR + 3, dt=1.0)
+    assert eng.current.start == HOUR and eng.current.strike == 464.35     # candle belum dibaca: order book dulu
+    run_until(eng, clock, HOUR + 40, dt=1.0)
+    rs = eng.current
+    assert (rs.strike, rs.half_tick, rs.strike_source) == (464.3, 0.05, "candle 1 jam Binance")
+    assert rs.strike_check == "dekat" and asked[-1] <= -5              # harga buka dibaca setelah transaksi pertama
+    # Harga tengah 464,25 = transaksi berikutnya 464,20 atau 464,30: di situlah peluangnya 50%, bukan di 464,30.
+    seen = []
+    eng_prob = "btc5m_bot.engine.prob_up"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(eng_prob, lambda price, strike, *a: seen.append(strike) or prob_up(price, strike, *a))
+        clock.t += 1
+        eng.step()
+    assert seen and all(s == pytest.approx(464.25) for s in seen) and eng.edge_view.side == "NAIK"
+
+    # Selesai: 5 detik setelah jamnya, tidak menunggu harga resmi yang baru keluar 11 menit kemudian.
+    eng.ledger.add_bet(HOUR, "NAIK", 5.0, 7.0, asset="BTC", duration=3600)
+    eng.trader = SimpleNamespace(markets={HOUR: object()})
+    eng.pending = [eng.current]
+    eng._settle_pending(HOUR + 3600 + 4.0)
+    assert len(eng.pending) == 1
+    clock.t = HOUR + 3600 + 5.0
+    eng._settle_pending(clock.t)
+    assert eng.pending == [] and eng.history[-1]["outcome"] == "NAIK"  # tutup = buka
+    assert [b["status"] for b in eng.ledger.bets if b["ronde_mulai_epoch"] == HOUR] == ["MENANG"]
+
+
+def test_only_hour_rounds_skip_the_wait_for_the_official_price(tmp_path):
+    eng, clock = make_engine(lambda t: 60000.0, HOUR + 900, tmp_path, round_seconds=900)
+    eng.trader = SimpleNamespace(markets={HOUR: object()})
+    eng.pending = [RoundState(HOUR, HOUR + 900, strike_rest=60000.0)]
+    eng._settle_pending(HOUR + 900 + 60.0)
+    assert len(eng.pending) == 1                                       # 15m: tunggu harga resmi sampai 90 detik
+    eng._settle_pending(HOUR + 900 + 91.0)
+    assert eng.pending == [] and eng.history[-1]["outcome"] == "SERI"
 
 
 def test_engine_15m_round_and_settle(tmp_path):

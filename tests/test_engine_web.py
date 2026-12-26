@@ -70,11 +70,18 @@ class FakeRest:
         now = int(self.clock.t) // 60 * 60
         return [(m, self._close(m + 59)) for m in range(now - 60 * limit, now, 60)]
 
-    def strike_for_round(self, symbol, start):
+    def strike_for_round(self, symbol, start, length=300):
         return self._close(start - 1) if start <= self.clock.t else None
 
-    def final_for_round(self, symbol, end):
+    def final_for_round(self, symbol, end, length=300):
         return self._close(end - 1) if end <= self.clock.t else None
+
+    def candles_1h(self, symbol, start, count=1):
+        return {s: (self._close(s - 1), self._close(s + 3599)) for s in range(start, start + count * 3600, 3600)
+                if s + 3600 <= self.clock.t}
+
+    def tick(self, symbol):
+        return 0.01
 
     def boundary_prices(self, symbol, boundaries):
         return {b: self._close(b - 1) for b in boundaries if b <= self.clock.t}

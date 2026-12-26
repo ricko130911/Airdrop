@@ -784,7 +784,7 @@ def _api_cek(args: argparse.Namespace, zone) -> int:
     ok(f"topik {rm.topic_id}: {rm.title} | status trading {rm.trading_status or '-'}")
     ok(f"sumber harga resmi: {rm.price_feed or '-'} | tarif biaya market {rm.fee_rate_bps} bps | "
        f"slippage bawaan market {rm.slippage_bps} bps")
-    ours = BinanceRest().strike_for_round(symbol, start)
+    ours = BinanceRest().strike_for_round(symbol, start, end - start)
     if rm.start_price is not None and meta.relative:
         print(f"  [OK]    target resmi API {rm.start_price:,.2f} (dipakai bot)"
               + (f" | token Binance {symbol} saat mulai {ours:,.2f} (rasio {rm.start_price / ours:.4f}; "

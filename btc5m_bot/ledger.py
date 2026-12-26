@@ -16,6 +16,8 @@ import threading
 import time
 from dataclasses import asdict, astuple, dataclass, replace
 
+from .rounds import round_result
+
 FIELDS = ["id", "waktu", "ronde_mulai_epoch", "sisi", "jumlah", "untuk_dimenangkan",
           "status", "pnl", "target", "harga_akhir", "sumber", "order_id", "aset", "durasi", "resmi"]
 OPEN, WIN, LOSS = "TERBUKA", "MENANG", "KALAH"
@@ -335,7 +337,7 @@ class Ledger:
     def settle_round(self, round_start: int, strike: float, final: float,
                      asset: str | None = None, duration: int | None = None) -> list[dict]:
         """Selesaikan taruhan terbuka ronde ini (untuk satu aset bila ``asset`` diisi).
-        Harga akhir = target: SERI, kedua sisi dibayar separuh (0,5 per lembar)."""
+        Harga akhir = target: SERI, kedua sisi dibayar separuh (0,5 per lembar); di market 1 jam: NAIK menang."""
         settled = []
         with self.lock:
             for bet in self.bets:
@@ -345,9 +347,9 @@ class Ledger:
                     continue
                 if duration is not None and int(bet.get("durasi") or 300) != int(duration):
                     continue
-                won = final > strike if bet["sisi"] == "NAIK" else final < strike
-                bet["status"] = DRAW if final == strike else WIN if won else LOSS
-                paid = bet["untuk_dimenangkan"] * (0.5 if final == strike else 1.0)
+                result = round_result(strike, final, int(bet.get("durasi") or 300))
+                bet["status"] = DRAW if result == DRAW else WIN if bet["sisi"] == result else LOSS
+                paid = bet["untuk_dimenangkan"] * (0.5 if result == DRAW else 1.0)
                 bet["pnl"] = -bet["jumlah"] if bet["status"] == LOSS else round(paid - bet["jumlah"], 2)
                 bet["target"], bet["harga_akhir"] = strike, final
                 if bet["status"] == LOSS:

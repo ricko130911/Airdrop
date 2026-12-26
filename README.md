@@ -278,7 +278,7 @@ Ini belum terbukti menguntungkan. Model bisa salah, dan pemain lain di market in
 Selisih harga yang muncul bisa berarti pasar tahu sesuatu yang tidak dilihat model. Itulah alasan
 simulasi dijalankan dulu.
 
-### Mode Rutin: sering membeli, $5 di BNB 5 & 15 menit (sejak 26 Des)
+### Mode Rutin: sering membeli, $5 di BNB 5 menit, 15 menit & 1 jam (sejak 26 Des)
 
 Bot membeli begitu harga app cukup jauh di bawah peluangnya. Pembeliannya sering dan harganya murah (rata-rata ±65¢),
 jadi kalah lebih sering daripada kalau hanya membeli saat hampir pasti, tetapi untung totalnya di uji paling besar.
@@ -330,18 +330,24 @@ jadi kalah lebih sering daripada kalau hanya membeli saat hampir pasti, tetapi u
   di harga 47¢ +$0,32. Saat BNB sepi seri lebih sering (9% dari pembelian di jam-jam paling sepi, biasanya 6%), tetapi
   kekalahannya tidak bertambah dan rata-ratanya tetap +$0,51 ±0,31 per pembelian. Sisi murahnya tetap terlalu mahal,
   walau seri dibayar 50¢, jadi aturannya tidak dibedakan. Rata-ratanya baru impas bila seri mencapai ±18% pembelian.
-- **Satu pembelian per koin per waktu selesai.** Ronde 5m, 15m, dan 1h yang selesai bersamaan memakai harga akhir yang
-  sama, jadi dua pembelian di sana sama saja dengan satu taruhan $10.
+- **Satu pembelian per koin per waktu selesai.** Ronde 5m dan 15m yang selesai bersamaan memakai harga akhir yang sama,
+  jadi dua pembelian di sana sama saja dengan satu taruhan $10. Market 1 jam punya jatah sendiri: ia membeli lebih awal
+  (sejak sisa 10 menit), dan bila jatahnya digabung, pembelian BNB 5m yang lebih terbukti jadi terhalang. Di gladi 10
+  hari hanya 2–8 kali BNB punya dua pembelian yang selesai bersamaan.
 - **Pengaman:** batas rugi harian dan target harian tetap berlaku. Order batal bila peluang turun lebih dari 3 poin
   sebelum dikirim, dan tidak pernah terisi lebih dari 2 poin di atas harga yang dilihat. Rem otomatis: bila 60 taruhan
   terakhir atau lebih (maks 150, 4 hari) jelas merugi, uang asli istirahat, aturan yang sama lanjut di simulasi, dan uang
   asli jalan lagi sendiri setelah hasilnya pulih. Tidak dipakai di mode ini: Kelly, jeda setelah kalah, rekor/rapor,
   balik arah.
-- **Uang asli** mengikuti `BOT_EDGE_NYATA` dan `BOT_EDGE_NYATA_ASET`. Bawaannya `BNB-5M,BNB-15M`. Bukti di BNB 15
+- **Uang asli** mengikuti `BOT_EDGE_NYATA` dan `BOT_EDGE_NYATA_ASET`. Bawaannya `BNB-5M,BNB-15M,BNB-1H`. Bukti di BNB 15
   menit lebih lemah (+4–6% ±5 per dolar, tambahannya ±$1–3 per hari). Membelinya sejak sisa 10 menit menghasilkan $2–5
   per hari lebih banyak di uji (masih dalam batas kebetulan), tetapi separuh pembeliannya jadi jauh dari akhir ronde.
-  Di BTC dan ETH harga app sudah pas, jadi keduanya, juga market 1 jam, memakai aturan yang sama di simulasi; saham
-  dan emas tetap Edge scan di simulasi.
+  Di BTC dan ETH harga app sudah pas, jadi keduanya (5m, 15m, 1h) memakai aturan yang sama di simulasi; saham dan emas
+  tetap Edge scan di simulasi.
+- **BNB 1 jam** (uang asli sejak 26 Des) jarang membeli karena marketnya sepi. Gladi 203 ronde, 15–25 Desember: 15
+  pembelian dengan 12 menang / 3 kalah (+9% ±15 per dolar) bila harga app yang dipakai paling lama 12 detik, 30 pembelian
+  dengan 26 / 4 (+21% ±9) bila sampai 60 detik. Jadi 1–3 pembelian dan ±$0,7–3 per hari: belum terbukti, dan membelinya
+  hanya di 5 menit terakhir malah tidak untung (8 / 3, impas). Uangnya baru kembali 11–12 menit setelah ronde selesai.
 - **Telegram** (uang asli saja): satu pesan tiap pembelian yang terisi dan satu pesan tiap hasilnya, dicoba ulang
   ±2 menit bila jaringan terganggu. Order yang tidak terisi bukan pembelian, jadi tidak dikabarkan (jumlahnya ada di
   `btc5m-rutin`). Penolakan dari API, mis. saldo habis, dikabarkan paling banyak sekali per jam.
@@ -356,7 +362,7 @@ BOT_RUTIN_PELUANG=0           # peluang gabungan minimal (%), 0 = bebas
 BOT_RUTIN_SELISIH=5           # harga app minimal segini poin di bawah peluang gabungan
 BOT_RUTIN_UNTUNG=20-150       # untung (%) bila menang; 20-90 = tanpa harga di bawah 53 sen
 BOT_RUTIN_TELEGRAM=semua      # ringkas = satu ringkasan per jam
-BOT_EDGE_NYATA_ASET=BNB-5M,BNB-15M   # market uang asli
+BOT_EDGE_NYATA_ASET=BNB-5M,BNB-15M,BNB-1H   # market uang asli
 # lanjutan: BOT_MODEL_KOREKSI=tidak mematikan koreksi volatilitas model 5 & 15 menit
 ```
 
@@ -788,6 +794,12 @@ BOT_EDGE_NYATA_ASET=BTC,ETH,BNB   # nama aset = semua durasinya boleh uang asli
 # BOT_EDGE_NYATA_ASET=BTC-5M,ETH-5M,BNB-5M
 ```
 
+**Aturan hasil market 1 jam berbeda.** Target 5 dan 15 menit adalah harga tengah order book, dan harga akhir yang sama
+berarti seri. Market 1 jam memakai **candle 1 jam Binance**: target = harga buka candle, hasil = harga tutupnya, dan bila
+sama **NAIK yang menang** (tidak ada seri). Cocok dengan hasil resmi 654 ronde BTC, ETH, dan BNB 15–25 Desember,
+termasuk 4 ronde BNB yang harganya sama. Hasil resminya keluar 11–12 menit setelah jamnya berakhir (sampai 23 Desember: 2
+jam); bot sudah menghitungnya beberapa detik setelah ronde selesai dari candle itu, lalu mencocokkannya.
+
 Aturan Edge scan sama untuk semua durasi (jendela pindai: 5m 3 menit, 15m 5 menit, 1h 10 menit terakhir), taruhan min/maks,
 batas rugi harian dan jeda 30 menit setelah kalah dipakai bersama. **Batas 1 taruhan dihitung per
 waktu selesai**: ronde 5m, 15m dan 1h yang berakhir di detik yang sama (mis. 13:00) memakai harga
@@ -853,8 +865,9 @@ Catatan:
 
 ## Cara kerja
 
-1. **Target = harga tengah order book Binance, tepat di batas detik.** App memakai (harga beli tertinggi + harga jual
-   termurah) ÷ 2, dipotong ke 2 desimal, bukan harga transaksi terakhir. Dicocokkan dengan angka di app:
+1. **Target 5 & 15 menit = harga tengah order book Binance, tepat di batas detik** (1 jam: harga buka candle 1 jam, lihat
+   "Market 15 menit dan 1 jam"). App memakai (harga beli tertinggi + harga jual termurah) ÷ 2, dipotong ke 2 desimal,
+   bukan harga transaksi terakhir. Dicocokkan dengan angka di app:
 
    | Angka di app | Order book Binance saat itu |
    |---|---|
@@ -988,7 +1001,7 @@ Opsi khusus `web`: `--host`, `--port`, `--password` (atau variabel `BOT_DASHBOAR
   akun asli. Jalankan `btc5m-api-cek` dan mode simulasi dulu sebelum uang asli.
 - **Aturan harga akhir.** Bot mengasumsikan harga akhir juga harga tengah saat ronde berakhir (sama seperti
   target). Cocokkan beberapa ronde lewat tab "Lampau" di app. Harga akhir yang sama persis dengan
-  target = seri: kedua sisi dibayar separuh.
+  target = seri: kedua sisi dibayar separuh. Kecuali market 1 jam: harga candle 1 jam Binance, dan sama = NAIK menang.
 - **Biaya dan slippage** di app mengurangi hasil; isi `--fee` bila Anda tahu besarnya.
 - Ini bukan nasihat keuangan.
 

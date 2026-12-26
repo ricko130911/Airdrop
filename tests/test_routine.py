@@ -180,10 +180,10 @@ def test_env(monkeypatch):
     s = EdgeSettings.from_env()
     assert (s.routine_mode, s.routine_stake, s.routine_sure, s.routine_gap, s.routine_digest, s.routine_prob) == \
         (True, 3.0, 0.93, 0.04, True, 0.55)
-    monkeypatch.setenv("BOT_EDGE_NYATA_ASET", "BNB-5M,BNB-15M")           # bawaan installer: dua market uang asli
+    monkeypatch.setenv("BOT_EDGE_NYATA_ASET", "BNB-5M,BNB-15M,BNB-1H")    # bawaan installer: tiga market uang asli
     s = EdgeSettings.from_env()
-    assert [m for m in ("BNB-5m", "BNB-15m", "BNB-1h", "BTC-5m", "ETH-15m") if s.wants_real(m[:3], m, "KRIPTO")] == \
-        ["BNB-5m", "BNB-15m"]
+    assert [m for m in ("BNB-5m", "BNB-15m", "BNB-1h", "BTC-5m", "ETH-1h") if s.wants_real(m[:3], m, "KRIPTO")] == \
+        ["BNB-5m", "BNB-15m", "BNB-1h"]
     for text, want in {"0.88": 0.88, "0": 0.0, "100": 0.99, "ngawur": 0.0}.items():
         monkeypatch.setenv("BOT_RUTIN_PELUANG", text)
         assert EdgeSettings.from_env().routine_sure == pytest.approx(want), text
@@ -357,11 +357,12 @@ def test_trials_count_one_buy_per_coin_per_end_time():
                 ("BNB 15m", 900, ROUND + 900, 400, 0.70, ("pakai-celah",), 1.0),
                 ("BNB", 300, ROUND + 900, 200, 0.60, ("murah7", "pakai-celah"), 1.0),      # koin & waktu selesai sama
                 ("BNB", 300, ROUND + 1200, 200, 0.60, ("pakai-pasti90",), 1.0),            # saat aturannya masih lain
+                ("BNB 1h", 3600, ROUND + 900, 500, 0.75, ("murah7",), 1.0),                # 1 jam: jatahnya sendiri
                 ("ETH", 300, ROUND + 900, 200, 0.70, ("pakai-celah",), 0.0))]
     table = {t["at"]: t for t in trial_table(rows, MODE)}
     assert list(table) == ["pakai-celah", "awal-celah", "celah", "murah7", "pasti88", "pasti90"]    # tidak dobel dengan yang dipakai
     mine = table["pakai-celah"]
-    assert (mine["name"], mine["rounds"], mine["rate"]) == ("dipakai ◀", 2, 0.5) and table["murah7"]["rounds"] == 1
+    assert (mine["name"], mine["rounds"], mine["rate"]) == ("dipakai ◀", 2, 0.5) and table["murah7"]["rounds"] == 2
     assert mine["pnl"] == pytest.approx(5 / with_fee(0.70) - 10, abs=0.01)
     assert mine["price"] == pytest.approx(with_fee(0.70)) and table["pasti90"]["price"] is None
     assert [t["at"] for t in trial_table(rows, SURE)] == ["pakai-pasti90", "awal-pasti90", "celah", "murah", "murah7", "pasti88"]
@@ -391,6 +392,10 @@ def test_report_text_fits_phone_screen():
                  "aturan: selisih ≥5 poin, untung 20–150%", "harga <53¢: 2/1 · +$6.28", "harga ≥53¢"):
         assert part in text, part
     assert max(len(line) for line in text.splitlines()) <= 44
+    three = format_routine(routine_report(book, real, sim, now, 0, MODE, ["BNB", "BNB 15m", "BNB 1h"]), "26-12 09:00")
+    assert "dipakai di: BNB 5m, BNB 15m, BNB 1h" in three and "🧠 Belajar BNB 1h:" in three
+    assert "Adu aturan BNB 5m+15m+1h (tanpa uang, $5):" in three and max(len(line) for line in three.splitlines()) <= 44
+    assert R._short(["BNB 5m", "BTC 5m", "BNB 1h"]) == "BNB 5m+1h, BTC 5m"
     other = routine_report(book, real, sim, now, 0, SURE, ["BNB"])           # aturan diganti: hasilnya terpisah
     sure = format_routine(other, "26-12 09:00")
     assert (other["real"]["bought"], other["old"]["bought"], other["markets"]) == (0, 123, [])
@@ -610,6 +615,26 @@ def test_one_buy_per_coin_per_end_time_across_durations(fake_api, tmp_path):
     eng._edge_scan(checks=[])
     assert len(fake_api.orders) == 3 and [b["durasi"] for b in eng.ledger.bets] == [300, 300]
     assert {k[0] for k in eng.routine.pending} == {"BTC", "BTC 15m", "ETH"}
+
+
+def test_hour_market_has_its_own_slot(fake_api, tmp_path):
+    """1 jam membeli lebih awal (sisa 600 detik): pembeliannya tidak menghalangi 5m/15m yang selesai bersamaan."""
+    eng, _ = _engine(fake_api, tmp_path)
+    hour = _peer(eng, fake_api, tmp_path / "1h", seconds=3600)
+    quarter = _peer(eng, fake_api, tmp_path / "15m")
+    eng.routine.weights["BTC 1h"] = GAP
+    hour._edge_scan(checks=[])
+    eng._edge_scan(checks=[])
+    assert [b["durasi"] for b in eng.ledger.bets] == [3600, 300] and len(fake_api.orders) == 2
+    quarter._edge_scan(checks=[])                                        # 5m & 15m tetap satu jatah
+    assert len(fake_api.orders) == 2 and "BTC sudah membeli di market 5m yang selesai" in quarter.edge_status["reason"]
+
+    eng, _ = _engine(fake_api, tmp_path / "b")                           # 5m lebih dulu: 1 jam tidak menambah taruhan
+    hour = _peer(eng, fake_api, tmp_path / "b1h", seconds=3600)
+    eng.routine.weights["BTC 1h"] = GAP
+    eng._edge_scan(checks=[])
+    hour._edge_scan(checks=[])
+    assert len(fake_api.orders) == 1 and "BTC sudah membeli di market 5m" in hour.edge_status["reason"]
 
 
 def test_simulated_coin_also_buys_once_per_end_time(fake_api, tmp_path):

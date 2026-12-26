@@ -9,6 +9,9 @@
 Dicek ke hasil resmi 2.067 ronde BNB 5m (15-24 Des, blockchain): naik/turun/seri-nya cocok 99,8% saat langkahnya
 masih 1 sen dan 96,4% sesudahnya, dengan harga dari transaksi terakhir (order book lebih teliti).
 
+Market 1 jam berbeda: target = harga BUKA candle 1 jam Binance (transaksi pertama jam itu), harga akhir = harga
+TUTUP-nya (transaksi terakhir), lihat ``rounds.is_candle``.
+
 Saat live, BID dan ASK dibaca langsung dari stream order book (bookTicker). Untuk data masa lalu diperkirakan dari
 transaksi terakhir: jual agresif terjadi di BID, beli agresif di ASK, dan sisi satunya selangkah harga di sebelahnya.
 """
@@ -24,6 +27,8 @@ from collections import deque
 from typing import Callable
 
 import requests
+
+from .rounds import CANDLE_SECONDS, ROUND_SECONDS, is_candle
 
 REST_BASES = ("https://data-api.binance.vision", "https://api.binance.com")
 WS_BASES = ("wss://data-stream.binance.vision", "wss://stream.binance.com:9443")
@@ -215,12 +220,24 @@ class BinanceRest:
         rows = self.klines_1s(symbol, second, second + 1)
         return rows[0][1] if rows else None
 
-    def strike_for_round(self, symbol: str, round_start: int) -> float | None:
-        """Harga yang perlu dikalahkan (saat ronde mulai), diperkirakan dari transaksi."""
+    def candles_1h(self, symbol: str, start_s: int, count: int = 1) -> dict[int, tuple[float, float]]:
+        """{detik buka: (harga buka, harga tutup)} candle 1 jam. Harga tutup jam yang masih berjalan = harga terakhir."""
+        data = self._get("/api/v3/klines", {"symbol": symbol, "interval": "1h", "startTime": start_s * 1000,
+                                            "limit": count})
+        return {int(r[0]) // 1000: (float(r[1]), float(r[4])) for r in data or []}  # type: ignore[union-attr]
+
+    def strike_for_round(self, symbol: str, round_start: int, length: int = ROUND_SECONDS) -> float | None:
+        """Harga yang perlu dikalahkan: harga tengah saat ronde mulai (diperkirakan dari transaksi), atau harga
+        buka candle untuk market 1 jam."""
+        if is_candle(length):
+            return self.candles_1h(symbol, round_start).get(round_start, (None, None))[0]
         return self.price_at_boundary(symbol, round_start)
 
-    def final_for_round(self, symbol: str, round_end: int) -> float | None:
-        """Harga akhir ronde, diperkirakan dari transaksi."""
+    def final_for_round(self, symbol: str, round_end: int, length: int = ROUND_SECONDS) -> float | None:
+        """Harga akhir ronde: harga tengah (diperkirakan dari transaksi), atau harga tutup candle untuk market 1 jam."""
+        if is_candle(length):
+            start = round_end - CANDLE_SECONDS
+            return self.candles_1h(symbol, start).get(start, (None, None))[1]
         return self.price_at_boundary(symbol, round_end)
 
     def boundary_prices(self, symbol: str, boundaries: list[int]) -> dict[int, float]:

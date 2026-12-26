@@ -315,8 +315,9 @@ if ! grep -q '^BOT_RUTIN_SELISIH=' "$ENV_FILE"; then
 #      peluang gabungan = model + harga app, bobotnya dipelajari dari hasil tiap ronde;
 #   2. harga app + biaya minimal BOT_RUTIN_SELISIH poin di bawahnya;
 #   3. untung bila menang di antara BOT_RUTIN_UNTUNG persen (20-150 = harga 40-83 sen).
-# Satu pembelian per koin per waktu selesai. Batas rugi & target harian tetap berlaku. Rem otomatis: bila 60
-# taruhan terakhir atau lebih jelas rugi, uang asli istirahat dan lanjut di simulasi sampai pulih.
+# Satu pembelian per koin per waktu selesai (market 1 jam punya jatah sendiri). Batas rugi & target harian tetap
+# berlaku. Rem otomatis: bila 60 taruhan terakhir atau lebih jelas rugi, uang asli istirahat dan lanjut di
+# simulasi sampai pulih.
 # Lihat hasilnya: btc5m-rutin. Kembali ke cara lama: BOT_RUTIN=tidak
 BOT_RUTIN=ya
 BOT_RUTIN_TARUHAN=5
@@ -388,6 +389,15 @@ if ! grep -q '^BOT_MIGRASI_MURAH=' "$ENV_FILE"; then
     echo "Aturan beli: harga 40-53 sen sekarang juga dibeli (arah baru berbalik di Binance, harga app belum menyusul)."
   fi
   echo "BOT_MIGRASI_MURAH=selesai" >> "$ENV_FILE"
+fi
+# Sekali saja (permintaan pemilik 26 Des: tambahkan BNB 1 jam). Hanya bila daftar uang aslinya masih BNB 5 & 15 menit.
+# Taruhan, batas rugi harian, dan uang asli atau simulasi tidak berubah. Kembali: BOT_EDGE_NYATA_ASET=BNB-5M,BNB-15M
+if ! grep -q '^BOT_MIGRASI_SATU_JAM=' "$ENV_FILE"; then
+  if grep -q '^BOT_RUTIN=ya' "$ENV_FILE" && grep -q '^BOT_EDGE_NYATA_ASET=BNB-5M,BNB-15M[[:space:]]*$' "$ENV_FILE"; then
+    sed -i 's/^BOT_EDGE_NYATA_ASET=.*/BOT_EDGE_NYATA_ASET=BNB-5M,BNB-15M,BNB-1H/' "$ENV_FILE"
+    echo "BNB 1 jam ditambahkan. Uang asli: $(grep '^BOT_EDGE_NYATA=' "$ENV_FILE" | tail -1 | cut -d= -f2-) untuk $(grep '^BOT_EDGE_NYATA_ASET=' "$ENV_FILE" | tail -1 | cut -d= -f2-)"
+  fi
+  echo "BOT_MIGRASI_SATU_JAM=selesai" >> "$ENV_FILE"
 fi
 chmod 600 "$ENV_FILE"
 # Password hanya ditampilkan saat baru dibuat; saat update tidak dicetak lagi (output update sering

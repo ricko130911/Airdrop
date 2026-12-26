@@ -17,6 +17,7 @@ from typing import Callable
 
 from .autotrade import (AutoTradeError, is_asset_topic, looks_like_duration, outcome_side, payout_ratios,
                         position_ratio, to_seconds)
+from .rounds import ROUND_SECONDS, round_result
 
 LOOKBACK_DAYS = 30        # taruhan selesai yang dicek mundur paling jauh
 GIVE_UP_AFTER = 86400     # tidak ada di riwayat posisi resmi 1 hari setelah ronde selesai: berhenti dicek
@@ -186,13 +187,12 @@ def topic_asset(topic: dict) -> str | None:
     return None
 
 
-def rule_side(start_price: float | None, end_price: float | None) -> str | None:
-    """Hasil menurut aturan market: NAIK bila akhir > awal, TURUN bila lebih rendah, SERI bila persis sama."""
+def rule_side(start_price: float | None, end_price: float | None, length: int | None = None) -> str | None:
+    """Hasil menurut aturan market: NAIK bila akhir > awal, TURUN bila lebih rendah, SERI bila persis sama
+    (market 1 jam: persis sama = NAIK)."""
     if start_price is None or end_price is None:
         return None
-    if end_price > start_price:
-        return "NAIK"
-    return "TURUN" if end_price < start_price else "SERI"
+    return round_result(start_price, end_price, length or ROUND_SECONDS)
 
 
 STALE_GAP = 0.0005     # harga resmi beda > 0,05% dari pasar Binance (BTC ±$23)
@@ -270,9 +270,9 @@ def audit(api, wallet: str, since: float, now: float | None = None, rest=None,
                     fallback[side] = ratio
             ratios = fallback or None
         asset = topic_asset(topic)
-        expected, paid_side = rule_side(start_price, end_price), official_side(ratios)
-        row = {"topic_id": tid, "title": topic["title"], "asset": asset, "start": start, "end": end,
-               "length": int(end - start) if start and end else None,
+        length = int(end - start) if start and end else None
+        expected, paid_side = rule_side(start_price, end_price, length), official_side(ratios)
+        row = {"topic_id": tid, "title": topic["title"], "asset": asset, "start": start, "end": end, "length": length,
                "start_price": start_price, "end_price": end_price, "price_feed": " ".join(
                    str(variant.get(k) or "") for k in ("priceFeedProvider", "priceFeedSymbol")).strip(),
                "rule": expected, "official": paid_side, "ratios": ratios or {},
@@ -283,9 +283,9 @@ def audit(api, wallet: str, since: float, now: float | None = None, rest=None,
             try:
                 meta = asset_info(asset)
                 if not meta.relative:
-                    row["spot_start"] = rest.strike_for_round(meta.symbol, int(start))
-                    row["spot_end"] = rest.final_for_round(meta.symbol, int(end))
-                    row["spot_rule"] = rule_side(row["spot_start"], row["spot_end"])
+                    row["spot_start"] = rest.strike_for_round(meta.symbol, int(start), length)
+                    row["spot_end"] = rest.final_for_round(meta.symbol, int(end), length)
+                    row["spot_rule"] = rule_side(row["spot_start"], row["spot_end"], length)
             except Exception:  # noqa: BLE001 - harga spot hanya pembanding
                 pass
         row["stale"] = stale_official(start_price, end_price, row["spot_start"], row["spot_end"])

@@ -9,6 +9,21 @@ ROUND_SECONDS = 300
 # Durasi market yang didukung (ronde sejajar jam UTC: 5m di :00/:05/..., 15m di :00/:15/..., 1h tiap jam).
 DURATIONS = {"5m": 300, "15m": 900, "1h": 3600}
 DURATION_LABEL = {"5m": "5 Menit", "15m": "15 Menit", "1h": "1 Jam"}
+CANDLE_SECONDS = 3600
+
+
+def is_candle(seconds: int) -> bool:
+    """Market 1 jam memakai CANDLE 1 jam Binance: target = harga buka, hasil = harga tutup, dan harga sama = NAIK
+    (tidak ada seri). Market 5m/15m: harga tengah order book, harga sama = SERI. Dicek ke hasil resmi 654 ronde
+    1 jam (BTC, ETH, BNB; 15-25 Des 2026): semuanya cocok, termasuk 4 ronde BNB yang harga buka = tutup."""
+    return int(seconds) >= CANDLE_SECONDS
+
+
+def round_result(strike: float, final: float, seconds: int = ROUND_SECONDS) -> str:
+    """Hasil ronde menurut aturan market: "NAIK", "TURUN", atau "SERI" (kedua sisi dibayar separuh)."""
+    if final == strike:
+        return "NAIK" if is_candle(seconds) else "SERI"
+    return "NAIK" if final > strike else "TURUN"
 
 
 def tf_of(seconds: int) -> str:

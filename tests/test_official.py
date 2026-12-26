@@ -5,7 +5,7 @@ import pytest
 
 from btc5m_bot.autotrade import AutoTradeError, payout_ratios, position_ratio
 from btc5m_bot.ledger import DRAW, LOSS, WIN, Ledger
-from btc5m_bot.official import GIVE_UP_AFTER, OfficialChecker
+from btc5m_bot.official import GIVE_UP_AFTER, OfficialChecker, rule_side
 
 ROUND = 1796190300
 
@@ -43,6 +43,12 @@ def test_position_ratio_fallback():
     assert position_ratio({"shares": str(22 * 10**18), "claimAmount": str(11 * 10**18)}) == pytest.approx(0.5)
     assert position_ratio({"shares": "10", "claimAmount": "0", "isWinner": False}) == 0.0
     assert position_ratio({"shares": "10", "claimAmount": "0", "isWinner": True}) is None   # belum terbaca
+
+
+def test_rule_side_knows_the_hour_market():
+    assert rule_side(464.3, 464.3) == rule_side(464.3, 464.3, 900) == "SERI"
+    assert rule_side(464.3, 464.3, 3600) == "NAIK"                          # candle 1 jam: harga sama = NAIK
+    assert rule_side(464.3, 464.2, 3600) == "TURUN" and rule_side(464.3, None, 3600) is None
 
 
 # ------------------------------------------------------------------ ledger
@@ -230,10 +236,10 @@ class StubRest:
     def __init__(self, prices):
         self.prices = prices
 
-    def strike_for_round(self, symbol, start):
+    def strike_for_round(self, symbol, start, length=300):
         return self.prices.get(start)
 
-    def final_for_round(self, symbol, end):
+    def final_for_round(self, symbol, end, length=300):
         return self.prices.get(end)
 
 

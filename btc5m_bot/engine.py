@@ -31,7 +31,7 @@ except Exception:  # pragma: no cover
     AutoTrader = None  # type: ignore[assignment,misc]
 from .model import MinuteVol, PriceHistory, VolEstimator, calibrated_sigma, expected_move_usd, prob_up
 from .notify import Notifier
-from .rounds import round_bounds, tf_label, tf_of
+from .rounds import is_candle, round_bounds, round_result, tf_label, tf_of
 from .routine import (BRAKE_WINDOW, TIE, RoutineBook, brake, is_routine, market_key, rule_source, tally,
                       trial_marks)
 from .strategy import NAIK, TEMBAK, TURUN, Decision, decide, fmt_prob
@@ -61,6 +61,10 @@ class RoundState:
     plan_filled: float = 0.0
     basis_recorded: bool = False
     relative: bool = False          # aset saham/komoditas: harga token dibandingkan relatif
+    candle: bool = False            # market 1 jam: target = harga buka candle Binance, harga sama = NAIK
+    # Market 1 jam dinilai dari harga transaksi dan NAIK menang bila sama; bot memantau harga TENGAH order book, jadi
+    # batas untuk modelnya setengah langkah harga di bawah target (BNB: 5 sen).
+    half_tick: float = 0.0
     small_done: bool = False        # tembakan kecil sudah dikirim di ronde ini
     hedge_done: bool = False        # balik arah (beli sisi lawan) sudah dikirim di ronde ini
     small_side: str | None = None
@@ -78,7 +82,7 @@ class RoundState:
     @property
     def strike(self) -> float | None:
         """Target dipakai: manual > resmi API > order book live > perkiraan dari transaksi (REST)."""
-        for value in (self.strike_manual, self.strike_api, self.strike_ws, self.strike_rest):
+        for value in (self.strike_manual, self.strike_api, self.proxy_start):
             if value is not None:
                 return value
         return None
@@ -90,8 +94,10 @@ class RoundState:
 
     @property
     def proxy_start(self) -> float | None:
-        """Harga sumber live (Binance spot) saat ronde mulai."""
-        return self.strike_ws if self.strike_ws is not None else self.strike_rest
+        """Harga sumber live (Binance spot) saat ronde mulai. Market 1 jam: harga buka candle lebih tepat daripada
+        harga tengah order book."""
+        first, second = (self.strike_rest, self.strike_ws) if self.candle else (self.strike_ws, self.strike_rest)
+        return first if first is not None else second
 
     @property
     def ratio(self) -> float | None:
@@ -106,6 +112,8 @@ class RoundState:
             return "manual"
         if self.strike_api is not None:
             return "resmi API Binance"
+        if self.candle and self.strike_rest is not None:
+            return "candle 1 jam Binance"
         if self.strike_rest is not None and self.strike_ws is not None:
             return "order book + cek transaksi"
         if self.strike_ws is not None:
@@ -123,7 +131,7 @@ class RoundState:
             # Target resmi dari platform (Chainlink). Chainlink bisa selisih beberapa dolar dari
             # Binance saat harga bergerak cepat; hanya selisih janggal (> 0,05% harga, mis. salah
             # market; BTC ±$50) yang dianggap "beda".
-            ours = self.strike_ws if self.strike_ws is not None else self.strike_rest
+            ours = self.proxy_start
             limit = abs(self.strike_api) * 0.0005
             return "beda" if ours is not None and abs(ours - self.strike_api) > limit else "resmi"
         if self.strike_rest is not None and self.strike_ws is not None:
@@ -354,18 +362,22 @@ class BotEngine:
         current, _ = round_bounds(now_s, length)
         starts = [current - length * k for k in range(count, 0, -1)]
         try:
-            prices = self.rest.boundary_prices(self.cfg.symbol, starts + [current])
+            if is_candle(length):
+                candles = self.rest.candles_1h(self.cfg.symbol, starts[0], count)
+            else:
+                prices = self.rest.boundary_prices(self.cfg.symbol, starts + [current])
+                candles = {s: (prices.get(s), prices.get(s + length)) for s in starts}
         except BinanceError:
             return
         for s in starts:
-            strike, final = prices.get(s), prices.get(s + length)
+            strike, final = candles.get(s, (None, None))
             if strike is None or final is None:
                 continue
             row = self._journal_signals.get(s)
             self.history.append(self._history_row(s, strike, final, row))
 
     def _history_row(self, start: int, strike: float, final: float, signal_row: dict | None) -> dict:
-        outcome = NAIK if final > strike else TURUN if final < strike else "SERI"
+        outcome = round_result(strike, final, self.cfg.round_seconds)
         row = {"start": start, "end": start + self.cfg.round_seconds, "strike": strike,
                "final": final, "outcome": outcome, "signal": None}
         if signal_row:
@@ -389,8 +401,8 @@ class BotEngine:
         for start in starts:
             row = next((h for h in self.history if h["start"] == start), None)
             try:
-                strike = row["strike"] if row else self.rest.strike_for_round(self.cfg.symbol, start)
-                final = row["final"] if row else self.rest.final_for_round(self.cfg.symbol, start + length)
+                strike = row["strike"] if row else self.rest.strike_for_round(self.cfg.symbol, start, length)
+                final = row["final"] if row else self.rest.final_for_round(self.cfg.symbol, start + length, length)
             except BinanceError:
                 continue
             if strike is not None and final is not None:
@@ -687,7 +699,7 @@ class BotEngine:
             return ""
         if rs.strike_api is None or rs.strike_check != "beda":
             return ""
-        ours = rs.strike_ws if rs.strike_ws is not None else rs.strike_rest
+        ours = rs.proxy_start
         diff = rs.strike_api - ours if ours is not None else 0.0
         return (f"target resmi {rs.strike_api:,.2f} beda {diff:+,.2f} dari harga Binance saat ronde mulai "
                 "(data harga resmi macet/janggal? risiko diselesaikan Seri): tidak menembak")
@@ -1197,9 +1209,11 @@ class BotEngine:
         self._braked = bool(note)
 
     def _coin_bets(self, end: int, real: bool) -> list[dict]:
-        """Taruhan koin ini (semua durasi) yang selesai di ``end``: harga akhirnya sama, jadi cukup satu."""
+        """Taruhan koin ini (semua durasi) yang selesai di ``end``: harga akhirnya sama, jadi cukup satu. Market 1 jam
+        membeli lebih awal; pembeliannya tidak menutup jatah 5m/15m, yang celahnya lebih terbukti."""
         ledgers = [self.ledger] if real else [e.sim_ledger for e in self.peers if e.asset == self.asset]
-        return [b for ledger in ledgers for b in ledger.bets_ending_at(end) if b.get("aset", "BTC") == self.asset]
+        return [b for ledger in ledgers for b in ledger.bets_ending_at(end) if b.get("aset", "BTC") == self.asset
+                and (is_candle(self.cfg.round_seconds) or not is_candle(int(b.get("durasi") or 300)))]
 
     def _routine_shoot(self, rs: RoundState, view: EdgeView, verdict, ask: float, app: float, q: float,
                        left: float, mode: str, ledger: Ledger, status: dict, checks: list, raw_book) -> None:
@@ -1698,7 +1712,7 @@ class BotEngine:
             self.emit("strike", "Koreksi manual dihapus; target kembali memakai data Binance.",
                       strike=rs.strike)
         else:
-            ref = rs.strike_ws if rs.strike_ws is not None else rs.strike_rest
+            ref = rs.proxy_start
             note = f" (Binance: {ref:,.2f}, selisih {value - ref:+,.2f})" if ref is not None else ""
             self.emit("strike", f"Target diganti manual menjadi {value:,.2f}{note}.", strike=value)
 
@@ -1755,7 +1769,8 @@ class BotEngine:
             if self.current is None or self.current.start != start:
                 if self.current is not None:
                     self.pending.append(self.current)
-                self.current = RoundState(start, end, relative=self.relative)
+                self.current = RoundState(start, end, relative=self.relative,
+                                          candle=is_candle(cfg.round_seconds) and not self.relative)
                 self.series = [p for p in self.series if p[0] > start]
                 self.stats["rounds"] += 1
                 self.emit("round", "Ronde baru dimulai.", start=start, end=end)
@@ -1780,8 +1795,9 @@ class BotEngine:
         guard = None
         if strike is not None and self.vol.ready:
             used = calibrated_sigma(sigma, self.usual_vol.sigma(), left) if self.usual_vol is not None else sigma
-            p_up = prob_up(price, strike, left, used, cfg.df)
-            distance = abs(math.log(price / strike))
+            target = strike - rs.half_tick
+            p_up = prob_up(price, target, left, used, cfg.df)
+            distance = abs(math.log(price / target))
             biggest = None
             if left <= max(60.0, cfg.window_start + 5):
                 biggest = self.hist.max_move(left, cfg.guard_lookback)
@@ -1799,7 +1815,7 @@ class BotEngine:
             p_side = p_up if side == NAIK else 1.0 - p_up
             buffer = self.basis_buffer(price)
             worst_price = price - buffer if side == NAIK else price + buffer
-            p_stress_up = prob_up(max(worst_price, 1e-9), strike, left, used * self.edge.stress, cfg.df)
+            p_stress_up = prob_up(max(worst_price, 1e-9), target, left, used * self.edge.stress, cfg.df)
             p_stress = p_stress_up if side == NAIK else 1.0 - p_stress_up
             change = self.hist.change(5)
             z = 0.0
@@ -1846,10 +1862,14 @@ class BotEngine:
     def _resolve_strike(self, rs: RoundState, now: float) -> None:
         if rs.strike_ws is None and now >= rs.start:
             rs.strike_ws = self.feed.price_before(rs.start * 1000)
-        if rs.strike_rest is None and now >= rs.start + 1.2 and now - rs.last_strike_try >= 1.0:
+        # Harga buka candle baru pasti sesudah transaksi pertama jam itu.
+        if rs.strike_rest is None and now >= rs.start + (5.0 if rs.candle else 1.2) \
+                and now - rs.last_strike_try >= 1.0:
             rs.last_strike_try = now
             try:
-                rs.strike_rest = self.rest.strike_for_round(self.cfg.symbol, rs.start)
+                if rs.candle:
+                    rs.half_tick = self.rest.tick(self.cfg.symbol) / 2
+                rs.strike_rest = self.rest.strike_for_round(self.cfg.symbol, rs.start, self.cfg.round_seconds)
             except BinanceError as exc:
                 self.emit("warning", f"Gagal ambil harga target dari REST: {exc}")
         if rs.strike_api is not None and rs.strike_ws is not None and not rs.basis_recorded:
@@ -1887,7 +1907,7 @@ class BotEngine:
     def _strike_diff_text(rs: RoundState) -> str:
         parts = []
         for label, value in (("resmi API", rs.strike_api), ("order book Binance", rs.strike_ws),
-                             ("perkiraan dari transaksi", rs.strike_rest)):
+                             ("candle 1 jam Binance" if rs.candle else "perkiraan dari transaksi", rs.strike_rest)):
             if value is not None:
                 parts.append(f"{label} {value:,.2f}")
         return f"Sumber target berbeda ({'; '.join(parts)}). Bot memakai: {rs.strike_source}."
@@ -1928,7 +1948,7 @@ class BotEngine:
 
     def _settle_pending(self, now: float) -> None:
         for rs in list(self.pending):
-            if now < rs.end + 2.0 or now - rs.last_settle_try < 1.0:
+            if now < rs.end + (5.0 if rs.candle else 2.0) or now - rs.last_settle_try < 1.0:
                 continue
             rs.last_settle_try = now
             final = None
@@ -1936,14 +1956,16 @@ class BotEngine:
                 self.pending.remove(rs)
                 self._settle(rs, rs.final_api)
                 continue
-            if self.trader is not None and rs.start in self.trader.markets and now < rs.end + 90:
-                continue  # tunggu harga akhir resmi dari API (diambil di thread auto-tembak)
+            # Tunggu harga akhir resmi dari API (diambil di thread auto-tembak). Market 1 jam tidak menunggu: resminya
+            # baru keluar 11 menit - 2 jam kemudian, padahal sama dengan harga tutup candle.
+            if self.trader is not None and rs.start in self.trader.markets and now < rs.end + 90 and not rs.candle:
+                continue
             nxt = self.current
-            if nxt is not None and nxt.start == rs.end and nxt.strike_ws is not None:
+            if nxt is not None and nxt.start == rs.end and nxt.strike_ws is not None and not rs.candle:
                 final = nxt.strike_ws  # harga order book tepat saat ronde berakhir
             else:
                 try:
-                    final = self.rest.final_for_round(self.cfg.symbol, rs.end)
+                    final = self.rest.final_for_round(self.cfg.symbol, rs.end, self.cfg.round_seconds)
                 except BinanceError as exc:
                     self.emit("warning", f"Gagal ambil harga akhir: {exc}")
             if final is not None and rs.ratio is not None:
@@ -1964,7 +1986,7 @@ class BotEngine:
         signal_row = None
         result = None
         if rs.signal is not None:
-            outcome_ok = final > strike if rs.signal.side == NAIK else final < strike
+            outcome_ok = rs.signal.side == round_result(strike, final, self.cfg.round_seconds)
             result = "MENANG" if outcome_ok else "KALAH"
             self.stats["wins" if outcome_ok else "losses"] += 1
             signal_row = {
@@ -1986,7 +2008,7 @@ class BotEngine:
         self._settle_bets(rs.start, strike, final)
         # Saham/komoditas tanpa harga akhir resmi hanya perkiraan dari token: tidak dipakai belajar.
         sure = not (self.relative and rs.final_api is None)
-        winner = (NAIK if final > strike else TURUN if final < strike else TIE) if sure else None
+        winner = round_result(strike, final, self.cfg.round_seconds) if sure else None
         try:
             if self.learner is not None:
                 self.learner.settle(self.asset, self.cfg.round_seconds, rs.start, winner if winner != TIE else None,

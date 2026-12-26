@@ -4,8 +4,8 @@ Aturan belinya di ``edge.assess_routine``: harga app + biaya minimal 5 poin di b
 20-150% bila menang. Harga murah (di bawah 53 sen) kebanyakan muncul sesaat setelah arah berbalik di Binance, saat
 harga app belum menyusul; menebak SEBELUM arahnya berbalik terbukti rugi di uji. Dengan BOT_RUTIN_PELUANG=90 bot
 hanya membeli saat peluangnya minimal 90% (lebih sering menang, jauh lebih jarang membeli). Paling banyak satu
-pembelian per koin per waktu selesai (5m/15m/1h yang selesai bersamaan memakai harga akhir yang sama). Modul ini
-menghitung peluang itu, belajar dari hasilnya, dan menjaga:
+pembelian per koin per waktu selesai (5m/15m yang selesai bersamaan memakai harga akhir yang sama); market 1 jam
+punya jatah sendiri. Modul ini menghitung peluang itu, belajar dari hasilnya, dan menjaga:
 
   1. PELUANG GABUNGAN. Harga app adalah penebak terbaik, tetapi tidak di semua market sempurna. Di BNB 5m
      favorit menang lebih sering daripada harganya, dan model masih menambah informasi:
@@ -39,7 +39,7 @@ from dataclasses import dataclass, replace
 from .edge import EdgeSettings, EdgeView, assess_routine, with_fee
 from .learning import HALF_LIFE, expit, fit, logit
 from .ledger import DRAW, OPEN, WIN
-from .rounds import DURATIONS, tf_of
+from .rounds import DURATIONS, is_candle, tf_of
 
 # Catatan di folder data. Tidak dipakai lagi: rutin.csv (aturan sebelumnya) dan celah.csv (harga BNB-nya BID).
 FILE = "peluang.csv"
@@ -51,7 +51,8 @@ TIE = "SERI"                             # harga akhir = target: kedua sisi diba
 MARKS = (540.0, 360.0, 240.0, 180.0, 120.0, 60.0)      # sisa detik saat ronde dicatat untuk belajar
 MARK_LATE = 10.0                         # paling lambat segini setelahnya
 NOTE_WEIGHT = 0.6                        # catatan di ronde yang sama saling terkait: tidak dihitung penuh
-# Bobot awal (a, m, s) per market. Yang tidak disebut: harga app dianggap sudah pas.
+# Bobot awal (a, m, s) per market. Yang tidak disebut: harga app dianggap sudah pas. BNB 1h sepi; 203 rondenya
+# (15-25 Des) memberi m 0,41 ±0,44 dan s 1,65 ±0,26, jadi titik awalnya dibiarkan di sisi yang hati-hati.
 FAIR = (0.0, 0.0, 1.0)
 START = {"BNB": (0.0, 0.59, 1.12), "BNB 15m": (0.0, 0.45, 1.40), "BNB 1h": (0.0, 0.45, 1.20),
          "ETH": (0.0, 0.05, 1.05), "ETH 15m": (0.0, 0.20, 1.05), "ETH 1h": (0.0, 0.10, 1.0)}
@@ -398,14 +399,14 @@ def odds(t: dict) -> str:
 
 def trial_table(rows: list[Row], s: EdgeSettings) -> list[dict]:
     """Adu aturan: hasil bila tiap aturan membeli ``routine_stake`` di saat pertama lolos, satu kali per koin per
-    waktu selesai (sama seperti bot). ``rows`` urut waktu."""
+    waktu selesai, market 1 jam terpisah (sama seperti bot). ``rows`` urut waktu."""
     out, stake = [], s.routine_stake
     for at, name in trial_names(s).items():
         hits: dict[tuple, Row] = {}
         for r in rows:
             if at in r.passed:
                 coin, seconds = split_key(r.market)
-                hits.setdefault((coin, r.start + seconds), r)
+                hits.setdefault((coin, r.start + seconds, is_candle(seconds)), r)
         costs = [(with_fee(r.ask), r.won) for r in hits.values()]
         out.append({"at": at, "name": name, "rounds": len(costs),
                     "rate": sum(won for _, won in costs) / len(costs) if costs else None,
@@ -450,6 +451,15 @@ def learn_text(state: dict) -> list[str]:
             f"koreksi dari {state['bought']} pembelian: {state['correction']:+.1f} poin"]
 
 
+def _short(labels: list[str]) -> str:
+    """["BNB 5m", "BNB 15m", "BTC 5m"] -> "BNB 5m+15m, BTC 5m" (cukup untuk layar HP)."""
+    coins: dict[str, list[str]] = {}
+    for label in labels:
+        coin, _, tf = label.partition(" ")
+        coins.setdefault(coin, []).append(tf)
+    return ", ".join(f"{coin} {'+'.join(tfs)}" for coin, tfs in coins.items())
+
+
 def format_routine(r: dict, when: str) -> str:
     """Laporan btc5m-rutin (lebar <= 44 kolom untuk HP)."""
     lines = ["🔁 MODE RUTIN · " + (f"{r['hours']:g} jam terakhir" if r["hours"] > 0 else "sejak awal"),
@@ -484,7 +494,7 @@ def format_routine(r: dict, when: str) -> str:
     for state in r["learn"]:
         lines += ["", f"🧠 Belajar {state['market']}:", *("  " + part for part in learn_text(state))]
     if any(t["rounds"] for t in r["trials"]):
-        lines += ["", f"Adu aturan {'+'.join(r['show'])} (tanpa uang, ${r['stake']:g}):",
+        lines += ["", f"Adu aturan {_short(r['show'])} (tanpa uang, ${r['stake']:g}):",
                   "  aturan         beli menang impas    hasil"]
         for t in r["trials"]:
             won, price = (f"{v:.0%}" if v is not None else "–" for v in (t["rate"], t["price"]))

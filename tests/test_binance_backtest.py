@@ -50,6 +50,10 @@ class FakeSession:
                     rows.append({"a": s, "T": t, "p": f"{60000 + s % 1000}.00", "q": "0.1", "m": s % 2 == 0})
             return FakeResponse(200, rows)
         start = params["startTime"] // 1000
+        if params["interval"] == "1h":                 # candle berikutnya setelah startTime, seperti Binance
+            first = -(-start // 3600) * 3600
+            return FakeResponse(200, [[s * 1000, "464.30", "470", "460", f"{464 + s % 7200 / 3600}0", "0", s * 1000 + 3599999]
+                                      for s in range(first, first + 3600 * params["limit"], 3600) if s < 36_000])
         end = (params["endTime"] + 1) // 1000
         rows = []
         for s in range(start, min(end, start + params["limit"])):
@@ -87,6 +91,17 @@ def test_klines_pagination_and_strike_definition():
     # detik 1899 ganjil, 1999 ganjil... pakai batas 2001: transaksi terakhir detik 2000 (genap, jual = BID)
     assert rest.price_at_boundary("BTCUSDT", 2001) == pytest.approx(60000.00)
     assert rest.book_ticker("BTCUSDT") == (60123.44, 60123.45)
+
+
+def test_hour_market_reads_the_candle():
+    """Market 1 jam: target = harga buka candle, hasil = harga tutup; bukan harga tengah order book."""
+    rest = BinanceRest(bases=["https://good"], session=FakeSession(tick="0.10000000"))
+    assert rest.candles_1h("BNBUSDT", 3600, 2) == {3600: (464.3, 465.0), 7200: (464.3, 464.0)}
+    assert rest.strike_for_round("BNBUSDT", 7200, 3600) == 464.3
+    assert rest.final_for_round("BNBUSDT", 7200, 3600) == 465.0            # candle 01:00-02:00 -> tutup jam 02:00
+    assert rest.strike_for_round("BNBUSDT", 36_000, 3600) is None          # jamnya belum mulai
+    assert rest.strike_for_round("BNBUSDT", 7201, 3600) is None            # candle lain tidak pernah dipakai
+    assert rest.strike_for_round("BNBUSDT", 7200, 900) == rest.price_at_boundary("BNBUSDT", 7200) != 464.3
 
 
 def test_mid_price_matches_the_app():
