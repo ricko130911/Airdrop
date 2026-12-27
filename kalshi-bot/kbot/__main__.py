@@ -20,11 +20,12 @@ HELP = """Perintah:
   python -m kbot kunci    pasang API key Kalshi
   python -m kbot asli     uji uang asli kecil, dengan batas rugi
   python -m kbot asli langsung   sama, tanpa menunggu simulasi
+  python -m kbot asli yakin      satu pasar per ronde, arah hampir pasti
   python -m kbot simulasi berhenti memakai uang asli
   python -m kbot web      alamat website
   python -m kbot latih    uji otak bot di riwayat terbaru"""
 
-WORDS = {"asli": ("langsung",), "simulasi": (), "saldo": ("web", "tutup")}
+WORDS = {"asli": ("langsung", "yakin"), "simulasi": (), "saldo": ("web", "tutup")}
 
 
 def setup_log(cfg):
@@ -106,7 +107,7 @@ def main():
             raise SystemExit(f"✗ kbot {cmd} tidak mengenal: {' '.join(more)}")
         from . import asli, saldo
         if cmd == "asli":
-            asli.main(cfg, now=bool(more))
+            asli.main(cfg, now=bool(more), sure=more == ["yakin"])
         elif cmd == "simulasi":
             asli.stop(cfg)
         else:

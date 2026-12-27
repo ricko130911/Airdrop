@@ -28,6 +28,7 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | `kbot cek` | tes koneksi, API key, saldo, WebSocket |
 | `kbot asli` | uji uang asli kecil, dengan batas rugi |
 | `kbot asli langsung` | sama, tapi mulai membeli tanpa menunggu simulasi |
+| `kbot asli yakin` | satu pasar per ronde, hanya arah yang hampir pasti, modal sampai $10 |
 | `kbot simulasi` | berhenti memakai uang asli |
 | `kbot log` | log berjalan |
 | `kbot henti` / `mulai` / `ulang` | kontrol bot |
@@ -194,7 +195,8 @@ kalau harganya sudah naik, order dianggap tidak terisi. Tiap posisi maksimal 2%
 saldo, jadi dengan $100 sekitar $2 per pasar.
 
 Selama uang asli menyala, jumlahnya disamakan: tiap pembelian asli ditiru persis
-(jumlah dan harganya), dan di uji kecil simulasi selalu membeli 1 kontrak.
+(jumlah dan harganya), dan simulasi memakai modal yang sama: 1 kontrak di uji
+kecil, atau modal pilihan Anda di mode yakin.
 
 ## Uang asli
 
@@ -246,6 +248,50 @@ Jadi anggap batas rugi itu biaya percobaan. Yang dibuktikan uji ini adalah hal
 yang tidak bisa dilihat dari simulasi: apakah order asli benar-benar terisi di
 harga itu.
 
+### Mode yakin: `kbot asli yakin`
+
+Satu pasar kripto saja per ronde 15 menit, dengan modal pilihan Anda (bawaannya
+$10). Bot membeli begitu ada koin yang memenuhi semuanya:
+
+- bot yakin **95% ke atas**,
+- harganya **90 sampai 95 sen**, dan
+- setelah biaya, harganya tidak lebih mahal daripada peluang menurut bot.
+
+Mode ini langsung menyala tanpa menunggu simulasi, menggantikan uji 1 kontrak.
+Perintahnya menanyakan modal dan batas rugi total, lalu menunggu kata SETUJU.
+Kembali ke 1 kontrak dengan `kbot asli langsung`, atau berhenti dengan
+`kbot simulasi`.
+
+Hasilnya di data 46 hari (9 koin, modal $10, biaya Kalshi sudah dipotong, order
+dianggap selalu terisi, harga acuan dari Binance per menit):
+
+| | |
+|---|---|
+| Pembelian | 985, atau 21 per hari (54 per hari di 10 hari terakhir) |
+| Salah | 40, yaitu 1 dari 25 |
+| Sekali benar / sekali salah | +$0,50 / -$9,51 |
+| Hasil total | +$90 (t = 1,4) |
+| Titik terendah di tengah jalan | -$34 |
+
+**Untungnya belum terbukti**, dan sekali salah menghapus sekitar 19 kemenangan.
+Karena itu modalnya jangan terlalu besar dibanding batas ruginya. Kalau mode ini
+dimulai di 40 hari yang berbeda di data itu lalu dibiarkan jalan, batas ruginya
+habis 21 kali dengan modal $10 dan batas $29, tapi hanya 2 kali dengan modal $5
+dan batas $20.
+
+Peluang setelah 7 hari menurut 10 hari terakhir uji setia, kalau bot sebagus uji
+itu / kalau sebenarnya impas:
+
+| Modal | Batas rugi | Sedang untung | Batas rugi sudah habis |
+|---|---|---|---|
+| $10 | $10 | 33% / 18% | 67% / 82% |
+| $10 | $29 | 66% / 42% | 29% / 51% |
+| $5 | $20 | 73% / 48% | 18% / 37% |
+| $2 | $10 | 76% / 50% | 12% / 29% |
+
+Harga sampai 97 sen juga dicoba. Untung sekali benar tinggal $0,39, dan di uji
+setia hasilnya tidak lebih baik, jadi tidak dipakai.
+
 ### Penuh: `MODE=live`
 
 Isi `MODE=live` dan `TRIAL_USD=0` di `.env`, lalu `kbot ulang` dan `kbot cek`.
@@ -258,8 +304,9 @@ ulang tiap 00:00 WIB).
 
 ## Belum teruji
 
-- Pembelian uang asli yang terisi: baru diuji dengan akun tiruan. Order uji 1 sen
-  sudah diterima Kalshi yang sebenarnya dalam 23 milidetik (27 Des 2026).
+- Mode yakin dengan uang asli: order di atas 1 kontrak baru diuji dengan akun
+  tiruan. Empat order asli pertama (1 kontrak, 27 Des 2026) semuanya terisi dan
+  cocok dengan catatan Kalshi.
 - Komoditas, indeks, forex: baru diuji dengan data tiruan, karena bursanya
   tutup saat bot dibuat (akhir pekan).
 

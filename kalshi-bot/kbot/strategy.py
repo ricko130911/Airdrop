@@ -6,6 +6,11 @@ from .kalshi import fee, price_for
 from .model import logit, sigmoid
 
 
+# Mode yakin (`kbot asli yakin`): satu pasar per ronde, hanya arah yang hampir
+# pasti. Harga 90-95 sen: modal $10 menang sekitar $0,50-$1.
+SURE = {"min_sure": 0.95, "min_edge": 0.0, "min_price": 0.90}
+
+
 @dataclass
 class Signal:
     side: str        # yes | no
@@ -55,23 +60,26 @@ def options(book, p_up, sd, cfg, rate):
     return out
 
 
-def decide(book, p_up, sd, cfg, rate, bankroll, one=False):
+def decide(book, p_up, sd, cfg, rate, bankroll, stake=None):
     """Sisi, harga, dan jumlah yang layak dibeli; None kalau tidak ada.
 
-    one: tepat satu kontrak, berapa pun saldonya (uji uang asli).
+    stake: modal tetap, minimal satu kontrak, berapa pun saldonya (uji uang
+    asli). None = ukuran menurut Kelly dan saldo.
     """
     if book.mid is None or book.spread > cfg.max_spread:
         return None
     best = None
     for side, p, unit, levels in options(book, p_up, sd, cfg, rate):
         edge = p - unit
-        if edge < cfg.min_edge or unit >= 1:
+        if edge < cfg.min_edge or p < cfg.min_sure or unit >= 1:
             continue
         cap = min(bankroll * cfg.max_trade_pct, cfg.max_trade_usd)
-        stake = min(bankroll * cfg.kelly * edge / (1 - unit), cap)
-        if one or stake < unit <= cap:
-            stake = unit  # saldo kecil: minimal satu kontrak
-        n, _, limit = walk(levels, p, cfg, rate, stake)
+        size = min(bankroll * cfg.kelly * edge / (1 - unit), cap)
+        if stake is not None:
+            size = max(stake, unit)
+        elif size < unit <= cap:
+            size = unit  # saldo kecil: minimal satu kontrak
+        n, _, limit = walk(levels, p, cfg, rate, size)
         n = int(n + 1e-9)
         if n < 1:
             continue

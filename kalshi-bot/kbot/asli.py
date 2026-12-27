@@ -1,6 +1,7 @@
-"""kbot asli [langsung]: uji uang asli kecil dengan batas rugi.
+"""kbot asli [langsung|yakin]: uji uang asli kecil dengan batas rugi.
 
-kbot simulasi: kembali. langsung: tanpa menunggu simulasi.
+langsung: tanpa menunggu simulasi. yakin: satu pasar per ronde, hanya arah yang
+hampir pasti, modal lebih besar. kbot simulasi: kembali.
 
 Uji ini hanya menyala lewat perintah ini, setelah pengguna mengetik SETUJU.
 """
@@ -16,6 +17,28 @@ from .kunci import can_buy, explain, insist, restart, settings
 from .store import Store
 
 FUND = "kalshi.com/account/exchange-indexes"
+SMALL = """UJI UANG ASLI
+Bot membeli sungguhan, tapi kecil:
+• 1 kontrak per pasar, di bawah $1
+• hanya pasar kripto
+• berhenti sendiri di batas rugi
+Untungnya BELUM terbukti. Pakai hanya
+uang yang siap hilang.
+"""
+BIG = f"""UJI UANG ASLI: MODE YAKIN
+• satu pasar kripto per ronde
+• hanya kalau bot yakin {st.SURE["min_sure"]:.0%} ke atas
+  dan harganya {100 * st.SURE["min_price"]:.0f} sen atau lebih
+• benar: untung 5 sampai 10% dari modal
+• salah: hampir seluruh modal hilang
+• berhenti sendiri di batas rugi
+Di data 46 hari, 1 dari 25 salah, dan
+satu yang salah menghapus 19 kemenangan.
+Untungnya BELUM terbukti. Pakai hanya
+uang yang siap hilang.
+Saran: modal $5 dengan batas rugi $20,
+supaya beberapa kali salah belum habis.
+"""
 
 
 def practice(cfg):
@@ -64,32 +87,24 @@ def knock(api, m):
           "  akan mengirim 1 order per pasar.")
 
 
-def ask_limit(cash, last=0):
-    """Batas rugi pilihan pengguna, dari $1 sampai seluruh saldonya."""
-    top = math.floor(cash)
-    usual = min(last or 5, top)
+def ask(what, low, top, usual):
+    """Jumlah dolar pilihan pengguna, dari low sampai top."""
     for _ in range(3):
-        text = input(f"\nBatas rugi total dalam dolar, 1-{top}\n"
+        text = input(f"\n{what} dalam dolar, {low:g}-{top:g}\n"
                      f"(Enter = {usual:g}): ").strip().lstrip("$")
         try:
             usd = float(text.replace(",", ".")) if text else float(usual)
         except ValueError:
             usd = 0
-        if 1 <= usd <= top:
+        if low <= usd <= top:
             return usd
-        print(f"✗ Isi angka 1 sampai {top}")
+        print(f"✗ Isi angka {low:g} sampai {top:g}")
     raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
 
 
-def main(cfg, env=config.BASE / ".env", now=False):
-    least = cfg.gate_trades
-    print("UJI UANG ASLI\n"
-          "Bot membeli sungguhan, tapi kecil:\n"
-          "• 1 kontrak per pasar, di bawah $1\n"
-          "• hanya pasar kripto\n"
-          "• berhenti sendiri di batas rugi\n"
-          "Untungnya BELUM terbukti. Pakai hanya\n"
-          "uang yang siap hilang.\n", flush=True)
+def main(cfg, env=config.BASE / ".env", now=False, sure=False):
+    now, least = now or sure, cfg.gate_trades
+    print(BIG if sure else SMALL, flush=True)
     api = Kalshi(cfg.key_id, cfg.key_path)
     if not api.key:
         raise SystemExit(f"✗ {api.key_error}.\n  Pasang dulu: kbot kunci")
@@ -111,18 +126,26 @@ def main(cfg, env=config.BASE / ".env", now=False):
         raise SystemExit(f"✗ Kurang dari $1. Pindahkan saldo di\n  {FUND}")
     done = practice(cfg)
     n = len(done)
-    print(f"Simulasi kripto: {n} transaksi selesai"
-          + (f",\n  rata-rata {100 * sum(v for _, v in done) / n:+.2f} sen "
-             f"per kontrak (t = {st.strength(done):.1f})" if n else ""))
+    if not sure:  # simulasi cara biasa tidak berkata apa-apa tentang mode yakin
+        print(f"Simulasi kripto: {n} transaksi selesai"
+              + (f",\n  rata-rata {100 * sum(v for _, v in done) / n:+.2f} "
+                 f"sen per kontrak (t = {st.strength(done):.1f})" if n else ""))
     print("Mulai LANGSUNG: tanpa menunggu simulasi,\n"
           "dan tidak jeda walau simulasinya rugi.\n"
           "Satu-satunya rem adalah batas rugi." if now else
           f"Uang asli baru dipakai setelah {least}\n"
           "transaksi simulasi, dan hanya selama\n"
           f"{least} yang terakhir tidak rugi.", flush=True)
+    top, bet, ends = math.floor(cash), 0, ""
     try:
-        usd = ask_limit(cash, cfg.trial_usd)
-        word = input(f"\nRugi paling banyak ${usd:.2f}.\n"
+        if sure:
+            most = min(top, cfg.max_trade_usd)
+            bet = ask("Modal per ronde", 1, most, most)
+        usd = ask("Batas rugi total", max(1, bet), top,
+                  max(bet, min(cfg.trial_usd or 5, top)))
+        if sure:  # sekali salah hilang sekitar 95% modal: jumlahnya dibulatkan
+            ends = f":\n{max(1, round(usd / bet / .95))} kali salah, lalu berhenti"
+        word = input(f"\nRugi paling banyak ${usd:.2f}{ends}.\n"
                      "Ketik SETUJU, atau Enter untuk batal: ")
     except (KeyboardInterrupt, EOFError):
         word = ""
@@ -139,12 +162,15 @@ def main(cfg, env=config.BASE / ".env", now=False):
         raise SystemExit(f"✗ Kalshi tidak menjawab\n  ({type(e).__name__})\n"
                          "Tidak ada yang diubah. Coba lagi.")
     settings(env, MODE="live", TRIAL_USD=f"{usd:g}",
-             TRIAL_FROM=int(time.time()), TRIAL_NOW=int(now))
+             TRIAL_FROM=int(time.time()), TRIAL_NOW=int(now),
+             TRIAL_BET=f"{bet:g}")
     restart()
     cfg.trial_now = int(now)
     state, why = st.trial_gate(done, cfg)
     print(f"✓ Uji uang asli menyala, batas rugi ${usd:.2f}\n  "
-          + ("Bot membeli mulai sekarang." if state == "aktif" else
+          + (f"Modal per ronde ${bet:.2f}. Bot membeli\n"
+             "  begitu arahnya hampir pasti." if sure else
+             "Bot membeli mulai sekarang." if state == "aktif" else
              f"Sekarang {why}.\n  Setelah itu mulai sendiri.\n"
              "  Tanpa menunggu: kbot asli langsung")
           + "\n\nLihat hasilnya: kbot status"
@@ -152,7 +178,7 @@ def main(cfg, env=config.BASE / ".env", now=False):
 
 
 def stop(cfg, env=config.BASE / ".env"):
-    settings(env, MODE="paper", TRIAL_USD=0, TRIAL_NOW=0)
+    settings(env, MODE="paper", TRIAL_USD=0, TRIAL_NOW=0, TRIAL_BET=0)
     restart()
     print("✓ Kembali ke simulasi. Bot tidak membeli\n"
           "  lagi. Yang sudah terbeli selesai sendiri\n"

@@ -30,6 +30,7 @@ class Config:
     max_spread: float = 0.03
     min_price: float = 0.05
     max_price: float = 0.95
+    min_sure: float = 0.0          # peluang menang minimum menurut bot
     min_left: int = 45             # detik sebelum tutup
     max_left: int = 840
     # Gerbang uang asli
@@ -39,6 +40,7 @@ class Config:
     trial_usd: float = 0.0         # rugi total paling banyak segini; 0 = mati
     trial_from: float = 0.0        # dihitung sejak detik ini
     trial_now: int = 0             # 1 = beli tanpa menunggu simulasi
+    trial_bet: float = 0.0         # >0 = mode yakin: modal per ronde
 
 
 def load(path=None):

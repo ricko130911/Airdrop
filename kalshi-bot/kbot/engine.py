@@ -14,6 +14,7 @@ import time
 import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from zoneinfo import ZoneInfo
 
 import requests
@@ -41,7 +42,10 @@ def day_start(now, tz):
 
 class Engine:
     def __init__(self, cfg, api=None, prices=None, store=None, seeds=None):
-        self.cfg = cfg
+        # Modal tetap selama uji uang asli: 0 = satu kontrak; None = tanpa uji.
+        self.stake = (cfg.trial_bet if cfg.mode == "live" and cfg.trial_usd > 0
+                      else None)
+        self.cfg = replace(cfg, **st.SURE) if self.stake else cfg
         self.api = api or Kalshi(cfg.key_id, cfg.key_path)
         self.prices = prices or Binance()
         self.db = store or Store(f"{cfg.data_dir}/kbot.db")
@@ -74,6 +78,7 @@ class Engine:
         self.notes = {}         # ticker -> isi catatan terakhir
         self.changed = set()    # kelompok yang otaknya belum disimpan
         self.traded = set()     # ticker yang sudah punya sinyal
+        self.used = set()       # ronde yang sudah dibeli sebelum bot menyala
         self.looked = {}        # ticker -> menit terakhir ditimbang untuk dibeli
         self.missed = {}        # ticker -> kapan order terakhir tak terisi
         self.guesses = 0        # tebakan yang dihitung sejak bot menyala
@@ -152,6 +157,8 @@ class Engine:
         self.traded = {r[0] for table in ("signals", "trades")
                        for r in self.db.q(f"SELECT ticker FROM {table} "
                                           "WHERE ts>?", time.time() - 7200)}
+        self.used = {r[0] for t in self.traded for r in self.db.q(
+            "SELECT close_ts FROM markets WHERE ticker=?", t)}
         self.waiting = self.db.pending(time.time() + 900)
         for r in self.db.q("SELECT * FROM trades WHERE pnl IS NULL AND "
                            "status IN ('sent','unsure')"):
@@ -170,8 +177,9 @@ class Engine:
         sim, now = self.db.get("sim") or {}, time.time()
         if sim.get("start") != self.cfg.paper_balance:
             sim.update(start=self.cfg.paper_balance, since=now)
-        if sim.get("rule") != RULE:
-            sim.update(rule=RULE, proof=now)
+        rule = f"{RULE} yakin" if self.stake else RULE
+        if sim.get("rule") != rule:
+            sim.update(rule=rule, proof=now)
         self.db.put("sim", sim)
         self.sim = sim
         self.purse, self.tries = Score(), self.db.get("tries", [0, 0])
@@ -479,15 +487,28 @@ class Engine:
         quick = now - at < 1 and (not a.fast or now - a.tick_at < 1)
         if quick and left % 60 > 55 and minute != self.looked.get(m.ticker) \
                 and self.cfg.min_left <= left <= self.cfg.max_left \
-                and m.ticker not in self.traded:
+                and m.ticker not in self.traded and not self.closed(m):
             self.looked[m.ticker] = minute
             self.maybe_trade(m, book, p, sd, now, info["rate"])
+
+    def closed(self, m):
+        """Mode yakin: satu pasar kripto per ronde. -> alasan tidak boleh"""
+        if not self.stake:
+            return None
+        if self.group(m.series) != "kripto":
+            return "kripto"
+        taken = m.close_ts in self.used or any(
+            x.close_ts == m.close_ts and (t in self.traded or t in self.checks)
+            for t, x in list(self.markets.items()))
+        return "ronde" if taken else None
 
     def reason(self, m, book, left, bets, now):
         """Kenapa bot masuk atau tidak saat ini (kode untuk website)."""
         c = self.cfg
         if m.ticker in self.traded:
             return "masuk"
+        if self.closed(m):
+            return self.closed(m)
         if now < self.missed.get(m.ticker, -9) + 3:
             return "lolos"
         if left > c.max_left:
@@ -498,6 +519,9 @@ class Engine:
             return "tipis"
         if book.spread > c.max_spread:
             return "lebar"
+        bets = {s: b for s, b in bets.items() if b[0] >= c.min_sure}
+        if not bets:
+            return "ragu"
         asks = {"yes": book.yes_asks, "no": book.no_asks}
         good = [price_for(asks[s], 1) for s, (w, unit) in bets.items()
                 if w - unit >= c.min_edge]
@@ -544,10 +568,10 @@ class Engine:
         if m.ticker in self.checks:
             return  # order asli sebelumnya di pasar ini belum dicocokkan
         # Bukti tetap dikumpulkan walau saldo simulasi hampir habis. Selama uji
-        # uang asli, simulasi membeli sejumlah yang sama: satu kontrak.
+        # uang asli, simulasi membeli dengan modal yang sama.
         real = self.cfg.mode == "live"
         s = st.decide(book, p, sd, self.cfg, rate, max(self.paper_cash(), 50.0),
-                      one=real and self.cfg.trial_usd > 0)
+                      self.stake)
         if not s:
             return
         ok, why = self.permit(m)
@@ -590,8 +614,7 @@ class Engine:
         cash = self.cash.get(i)
         if cash is None:
             cash = self.api.balance(i)
-        s = st.decide(book, p, sd, self.cfg, rate, cash,
-                      one=self.cfg.trial_usd > 0)
+        s = st.decide(book, p, sd, self.cfg, rate, cash, self.stake)
         if not s:
             log.warning("Saldo live kurang di shard %d ($%.2f)", i, cash)
             return None
@@ -849,6 +872,7 @@ class Engine:
                 state, why = "habis", "berhenti: batas rugi tercapai"
         n, win = self.db.tally("live", c.trial_from)
         return {"state": state, "why": why, "usd": c.trial_usd,
+                "bet": c.trial_bet, "sure": c.min_sure,
                 "left": min(left, c.trial_usd),  # saat untung tetap penuh
                 "total": self.db.total("live", c.trial_from), "n": n,
                 "win": win, **self.sent, "refused": self.refused}
@@ -870,7 +894,8 @@ class Engine:
                 "start": c.paper_balance, "brain": self.brain_at,
                 "rules": {k: getattr(c, k) for k in (
                     "min_edge", "max_spread", "min_price", "max_price",
-                    "min_left", "max_left", "gate_trades", "gate_t")},
+                    "min_left", "max_left", "min_sure", "gate_trades",
+                    "gate_t")},
                 "tested": len(diffs), "t": st.strength(diffs),
                 "trades": [dict(r) for r in q(
                     "SELECT ticker,ts,mode,side,count,price,pnl FROM trades "

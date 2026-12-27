@@ -79,6 +79,9 @@ const REASON = {
   tipis: () => ["Tidak masuk", "Salah satu sisi order book kosong, jadi harganya tidak bisa dipercaya."],
   lebar: r => ["Belum masuk", `Selisih harga beli dan jual terlalu lebar. Maksimal ${cent(r.max_spread)}.`],
   batas: r => ["Belum masuk", `Harganya di luar batas ${cent(r.min_price)} sampai ${cent(r.max_price)}.`],
+  ragu: r => ["Belum masuk", `Mode yakin menunggu sampai bot yakin ${pct(r.min_sure)} ke atas.`],
+  ronde: () => ["Tidak masuk", "Mode yakin hanya membeli satu pasar per ronde, dan ronde ini sudah terpakai."],
+  kripto: () => ["Tidak masuk", "Mode yakin hanya untuk pasar kripto."],
   target: () => ["Menunggu", "Kalshi belum mengumumkan harga target ronde ini."],
   data: () => ["Menunggu", "Data harga sedang diperbarui."],
 };
@@ -183,7 +186,8 @@ function trial(t, shown) {
   $("trial").hidden = !t; if (!t) return;
   $("trialS").hidden = shown;
   const sent = t.sent ? ` Order terkirim ${count(t.sent)}, terisi ${count(t.filled)}, cocok dengan catatan Kalshi ${count(t.same)} dari ${count(t.checked)}. Hasil ${usd(t.total)} dari ${count(t.n)} yang selesai.` : "";
-  set($("trialT"), `${t.why[0].toUpperCase() + t.why.slice(1)}. Satu kontrak per pasar kripto. Sisa batas rugi $${Math.max(0, t.left).toFixed(2)} dari $${t.usd.toFixed(2)}.${sent}`);
+  const how = t.bet ? `Mode yakin: satu pasar kripto per ronde, modal sekitar $${t.bet.toFixed(2)}, hanya kalau bot yakin ${pct(t.sure)} ke atas.` : "Satu kontrak per pasar kripto.";
+  set($("trialT"), `${t.why[0].toUpperCase() + t.why.slice(1)}. ${how} Sisa batas rugi $${Math.max(0, t.left).toFixed(2)} dari $${t.usd.toFixed(2)}.${sent}`);
   set($("trialE"), t.refused ? `Order terakhir ditolak Kalshi: ${t.refused}.` : "");
 }
 
