@@ -126,6 +126,7 @@ class Engine:
         for t, s in self.series.items():
             if not s["avg60"] or s["coin"].startswith("CRYPTO"):
                 continue
+            self.beats["utama"] = time.monotonic()  # Binance diam: bukan macet
             try:
                 closes = self.prices.closes(s["coin"])
             except NET as e:
@@ -208,6 +209,7 @@ class Engine:
             and self.group(r["ticker"].split("-")[0]) == g]
         size = Counter(r["close_ts"] for r in done)
         for r in done:
+            self.beats["utama"] = time.monotonic()
             notes = []
             for s in self.db.q("SELECT * FROM samples WHERE ticker=? "
                                "ORDER BY ts", r["ticker"]):

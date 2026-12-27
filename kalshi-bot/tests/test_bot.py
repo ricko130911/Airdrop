@@ -862,6 +862,26 @@ def test_every_part_reports_to_the_guard(make):
     assert len(runs) == 3 and all(runs)
 
 
+def test_slow_start_is_not_stuck(make, monkeypatch):
+    """Binance yang diam atau pelajaran yang panjang memperlambat awal. Kalau
+    itu dianggap macet, bot dinyalakan ulang terus dan tak pernah bekerja."""
+    monkeypatch.setitem(SER, "KXETH15M", ("ETH", True))
+    e, seen = make(only="BTC,ETH"), []
+    play(e)
+    e.api.result, e.api.status = "yes", "finalized"
+    play(e, T0 + 910, 3)
+    e.db.q("DELETE FROM kv WHERE k='brain:kripto'")
+
+    def silent(coin):
+        seen.append(e.beats.pop("utama", None))
+        raise requests.ConnectTimeout
+    e.prices.closes = silent
+    monkeypatch.setattr(Learner, "learn_end", lambda *a: seen.append(
+        e.beats.pop("utama", None)))
+    e.start()
+    assert len(seen) == 4 and all(seen)  # 2 pasar diulang, 2 koin ditanya
+
+
 @pytest.mark.parametrize("only,works", [("BTC", True), ("GOLD", False)])
 def test_a_blind_bot_counts_as_stuck(make, only, works):
     """Kripto buka terus, jadi tanpa satu tebakan pun pasti ada yang salah.
@@ -869,7 +889,7 @@ def test_a_blind_bot_counts_as_stuck(make, only, works):
     e = make(only=only)
     e.api.book = Book([], [])  # buku kosong: tak ada yang bisa ditebak
     play(e)
-    assert not e.beats
+    assert "tebakan kripto" not in e.beats
     e.api.book = Book([(0.50, 1000)], [(0.51, 1000)])
     play(e, T0 + 130)
-    assert e.guesses and list(e.beats) == ["tebakan kripto"] * works
+    assert e.guesses and ("tebakan kripto" in e.beats) == works
