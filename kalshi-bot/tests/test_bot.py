@@ -264,8 +264,9 @@ class FakeApi:
     def books(self, ts):
         return {t: self.book for t in ts}
 
-    def prints(self, t, since):
-        assert since == clock[0] - st.CALM
+    def prints(self, t, side, since):
+        assert side in ("yes", "no") and since == clock[0] - st.CALM
+        self.watched = side
         if isinstance(self.tape, Exception):
             raise self.tape
         return self.tape
@@ -302,7 +303,8 @@ class FakeApi:
             raise SystemExit
         if self.mode == "miss":
             return 0.0, 0.0, 0.0
-        return count, price, fee(price, count)
+        n, avg = st.fill(self.book, st.Signal(side, price, price, count, 0, 0))
+        return float(n), avg, fee(avg, n)
 
 
 class FakePrices:

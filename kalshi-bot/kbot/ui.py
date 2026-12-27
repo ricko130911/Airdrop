@@ -117,8 +117,8 @@ def trial(t):
            paint("d", f" sisa batas rugi ${max(0, t['left']):.2f} "
                       f"dari ${t['usd']:.2f}")]
     if t.get("bet"):
-        out.insert(1, paint("d", f" mode yakin: ${t['bet']:g} per ronde, "
-                                 f"{t['late'] // 60} mnt akhir"))
+        out.insert(1, paint("d", f" mode yakin {100 * t['sure']:g}%+: "
+                                 f"${t['bet']:g}, {t['late'] // 60} mnt akhir"))
     if t["sent"]:
         out.append(paint("d", f" order terkirim {t['sent']}, "
                               f"terisi {t['filled']}"))

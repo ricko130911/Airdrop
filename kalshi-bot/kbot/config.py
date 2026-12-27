@@ -41,6 +41,7 @@ class Config:
     trial_from: float = 0.0        # dihitung sejak detik ini
     trial_now: int = 0             # 1 = beli tanpa menunggu simulasi
     trial_bet: float = 0.0         # >0 = mode yakin: modal per ronde
+    trial_sure: float = 0.0        # batas yakinnya; 0 = bawaan
 
 
 def load(path=None):

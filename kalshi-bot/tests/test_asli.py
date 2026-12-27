@@ -342,8 +342,9 @@ def test_sure_mode_buys_one_market_per_round(sure):
     late(e, 70)
     assert len(e.api.orders) == 1 and whys(e) == ["masuk", "ronde"]
     _, side, n, price = e.api.orders[0]
-    assert (side, n, price) == ("yes", 10, .93)
+    assert (side, n, price) == ("yes", 10, .95)  # batasnya, bukan harganya
     assert 9 < n * price + fee(price, n) <= 10  # modal $10, biaya termasuk
+    assert [r["price"] for r in live_trades(e)] == [.93]
     e.api.result, e.api.status = "yes", "finalized"
     play(e, T0 + 910, 3)
     real, paper = twins(e)
@@ -400,7 +401,7 @@ def test_sure_mode_has_its_own_limits(sure, book, why):
 
 
 @pytest.mark.parametrize("p,ask,count", [
-    (.94, .90, 0), (.951, .90, 11), (.952, .95, 0), (.954, .95, 10),
+    (.94, .90, 0), (.951, .90, 10), (.952, .95, 0), (.954, .95, 10),
     (.99, .89, 0), (.06, .10, 0)])
 def test_sure_mode_needs_a_sure_bot_and_a_fair_price(p, ask, count):
     """Yakin 95% saja tidak cukup: harganya tidak boleh lebih mahal dari itu."""
@@ -409,35 +410,81 @@ def test_sure_mode_needs_a_sure_bot_and_a_fair_price(p, ask, count):
     s = st.decide(book, p, 0, cfg, .07, 100, stake=10)
     assert (s.count if s else 0) == count
     if s:
-        assert 9.4 < s.count * s.avg + fee(s.avg, s.count) <= 10
+        assert 9 < s.count * s.avg + fee(s.avg, s.count) <= 10
 
 
-@pytest.mark.parametrize("tape,buys", [
-    ([], 1), ([.93], 1), ([.92, .95, .92], 1), ([.94, .93], 1),
-    ([.92, .93], 0), ([.94, .92, .941], 0)])
+@pytest.mark.parametrize("p,ask,limit", [
+    (.96, .93, .95), (.951, .93, .947), (.951, .947, .947), (.9534, .95, .95)])
+def test_sure_mode_follows_the_price_while_it_is_fair(p, ask, limit):
+    """Ordernya butuh waktu; harganya boleh bergeser selama masih layak."""
+    book = Book([(ask, 1000)], [(round(1.01 - ask, 3), 1000)])
+    s = st.decide(book, p, 0, Config(**st.SURE), .07, 100, stake=10)
+    assert (s.price, s.avg, s.count) == (limit, pytest.approx(ask), 10)
+    assert p >= limit + fee(limit, 1)  # tidak lebih mahal daripada peluangnya
+    # Semua kontrak di batas itu pun tidak melebihi modal.
+    for stake in (1, 2.5, 5, 10):
+        s = st.decide(book, p, 0, Config(**st.SURE), .07, 100, stake=stake)
+        assert s.count * s.price + fee(s.price, s.count) <= stake
+    # Modalnya lebih kecil dari satu kontrak: tetap satu kontrak.
+    assert st.decide(book, p, 0, Config(**st.SURE), .07, 100, .5).count == 1
+    # Cara biasa tidak mengejar harga.
+    cfg = Config(min_edge=0)
+    assert st.decide(book, p, 0, cfg, .07, 100, stake=0).price == ask
+
+
+@pytest.mark.parametrize("ask,got", [(.945, .945), (.951, None), (.92, .92)])
+def test_sure_mode_still_buys_after_a_small_move(sure, ask, got):
+    """Harga bergeser saat ordernya di jalan: asli dan simulasi sama."""
+    e = sure()
+    buy = e.api.buy
+
+    def moved(*order):
+        e.api.book = Book([(ask, 1000)], [(round(1.01 - ask, 3), 1000)])
+        return buy(*order)
+    e.api.buy = moved
+    late(e, 5)
+    real, paper = twins(e)
+    assert real == paper
+    assert [r[3] for r in real] == pytest.approx([got] if got else [])
+
+
+@pytest.mark.parametrize("tape,buys", [  # harga belinya sekarang 93 sen
+    ([], 1), ([.93], 1), ([.921, .93], 1), ([.94, .90], 1),
+    ([.92], 0), ([.92, .95, .93], 0), ([.90, .92], 0)])
 def test_sure_mode_skips_a_price_that_just_jumped(sure, tape, buys):
-    """Di situ salahnya paling sering. Menit berikutnya boleh lagi."""
+    """Naik 1 sen atau lebih: di situ salahnya paling sering."""
     e = sure()
     e.api.tape = tape
     late(e, 5)
     assert len(e.api.orders) == buys
     assert whys(e) == (["masuk", "ronde"] if buys else ["naik", "naik"])
     e.api.tape = []
-    play(e, END + 5, 35)
+    play(e, END + 5, st.LOOK - 6)
     assert len(e.api.orders) == buys
-    play(e, END + 40, 25)
+    play(e, END + st.LOOK, 3)  # sesudahnya ditimbang lagi
     assert len(e.api.orders) == 1 and whys(e) == ["masuk", "ronde"]
 
 
+@pytest.mark.parametrize("wait", range(0, 100, 10))
+def test_sure_mode_looks_three_times_a_round(sure, wait):
+    """Sisa 2:00, 1:30, dan 1:00; di antaranya hanya dinilai."""
+    e = sure(Book([(.80, 1000)], [(.21, 1000)]))
+    play(e, END - 30, 30 + wait)
+    assert e.api.orders == []
+    e.api.book = CLEAR
+    play(e, END + wait, 6)
+    assert len(e.api.orders) == (wait in (0, 30, 60))
+
+
 @pytest.mark.parametrize("side,tape,skip", [
-    ("yes", [.93, .94], True), ("yes", [.94, .93], False),
-    ("no", [.07, .06], True), ("no", [.06, .07], False),
-    ("no", [.07, .07], False), ("no", [], False)])
+    ("yes", [.92], True), ("yes", [.925], False),
+    ("no", [.05], True), ("no", [.07], False)])
 def test_a_jump_is_measured_on_the_side_being_bought(sure, side, tape, skip):
     e = sure()
     e.api.tape = tape
-    s = st.Signal(side, .94, .94, 10, .96, .01)
-    assert e.jumpy(e.api.mk("KXBTC15M"), s, clock[0]) is skip
+    book = Book([(.93, 50), (.99, 50)], [(.07, 50), (.99, 50)])
+    assert e.jumpy(e.api.mk("KXBTC15M"), book, side, clock[0]) is skip
+    assert e.api.watched == side
 
 
 def test_sure_mode_does_not_buy_blind(sure):
@@ -465,18 +512,23 @@ def test_small_trial_does_not_ask_for_recent_prices(make):  # noqa: F811
 
 def test_recent_prices_come_in_order(monkeypatch):
     """Kalshi mengirim yang terbaru dulu; satu order bisa memakan dua harga."""
-    def one(ms, p):
-        return {"created_time": f"2026-12-27T14:58:{ms}Z",
-                "yes_price_dollars": p, "count_fp": "1.00"}
+    def one(ms, side, p):
+        return {"created_time": f"2026-12-27T14:58:{ms}Z", "count_fp": "1.00",
+                "yes_price_dollars": p, "taker_outcome_side": side,
+                "no_price_dollars": f"{1 - float(p):.4f}"}
 
     def call(method, path, params=None, **kw):
         assert (method, path) == ("GET", "/markets/trades")
         assert params["ticker"] == "T" and params["min_ts"] == 1798383497
-        return {"trades": [one("20.5", "0.9500"), one("18.25", "0.9400"),
-                           one("18.25", "0.9300"), one("17.4", "0.1000")]}
+        return {"trades": [one("20.5", "yes", "0.9500"),
+                           one("19.1", "no", "0.9200"),
+                           one("18.25", "yes", "0.9400"),
+                           one("18.25", "yes", "0.9300"),
+                           one("17.4", "yes", "0.1000")]}
     k = Kalshi()
     monkeypatch.setattr(k, "_call", call)
-    assert k.prints("T", 1798383497.5) == [.93, .94, .95]
+    assert k.prints("T", "yes", 1798383497.5) == [.93, .94, .95]
+    assert k.prints("T", "no", 1798383497.5) == [.08]
 
 
 def test_sure_mode_buys_again_in_the_next_round(sure):
@@ -522,10 +574,29 @@ def test_proof_restarts_when_the_mode_changes(sure, make):  # noqa: F811
     assert make().sim == first
     e = sure()
     assert (e.sim["proof"], e.sim["since"]) == (T0 + 50, first["since"])
-    assert e.sim["rule"] == "2 yakin 120 tenang 3"  # syaratnya ikut dihitung
+    # Syaratnya ikut dihitung.
+    assert e.sim["rule"] == "2 yakin 0.95 120 tiap 30 tenang 3 0.01"
     clock[0] = T0 + 60
     assert sure().sim["proof"] == T0 + 50
-    assert make().sim["proof"] == T0 + 60
+    assert sure(trial_sure=st.OFTEN).sim["proof"] == T0 + 60
+    clock[0] = T0 + 70
+    assert make().sim["proof"] == T0 + 70
+
+
+def test_sure_mode_can_buy_more_often(sure):
+    """Pilihan "lebih sering" menurunkan batas yakin, yang lain tetap."""
+    e = sure(trial_sure=st.OFTEN)
+    c = e.cfg
+    assert {k: getattr(c, k) for k in st.SURE} == {**st.SURE, "min_sure": .945}
+    late(e)
+    e.publish(clock[0] + 9)
+    d = json.loads(e.snap)["stats"]
+    assert d["trial"]["sure"] == d["rules"]["min_sure"] == .945
+    e.publish(clock[0] + 10)
+    for cols, w in ((44, 44), (120, 87)):
+        text = ui.render(e.cfg, e.db, clock[0] + 10, cols)
+        assert {ui.width(x) for x in text.split("\n")} == {w}
+        assert "mode yakin 94.5%+: $10, 2 mnt akhir" in text
 
 
 def test_dashboards_show_the_sure_mode(sure):
@@ -540,7 +611,7 @@ def test_dashboards_show_the_sure_mode(sure):
     for cols, w in ((44, 44), (120, 87)):
         text = ui.render(e.cfg, e.db, clock[0] + 10, cols)
         assert {ui.width(x) for x in text.split("\n")} == {w}
-        assert "mode yakin: $10 per ronde, 2 mnt akhir" in text
+        assert "mode yakin 95%+: $10, 2 mnt akhir" in text
 
 
 # --- perintah ---
@@ -647,37 +718,49 @@ def test_command_can_start_without_waiting(hp, capsys):
 
 
 def test_command_starts_the_sure_mode(hp, capsys):
-    hp.run("", "29", "SETUJU", sure=True)
+    hp.run("", "", "29", "SETUJU", sure=True)
     c = config.load(hp.env)
-    assert (c.mode, c.trial_usd, c.trial_bet, c.trial_now) == (
-        "live", 29, 10, 1)
+    assert (c.mode, c.trial_usd, c.trial_bet, c.trial_now, c.trial_sure) == (
+        "live", 29, 10, 1, .95)
     text = capsys.readouterr().out
     assert "Modal per ronde dalam dolar, 1-10\n(Enter = 10)" in text
     assert "Batas rugi total dalam dolar, 10-30\n(Enter = 10)" in text
     assert "3 kali salah, lalu berhenti" in text
-    assert "Simulasi kripto" not in text and "601 kali beli" in text
+    assert "Simulasi kripto" not in text and "salah 1 dari 49" in text
     assert "hanya di 2 menit terakhir ronde" in text
     assert max(map(len, text.split("\n"))) <= 44
     hp.api.rounds = 0
-    hp.run("2,5", "2", "5", "SETUJU", sure=True)  # batas di bawah modal ditolak
+    # Pilihan yang tidak ada, dan batas rugi di bawah modal, ditanya lagi.
+    hp.run("3", "2", "2,5", "2", "5", "SETUJU", sure=True)
     c = config.load(hp.env)
-    assert (c.trial_usd, c.trial_bet) == (5, 2.5)
+    assert (c.trial_usd, c.trial_bet, c.trial_sure) == (5, 2.5, st.OFTEN)
     text = capsys.readouterr().out
+    assert "Isi 1 atau 2" in text
     assert "Isi angka 2.5 sampai 30" in text and "2 kali salah" in text
     for back in ({"now": True}, {}):  # kembali ke 1 kontrak
         hp.api.rounds = 0
         hp.run("", "SETUJU", **back)
-        assert config.load(hp.env).trial_bet == 0
+        c = config.load(hp.env)
+        assert c.trial_bet == c.trial_sure == 0
         hp.api.rounds = 0
-        hp.run("", "", "SETUJU", sure=True)
-        assert config.load(hp.env).trial_bet == 10
+        hp.run("1", "", "", "SETUJU", sure=True)
+        c = config.load(hp.env)
+        assert (c.trial_bet, c.trial_sure) == (10, .95)
     asli.stop(config.load(hp.env), hp.env)
-    assert config.load(hp.env).trial_bet == 0
+    c = config.load(hp.env)
+    assert c.trial_bet == c.trial_sure == 0
+
+
+def test_sure_mode_gives_up_after_three_wrong_choices(hp, capsys):
+    before = hp.env.read_text()
+    with pytest.raises(SystemExit, match="Dibatalkan"):
+        hp.run("3", "ya", "0", sure=True)
+    assert hp.env.read_text() == before and hp.api.orders == []
 
 
 def test_sure_mode_fits_a_small_balance(hp, capsys):
     hp.api.cash = 7.8
-    hp.run("", "", "SETUJU", sure=True)
+    hp.run("", "", "", "SETUJU", sure=True)
     c = config.load(hp.env)
     assert (c.trial_usd, c.trial_bet) == (7, 7)
     assert "1 kali salah, lalu berhenti" in capsys.readouterr().out

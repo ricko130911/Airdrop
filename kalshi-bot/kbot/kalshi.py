@@ -271,13 +271,14 @@ class Kalshi:
                        tries=1)
         return {b["ticker"]: Book.parse(b) for b in r["orderbooks"]}
 
-    def prints(self, ticker, since):
-        """Harga YES di transaksi terakhir (siapa pun) sejak `since`, urut."""
+    def prints(self, ticker, side, since):
+        """Harga beli `side` yang dibayar orang (siapa pun) sejak `since`, urut."""
         r = self._call("GET", "/markets/trades", {
             "ticker": ticker, "min_ts": int(since), "limit": 1000},
             auth=bool(self.key), tries=1)
-        got = [(parse_ts(t["created_time"]), float(t["yes_price_dollars"]))
-               for t in reversed(r["trades"])]  # Kalshi: yang terbaru dulu
+        got = [(parse_ts(t["created_time"]), float(t[f"{side}_price_dollars"]))
+               for t in reversed(r["trades"])  # Kalshi: yang terbaru dulu
+               if t["taker_outcome_side"] == side]
         return [p for at, p in sorted(got, key=lambda x: x[0]) if at >= since]
 
     def series_15m(self):

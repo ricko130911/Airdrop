@@ -70,22 +70,24 @@ function chipRow(rows) {
 }
 
 /* ---------- keadaan sekarang ---------- */
+const turn = r => r.min_sure ? "sisa 2:00, 1:30, atau 1:00" : "pergantian menit berikutnya";
 const REASON = {
-  siap: () => ["Menunggu pergantian menit", "Untung harapannya cukup. Bot membeli kalau itu masih berlaku saat menitnya berganti."],
-  lolos: () => ["Harga keburu berubah", "Untung harapannya cukup, tapi harga di Kalshi sudah naik sebelum order sampai. Dicoba lagi di pergantian menit berikutnya."],
-  naik: () => ["Dilewati", "Harganya baru saja naik. Di uji 25.000 ronde, sebagian besar pembelian yang salah terjadi sesudah lonjakan seperti itu. Dinilai lagi di pergantian menit berikutnya."],
+  siap: r => ["Menunggu waktunya", `Untung harapannya cukup. Bot membeli kalau itu masih berlaku di ${turn(r)}.`],
+  lolos: r => ["Harga keburu berubah", `Untung harapannya cukup, tapi harga di Kalshi sudah naik sebelum order sampai. Dicoba lagi di ${turn(r)}.`],
+  naik: r => ["Dilewati", `Harganya baru saja naik 1 sen atau lebih. Di uji 25.000 ronde, pembelian sesudah lonjakan seperti itu rugi: salah 1 dari 15. Dinilai lagi di ${turn(r)}.`],
   masuk: () => ["Sudah ambil sinyal", "Bot tidak masuk dua kali di pasar yang sama."],
   awal: r => ["Belum masuk", `Bot baru membeli mulai sisa waktu ${clock(r.max_left)}.`],
   akhir: r => ["Tidak masuk", `Bot tidak membeli lagi di ${r.min_left} detik terakhir.`],
   tipis: () => ["Tidak masuk", "Salah satu sisi order book kosong, jadi harganya tidak bisa dipercaya."],
   lebar: r => ["Belum masuk", `Selisih harga beli dan jual terlalu lebar. Maksimal ${cent(r.max_spread)}.`],
   batas: r => ["Belum masuk", `Harganya di luar batas ${cent(r.min_price)} sampai ${cent(r.max_price)}.`],
-  ragu: r => ["Belum masuk", `Mode yakin menunggu sampai bot yakin ${pct(r.min_sure)} ke atas.`],
+  ragu: r => ["Belum masuk", `Mode yakin menunggu sampai bot yakin ${level(r.min_sure)} ke atas.`],
   ronde: () => ["Tidak masuk", "Mode yakin hanya membeli satu pasar per ronde, dan ronde ini sudah terpakai."],
   kripto: () => ["Tidak masuk", "Mode yakin hanya untuk pasar kripto."],
   target: () => ["Menunggu", "Kalshi belum mengumumkan harga target ronde ini."],
   data: () => ["Menunggu", "Data harga sedang diperbarui."],
 };
+const level = p => pct(p, Math.round(p * 1000) % 10 ? 1 : 0);
 const clock = s => String(s / 60 | 0).padStart(2, "0") + ":" + String(s % 60 | 0).padStart(2, "0");
 
 export function update(rows, view) {
@@ -187,7 +189,7 @@ function trial(t, shown) {
   $("trial").hidden = !t; if (!t) return;
   $("trialS").hidden = shown;
   const sent = t.sent ? ` Order terkirim ${count(t.sent)}, terisi ${count(t.filled)}, cocok dengan catatan Kalshi ${count(t.same)} dari ${count(t.checked)}. Hasil ${usd(t.total)} dari ${count(t.n)} yang selesai.` : "";
-  const how = t.bet ? `Mode yakin: satu pasar kripto per ronde, modal sekitar $${t.bet.toFixed(2)}, hanya di ${t.late / 60} menit terakhir, kalau bot yakin ${pct(t.sure)} ke atas dan harganya tidak baru naik.` : "Satu kontrak per pasar kripto.";
+  const how = t.bet ? `Mode yakin: satu pasar kripto per ronde, modal sekitar $${t.bet.toFixed(2)}, hanya di ${t.late / 60} menit terakhir, kalau bot yakin ${level(t.sure)} ke atas dan harganya tidak baru melonjak.` : "Satu kontrak per pasar kripto.";
   set($("trialT"), `${t.why[0].toUpperCase() + t.why.slice(1)}. ${how} Sisa batas rugi $${Math.max(0, t.left).toFixed(2)} dari $${t.usd.toFixed(2)}.${sent}`);
   set($("trialE"), t.refused ? `Order terakhir ditolak Kalshi: ${t.refused}.` : "");
 }

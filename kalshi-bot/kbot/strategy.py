@@ -1,6 +1,6 @@
 """Keputusan masuk, ukuran posisi, dan gerbang uang asli."""
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .kalshi import fee, price_for
 from .model import logit, sigmoid
@@ -10,9 +10,17 @@ from .model import logit, sigmoid
 # arah yang hampir pasti. Harganya hampir selalu 94-95 sen: dengan modal $10,
 # menang sekitar $0,50 dan kalah sekitar $9,50.
 SURE = {"min_sure": 0.95, "min_edge": 0.0, "min_price": 0.90, "max_left": 120}
-# Harganya baru naik dalam sekian detik terakhir = dilewati. Dari 33 pembelian
-# yang salah di 25.000 ronde, 24 terjadi sesudah lonjakan seperti itu.
-CALM = 3
+OFTEN = 0.945  # pilihan "lebih sering": belinya 1,4 kali, salahnya 2 kali
+# Harga belinya naik 1 sen atau lebih dalam 3 detik terakhir = dilewati. Di
+# 25.000 ronde, yang seperti itu salah 1 dari 15; yang dibeli 1 dari 49.
+CALM, JUMP = 3, 0.01
+LOOK = 30  # menimbang tiap sekian detik: sisa 2:00, 1:30, dan 1:00
+
+
+def sure(cfg):
+    """Pengaturan dengan syarat mode yakin."""
+    return replace(cfg, **{**SURE, "min_sure": cfg.trial_sure
+                           or SURE["min_sure"]})
 
 
 @dataclass
@@ -64,6 +72,14 @@ def options(book, p_up, sd, cfg, rate):
     return out
 
 
+def chase(p, cfg, rate):
+    """Harga tertinggi (kelipatan 0,1 sen) yang masih memenuhi syarat."""
+    price = cfg.max_price
+    while p - price - rate * price * (1 - price) < cfg.min_edge:
+        price = round(price - 0.001, 3)
+    return price
+
+
 def decide(book, p_up, sd, cfg, rate, bankroll, stake=None):
     """Sisi, harga, dan jumlah yang layak dibeli; None kalau tidak ada.
 
@@ -87,6 +103,11 @@ def decide(book, p_up, sd, cfg, rate, bankroll, stake=None):
         n = int(n + 1e-9)
         if n < 1:
             continue
+        if cfg.min_sure:
+            # Mode yakin: sebelum order sampai, 3 dari 10 kali harganya sudah
+            # bergeser sedikit. Selama masih memenuhi syarat, tetap dibeli.
+            limit = chase(p, cfg, rate)
+            n = min(n, max(1, int(size / (limit + rate * limit * (1 - limit)))))
         # Harga rata-rata untuk n kontrak bulat.
         left, paid = n, 0.0
         for q_price, qty in levels:

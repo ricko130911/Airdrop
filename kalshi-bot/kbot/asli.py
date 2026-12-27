@@ -28,25 +28,34 @@ uang yang siap hilang.
 BIG = f"""UJI UANG ASLI: MODE YAKIN
 • satu pasar kripto per ronde
 • hanya di {st.SURE["max_left"] // 60} menit terakhir ronde
-• sekitar 2-3 kali sehari, kadang tidak
-  ada sama sekali
-• hanya kalau bot yakin {st.SURE["min_sure"]:.0%} ke atas
-  dan harganya {100 * st.SURE["min_price"]:.0f} sen atau lebih
-• dilewati kalau harganya baru naik
-  dalam {st.CALM} detik terakhir
+• beberapa kali sehari, kadang tidak ada
+  sama sekali
+• hanya kalau bot hampir pasti benar dan
+  harganya {100 * st.SURE["min_price"]:.0f} sen atau lebih
+• dilewati kalau harganya baru naik {100 * st.JUMP:.0f} sen
+  atau lebih dalam {st.CALM} detik terakhir
 • benar: untung sekitar 5% dari modal
 • salah: hampir seluruh modal hilang
 • berhenti sendiri di batas rugi
-Di 25.000 ronde (Maret-Desember 2026):
-601 kali beli, 10 salah. Dengan modal $10
-kira-kira +$0,44 sampai $0,77 per hari.
 Satu yang salah menghapus 19 kemenangan.
-Itu hitungan dari data lama, BELUM
-terbukti dengan uang asli. Pakai hanya
-uang yang siap hilang.
+Angka di bawah ini dari 25.000 ronde lama
+(Maret-Desember 2026), BELUM terbukti
+dengan uang asli. Pakai hanya uang yang
+siap hilang.
 Saran: batas rugi minimal dua kali modal,
 supaya sekali salah belum habis.
 """
+LEVELS = """
+Seberapa sering membeli?
+1 = biasa: kalau bot yakin 95% ke atas.
+    2-4 kali sehari, salah 1 dari 49.
+2 = lebih sering: yakin 94,5% ke atas.
+    4-5 kali sehari, salah 1 dari 36.
+Impasnya salah 1 dari 20. Dengan modal
+$10 untungnya $0,60-1,10 sehari (1) atau
+$0,80-1,30 sehari (2), tapi salahnya di
+cara 2 dua kali lebih banyak.
+(Enter = 1): """
 
 
 def practice(cfg):
@@ -110,6 +119,17 @@ def ask(what, low, top, usual):
     raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
 
 
+def often():
+    """Seberapa sering mode yakin membeli? -> batas yakinnya"""
+    text = LEVELS
+    for _ in range(3):
+        word = input(text).strip()
+        if word in ("", "1", "2"):
+            return st.OFTEN if word == "2" else st.SURE["min_sure"]
+        text = "✗ Isi 1 atau 2: "
+    raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
+
+
 def main(cfg, env=config.BASE / ".env", now=False, sure=False):
     now, least = now or sure, cfg.gate_trades
     print(BIG if sure else SMALL, flush=True)
@@ -144,9 +164,10 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
           f"Uang asli baru dipakai setelah {least}\n"
           "transaksi simulasi, dan hanya selama\n"
           f"{least} yang terakhir tidak rugi.", flush=True)
-    top, bet, ends = math.floor(cash), 0, ""
+    top, bet, level, ends = math.floor(cash), 0, 0, ""
     try:
         if sure:
+            level = often()
             most = min(top, cfg.max_trade_usd)
             bet = ask("Modal per ronde", 1, most, most)
         usd = ask("Batas rugi total", max(1, bet), top,
@@ -171,7 +192,7 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
                          "Tidak ada yang diubah. Coba lagi.")
     settings(env, MODE="live", TRIAL_USD=f"{usd:g}",
              TRIAL_FROM=int(time.time()), TRIAL_NOW=int(now),
-             TRIAL_BET=f"{bet:g}")
+             TRIAL_BET=f"{bet:g}", TRIAL_SURE=f"{level:g}")
     restart()
     cfg.trial_now = int(now)
     state, why = st.trial_gate(done, cfg)
@@ -186,7 +207,8 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
 
 
 def stop(cfg, env=config.BASE / ".env"):
-    settings(env, MODE="paper", TRIAL_USD=0, TRIAL_NOW=0, TRIAL_BET=0)
+    settings(env, MODE="paper", TRIAL_USD=0, TRIAL_NOW=0, TRIAL_BET=0,
+             TRIAL_SURE=0)
     restart()
     print("✓ Kembali ke simulasi. Bot tidak membeli\n"
           "  lagi. Yang sudah terbeli selesai sendiri\n"

@@ -14,7 +14,6 @@ import time
 import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from zoneinfo import ZoneInfo
 
 import requests
@@ -45,7 +44,7 @@ class Engine:
         # Modal tetap selama uji uang asli: 0 = satu kontrak; None = tanpa uji.
         self.stake = (cfg.trial_bet if cfg.mode == "live" and cfg.trial_usd > 0
                       else None)
-        self.cfg = replace(cfg, **st.SURE) if self.stake else cfg
+        self.cfg = st.sure(cfg) if self.stake else cfg
         self.learn_left = cfg.max_left  # belajar tetap sepanjang ronde
         self.api = api or Kalshi(cfg.key_id, cfg.key_path)
         self.prices = prices or Binance()
@@ -81,7 +80,7 @@ class Engine:
         self.changed = set()    # kelompok yang otaknya belum disimpan
         self.traded = set()     # ticker yang sudah punya sinyal
         self.used = set()       # ronde yang sudah dibeli sebelum bot menyala
-        self.looked = {}        # ticker -> menit terakhir ditimbang untuk dibeli
+        self.looked = {}        # ticker -> saat terakhir ditimbang untuk dibeli
         self.missed = {}        # ticker -> (sampai kapan, kenapa batal membeli)
         self.guesses = 0        # tebakan yang dihitung sejak bot menyala
         self.rows = {}          # ticker -> baris dasbor
@@ -187,8 +186,9 @@ class Engine:
         sim, now = self.db.get("sim") or {}, time.time()
         if sim.get("start") != self.cfg.paper_balance:
             sim.update(start=self.cfg.paper_balance, since=now)
-        rule = (f"{RULE} yakin {self.cfg.max_left} tenang {st.CALM}"
-                if self.stake else RULE)
+        c = self.cfg
+        rule = (f"{RULE} yakin {c.min_sure} {c.max_left} tiap {st.LOOK} tenang "
+                f"{st.CALM} {st.JUMP}" if self.stake else RULE)
         if sim.get("rule") != rule:
             sim.update(rule=rule, proof=now)
         self.db.put("sim", sim)
@@ -492,15 +492,18 @@ class Engine:
             if last:
                 brain.learn_move(last, note, self.peers(m))
                 self.changed.add(g)
-        # Satu kesempatan per menit, tepat setelah menitnya berganti: begitulah
-        # cara membeli ini diuji. Kalau ditimbang tiap detik, bot membeli 3-5
-        # kali lebih sering karena getaran sesaat, dan tiap pembelian ada
-        # ongkosnya. Datanya harus baru: keunggulannya hilang dalam 1-2 detik.
+        # Satu kesempatan per menit (mode yakin: per 30 detik), tepat setelah
+        # waktunya berganti: begitulah cara membeli ini diuji. Kalau ditimbang
+        # tiap detik, bot membeli 3-5 kali lebih sering karena getaran sesaat,
+        # dan tiap pembelian ada ongkosnya. Datanya harus baru: keunggulannya
+        # hilang dalam 1-2 detik.
         quick = now - at < 1 and (not a.fast or now - a.tick_at < 1)
-        if quick and left % 60 > 55 and minute != self.looked.get(m.ticker) \
+        step = st.LOOK if self.stake else 60
+        slot, rest = divmod(left, step)
+        if quick and rest > step - 5 and slot != self.looked.get(m.ticker) \
                 and self.cfg.min_left <= left <= self.cfg.max_left \
                 and m.ticker not in self.traded and not self.closed(m):
-            self.looked[m.ticker] = minute
+            self.looked[m.ticker] = slot
             self.maybe_trade(m, book, p, sd, now, info["rate"])
 
     def closed(self, m):
@@ -585,7 +588,7 @@ class Engine:
         real = self.cfg.mode == "live"
         s = st.decide(book, p, sd, self.cfg, rate, max(self.paper_cash(), 50.0),
                       self.stake)
-        if not s or self.stake and self.jumpy(m, s, now):
+        if not s or self.stake and self.jumpy(m, book, s.side, now):
             return
         ok, why = self.permit(m)
         self.track(m)
@@ -617,18 +620,20 @@ class Engine:
                       uuid.uuid4().hex, m.ticker, now, "paper", s.side, n,
                       avg, fees, s.p, "filled")
 
-    def jumpy(self, m, s, now):
-        """Mode yakin: lewati kalau harga sisi ini baru saja naik.
+    def jumpy(self, m, book, side, now):
+        """Mode yakin: lewati kalau harga belinya baru saja melonjak.
 
-        Dilihat dari transaksi siapa pun selama `CALM` detik terakhir. Kalau
-        catatannya gagal diambil, permintaannya memunculkan kesalahan jaringan
-        dan bot tidak membeli di menit ini.
+        Harga sekarang dibandingkan dengan pembelian pertama (siapa pun) di
+        sisi yang sama selama `CALM` detik terakhir. Kalau catatannya gagal
+        diambil, permintaannya memunculkan kesalahan jaringan dan bot tidak
+        membeli di menit ini.
         """
-        p = self.api.prints(m.ticker, now - st.CALM)
-        gain = p[-1] - p[0] if p else 0.0
-        if (gain if s.side == "yes" else -gain) > 1e-6:
+        price = (book.yes_asks if side == "yes" else book.no_asks)[0][0]
+        paid = self.api.prints(m.ticker, side, now - st.CALM)
+        gain = price - paid[0] if paid else 0.0
+        if gain > st.JUMP - 1e-6:
             log.info("DILEWATI %s %s @%.3f: harganya baru naik %.1f sen",
-                     m.ticker, s.side, s.price, abs(gain) * 100)
+                     m.ticker, side, price, gain * 100)
             self.missed[m.ticker] = now + 20, "naik"
         elif time.time() - now > 1:  # jawabannya lama: harganya sudah basi
             self.missed[m.ticker] = now + 3, "lolos"
