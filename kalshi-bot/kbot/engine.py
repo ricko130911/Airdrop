@@ -28,6 +28,7 @@ from .stream import Stream
 
 log = logging.getLogger("bot")
 NET = (requests.RequestException, KalshiError, KeyError, ValueError, IndexError)
+RULE = 2  # cara memilih saat membeli; naikkan kalau berubah (lihat open_account)
 
 
 def day_start(now, tz):
@@ -71,7 +72,8 @@ class Engine:
         self.notes = {}         # ticker -> isi catatan terakhir
         self.changed = set()    # kelompok yang otaknya belum disimpan
         self.traded = set()     # ticker yang sudah punya sinyal
-        self.retry_at = {}      # ticker -> kapan boleh mencoba beli lagi
+        self.looked = {}        # ticker -> menit terakhir ditimbang untuk dibeli
+        self.missed = {}        # ticker -> kapan order terakhir tak terisi
         self.guesses = 0        # tebakan yang dihitung sejak bot menyala
         self.rows = {}          # ticker -> baris dasbor
         self.cash = {}          # shard -> saldo uang asli
@@ -153,15 +155,15 @@ class Engine:
     def open_account(self):
         """Saldo simulasi mulai baru kalau PAPER_BALANCE diganti.
 
-        Bukti untung tetap berlaku; yang dihitung hanya sinyal sejak
-        simulasi memakai buku terbaru (lihat maybe_trade).
+        Bukti untung tetap berlaku, kecuali cara membelinya berubah: hasil
+        cara lama tidak membuktikan apa pun tentang cara baru.
         """
-        sim = self.db.get("sim") or {}
+        sim, now = self.db.get("sim") or {}, time.time()
         if sim.get("start") != self.cfg.paper_balance:
-            now = time.time()
-            sim = {"start": self.cfg.paper_balance, "since": now,
-                   "proof": sim.get("proof", now)}
-            self.db.put("sim", sim)
+            sim.update(start=self.cfg.paper_balance, since=now)
+        if sim.get("rule") != RULE:
+            sim.update(rule=RULE, proof=now)
+        self.db.put("sim", sim)
         self.sim = sim
         self.purse, self.tries = Score(), self.db.get("tries", [0, 0])
         self.sent = self.db.get("sent", {})
@@ -352,7 +354,7 @@ class Engine:
         for t, m in list(self.markets.items()):
             if now > m.close_ts + 1200:
                 for d in (self.markets, self.books, self.live_at, self.notes,
-                          self.sampled, self.rows, self.retry_at):
+                          self.sampled, self.rows, self.looked, self.missed):
                     d.pop(t, None)
 
     def _scan(self, series):
@@ -453,11 +455,15 @@ class Engine:
             if last:
                 brain.learn_move(last, note, self.peers(m))
                 self.changed.add(g)
-        # Keunggulan dari kecepatan hilang dalam 1-2 detik: data harus baru.
+        # Satu kesempatan per menit, tepat setelah menitnya berganti: begitulah
+        # cara membeli ini diuji. Kalau ditimbang tiap detik, bot membeli 3-5
+        # kali lebih sering karena getaran sesaat, dan tiap pembelian ada
+        # ongkosnya. Datanya harus baru: keunggulannya hilang dalam 1-2 detik.
         quick = now - at < 1 and (not a.fast or now - a.tick_at < 1)
-        if quick and self.cfg.min_left <= left <= self.cfg.max_left \
-                and m.ticker not in self.traded \
-                and now >= self.retry_at.get(m.ticker, 0):
+        if quick and left % 60 > 55 and minute != self.looked.get(m.ticker) \
+                and self.cfg.min_left <= left <= self.cfg.max_left \
+                and m.ticker not in self.traded:
+            self.looked[m.ticker] = minute
             self.maybe_trade(m, book, p, sd, now, info["rate"])
 
     def reason(self, m, book, left, bets, now):
@@ -465,7 +471,7 @@ class Engine:
         c = self.cfg
         if m.ticker in self.traded:
             return "masuk"
-        if now < self.retry_at.get(m.ticker, -9) + 2:
+        if now < self.missed.get(m.ticker, -9) + 3:
             return "lolos"
         if left > c.max_left:
             return "awal"
@@ -525,7 +531,6 @@ class Engine:
         if not s:
             return
         ok, why = self.permit(m)
-        self.retry_at[m.ticker] = now + 1
         self.track(m)
         avg = None
         if self.cfg.mode == "live" and ok:
@@ -544,6 +549,7 @@ class Engine:
         self.db.put("tries", self.tries)
         if not n:
             log.debug("LOLOS %s %s @%.3f", m.ticker, s.side, s.price)
+            self.missed[m.ticker] = now
             return
         self.traded.add(m.ticker)
         self.db.q("INSERT INTO signals VALUES(?,?,?,?,?,NULL)", m.ticker, now,

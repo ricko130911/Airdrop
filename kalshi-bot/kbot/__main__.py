@@ -18,6 +18,7 @@ HELP = """Perintah:
   python -m kbot cek      tes koneksi, API key, saldo, WebSocket
   python -m kbot kunci    pasang API key Kalshi
   python -m kbot asli     uji uang asli kecil, dengan batas rugi
+  python -m kbot asli langsung   sama, tanpa menunggu simulasi
   python -m kbot simulasi berhenti memakai uang asli
   python -m kbot web      alamat website
   python -m kbot latih    uji otak bot di riwayat terbaru"""
@@ -98,7 +99,13 @@ def main():
         install_key(cfg)
     elif cmd in ("asli", "simulasi"):
         from . import asli
-        (asli.main if cmd == "asli" else asli.stop)(cfg)
+        more = sys.argv[2:]
+        if more not in ([], ["langsung"][:cmd == "asli"]):
+            raise SystemExit(f"✗ kbot {cmd} tidak mengenal: {' '.join(more)}")
+        if cmd == "asli":
+            asli.main(cfg, now=bool(more))
+        else:
+            asli.stop(cfg)
     elif cmd == "web":
         import subprocess
         if not cfg.web_port:

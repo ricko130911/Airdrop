@@ -26,6 +26,7 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | `kbot kunci` | pasang API key Kalshi: sambungan jadi lebih cepat |
 | `kbot cek` | tes koneksi, API key, saldo, WebSocket |
 | `kbot asli` | uji uang asli kecil, dengan batas rugi |
+| `kbot asli langsung` | sama, tapi mulai membeli tanpa menunggu simulasi |
 | `kbot simulasi` | berhenti memakai uang asli |
 | `kbot log` | log berjalan |
 | `kbot henti` / `mulai` / `ulang` | kontrol bot |
@@ -145,6 +146,15 @@ bisa menunjukkannya.
 berisi 990 transaksi (+1,76 sen, t = 1,1). Kalau untungnya memang sebesar itu dan
 tidak berubah, syarat t = 3 baru tercapai setelah sekitar 70 hari simulasi.
 
+**Kenapa membeli hanya di pergantian menit?** Sampai 27 Des 2026 bot menimbang
+pembelian tiap detik, padahal semua uji di atas sekali per menit. Akibatnya ia
+membeli 3-5 kali lebih sering karena getaran harga sesaat: 175 kali dalam satu
+malam simulasi langsung, hasilnya -5,5 sen per kontrak (t = -1,0). Cara yang diuji
+hanya membeli sekitar 40 kali di jam yang sama. Satu malam terlalu pendek untuk
+memastikan mana yang lebih untung, tapi tiap pembelian ada ongkosnya (rata-rata
+1,4 sen: biaya Kalshi dan separuh selisih beli/jual). Sekarang bot membeli dengan
+cara yang diuji, dan hitungan bukti untungnya mulai lagi dari nol.
+
 ## Cara kerja
 
 1. **Harga acuan.** Dengan API key, harga resminya datang langsung. Tanpa key,
@@ -157,15 +167,16 @@ tidak berubah, syarat t = 3 baru tercapai setelah sekitar 70 hari simulasi.
    model, momentum, dan arus beli/jual 2 menit di Binance. Harga pasar dihitung
    dari harga yang masih berlaku untuk 20 kontrak; sisa kecil di harga terbaik
    (kadang hanya 0,01 kontrak) tidak dihitung.
-4. **Masuk.** Kalau untung harapan setelah biaya >= `MIN_EDGE` (1 sen). Satu
-   posisi per pasar, ditahan sampai selesai.
+4. **Masuk.** Kalau untung harapan setelah biaya >= `MIN_EDGE` (1 sen). Ditimbang
+   sekali per menit, tepat setelah menitnya berganti, persis seperti di uji.
+   Satu posisi per pasar, ditahan sampai selesai.
 
 Bot bekerja dan belajar tanpa henti:
 
 | Kapan | Yang terjadi |
 |---|---|
 | tiap detik | harga, order book, dan selisih Kalshi-Binance diperbarui; peluang semua pasar dihitung ulang (sampai 25 kali per detik) |
-| tiap menit | belajar: apakah harga pasar menyusul dugaan bot? |
+| tiap menit | satu kesempatan membeli per pasar; belajar: apakah harga pasar menyusul dugaan bot? |
 | tiap 15 menit | belajar dari hasil akhir ronde, dan seberapa jauh harga biasanya bergerak |
 | tiap hari | rapor harian; pelajaran lama pelan-pelan memudar (separuh dalam 36 hari) |
 
@@ -206,6 +217,10 @@ lagi di pasar yang sama. Hasilnya ada di `kbot status` dan di halaman Otak bot.
 Simulasi $100 tetap berjalan di sebelahnya. Berhenti kapan saja dengan
 `kbot simulasi`; kontrak yang sudah terbeli selesai sendiri.
 
+**Tanpa menunggu: `kbot asli langsung`.** Bot membeli mulai menit berikutnya,
+dan tidak jeda walau simulasinya merugi. Satu-satunya rem adalah batas rugi.
+Untuk kembali menunggu simulasi, jalankan `kbot asli` biasa.
+
 **Satu hari simulasi bukan bukti untung.** Hitungan dari 10 hari terakhir uji
 setia (990 transaksi, harga resmi seketika, order dianggap selalu terisi):
 
@@ -214,6 +229,9 @@ setia (990 transaksi, harga resmi seketika, order dianggap selalu terisi):
 | 1 hari simulasi berakhir untung | 63% | 51% |
 | Uji $5 masih untung setelah 7 hari | 52% | 33% |
 | Batas rugi $5 habis dalam 7 hari | 41% | 54% |
+| `langsung` dengan batas $10, untung setelah 1 hari | 62% | 51% |
+| `langsung` dengan batas $10, untung setelah 7 hari | 66% | 38% |
+| `langsung`, batas $10 habis dalam 7 hari | 29% | 53% |
 
 Jadi anggap batas rugi itu biaya percobaan. Yang dibuktikan uji ini adalah hal
 yang tidak bisa dilihat dari simulasi: apakah order asli benar-benar terisi di
@@ -231,8 +249,8 @@ ulang tiap 00:00 WIB).
 
 ## Belum teruji
 
-- Order uang asli: baru diuji dengan akun tiruan. Order uji di `kbot asli`
-  adalah bukti pertamanya di Kalshi yang sebenarnya.
+- Pembelian uang asli yang terisi: baru diuji dengan akun tiruan. Order uji 1 sen
+  sudah diterima Kalshi yang sebenarnya dalam 23 milidetik (27 Des 2026).
 - Komoditas, indeks, forex: baru diuji dengan data tiruan, karena bursanya
   tutup saat bot dibuat (akhir pekan).
 

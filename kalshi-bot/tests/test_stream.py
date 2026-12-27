@@ -462,12 +462,10 @@ def test_simulated_fill_needs_both_books(make, rest_ok, live_ok):  # noqa: F811
     def slow(ts):  # selama permintaan di jalan, harganya diambil orang lain
         ws.live[t] = (clock[0], good if live_ok else gone)
         return {x: good if rest_ok else gone for x in ts}
-    play(e, T0 + 100, 1)
-    e.traded.clear(), e.retry_at.clear()
-    e.db.q("DELETE FROM signals"), e.db.q("DELETE FROM trades")
+    play(e, T0 + 100, 21)
     n = e.tries[0]
-    ws.live[t] = (T0 + 101, good)
-    clock[0] = T0 + 101
+    ws.live[t] = (T0 + 121, good)
+    clock[0] = T0 + 121
     e.do_ticks()
     e.api.books = slow
     e.step(clock[0])

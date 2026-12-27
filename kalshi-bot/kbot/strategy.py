@@ -155,7 +155,10 @@ def trial_gate(group, cfg):
 
     Syaratnya ringan: simulasinya sudah cukup banyak dan yang terakhir tidak
     rugi. Ini bukan bukti untung, hanya tanda bahwa bot bekerja wajar.
+    Pengguna boleh melewatinya; batas ruginya tetap berlaku.
     """
+    if cfg.trial_now:
+        return "aktif", "aktif, tanpa menunggu simulasi"
     n, least = len(group), cfg.gate_trades
     if n < least:
         return "tunggu", f"menunggu simulasi {n}/{least}"

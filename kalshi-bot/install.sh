@@ -46,7 +46,7 @@ case "\${1:-pantau}" in
   ulang) systemctl restart kbot; echo "Bot dimuat ulang" ;;
   perbarui) git pull --ff-only && exec ./install.sh ;;
   log)   journalctl -u kbot -n 50 -f ;;
-  *)     exec .venv/bin/python -m kbot "\${1:-pantau}" ;;
+  *)     exec .venv/bin/python -m kbot "\${@:-pantau}" ;;
 esac
 EOF
 chmod +x /usr/local/bin/kbot

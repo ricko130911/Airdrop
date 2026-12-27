@@ -368,13 +368,41 @@ def test_no_fill_when_price_already_moved(make):
     e, seen = make(), Book([(0.50, 1000)], [(0.51, 1000)])
     e.do_books = lambda: e.books.update({"KXBTC15M-1": (clock[0], seen)})
     e.api.book = Book([(0.58, 1000)], [(0.43, 1000)])
-    play(e, n=6)
+    play(e, T0 + 118, 6)
     assert e.db.q("SELECT * FROM trades") == e.db.q("SELECT * FROM signals") == []
-    assert e.rows["KXBTC15M-1"]["why"] == "lolos"
-    assert e.tries[0] > 1 and e.tries[1] == 0
+    assert e.rows["KXBTC15M-1"]["why"] == "lolos" and e.tries == [1, 0]
     e.api.book = seen
-    play(e, T0 + 110, 6)
-    assert len(e.db.q("SELECT * FROM trades")) == 1
+    play(e, T0 + 124, 57)  # dicoba lagi baru di menit berikutnya
+    assert e.tries == [1, 0] and e.rows["KXBTC15M-1"]["why"] == "siap"
+    play(e, T0 + 181, 3)
+    assert len(e.db.q("SELECT * FROM trades")) == 1 and e.tries == [2, 1]
+
+
+def test_buys_only_when_the_minute_turns(make):
+    """Sama dengan cara ujinya: satu kesempatan per menit, bukan tiap detik."""
+    e = make()
+    good, poor = e.api.book, Book([(0.52, 1000)], [(0.52, 1000)])
+    for start, n, book, bought in (
+            (100, 20, good, 0),   # menarik, tapi menitnya belum berganti
+            (120, 4, poor, 0),    # saat berganti: selisihnya terlalu lebar
+            (124, 56, good, 0),   # menarik lagi di tengah menit
+            (180, 1, good, 0), (181, 1, good, 1)):
+        e.api.book = book
+        play(e, T0 + start, n)
+        assert len(e.db.q("SELECT * FROM signals")) == bought, start
+
+
+def test_stale_data_waits_a_few_seconds_at_most(make):
+    """Data telat tepat di pergantian menit: ditunggu, tapi tidak lama."""
+    for late, bought in ((3, 1), (9, 0)):
+        e = make()
+        e.db.q("DELETE FROM signals"), e.traded.clear()
+        play(e, T0 + 119, 1)
+        e.do_books, fetch = (lambda: None), e.do_books
+        play(e, T0 + 121, late)
+        e.do_books = fetch
+        play(e, T0 + 121 + late, 5)
+        assert len(e.db.q("SELECT * FROM signals")) == bought
 
 
 def test_last_minute_averages_the_same_seconds_as_kalshi(make):
@@ -490,6 +518,14 @@ def test_simulation_starts_at_new_balance_and_keeps_proof(make):
     # Saldo awal diganti: simulasi baru, bukti untung tetap.
     e = make(paper_balance=250)
     assert e.paper_cash() == 250 and e.proof["kripto"][0] == 1
+    # Cara membeli berubah: buktinya mulai dari nol, saldonya tidak.
+    now = clock[0] = clock[0] + 1
+    e.db.put("sim", {k: v for k, v in e.sim.items() if k != "rule"})
+    for _ in range(2):  # hanya sekali, bukan tiap dimuat ulang
+        e = make(paper_balance=250)
+        assert e.proof["kripto"][0] == 0 and e.paper_cash() == 250
+        assert e.sim["since"] < e.sim["proof"] == now
+        clock[0] += 1
 
 
 def test_day_starts_at_local_midnight():
@@ -583,13 +619,13 @@ def test_live_unfilled_order_is_retried_like_simulation(make):
     e = live(make)
     prove(e)
     e.api.mode = "miss"
-    play(e, n=5)
-    assert len(e.api.orders) > 1 and not e.db.q("SELECT * FROM signals")
-    e.api.mode, missed = "fill", len(e.api.orders)
-    e.recheck(T0 + 109)  # yang terakhir baru dihapus setelah dicocokkan
+    play(e, T0 + 119, 3)
+    assert len(e.api.orders) == 1 and not e.db.q("SELECT * FROM signals")
+    e.api.mode = "fill"
+    e.recheck(T0 + 129)  # baru dihapus setelah dicocokkan
     assert not live_trades(e) and not e.checks
-    play(e, T0 + 110)
-    assert len(e.api.orders) == missed + 1 and len(live_trades(e)) == 1
+    play(e, T0 + 122, 70)
+    assert len(e.api.orders) == 2 and len(live_trades(e)) == 1
     assert e.db.one("SELECT price FROM signals") == live_trades(e)[0]["price"]
 
 
@@ -603,9 +639,9 @@ def test_kalshi_records_win_over_the_order_reply(make, mode, record, row):
     e = live(make)
     prove(e)
     e.api.mode, e.api.found = mode, record
-    play(e, n=3)
+    play(e, T0 + 119, 3)
     assert len(e.api.orders) == 1
-    play(e, T0 + 103)
+    play(e, T0 + 122)
     got = live_trades(e)
     assert [(r["count"], r["price"], r["fees"]) for r in got] == [
         row] * bool(row) and len(e.api.orders) == 1 and not e.checks
@@ -618,7 +654,7 @@ def test_missing_record_stops_retries_in_that_market(make):
     e = live(make)
     prove(e)
     e.api.mode, e.api.found = "miss", None
-    play(e, n=60)
+    play(e, n=200)
     assert len(e.api.orders) == 1 and not live_trades(e) and not e.checks
 
 
@@ -627,11 +663,11 @@ def test_unreadable_record_keeps_the_money_reserved(make):
     e = live(make)
     prove(e)
     e.api.mode, e.api.found = "miss", "gagal"
-    play(e, n=60)
+    play(e, n=200)
     assert len(e.api.orders) == 1 and e.checks
     assert e.db.open_risk("live") == pytest.approx(19 * .5 + fee(.5, 19))
     e.api.found = (19.0, .5, .3)  # ternyata terisi
-    play(e, T0 + 160)
+    play(e, T0 + 300)
     assert live_trades(e)[0]["fees"] == .3 and not e.checks
     e.api.found = "gagal"
     e.checks["KXBTC15M-1"] = (0, "x", "yes", (0.0, 0.0, 0.0), 1)

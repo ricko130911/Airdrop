@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from kbot import asli, config, strategy as st, ui
+from kbot import __main__ as cli, asli, config, strategy as st, ui
 from kbot.config import Config
 from kbot.kalshi import Book, Kalshi, KalshiError, Market, fee
 from kbot.kunci import can_buy, settings
@@ -74,6 +74,25 @@ def test_trial_never_loses_more_than_its_limit(make, trades, buys):  # noqa: F81
     assert e.db.q("SELECT * FROM signals")  # simulasi jalan terus
 
 
+def test_trial_can_start_without_waiting(make):  # noqa: F811
+    """`kbot asli langsung`: simulasi rugi pun jalan, batas rugi tetap keras."""
+    e = trial(make, sims=[-0.5] * 100, trial_now=1)
+    play(e)
+    assert len(e.api.orders) == 1 and e.trial()["state"] == "aktif"
+    e.publish(clock[0])
+    e.publish(clock[0] + 1)
+    text = ui.render(e.cfg, e.db, clock[0] + 1)
+    assert "aktif, tanpa menunggu simulasi" in text
+    e = trial(make, usd=1.0, sims=[], trial_now=1)
+    for table in ("trades", "signals"):
+        e.db.q(f"DELETE FROM {table}")
+    e.traded.clear()
+    past(e, -0.98)
+    play(e)
+    assert e.api.orders == [] and e.trial()["state"] == "habis"
+    assert e.db.q("SELECT * FROM signals")  # hanya batas rugi yang menahan
+
+
 def test_trial_ends_when_the_limit_is_reached(make):  # noqa: F811
     e = trial(make, usd=1.0)
     past(e, -0.98)
@@ -118,8 +137,8 @@ def test_refusal_is_shown_until_an_order_is_accepted(make):  # noqa: F811
     e.traded.clear()
     e.db.q("DELETE FROM signals")
     e.db.q("DELETE FROM trades")
-    play(e, T0 + 140, 3)
-    assert e.trial()["refused"] is None and e.sent["sent"] >= 1
+    play(e, T0 + 180, 3)
+    assert e.trial()["refused"] is None and e.sent["sent"] == 1
     assert e.sent["filled"] == 0
 
 
@@ -272,14 +291,14 @@ def hp(tmp_path, monkeypatch):
     monkeypatch.setattr(asli, "restart", lambda: done.append(env.read_text()))
     monkeypatch.setattr("kbot.kunci.time.sleep", lambda s: None)
 
-    def run(*typed):
+    def run(*typed, **how):
         answers = iter(typed)
 
         def answer(prompt=""):
             print(prompt)
             return next(answers)
         monkeypatch.setattr("builtins.input", answer)
-        asli.main(config.load(env), env)
+        asli.main(config.load(env), env, **how)
     return SimpleNamespace(run=run, env=env, api=api, restarts=done,
                            dir=tmp_path)
 
@@ -303,6 +322,45 @@ def test_command_starts_the_trial(hp, capsys):
     text = capsys.readouterr().out
     assert "sudah menyala" in text and "belum terbaca" in text
     assert hp.env.read_text().count("TRIAL_USD") == 1
+
+
+def test_command_can_start_without_waiting(hp, capsys):
+    hp.run("10", "SETUJU")
+    text = capsys.readouterr().out
+    assert "kbot asli langsung" in text and not config.load(hp.env).trial_now
+    hp.api.rounds = 0
+    hp.run("", "SETUJU", now=True)  # Enter = batas rugi yang sekarang
+    c = config.load(hp.env)
+    assert (c.mode, c.trial_usd, c.trial_now) == ("live", 10, 1)
+    text = capsys.readouterr().out
+    assert "tanpa menunggu simulasi" in text and "(Enter = 10)" in text
+    assert "Bot membeli mulai sekarang" in text and "Setelah itu" not in text
+    assert max(map(len, text.split("\n"))) <= 44
+    hp.api.rounds = 0
+    hp.run("", "SETUJU")  # tanpa `langsung`: menunggu lagi
+    assert config.load(hp.env).trial_now == 0
+    hp.api.rounds = 0
+    hp.run("", "SETUJU", now=True)
+    asli.stop(config.load(hp.env), hp.env)
+    c = config.load(hp.env)
+    assert (c.mode, c.trial_usd, c.trial_now) == ("paper", 0, 0)
+
+
+@pytest.mark.parametrize("typed,call", [
+    ("asli", ("main", False)), ("asli langsung", ("main", True)),
+    ("simulasi", ("stop",)), ("asli lngsung", None), ("simulasi langsung", None)])
+def test_command_words(monkeypatch, typed, call):
+    seen = []
+    monkeypatch.setattr("sys.argv", ["kbot", *typed.split()])
+    monkeypatch.setattr(asli, "main", lambda c, now: seen.append(("main", now)))
+    monkeypatch.setattr(asli, "stop", lambda c: seen.append(("stop",)))
+    if call:
+        cli.main()
+        assert seen == [call]
+    else:
+        with pytest.raises(SystemExit, match="tidak mengenal"):
+            cli.main()
+        assert not seen
 
 
 def test_command_shows_the_simulation_so_far(hp, capsys):

@@ -71,8 +71,8 @@ function chipRow(rows) {
 
 /* ---------- keadaan sekarang ---------- */
 const REASON = {
-  siap: () => ["Mencoba membeli", "Untung harapannya cukup. Order sedang dikirim."],
-  lolos: () => ["Harga keburu berubah", "Untung harapannya cukup, tapi harga di Kalshi sudah naik sebelum order sampai. Bot terus mencoba."],
+  siap: () => ["Menunggu pergantian menit", "Untung harapannya cukup. Bot membeli kalau itu masih berlaku saat menitnya berganti."],
+  lolos: () => ["Harga keburu berubah", "Untung harapannya cukup, tapi harga di Kalshi sudah naik sebelum order sampai. Dicoba lagi di pergantian menit berikutnya."],
   masuk: () => ["Sudah ambil sinyal", "Bot tidak masuk dua kali di pasar yang sama."],
   awal: r => ["Belum masuk", `Ronde baru mulai. Bot menunggu sampai sisa waktu ${clock(r.max_left)}.`],
   akhir: r => ["Tidak masuk", `Bot tidak membeli lagi di ${r.min_left} detik terakhir.`],

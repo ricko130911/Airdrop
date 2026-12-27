@@ -113,7 +113,7 @@ def trial(t):
     if not t:
         return [paint("d", " menyiapkan…")]
     going = t["state"] == "aktif"
-    out = [" " + paint("g" if going else "y", "aktif" if going else t["why"]),
+    out = [" " + paint("g" if going else "y", t["why"]),
            paint("d", f" sisa batas rugi ${max(0, t['left']):.2f} "
                       f"dari ${t['usd']:.2f}")]
     if t["sent"]:

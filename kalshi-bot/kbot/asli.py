@@ -1,4 +1,6 @@
-"""kbot asli: uji uang asli kecil dengan batas rugi. kbot simulasi: kembali.
+"""kbot asli [langsung]: uji uang asli kecil dengan batas rugi.
+
+kbot simulasi: kembali. langsung: tanpa menunggu simulasi.
 
 Uji ini hanya menyala lewat perintah ini, setelah pengguna mengetik SETUJU.
 """
@@ -62,13 +64,13 @@ def knock(api, m):
           "  akan mengirim 1 order per pasar.")
 
 
-def ask_limit(cash):
+def ask_limit(cash, last=0):
     """Batas rugi pilihan pengguna, dari $1 sampai seluruh saldonya."""
     top = math.floor(cash)
-    usual = min(5, top)
+    usual = min(last or 5, top)
     for _ in range(3):
         text = input(f"\nBatas rugi total dalam dolar, 1-{top}\n"
-                     f"(Enter = {usual}): ").strip().lstrip("$")
+                     f"(Enter = {usual:g}): ").strip().lstrip("$")
         try:
             usd = float(text.replace(",", ".")) if text else float(usual)
         except ValueError:
@@ -79,7 +81,7 @@ def ask_limit(cash):
     raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
 
 
-def main(cfg, env=config.BASE / ".env"):
+def main(cfg, env=config.BASE / ".env", now=False):
     least = cfg.gate_trades
     print("UJI UANG ASLI\n"
           "Bot membeli sungguhan, tapi kecil:\n"
@@ -112,11 +114,14 @@ def main(cfg, env=config.BASE / ".env"):
     print(f"Simulasi kripto: {n} transaksi selesai"
           + (f",\n  rata-rata {100 * sum(v for _, v in done) / n:+.2f} sen "
              f"per kontrak (t = {st.strength(done):.1f})" if n else ""))
-    print(f"Uang asli baru dipakai setelah {least}\n"
+    print("Mulai LANGSUNG: tanpa menunggu simulasi,\n"
+          "dan tidak jeda walau simulasinya rugi.\n"
+          "Satu-satunya rem adalah batas rugi." if now else
+          f"Uang asli baru dipakai setelah {least}\n"
           "transaksi simulasi, dan hanya selama\n"
           f"{least} yang terakhir tidak rugi.", flush=True)
     try:
-        usd = ask_limit(cash)
+        usd = ask_limit(cash, cfg.trial_usd)
         word = input(f"\nRugi paling banyak ${usd:.2f}.\n"
                      "Ketik SETUJU, atau Enter untuk batal: ")
     except (KeyboardInterrupt, EOFError):
@@ -134,18 +139,20 @@ def main(cfg, env=config.BASE / ".env"):
         raise SystemExit(f"✗ Kalshi tidak menjawab\n  ({type(e).__name__})\n"
                          "Tidak ada yang diubah. Coba lagi.")
     settings(env, MODE="live", TRIAL_USD=f"{usd:g}",
-             TRIAL_FROM=int(time.time()))
+             TRIAL_FROM=int(time.time()), TRIAL_NOW=int(now))
     restart()
+    cfg.trial_now = int(now)
     state, why = st.trial_gate(done, cfg)
     print(f"✓ Uji uang asli menyala, batas rugi ${usd:.2f}\n  "
           + ("Bot membeli mulai sekarang." if state == "aktif" else
-             f"Sekarang {why}.\n  Setelah itu mulai sendiri.")
+             f"Sekarang {why}.\n  Setelah itu mulai sendiri.\n"
+             "  Tanpa menunggu: kbot asli langsung")
           + "\n\nLihat hasilnya: kbot status"
             "\nBerhenti kapan saja: kbot simulasi")
 
 
 def stop(cfg, env=config.BASE / ".env"):
-    settings(env, MODE="paper", TRIAL_USD=0)
+    settings(env, MODE="paper", TRIAL_USD=0, TRIAL_NOW=0)
     restart()
     print("✓ Kembali ke simulasi. Bot tidak membeli\n"
           "  lagi. Yang sudah terbeli selesai sendiri\n"

@@ -37,6 +37,7 @@ class Config:
     # Uji uang asli kecil, dinyalakan dengan `kbot asli`
     trial_usd: float = 0.0         # rugi total paling banyak segini; 0 = mati
     trial_from: float = 0.0        # dihitung sejak detik ini
+    trial_now: int = 0             # 1 = beli tanpa menunggu simulasi
 
 
 def load(path=None):
