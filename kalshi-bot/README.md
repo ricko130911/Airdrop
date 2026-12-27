@@ -23,6 +23,7 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | `kbot` | dasbor langsung |
 | `kbot web` | alamat website |
 | `kbot status` | ringkasan sekali |
+| `kbot saldo` | saldo asli Anda di Kalshi |
 | `kbot kunci` | pasang API key Kalshi: sambungan jadi lebih cepat |
 | `kbot cek` | tes koneksi, API key, saldo, WebSocket |
 | `kbot asli` | uji uang asli kecil, dengan batas rugi |
@@ -76,6 +77,9 @@ Buka `http://IP-VPS:8088` di browser. Tidak perlu kunci.
   target, blok ungu = 60 detik penentu hasil.
 - Hanya untuk melihat; tidak ada tombol order dan tidak ada data rahasia. Tapi
   siapa pun yang tahu alamatnya bisa ikut melihat, termasuk hasil transaksi.
+- **Saldo asli tidak tampil di website**, kecuali Anda meminta: `kbot saldo web`.
+  Sejak itu siapa pun yang tahu alamatnya bisa melihat angkanya. Tutup lagi
+  dengan `kbot saldo tutup`. Di terminal (`kbot`) saldo asli selalu tampil.
 - Matikan dengan `WEB_PORT=0` di `.env`, lalu `kbot ulang`.
 - Tidak bisa dibuka? Izinkan TCP 8088 di firewall panel Vultr, kalau dipakai.
 
@@ -179,6 +183,7 @@ Bot bekerja dan belajar tanpa henti:
 | tiap menit | satu kesempatan membeli per pasar; belajar: apakah harga pasar menyusul dugaan bot? |
 | tiap 15 menit | belajar dari hasil akhir ronde, dan seberapa jauh harga biasanya bergerak |
 | tiap hari | rapor harian; pelajaran lama pelan-pelan memudar (separuh dalam 36 hari) |
+| macet 5 menit | bot mencatat letak macetnya di log, lalu menyala lagi sendiri |
 
 ## Simulasi $100
 
@@ -187,6 +192,9 @@ simulasi mulai lagi dari angka itu. Simulasinya dibuat seperti order sungguhan:
 begitu bot memutuskan membeli, buku order terbaru diambil lagi dari Kalshi, dan
 kalau harganya sudah naik, order dianggap tidak terisi. Tiap posisi maksimal 2%
 saldo, jadi dengan $100 sekitar $2 per pasar.
+
+Selama uang asli menyala, jumlahnya disamakan: tiap pembelian asli ditiru persis
+(jumlah dan harganya), dan di uji kecil simulasi selalu membeli 1 kontrak.
 
 ## Uang asli
 
@@ -214,7 +222,8 @@ terisi. Kalau Kalshi menolaknya, tidak ada yang diubah.
 
 Tiap order asli dicocokkan dengan catatan transaksi Kalshi sebelum bot membeli
 lagi di pasar yang sama. Hasilnya ada di `kbot status` dan di halaman Otak bot.
-Simulasi $100 tetap berjalan di sebelahnya. Berhenti kapan saja dengan
+Simulasi tetap berjalan di sebelahnya dan juga membeli 1 kontrak, supaya
+hasilnya bisa dibandingkan langsung. Berhenti kapan saja dengan
 `kbot simulasi`; kontrak yang sudah terbeli selesai sendiri.
 
 **Tanpa menunggu: `kbot asli langsung`.** Bot membeli mulai menit berikutnya,

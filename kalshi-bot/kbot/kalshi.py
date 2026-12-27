@@ -318,6 +318,13 @@ class Kalshi:
                        {"exchange_index": exchange_index}, auth=True)
         return float(r["balance_dollars"])
 
+    def wallet(self):
+        """Saldo di semua bursa -> (total, {bursa: saldo})"""
+        r = self._call("GET", "/portfolio/balance", auth=True)
+        return float(r["balance_dollars"]), {
+            b["exchange_index"]: float(b["balance"])
+            for b in r.get("balance_breakdown") or ()}
+
     def outcome(self, ticker, side, client_id):
         """Nasib satu order menurut catatan transaksi Kalshi.
 

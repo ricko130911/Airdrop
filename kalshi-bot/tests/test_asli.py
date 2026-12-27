@@ -10,7 +10,7 @@ from kbot.config import Config
 from kbot.kalshi import Book, Kalshi, KalshiError, Market, fee
 from kbot.kunci import can_buy, settings
 from kbot.store import Store
-from test_bot import T0, clock, live_trades, make, play  # noqa: F401
+from test_bot import T0, clock, live_trades, make, play, prove  # noqa: F401
 
 GOOD = [0.5, -0.4] * 50  # 100 simulasi, sedikit untung
 
@@ -29,16 +29,25 @@ def past(e, pnl, ts=T0 + 1, count=1, price=0.6):
            f"t{pnl}{ts}", f"lama{pnl}{ts}", ts, count, price, pnl)
 
 
+def twins(e):
+    """Pembelian asli dan simulasinya, tanpa kolom yang memang berbeda."""
+    return [[tuple(r) for r in e.db.q(
+        "SELECT ticker,side,count,price,fees,pnl FROM trades WHERE mode=? "
+        "ORDER BY ts", mode)] for mode in ("live", "paper")]
+
+
 # --- mesin ---
 def test_trial_buys_one_contract_next_to_the_simulation(make):  # noqa: F811
     e = trial(make)
     assert not e.gates["KXBTC15M"][0]  # belum terbukti untung
     play(e)
     assert [(t, n) for t, _, n, _ in e.api.orders] == [("KXBTC15M-1", 1)]
-    paper = e.db.one("SELECT count FROM trades WHERE mode='paper'")
-    assert live_trades(e)[0]["count"] == 1 < paper  # simulasi tetap penuh
+    real, paper = twins(e)
+    assert real == paper and real[0][2] == 1
     e.api.result, e.api.status = "no", "finalized"
     play(e, T0 + 910, 3)
+    real, paper = twins(e)
+    assert real == paper and real[0][-1] < 0
     lost = e.db.total("live")
     assert lost == pytest.approx(-0.5 - fee(0.5, 1))
     assert e.trial_left() == pytest.approx(5 + lost)
@@ -120,7 +129,50 @@ def test_partial_fill_counts_what_was_bought(make):  # noqa: F811
     e.api.result, e.api.status = "yes", "finalized"
     play(e, T0 + 910, 3)
     assert e.db.total("live") == pytest.approx(0.4 * 0.5 - fee(0.5, 0.4))
+    real, paper = twins(e)
+    assert real == paper
     assert "0.4×50¢" in ui.render(e.cfg, e.db, clock[0])
+
+
+@pytest.mark.parametrize("found", [(1.0, 0.47, 0.0175), "gagal"])
+def test_simulation_copies_an_order_whose_answer_was_lost(make, found):  # noqa: F811
+    """Jawabannya hilang: yang ditiru adalah catatan Kalshi, kalau ada."""
+    e = trial(make)
+    e.api.mode, e.api.found = "timeout", found
+    play(e)
+    real, paper = twins(e)
+    assert [r[:4] for r in real] == [r[:4] for r in paper]
+    assert real[0][2:4] == ((1.0, 0.47) if found != "gagal" else (1.0, 0.5))
+
+
+@pytest.mark.parametrize("trouble", ["ditolak", "batas rugi", "bukan kripto"])
+def test_simulation_alone_also_buys_one_contract(make, trouble):  # noqa: F811
+    e = trial(make, usd=1.0, only="GOLD" if trouble == "bukan kripto" else "BTC")
+    if trouble == "ditolak":
+        e.api.mode = "reject"
+    elif trouble == "batas rugi":
+        past(e, -0.98)
+    if trouble == "bukan kripto":
+        e.maybe_trade(e.api.mk("KXGOLD15M"), e.api.book, .6, 0, T0 + 100, .07)
+    else:
+        play(e)
+    paper = e.db.q("SELECT count FROM trades WHERE mode='paper'")
+    assert [r["count"] for r in paper] == [1]
+
+
+def test_simulation_copies_full_size_orders_too(make):  # noqa: F811
+    e = make(mode="live", key_id="k", key_path="p")
+    prove(e)
+    play(e)
+    real, paper = twins(e)
+    assert real == paper and real[0][2] > 1
+    e = make()  # tanpa uang asli: ukurannya menurut saldo simulasi
+    for table in ("trades", "signals"):
+        e.db.q(f"DELETE FROM {table}")
+    e.traded.clear()
+    play(e)
+    real, paper = twins(e)
+    assert not real and 1 < paper[0][2] < 5
 
 
 def test_refusal_is_shown_until_an_order_is_accepted(make):  # noqa: F811

@@ -1,4 +1,4 @@
-"""python -m kbot [run|status|pantau|cek|kunci|asli|simulasi|web|latih]"""
+"""python -m kbot [run|status|pantau|saldo|cek|kunci|asli|simulasi|web|latih]"""
 import json
 import logging
 import sys
@@ -15,6 +15,7 @@ HELP = """Perintah:
   python -m kbot run      jalankan bot
   python -m kbot status   ringkasan sekali
   python -m kbot pantau   dasbor langsung
+  python -m kbot saldo    saldo asli di Kalshi (saldo web: juga di website)
   python -m kbot cek      tes koneksi, API key, saldo, WebSocket
   python -m kbot kunci    pasang API key Kalshi
   python -m kbot asli     uji uang asli kecil, dengan batas rugi
@@ -22,6 +23,8 @@ HELP = """Perintah:
   python -m kbot simulasi berhenti memakai uang asli
   python -m kbot web      alamat website
   python -m kbot latih    uji otak bot di riwayat terbaru"""
+
+WORDS = {"asli": ("langsung",), "simulasi": (), "saldo": ("web", "tutup")}
 
 
 def setup_log(cfg):
@@ -84,8 +87,8 @@ def load_seeds():
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
-    if cmd not in ("run", "status", "pantau", "cek", "kunci", "asli",
-                   "simulasi", "latih", "web"):
+    if cmd not in ("run", "status", "pantau", "saldo", "cek", "kunci",
+                   "asli", "simulasi", "latih", "web"):
         print(HELP)
         return
     cfg = config.load()
@@ -97,15 +100,17 @@ def main():
     elif cmd == "kunci":
         from .kunci import main as install_key
         install_key(cfg)
-    elif cmd in ("asli", "simulasi"):
-        from . import asli
+    elif cmd in WORDS:
         more = sys.argv[2:]
-        if more not in ([], ["langsung"][:cmd == "asli"]):
+        if more and (len(more) > 1 or more[0] not in WORDS[cmd]):
             raise SystemExit(f"✗ kbot {cmd} tidak mengenal: {' '.join(more)}")
+        from . import asli, saldo
         if cmd == "asli":
             asli.main(cfg, now=bool(more))
-        else:
+        elif cmd == "simulasi":
             asli.stop(cfg)
+        else:
+            saldo.main(cfg, *more)
     elif cmd == "web":
         import subprocess
         if not cfg.web_port:

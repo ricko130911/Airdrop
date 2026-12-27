@@ -85,7 +85,7 @@ const REASON = {
 const clock = s => String(s / 60 | 0).padStart(2, "0") + ":" + String(s % 60 | 0).padStart(2, "0");
 
 export function update(rows, view) {
-  const stats = view.stats; chipRow(rows); rules = stats.rules; trial(stats.trial); rhythm(view);
+  const stats = view.stats; chipRow(rows); rules = stats.rules; trial(stats.trial, "wallet" in view); rhythm(view);
   if (!chips.has(coin) && rows.length) pick(rows[0].coin);
   if (version !== stats.brain) { version = stats.brain; load(); }
   const r = rows.find(x => x.coin === coin);
@@ -179,8 +179,9 @@ function learned() {
 }
 
 /* ---------- uji uang asli ---------- */
-function trial(t) {
+function trial(t, shown) {
   $("trial").hidden = !t; if (!t) return;
+  $("trialS").hidden = shown;
   const sent = t.sent ? ` Order terkirim ${count(t.sent)}, terisi ${count(t.filled)}, cocok dengan catatan Kalshi ${count(t.same)} dari ${count(t.checked)}. Hasil ${usd(t.total)} dari ${count(t.n)} yang selesai.` : "";
   set($("trialT"), `${t.why[0].toUpperCase() + t.why.slice(1)}. Satu kontrak per pasar kripto. Sisa batas rugi $${Math.max(0, t.left).toFixed(2)} dari $${t.usd.toFixed(2)}.${sent}`);
   set($("trialE"), t.refused ? `Order terakhir ditolak Kalshi: ${t.refused}.` : "");

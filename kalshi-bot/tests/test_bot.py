@@ -7,7 +7,7 @@ import requests
 
 from kbot import strategy as st, ui
 from kbot.config import Config
-from kbot.engine import Engine, day_start
+from kbot.engine import STUCK, Engine, day_start
 from kbot.feed import Asset, flow, unroll
 from kbot.kalshi import Book, Kalshi, KalshiError, Market, fee
 from kbot.learner import Learner, Score, features
@@ -802,3 +802,74 @@ def test_chart_history_matches_twap():
     exact = dict(pts)
     assert len(h) == 300
     assert max(abs(v - exact[t]) for t, _, v in h) < 0.05
+
+
+def test_log_tells_how_long_the_bot_was_away(make, caplog):
+    play(make())
+    make()
+    assert "tidak bekerja" not in caplog.text
+    clock[0] += 34 * 60
+    make()
+    assert caplog.text.count("Bot sempat tidak bekerja 34 menit") == 1
+
+
+# --- penjaga ---
+class Alarm:
+    """faulthandler tiruan: mencatat kapan alarmnya diperpanjang."""
+
+    def __init__(self):
+        self.armed, self.off = [], 0
+
+    def dump_traceback_later(self, wait, exit):
+        assert exit
+        self.armed.append(wait)
+
+    def cancel_dump_traceback_later(self):
+        self.off += 1
+
+
+@pytest.mark.parametrize("name", ["utama", "pasar"])
+def test_guard_stops_a_stuck_bot(make, monkeypatch, caplog, name):
+    e, alarm, now, waits = make(), Alarm(), [1000.0], []
+    monkeypatch.setattr("kbot.engine.faulthandler", alarm)
+    monkeypatch.setattr("kbot.engine.time.monotonic", lambda: now[0])
+    e.beats = {"utama": 1000.0, "pasar": 1000.0}
+
+    def wait(seconds):
+        """Waktu berjalan; hanya bagian `name` yang tak pernah selesai lagi."""
+        waits.append(seconds)
+        now[0] += seconds
+        e.beats = {k: at if k == name else now[0] for k, at in e.beats.items()}
+        return now[0] > 1000 + STUCK + 60
+    monkeypatch.setattr(e.stop, "wait", wait)
+    e.guard()
+    # Diperpanjang selama masih wajar, lalu dibiarkan habis.
+    assert len(alarm.armed) == STUCK // 10 + 1
+    assert max(alarm.armed) <= 60 == waits[-2] and alarm.off == 1
+    assert caplog.text.count(f"Macet: {name}.") == 1
+
+
+def test_every_part_reports_to_the_guard(make):
+    e, runs = make(), []
+
+    def broken():
+        runs.append(e.beats.pop("uji", None))
+        if len(runs) == 3:
+            e.stop.set()
+        raise ValueError("Kalshi sedang bermasalah")
+    e.stop.wait = lambda s: None  # gagal terus pun bukan macet
+    e._loop("uji", broken, 1.0)
+    assert len(runs) == 3 and all(runs)
+
+
+@pytest.mark.parametrize("only,works", [("BTC", True), ("GOLD", False)])
+def test_a_blind_bot_counts_as_stuck(make, only, works):
+    """Kripto buka terus, jadi tanpa satu tebakan pun pasti ada yang salah.
+    Pasar lain tutup berjam-jam; diam di sana wajar."""
+    e = make(only=only)
+    e.api.book = Book([], [])  # buku kosong: tak ada yang bisa ditebak
+    play(e)
+    assert not e.beats
+    e.api.book = Book([(0.50, 1000)], [(0.51, 1000)])
+    play(e, T0 + 130)
+    assert e.guesses and list(e.beats) == ["tebakan kripto"] * works

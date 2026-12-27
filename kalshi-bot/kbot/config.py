@@ -14,6 +14,7 @@ class Config:
     only: str = ""                 # mis. "BTC,ETH"; kosong = semua pasar
     tz: str = "Asia/Jakarta"
     web_port: int = 8088           # 0 = matikan website
+    web_saldo: int = 0             # 1 = saldo asli juga tampil di website
     stream: int = 1                # 1 = WebSocket (butuh API key), 0 = REST
     live_every: float = 15.0       # detik antar ambil TWAP per pasar
     data_dir: str = str(BASE / "data")

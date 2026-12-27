@@ -171,6 +171,12 @@ def render(cfg, db, now=None, cols=W):
         for i in range(0, len(cells), per):
             out.append(box("".join(cells[i:i + per]), w))
     out.append(rule(title="HASIL", w=w))
+    mine = v.get("wallet")
+    if mine and now - mine["at"] < 120:
+        out.append(box(paint("w", f" SALDO ASLI ${mine['total']:,.2f}"), w))
+        if mine["here"] is not None:
+            out.append(box(paint("d", " di bursa kripto, dipakai bot: "
+                                      f"${mine['here']:,.2f}"), w))
     real = cfg.mode == "live" or db.tally("live")[0]
     modes = ("live", "paper") if real else ("paper",)
     sim = (db.get("sim") or {}).get("since", 0)

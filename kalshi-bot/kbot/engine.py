@@ -5,6 +5,7 @@ memori lalu membangunkan thread utama. Keputusan, belajar, dan SQLite hanya di
 thread utama (`step`).
 """
 import datetime as dt
+import faulthandler
 import json
 import logging
 import math
@@ -29,6 +30,7 @@ from .stream import Stream
 log = logging.getLogger("bot")
 NET = (requests.RequestException, KalshiError, KeyError, ValueError, IndexError)
 RULE = 2  # cara memilih saat membeli; naikkan kalau berubah (lihat open_account)
+STUCK = 300  # detik tanpa satu putaran pun = bagian bot itu macet
 
 
 def day_start(now, tz):
@@ -77,12 +79,15 @@ class Engine:
         self.guesses = 0        # tebakan yang dihitung sejak bot menyala
         self.rows = {}          # ticker -> baris dasbor
         self.cash = {}          # shard -> saldo uang asli
+        self.wallet = None      # saldo asli semua bursa: (kapan, total, isi)
+        self.banks = set()      # shard tempat pasar kripto
         self.pool = ThreadPoolExecutor(6)
         self.snap = "{}"        # JSON siap kirim untuk website
         self.saved = 0
         self.stats = {}
         self.brain = "{}"       # JSON isi otak, berubah tiap ada pelajaran
         self.brain_at = 0
+        self.beats = {}         # bagian bot -> kapan terakhir kali bekerja
         self.stop = threading.Event()
         self.wake = threading.Event()  # ada data baru: segera hitung ulang
 
@@ -134,6 +139,9 @@ class Engine:
             if t.split("-")[0] in self.scores:
                 self.scores[t.split("-")[0]].add(100 * d)
         self.open_account()
+        quiet = time.time() - (self.db.one("SELECT MAX(ts) FROM samples") or 0)
+        if STUCK < quiet < 1e9:
+            log.warning("Bot sempat tidak bekerja %d menit", quiet / 60)
         for t, o, v in self.db.proof(self.sim["proof"]):
             if t.split("-")[0] in self.returns:
                 self.returns[t.split("-")[0]].append((o, v))
@@ -251,6 +259,11 @@ class Engine:
             for i in {m.exchange_index for m in self.open_markets(time.time())
                       if self.permit(m)[0]}:
                 self.cash[i] = self.api.balance(i)
+
+    def do_wallet(self):
+        """Saldo asli untuk dilihat pemiliknya; order memakai `cash`."""
+        if self.api.key:
+            self.wallet = (time.time(), *self.api.wallet())
 
     def open_markets(self, now):
         return [m for m in list(self.markets.values())
@@ -429,6 +442,8 @@ class Engine:
         x = features(lean, model, mom, left, push)
         p, sd = brain.predict(x)
         self.guesses += 1
+        if a.avg60:  # pasar kripto buka 24 jam: selalu ada yang bisa ditebak
+            self.beats["tebakan kripto"] = time.monotonic()
         mean, move = outlook(spot, calm, rest, avg, a.avg60)
         bets = {s: [round(w, 4), round(unit, 4)] for s, w, unit, _ in
                 st.options(book, p, sd, self.cfg, info["rate"])}
@@ -526,25 +541,26 @@ class Engine:
     def maybe_trade(self, m, book, p, sd, now, rate):
         if m.ticker in self.checks:
             return  # order asli sebelumnya di pasar ini belum dicocokkan
-        # Bukti tetap dikumpulkan walau saldo simulasi hampir habis.
-        s = st.decide(book, p, sd, self.cfg, rate, max(self.paper_cash(), 50.0))
+        # Bukti tetap dikumpulkan walau saldo simulasi hampir habis. Selama uji
+        # uang asli, simulasi membeli sejumlah yang sama: satu kontrak.
+        real = self.cfg.mode == "live"
+        s = st.decide(book, p, sd, self.cfg, rate, max(self.paper_cash(), 50.0),
+                      one=real and self.cfg.trial_usd > 0)
         if not s:
             return
         ok, why = self.permit(m)
         self.track(m)
-        avg = None
-        if self.cfg.mode == "live" and ok:
-            avg = self.live_buy(m, book, p, sd, now, rate)
-            n = s.count if avg else 0
-        if avg is None:
+        got = self.live_buy(m, book, p, sd, now, rate) if real and ok else None
+        if got is None:
             # Simulasi jujur: tanya buku TERBARU. Harga sudah pergi = lolos.
             # Permintaan ini selama order sungguhan di jalan, dan harganya harus
             # masih ada sesudahnya di buku WebSocket. Dipilih yang terburuk.
             late = self.api.books([m.ticker]).get(m.ticker)
             live = self.stream and self.stream.book(m.ticker)
             fills = [st.fill(b, s) for b in (late, live and live[1]) if b]
-            n, avg = (min(fills, key=lambda f: (f[0], -f[1])) if late
-                      else (0, 0.0))
+            got = (min(fills, key=lambda f: (f[0], -f[1])) if late
+                   else (0, 0.0))
+        n, avg = got  # yang terbeli dengan uang asli ditiru persis
         self.tries = [self.tries[0] + 1, self.tries[1] + (n > 0)]
         self.db.put("tries", self.tries)
         if not n:
@@ -563,10 +579,10 @@ class Engine:
                       avg, fees, s.p, "filled")
 
     def live_buy(self, m, book, p, sd, now, rate):
-        """Kirim order asli -> harga rata-rata; 0 = tidak terisi, coba lagi.
+        """Kirim order asli -> (jumlah, harga rata-rata) yang terbeli.
 
-        None = tidak ada order asli (saldo, batas rugi, atau ditolak), jadi
-        hasilnya dinilai lewat simulasi.
+        Jumlah 0 = tidak terisi, coba lagi. None = tidak ada order asli (saldo,
+        batas rugi, atau ditolak), jadi hasilnya dinilai lewat simulasi.
         """
         i = m.exchange_index
         cash = self.cash.get(i)
@@ -603,7 +619,8 @@ class Engine:
             log.error("Hasil order tak jelas: %s", e)
             filled = self.reconcile(tid, m.ticker, s.side)
             self.count(sent=1, filled=filled)
-            return s.price if filled else None
+            return tuple(self.db.q("SELECT count, price FROM trades WHERE id=?",
+                                   tid)[0]) if filled else None
         self.refused = None
         self.count(sent=1, filled=got > 0)
         self.checks[m.ticker] = (now + 1, tid, s.side, (got, price, fees), 1)
@@ -611,11 +628,11 @@ class Engine:
             log.info("Order live tidak terisi")
             self.traded.discard(m.ticker)
             self.cash[i] = cash
-            return 0.0
+            return 0, 0.0
         self.db.q("UPDATE trades SET count=?,price=?,fees=?,status='filled' "
                   "WHERE id=?", got, price, fees, tid)
         log.info("ORDER LIVE %s %s %g @%.3f", m.ticker, s.side, got, price)
-        return price
+        return got, price
 
     def count(self, **more):
         for k, v in more.items():
@@ -788,7 +805,7 @@ class Engine:
                 "trial": self.stats.get("trial")}
         if now - self.saved >= 1:  # untuk dasbor terminal; hemat tulis disk
             self.saved = now
-            self.db.put("view", view)
+            self.db.put("view", {**view, "wallet": self.owned()})
         if now - self.stats.get("at", 0) >= 2:
             self.stats = self.summary(now)
         rows = []
@@ -803,8 +820,20 @@ class Engine:
                          "depth": [round(sum(q for _, q in b.yes_asks)),
                                    round(sum(q for _, q in b.no_asks))]
                          if ok else [0, 0]})
-        self.snap = json.dumps({**view, "rows": rows, "stats": self.stats},
-                               separators=(",", ":"))
+        snap = {**view, "rows": rows, "stats": self.stats}
+        if self.cfg.web_saldo:  # website terbuka untuk umum
+            snap["wallet"] = self.owned()
+        self.snap = json.dumps(snap, separators=(",", ":"))
+
+    def owned(self):
+        """Saldo asli untuk dasbor: seluruhnya, dan yang di bursa kripto."""
+        if not self.wallet:
+            return None
+        at, total, each = self.wallet
+        self.banks = {m.exchange_index for m in list(self.markets.values())
+                      if self.group(m.series) == "kripto"} or self.banks
+        here = [each[i] for i in self.banks if i in each]
+        return {"at": at, "total": total, "here": sum(here) if here else None}
 
     def trial(self):
         """Keadaan uji uang asli untuk dasbor; None kalau tidak dinyalakan."""
@@ -853,10 +882,12 @@ class Engine:
                 for m in self.open_markets(now) if m.strike}
 
     # --- jalan terus ---
-    def _loop(self, name, fn, every):
+    def _loop(self, name, fn, every, after=0.0):
+        self.stop.wait(after)
         delay = every
         while not self.stop.is_set():
             t0 = time.time()
+            self.beats[name] = time.monotonic()
             try:
                 fn()
                 delay = every
@@ -875,24 +906,32 @@ class Engine:
                 log.info("Website aktif di port %d", self.cfg.web_port)
             except OSError as e:
                 log.error("Website gagal: %s", e)  # bot tetap jalan
+        self.beats["utama"] = time.monotonic()
+        threading.Thread(target=self.guard, name="penjaga", daemon=True).start()
         while True:
+            self.beats["utama"] = time.monotonic()
             try:
                 self.start()
                 break
             except NET as e:
                 log.error("Gagal mulai: %s (coba lagi)", e)
                 time.sleep(10)
-        for name, fn, every in (("harga", self.do_ticks, 0.1),
-                                ("buku", self.do_books, 0.2),
-                                ("arus", self.do_flow, 3.0),
-                                ("twap", self.do_live, 0.5),
-                                ("pasar", self.do_markets, 1.0),
-                                ("saldo", self.do_cash, 5.0)):
-            threading.Thread(target=self._loop, args=(name, fn, every),
-                             name=name, daemon=True).start()
+        for part in (("harga", self.do_ticks, 0.1),
+                     ("buku", self.do_books, 0.2),
+                     ("arus", self.do_flow, 3.0),
+                     ("twap", self.do_live, 0.5),
+                     ("pasar", self.do_markets, 1.0),
+                     ("saldo", self.do_cash, 5.0),
+                     # Di sela pertanyaan saldo di atas: batasnya 1 per detik.
+                     ("dompet", self.do_wallet, 30.0, 2.5)):
+            threading.Thread(target=self._loop, args=part, name=part[0],
+                             daemon=True).start()
         self.link()
+        if any(s["avg60"] for s in self.series.values()):
+            self.beats["tebakan kripto"] = time.monotonic()
         shown = 0.0
         while True:
+            self.beats["utama"] = time.monotonic()
             self.wake.wait(0.25)
             self.wake.clear()
             now = time.time()
@@ -903,6 +942,25 @@ class Engine:
             # WebSocket bisa mengirim ratusan kabar per detik: hitung ulang
             # paling sering 25 kali per detik supaya VPS kecil tetap ringan.
             time.sleep(max(0.0, 0.04 - (time.time() - now)))
+
+    def guard(self):
+        """Ada bagian yang macet? Catat di baris mana, lalu matikan prosesnya.
+
+        systemd menyalakannya lagi, dan bot melanjutkan dari database. Kalau
+        tidak diperpanjang di sini, faulthandler mencatat posisi semua thread
+        lalu mematikan proses, walau Python-nya sendiri sudah tak bergerak.
+        """
+        while True:
+            now = time.monotonic()
+            late = [n for n, at in list(self.beats.items()) if now - at > STUCK]
+            if late:
+                log.critical("Macet: %s. Bot dinyalakan ulang", ", ".join(late))
+                self.stop.wait(60)
+            else:
+                faulthandler.dump_traceback_later(60, exit=True)
+            if self.stop.wait(10):
+                faulthandler.cancel_dump_traceback_later()
+                return
 
     def link(self):
         """Nyalakan WebSocket kalau ada API key."""

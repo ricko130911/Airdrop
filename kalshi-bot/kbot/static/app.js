@@ -142,6 +142,7 @@ function stats(d) {
     ["Kecerdasan bot", brain[0], brain[1]], ["Pasar dipelajari", count(d.learned), ""],
     trial ? ["Uji uang asli", ...trial.refused ? ["Ditolak", "down"] : TRIAL[trial.state] || [usd(trial.total), sign(trial.total) || "up"]] :
       ["Izin uang asli", open ? open + " pasar terbuka" : "Terkunci", open ? "up" : "gold"]];
+  if ("wallet" in d) list.unshift(["Saldo asli", d.wallet && d.ts - d.wallet.at < 120 ? usd(d.wallet.total).slice(1) : "–", "gold"]);
   const box = $("stats");
   while (box.children.length < list.length) { const e = el("div"); e.append(el("span"), el("b")); box.append(e); }
   list.forEach(([a, b, c], i) => { const e = box.children[i]; set(e.children[0], a); set(e.children[1], b); e.children[1].className = c; });
