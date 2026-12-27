@@ -588,7 +588,7 @@ def test_command_starts_the_sure_mode(hp, capsys):
     assert "Modal per ronde dalam dolar, 1-10\n(Enter = 10)" in text
     assert "Batas rugi total dalam dolar, 10-30\n(Enter = 10)" in text
     assert "3 kali salah, lalu berhenti" in text
-    assert "Simulasi kripto" not in text and "188 kali beli, 5 salah" in text
+    assert "Simulasi kripto" not in text and "468 kali beli" in text
     assert "hanya di 2 menit terakhir ronde" in text
     assert max(map(len, text.split("\n"))) <= 44
     hp.api.rounds = 0

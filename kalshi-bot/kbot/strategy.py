@@ -7,7 +7,8 @@ from .model import logit, sigmoid
 
 
 # Mode yakin (`kbot asli yakin`): satu pasar per ronde, di akhir ronde, hanya
-# arah yang hampir pasti. Harga 90-95 sen: modal $10 menang sekitar $0,50-$1.
+# arah yang hampir pasti. Harganya hampir selalu 94-95 sen: dengan modal $10,
+# menang sekitar $0,50 dan kalah sekitar $9,50.
 SURE = {"min_sure": 0.95, "min_edge": 0.0, "min_price": 0.90, "max_left": 120}
 
 

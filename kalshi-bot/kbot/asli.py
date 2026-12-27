@@ -32,11 +32,13 @@ BIG = f"""UJI UANG ASLI: MODE YAKIN
   tidak setiap ronde
 • hanya kalau bot yakin {st.SURE["min_sure"]:.0%} ke atas
   dan harganya {100 * st.SURE["min_price"]:.0f} sen atau lebih
-• benar: untung 5 sampai 10% dari modal
+• benar: untung sekitar 5% dari modal
 • salah: hampir seluruh modal hilang
 • berhenti sendiri di batas rugi
-Di data 46 hari: 188 kali beli, 5 salah.
-Satu yang salah menghapus 19 kemenangan.
+Di 10.000 ronde terakhir: 468 kali beli,
+16 salah, rata-rata +$0,69 per hari dengan
+modal $10. Satu yang salah menghapus 19
+kemenangan, jadi ada hari yang rugi $15.
 Untungnya BELUM terbukti. Pakai hanya
 uang yang siap hilang.
 Saran: batas rugi minimal dua kali modal,
