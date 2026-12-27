@@ -46,6 +46,7 @@ class Engine:
         self.stake = (cfg.trial_bet if cfg.mode == "live" and cfg.trial_usd > 0
                       else None)
         self.cfg = replace(cfg, **st.SURE) if self.stake else cfg
+        self.learn_left = cfg.max_left  # belajar tetap sepanjang ronde
         self.api = api or Kalshi(cfg.key_id, cfg.key_path)
         self.prices = prices or Binance()
         self.db = store or Store(f"{cfg.data_dir}/kbot.db")
@@ -177,7 +178,7 @@ class Engine:
         sim, now = self.db.get("sim") or {}, time.time()
         if sim.get("start") != self.cfg.paper_balance:
             sim.update(start=self.cfg.paper_balance, since=now)
-        rule = f"{RULE} yakin" if self.stake else RULE
+        rule = f"{RULE} yakin {self.cfg.max_left}" if self.stake else RULE
         if sim.get("rule") != rule:
             sim.update(rule=rule, proof=now)
         self.db.put("sim", sim)
@@ -470,7 +471,7 @@ class Engine:
             return  # harga pasar tak jelas: jangan dipelajari atau dibeli
         minute = int(left // 60)
         if minute != self.sampled.get(m.ticker) \
-                and 30 <= left <= self.cfg.max_left:
+                and 30 <= left <= self.learn_left:
             self.sampled[m.ticker] = minute
             self.track(m)
             self.db.q("INSERT INTO samples VALUES(?,?,?,?,?,?)", m.ticker, now,
@@ -872,7 +873,7 @@ class Engine:
                 state, why = "habis", "berhenti: batas rugi tercapai"
         n, win = self.db.tally("live", c.trial_from)
         return {"state": state, "why": why, "usd": c.trial_usd,
-                "bet": c.trial_bet, "sure": c.min_sure,
+                "bet": c.trial_bet, "sure": c.min_sure, "late": c.max_left,
                 "left": min(left, c.trial_usd),  # saat untung tetap penuh
                 "total": self.db.total("live", c.trial_from), "n": n,
                 "win": win, **self.sent, "refused": self.refused}

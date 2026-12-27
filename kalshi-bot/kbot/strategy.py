@@ -6,9 +6,9 @@ from .kalshi import fee, price_for
 from .model import logit, sigmoid
 
 
-# Mode yakin (`kbot asli yakin`): satu pasar per ronde, hanya arah yang hampir
-# pasti. Harga 90-95 sen: modal $10 menang sekitar $0,50-$1.
-SURE = {"min_sure": 0.95, "min_edge": 0.0, "min_price": 0.90}
+# Mode yakin (`kbot asli yakin`): satu pasar per ronde, di akhir ronde, hanya
+# arah yang hampir pasti. Harga 90-95 sen: modal $10 menang sekitar $0,50-$1.
+SURE = {"min_sure": 0.95, "min_edge": 0.0, "min_price": 0.90, "max_left": 120}
 
 
 @dataclass

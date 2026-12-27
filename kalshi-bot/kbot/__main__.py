@@ -20,7 +20,7 @@ HELP = """Perintah:
   python -m kbot kunci    pasang API key Kalshi
   python -m kbot asli     uji uang asli kecil, dengan batas rugi
   python -m kbot asli langsung   sama, tanpa menunggu simulasi
-  python -m kbot asli yakin      satu pasar per ronde, arah hampir pasti
+  python -m kbot asli yakin      satu pasar per ronde, di akhir ronde
   python -m kbot simulasi berhenti memakai uang asli
   python -m kbot web      alamat website
   python -m kbot latih    uji otak bot di riwayat terbaru"""

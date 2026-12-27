@@ -1,7 +1,7 @@
 """kbot asli [langsung|yakin]: uji uang asli kecil dengan batas rugi.
 
-langsung: tanpa menunggu simulasi. yakin: satu pasar per ronde, hanya arah yang
-hampir pasti, modal lebih besar. kbot simulasi: kembali.
+langsung: tanpa menunggu simulasi. yakin: satu pasar per ronde, di akhir ronde,
+hanya arah yang hampir pasti, modal lebih besar. kbot simulasi: kembali.
 
 Uji ini hanya menyala lewat perintah ini, setelah pengguna mengetik SETUJU.
 """
@@ -27,17 +27,20 @@ uang yang siap hilang.
 """
 BIG = f"""UJI UANG ASLI: MODE YAKIN
 • satu pasar kripto per ronde
+• hanya di {st.SURE["max_left"] // 60} menit terakhir ronde
+• sekitar 2 sampai 10 kali sehari, jadi
+  tidak setiap ronde
 • hanya kalau bot yakin {st.SURE["min_sure"]:.0%} ke atas
   dan harganya {100 * st.SURE["min_price"]:.0f} sen atau lebih
 • benar: untung 5 sampai 10% dari modal
 • salah: hampir seluruh modal hilang
 • berhenti sendiri di batas rugi
-Di data 46 hari, 1 dari 25 salah, dan
-satu yang salah menghapus 19 kemenangan.
+Di data 46 hari: 188 kali beli, 5 salah.
+Satu yang salah menghapus 19 kemenangan.
 Untungnya BELUM terbukti. Pakai hanya
 uang yang siap hilang.
-Saran: modal $5 dengan batas rugi $20,
-supaya beberapa kali salah belum habis.
+Saran: batas rugi minimal dua kali modal,
+supaya sekali salah belum habis.
 """
 
 
@@ -169,7 +172,7 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
     state, why = st.trial_gate(done, cfg)
     print(f"✓ Uji uang asli menyala, batas rugi ${usd:.2f}\n  "
           + (f"Modal per ronde ${bet:.2f}. Bot membeli\n"
-             "  begitu arahnya hampir pasti." if sure else
+             "  di akhir ronde kalau sudah hampir pasti." if sure else
              "Bot membeli mulai sekarang." if state == "aktif" else
              f"Sekarang {why}.\n  Setelah itu mulai sendiri.\n"
              "  Tanpa menunggu: kbot asli langsung")

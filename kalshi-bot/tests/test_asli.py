@@ -318,9 +318,28 @@ def whys(e):
     return sorted(r["why"] for r in e.rows.values())
 
 
+END = T0 + 900 - st.SURE["max_left"]  # mulai di sini mode yakin boleh membeli
+
+
+def late(e, n=20):
+    """Akhir ronde: sampai n detik setelah mode yakin boleh membeli."""
+    play(e, END - 30, 30 + n)
+
+
+def test_sure_mode_waits_for_the_end_of_the_round(sure):
+    e = sure()
+    play(e, T0 + 100, int(END - T0 - 100))
+    assert e.api.orders == [] and whys(e) == ["awal", "awal"]
+    # Belajarnya tetap sepanjang ronde.
+    noted = e.db.one("SELECT COUNT(*) FROM samples WHERE ticker='KXBTC15M-1'")
+    assert noted == (900 - 100 - st.SURE["max_left"]) // 60 + 1
+    play(e, END, 5)
+    assert len(e.api.orders) == 1 and whys(e) == ["masuk", "ronde"]
+
+
 def test_sure_mode_buys_one_market_per_round(sure):
     e = sure()
-    play(e, n=300)
+    late(e, 70)
     assert len(e.api.orders) == 1 and whys(e) == ["masuk", "ronde"]
     _, side, n, price = e.api.orders[0]
     assert (side, n, price) == ("yes", 10, .93)
@@ -342,7 +361,7 @@ def test_sure_mode_gives_the_round_to_another_coin(sure):
         e.api.mode = "fill"
         return got
     e.api.buy = once
-    play(e, n=100)
+    late(e, 70)
     (a, *_), (b, *_) = e.api.orders
     assert a != b and (e.sent["sent"], e.sent["filled"]) == (2, 1)
     assert [r["ticker"] for r in live_trades(e)] == [b]
@@ -352,17 +371,17 @@ def test_sure_mode_waits_for_an_unclear_order(sure):
     """Selama nasib order belum jelas, ronde itu tetap dianggap terpakai."""
     e = sure()
     e.api.mode, e.api.found = "miss", "gagal"
-    play(e, n=25)
+    late(e)
     assert len(e.api.orders) == 1 and len(e.checks) == 1
     assert whys(e) == ["ronde", "ronde"]
 
 
 def test_sure_mode_remembers_the_round_after_a_restart(sure):
     e = sure(only="ETH")
-    play(e)
+    late(e)
     assert len(e.api.orders) == 1
     e = sure(only="BTC")  # menyala lagi; pasar yang sudah dibeli belum terbaca
-    play(e, T0 + 200, 500)
+    play(e, END + 30, int(st.SURE["max_left"]) - 40)
     assert e.api.orders == [] and whys(e) == ["ronde"]
 
 
@@ -374,9 +393,9 @@ def test_sure_mode_remembers_the_round_after_a_restart(sure):
     (Book([(.05, 1000)], [(.96, 1000)]), "ragu")])    # pasar yakin turun
 def test_sure_mode_has_its_own_limits(sure, book, why):
     e = sure(book)
-    play(e, n=2)
+    play(e, END + 10, 2)  # menitnya sudah lewat: hanya dinilai
     assert whys(e) == [why, why]
-    play(e, n=200)
+    play(e, END + 12, int(st.SURE["max_left"]) - 60)
     assert len(e.api.orders) == (why == "siap")
 
 
@@ -395,7 +414,7 @@ def test_sure_mode_needs_a_sure_bot_and_a_fair_price(p, ask, count):
 
 def test_sure_mode_buys_again_in_the_next_round(sure):
     e = sure()
-    play(e)
+    late(e)
     m = e.api.mk("KXETH15M")
     assert e.closed(m) == "ronde"
     assert e.closed(replace(m, ticker="KXETH15M-2", close_ts=T0 + 1800)) is None
@@ -414,7 +433,7 @@ def test_sure_mode_never_passes_the_limit(sure, usd, lost, count):
     e = sure(usd=usd)
     if lost:
         past(e, lost)
-    play(e)
+    late(e)
     assert [n for _, _, n, _ in e.api.orders] == ([count] if count else [])
     assert e.db.total("live", T0) - e.db.open_risk("live") >= -usd
     if not count:
@@ -436,6 +455,7 @@ def test_proof_restarts_when_the_mode_changes(sure, make):  # noqa: F811
     assert make().sim == first
     e = sure()
     assert (e.sim["proof"], e.sim["since"]) == (T0 + 50, first["since"])
+    assert e.sim["rule"] == "2 yakin 120"  # jendela waktunya ikut dihitung
     clock[0] = T0 + 60
     assert sure().sim["proof"] == T0 + 50
     assert make().sim["proof"] == T0 + 60
@@ -443,16 +463,17 @@ def test_proof_restarts_when_the_mode_changes(sure, make):  # noqa: F811
 
 def test_dashboards_show_the_sure_mode(sure):
     e = sure()
-    play(e)
+    late(e)
     e.publish(clock[0] + 9)
     d = json.loads(e.snap)["stats"]
     assert (d["trial"]["bet"], d["trial"]["sure"]) == (10, .95)
+    assert d["trial"]["late"] == d["rules"]["max_left"] == st.SURE["max_left"]
     assert (d["rules"]["min_sure"], d["rules"]["min_price"]) == (.95, .9)
     e.publish(clock[0] + 10)
     for cols, w in ((44, 44), (120, 87)):
         text = ui.render(e.cfg, e.db, clock[0] + 10, cols)
         assert {ui.width(x) for x in text.split("\n")} == {w}
-        assert "mode yakin: $10, satu pasar per ronde" in text
+        assert "mode yakin: $10 per ronde, 2 mnt akhir" in text
 
 
 # --- perintah ---
@@ -567,7 +588,8 @@ def test_command_starts_the_sure_mode(hp, capsys):
     assert "Modal per ronde dalam dolar, 1-10\n(Enter = 10)" in text
     assert "Batas rugi total dalam dolar, 10-30\n(Enter = 10)" in text
     assert "3 kali salah, lalu berhenti" in text
-    assert "Simulasi kripto" not in text and "1 dari 25 salah" in text
+    assert "Simulasi kripto" not in text and "188 kali beli, 5 salah" in text
+    assert "hanya di 2 menit terakhir ronde" in text
     assert max(map(len, text.split("\n"))) <= 44
     hp.api.rounds = 0
     hp.run("2,5", "2", "5", "SETUJU", sure=True)  # batas di bawah modal ditolak

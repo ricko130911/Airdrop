@@ -28,7 +28,7 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | `kbot cek` | tes koneksi, API key, saldo, WebSocket |
 | `kbot asli` | uji uang asli kecil, dengan batas rugi |
 | `kbot asli langsung` | sama, tapi mulai membeli tanpa menunggu simulasi |
-| `kbot asli yakin` | satu pasar per ronde, hanya arah yang hampir pasti, modal sampai $10 |
+| `kbot asli yakin` | satu pasar per ronde, di akhir ronde, hanya arah yang hampir pasti, modal sampai $10 |
 | `kbot simulasi` | berhenti memakai uang asli |
 | `kbot log` | log berjalan |
 | `kbot henti` / `mulai` / `ulang` | kontrol bot |
@@ -250,12 +250,15 @@ harga itu.
 
 ### Mode yakin: `kbot asli yakin`
 
-Satu pasar kripto saja per ronde 15 menit, dengan modal pilihan Anda (bawaannya
-$10). Bot membeli begitu ada koin yang memenuhi semuanya:
+Satu pasar kripto saja per ronde 15 menit, hanya di **2 menit terakhir**, dengan
+modal pilihan Anda (bawaannya $10). Bot menimbang saat sisa waktunya 2:00 dan
+1:00, lalu membeli koin pertama yang memenuhi semuanya:
 
 - bot yakin **95% ke atas**,
 - harganya **90 sampai 95 sen**, dan
 - setelah biaya, harganya tidak lebih mahal daripada peluang menurut bot.
+
+Syarat itu tidak terpenuhi di setiap ronde: sekitar 2 sampai 10 kali sehari.
 
 Mode ini langsung menyala tanpa menunggu simulasi, menggantikan uji 1 kontrak.
 Perintahnya menanyakan modal dan batas rugi total, lalu menunggu kata SETUJU.
@@ -263,34 +266,49 @@ Kembali ke 1 kontrak dengan `kbot asli langsung`, atau berhenti dengan
 `kbot simulasi`.
 
 Hasilnya di data 46 hari (9 koin, modal $10, biaya Kalshi sudah dipotong, order
-dianggap selalu terisi, harga acuan dari Binance per menit):
+dianggap selalu terisi, harga acuan dari Binance per menit). Sekali benar untung
+$0,50, sekali salah rugi $9,52:
 
-| | |
-|---|---|
-| Pembelian | 985, atau 21 per hari (54 per hari di 10 hari terakhir) |
-| Salah | 40, yaitu 1 dari 25 |
-| Sekali benar / sekali salah | +$0,50 / -$9,51 |
-| Hasil total | +$90 (t = 1,4) |
-| Titik terendah di tengah jalan | -$34 |
+| Boleh membeli mulai | Pembelian | Salah | Hasil total | Titik terendah |
+|---|---|---|---|---|
+| **sisa 2 menit** | 188 | 5 (1 dari 38) | +$45 | $0 |
+| sisa 3 menit | 296 | 14 (1 dari 21) | +$8 | -$21 |
+| sisa 5 menit | 577 | 26 (1 dari 22) | +$28 | -$47 |
+| kapan saja | 985 | 40 (1 dari 25) | +$90 | -$34 |
 
-**Untungnya belum terbukti**, dan sekali salah menghapus sekitar 19 kemenangan.
-Karena itu modalnya jangan terlalu besar dibanding batas ruginya. Kalau mode ini
-dimulai di 40 hari yang berbeda di data itu lalu dibiarkan jalan, batas ruginya
-habis 21 kali dengan modal $10 dan batas $29, tapi hanya 2 kali dengan modal $5
-dan batas $20.
+Aturan ini juga diuji ulang dengan harga resmi Kalshi per detik, yang lebih mirip
+bot sungguhan: 106 pembelian, 3 salah (1 dari 35), total +$22. Di antaranya 36
+hari data 8 koin yang belum pernah dipakai saat memilih aturan: 40 pembelian, 1
+salah.
 
-Peluang setelah 7 hari menurut 10 hari terakhir uji setia, kalau bot sebagus uji
-itu / kalau sebenarnya impas:
+**Untungnya belum terbukti.** Impasnya sekitar 1 salah dari 20, dan hasil sebagus
+itu masih muncul kira-kira 1 dari 4 kali walau sebenarnya cuma impas. Beda
+sebesar itu antara 2 dan 3 menit juga sebagian pasti kebetulan.
+
+Lebih pasti lagi tidak bisa tanpa untungnya ikut hilang, karena harganya sudah
+memuat kepastian itu. Semua pasar saat sisa waktunya 2 menit, 46 hari:
+
+| Harga | Untung dari $10 kalau benar | Salah |
+|---|---|---|
+| 90-95 sen | $0,77 | 1 dari 12 |
+| 95-97 sen | $0,39 | 1 dari 22 |
+| 97-98 sen | $0,24 | 1 dari 49 |
+| 98-99 sen | $0,14 | 1 dari 62 |
+| 99 sen ke atas | $0,07 | 1 dari 151 |
+
+Menimbang tiap detik di 2 menit terakhir juga diuji, dengan transaksi asli dari
+548 pasar. Hasilnya tidak lebih baik: bot jadi membeli justru saat harganya
+sedang jatuh.
+
+Peluang setelah 7 hari dengan 10 pembelian per hari, kalau salahnya 1 dari 38 /
+kalau sebenarnya impas:
 
 | Modal | Batas rugi | Sedang untung | Batas rugi sudah habis |
 |---|---|---|---|
-| $10 | $10 | 33% / 18% | 67% / 82% |
-| $10 | $29 | 66% / 42% | 29% / 51% |
-| $5 | $20 | 73% / 48% | 18% / 37% |
-| $2 | $10 | 76% / 50% | 12% / 29% |
-
-Harga sampai 97 sen juga dicoba. Untung sekali benar tinggal $0,39, dan di uji
-setia hasilnya tidak lebih baik, jadi tidak dipakai.
+| $10 | $10 | 75% / 35% | 22% / 59% |
+| $10 | $20 | 88% / 48% | 5% / 30% |
+| $10 | $29 | 88% / 49% | 1% / 14% |
+| $5 | $20 | 89% / 49% | 0% / 6% |
 
 ### Penuh: `MODE=live`
 
