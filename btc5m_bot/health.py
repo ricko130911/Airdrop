@@ -227,6 +227,39 @@ def check_log(minutes: int = 60) -> tuple[str, str] | None:
     return (FAIL if crashes else WARN), detail
 
 
+def recent_trouble(hours: float = 24.0, now: float | None = None) -> list[tuple[str, float, str, int]]:
+    """Yang membuat bot tidak membeli, dari log layanan: [(judul, waktu terakhir, keterangan, berapa kali)].
+
+    Order yang ditolak, gangguan API prediksi, dan rentang waktu saat layanannya mati (minimal 5 menit)."""
+    out = _run(["journalctl", "-u", SERVICE, "--since", f"-{hours:.0f}h", "--no-pager", "-o", "short-unix"], timeout=25)
+    found: dict[str, list] = {}
+    gaps, stopped = [], None
+    for line in (out or "").splitlines():
+        m = re.match(r"(\d+(?:\.\d+)?) \S+ (\S+?)(?:\[\d+\])?: (.*)", line)
+        if not m:
+            continue
+        at, sender, text = float(m[1]), m[2], m[3]
+        if sender == "systemd":
+            if text.startswith("Stopped "):
+                stopped = at
+            elif text.startswith("Started ") and stopped is not None:
+                gaps.append((stopped, at))
+                stopped = None
+            continue
+        if "❌ GAGAL" in text:
+            name, text = "Order ditolak", text.split("dtk. ", 1)[-1]
+        elif re.search(r" warning\] (Auto-tembak|API prediksi)", text):
+            name, text = "Gangguan API", re.split(r"warning\] (?:Auto-tembak: )?", text, maxsplit=1)[-1]
+        else:
+            continue
+        item = found.setdefault(name, [at, text, 0])
+        item[0], item[1], item[2] = at, text, item[2] + 1
+    if stopped is not None:
+        gaps.append((stopped, now if now is not None else time.time()))
+    rows = [(name, at, text.strip(), n) for name, (at, text, n) in found.items()]
+    return rows + [("Bot sempat mati", a, _duration(b - a), 1) for a, b in gaps if b - a >= 300]
+
+
 def format_rows(rows: list[tuple[str, str, str]]) -> str:
     out = []
     for label, status, detail in rows:

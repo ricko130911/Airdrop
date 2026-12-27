@@ -94,6 +94,11 @@ def format_status(data: dict, now: float | None = None) -> str:
     zone = data.get("zone_offset_minutes")
     zone_txt = f" (UTC{'+' if (zone or 0) >= 0 else '−'}{abs(zone or 0) / 60:g})" if zone is not None else ""
     lines = [f"STATUS LIVE bot · {_clock(now, zone)}{zone_txt}"]
+    from .ready import from_state
+
+    block = from_state(data)
+    lines.append("✅ Siap membeli pakai uang asli" if block is None
+                 else f"❌ TIDAK membeli pakai uang asli: {block['why']} → {block['fix']}")
 
     auto = data.get("auto") or {}
     if auto:

@@ -384,6 +384,14 @@ class Telegram:
                  [f"▶️ <b>UANG ASLI JALAN LAGI</b> · {_e(label)}", LINE, "📝 Hasil di simulasi sudah pulih."])
         return self._head("\n".join([*lines, LINE, *(x for x in self._account(summary) if x)]))
 
+    def fmt_idle(self, block: dict | None) -> str:
+        """Bot hidup tetapi tidak bisa membeli pakai uang asli (``ready.blocker``), atau sudah bisa lagi (None)."""
+        if block is None:
+            return self._head("✅ <b>Bot siap membeli lagi</b> pakai uang asli")
+        return self._head("\n".join(["⏸ <b>Bot TIDAK membeli</b> pakai uang asli", LINE,
+                                     f"📝 Sebab: {_e(block['why'])}", f"🔧 Perbaiki: {_e(block['fix'])}",
+                                     "Bot tetap hidup; kabar ini tidak diulang."]))
+
     def fmt_official(self, change: dict, summary: dict | None) -> str:
         """Catatan bot dikoreksi ke hasil RESMI Binance (mis. market diselesaikan "Seri": bayaran dibagi)."""
         bet = change["bet"]

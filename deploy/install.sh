@@ -475,6 +475,16 @@ say "[5/7] Memasang layanan systemd ($SERVICE)..."
 # (mis. bot lain), bot gagal hidup terus-menerus ("Address already in use") -> pilih port kosong lain.
 saved_port="$(grep -E '^BOT_PORT=[0-9]+$' "$ENV_FILE" | tail -1 | cut -d= -f2 || true)"
 PORT="${saved_port:-$PORT}"
+# Sebelum dimatikan: tanya bot yang sedang berjalan apakah ia bisa membeli, dan bila tidak, kenapa.
+siap() {
+  (cd "$APP_DIR" && "$APP_DIR/.venv/bin/python" -m btc5m_bot cek-vps --singkat --url "http://127.0.0.1:$PORT" \
+    --zona "$ZONA" --env-file "$ENV_FILE" "$@") || true
+}
+if systemctl is-active -q "$SERVICE"; then
+  echo
+  siap --log --judul "SEBELUM UPDATE, SIAP MEMBELI?"
+  echo
+fi
 systemctl stop "$SERVICE" >/dev/null 2>&1 || true
 # Salinan bot ini yang berjalan di luar systemd (dijalankan manual) ikut dihentikan: dua bot = order dobel.
 if pkill -f 'btc5m_bot web' >/dev/null 2>&1; then
@@ -564,6 +574,24 @@ cat > /usr/local/bin/btc5m-cek <<HCEK
 cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot cek-vps --url "http://127.0.0.1:$PORT" --zona "$ZONA" --env-file "$ENV_FILE" "\$@"
 HCEK
 chmod 755 /usr/local/bin/btc5m-cek
+cat > /usr/local/bin/btc5m-nyala <<NYL
+#!/usr/bin/env bash
+# Nyalakan pembelian otomatis pakai uang asli (layanan, BOT_EDGE_NYATA, dan tombol auto-tembak di dashboard).
+if ! grep -q '^BOT_EDGE_NYATA=ya\$' "$ENV_FILE"; then
+  if grep -q '^BOT_EDGE_NYATA=' "$ENV_FILE"; then sed -i 's/^BOT_EDGE_NYATA=.*/BOT_EDGE_NYATA=ya/' "$ENV_FILE"
+  else echo 'BOT_EDGE_NYATA=ya' >> "$ENV_FILE"; fi
+  systemctl restart $SERVICE
+fi
+systemctl is-active -q $SERVICE || systemctl enable --now $SERVICE
+cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot beli nyala --url "http://127.0.0.1:$PORT" --zona "$ZONA" --env-file "$ENV_FILE"
+NYL
+chmod 755 /usr/local/bin/btc5m-nyala
+cat > /usr/local/bin/btc5m-mati <<MTI
+#!/usr/bin/env bash
+# Hentikan pembelian otomatis (bot & dashboard tetap hidup). Nyalakan lagi: btc5m-nyala
+cd "$APP_DIR" && exec "$APP_DIR/.venv/bin/python" -m btc5m_bot beli mati --url "http://127.0.0.1:$PORT" --zona "$ZONA" --env-file "$ENV_FILE"
+MTI
+chmod 755 /usr/local/bin/btc5m-mati
 cat > /usr/local/bin/btc5m-order <<ORD
 #!/usr/bin/env bash
 # Analisis order uang asli yang gagal (per sisa waktu, ruang harga, slippage, ukuran, likuiditas...).
@@ -647,6 +675,7 @@ cat <<DONE
   Update    : jalankan ulang perintah instal yang sama
   Telegram  : isi token di $ENV_FILE, tes dengan: btc5m-telegram-tes
   Auto-tembak: isi API key di $ENV_FILE, cek dengan: btc5m-api-cek
+  Beli otomatis: nyalakan btc5m-nyala   ·   hentikan btc5m-mati
   Cek live  : btc5m-live   ·   Analisis order gagal: btc5m-order
   Simulasi  : btc5m-sim (riwayat & hasil taruhan simulasi)
   Mode Rutin: btc5m-rutin (hasil taruhan tetap & apa yang dipelajari bot)
@@ -656,3 +685,6 @@ cat <<DONE
   PENTING: segera ganti password root VPS dengan perintah:  passwd
 ==================================================================
 DONE
+
+# Paling bawah, supaya langsung terlihat di HP: siap membeli atau belum, dan apa yang harus dilakukan.
+siap --tunggu 60 --judul "SEKARANG, SIAP MEMBELI?"

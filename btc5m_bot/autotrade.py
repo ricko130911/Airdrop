@@ -563,7 +563,8 @@ class AutoTrader:
 
     def set_enabled(self, value: bool) -> None:
         self.switch.set(value)
-        self.log("info", f"Auto-tembak {'DINYALAKAN' if self.enabled else 'DIMATIKAN'} "
+        # "auto": ikut tercetak di log layanan, supaya kapan tombolnya ditekan selalu bisa dilacak.
+        self.log("auto", f"Auto-tembak {'DINYALAKAN' if self.enabled else 'DIMATIKAN'} "
                          f"(mode {self.settings.mode}, semua aset).")
 
     def status(self) -> dict:

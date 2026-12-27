@@ -208,6 +208,15 @@
   .settings label.growrow b { color: var(--text-primary); }
   .grow-on { color: #7ff3ff; }
   .xbtn { background: none; border: 0; color: var(--text-muted); cursor: pointer; font-size: 14px; }
+  .buybar { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; padding: 11px 14px; border-radius: 14px; font-size: 14px; line-height: 1.35;
+            border: 1px solid rgba(46,160,67,.55); background: rgba(46,160,67,.13); }
+  .buybar[hidden] { display: none; }
+  .buybar > span { font-size: 20px; line-height: 1; }
+  .buybar > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .buybar small { display: block; font-size: 12.5px; opacity: .85; }
+  .buybar.wait { border-color: rgba(255,176,32,.55); background: rgba(255,176,32,.12); }
+  .buybar.stop { border-color: rgba(255,82,82,.7); background: rgba(255,82,82,.15); }
+  .buybar .btn { flex: none; min-height: 42px; }
   .autobox { background: var(--surface-2); border: 1px solid var(--hairline); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
   .autobox.live { border-color: rgba(25,167,160,.6); box-shadow: 0 0 24px rgba(25,167,160,.15); }
   .autohead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -657,6 +666,10 @@
       <span class="chip num" id="nowTxt">–</span>
     </div>
   </header>
+  <div class="buybar" id="buyBar" role="status" hidden>
+    <span id="buyIcon" aria-hidden="true"></span><div><b id="buyTitle"></b><small id="buyWhy"></small></div>
+    <button class="btn primary" id="buyOn" type="button" hidden>NYALAKAN</button>
+  </div>
   <div class="ticker" id="ticker" hidden><div class="ticker-track" id="tickerTrack"></div></div>
   <section class="flow" id="flow" aria-label="Alur bot">
     <div class="flow-head"><b>ALUR BOT</b> · data → keputusan → order → hasil</div>
@@ -1451,6 +1464,7 @@ function applyState(d) {
   showMarket(d);
   if (d.account) renderAccount(d.account);
   if ("auto" in d) renderAuto(d.auto);
+  if ("block" in d) renderBuying(d.block, d.edge);
   if (d.ping) renderPing(d.ping);
   if (d.telegram) renderTelegram(d.telegram);
   if ("edge" in d) renderEdge(d.edge);
@@ -1683,9 +1697,24 @@ function renderAuto(a) {
   const what = r && (r.stake != null ? `${r.side} $${Number(r.stake).toFixed(0)}` : `JUAL ${r.side} ${r.shares} lembar`);
   last.textContent = r ? `Terakhir: ${r.status} ${what}${r.price ? " @" + pct(r.price, 2) : ""} — ${r.reason}` : "";
 }
+// Siap membeli pakai uang asli atau tidak, dan sebabnya (block dari server, null = siap).
+const WAIT_CODES = ["batas", "target", "rem", "simulasi", "mati"];
+function renderBuying(b, edge) {
+  const bar = $("buyBar"), cfg = (edge || {}).settings || {};
+  bar.hidden = false;
+  bar.classList.toggle("stop", !!b && !WAIT_CODES.includes(b.code));
+  bar.classList.toggle("wait", !!b && WAIT_CODES.includes(b.code));
+  $("buyIcon").textContent = !b ? "✅" : WAIT_CODES.includes(b.code) ? "⏸" : "⛔";
+  $("buyTitle").textContent = b ? "Bot TIDAK membeli pakai uang asli" : "Siap membeli pakai uang asli";
+  $("buyWhy").textContent = b ? `Sebab: ${b.why}. ${b.code === "tombol" ? "" : b.fix}`
+    : `${(cfg.live_assets || []).map(m => m.replace("-", " ")).join(" + ")}${cfg.routine_mode ? ` · ${money(cfg.routine_stake)} sekali beli` : ""}`;
+  $("buyOn").hidden = !b || b.code !== "tombol";
+}
+$("buyOn").onclick = () => $("autoToggle").onclick();
 $("autoToggle").onclick = async () => {
   const a = S.auto; if (!a || a.mode === "off") return;
   const want = !a.enabled;
+  if (!want && !confirm("MATIKAN auto-tembak?\n\nBot berhenti membeli (uang asli dan simulasi) sampai Anda menyalakannya lagi.")) return;
   const warn = "Nyalakan auto-tembak UANG ASLI?\n\nBot akan memasang order sendiri saat sinyal TEMBAK, dengan taruhan sesuai pengaturan modal dan batas rugi harian.";
   if (want && a.mode === "nyata" && !confirm(warn)) return;
   try { const j = await post("/api/auto", { enabled: want }); renderAuto(j.auto); toast(want ? "Auto-tembak ON" : "Auto-tembak OFF"); }

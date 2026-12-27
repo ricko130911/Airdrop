@@ -13,7 +13,7 @@ def test_healthz_reports_stuck_loop(multi_dashboard):
     base, engines, _ = multi_dashboard
     for eng in engines.values():
         eng.last_step_wall = time.time()
-    assert _req(base + "/healthz").read() == b"ok"
+    assert _req(base + "/healthz").read().startswith(b"ok ")
     engines["ETH"].last_step_wall = time.time() - 100           # loop ETH macet
     with pytest.raises(urllib.error.HTTPError) as exc:
         _req(base + "/healthz")

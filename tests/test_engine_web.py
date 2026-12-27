@@ -337,7 +337,8 @@ def _req(url, password=None, data=None):
 
 def test_web_requires_password(dashboard):
     base, _ = dashboard
-    assert _req(base + "/healthz").read() == b"ok"
+    text = _req(base + "/healthz").read().decode()
+    assert text.startswith("ok · beli: tertahan (mati)") and "$" not in text
     for pwd in (None, "salah"):
         with pytest.raises(urllib.error.HTTPError) as exc:
             _req(base + "/", pwd)

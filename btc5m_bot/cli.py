@@ -194,6 +194,19 @@ def build_parser() -> argparse.ArgumentParser:
     hv.add_argument("--env-file", default=ENV_FILE, help=f"file berisi BOT_DASHBOARD_PASSWORD (bawaan {ENV_FILE})")
     hv.add_argument("--password", default=None, help="password dashboard (bawaan: dari file env)")
     hv.add_argument("--zona", default="+7", help="zona waktu, mis. +7 untuk WIB")
+    hv.add_argument("--data", default="data", help="folder data bot (bawaan data)")
+    hv.add_argument("--singkat", action="store_true", help="hanya: siap membeli pakai uang asli atau tidak, dan sebabnya")
+    hv.add_argument("--tunggu", type=float, default=0.0, help="tunggu bot tersambung ke API paling lama N detik")
+    hv.add_argument("--judul", default="SIAP MEMBELI?", help="judul jawaban singkat")
+    hv.add_argument("--log", action="store_true", help="bersama --singkat: baca juga log 24 jam terakhir")
+
+    bl2 = sub.add_parser("beli", help="nyalakan/matikan pembelian otomatis (sama dengan tombol di dashboard)")
+    bl2.add_argument("aksi", choices=("nyala", "mati"))
+    bl2.add_argument("--url", default="http://127.0.0.1:8080", help="alamat dashboard lokal (bawaan port 8080)")
+    bl2.add_argument("--env-file", default=ENV_FILE, help=f"file berisi BOT_DASHBOARD_PASSWORD (bawaan {ENV_FILE})")
+    bl2.add_argument("--password", default=None, help="password dashboard (bawaan: dari file env)")
+    bl2.add_argument("--zona", default="+7", help="zona waktu, mis. +7 untuk WIB")
+    bl2.add_argument("--data", default="data", help="folder data bot (bawaan data)")
 
     hs = sub.add_parser("hasil", help="cek hasil resmi Binance tiap ronde: Seri / tidak sesuai aturan (bukti untuk CS)")
     hs.add_argument("--jam", type=float, default=72.0, help="periode ke belakang dalam jam (bawaan 72)")
@@ -443,6 +456,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "cek-vps":
         return _cek_vps(args, zone)
 
+    if args.cmd == "beli":
+        return _beli(args, zone)
+
     if args.cmd == "order-cek":
         import os
 
@@ -571,30 +587,120 @@ def _cek(args: argparse.Namespace, zone) -> int:
     return 0
 
 
+def _ready_text(args: argparse.Namespace, zone, state: dict, title: str) -> str:
+    import time
+
+    from .ready import format_ready, switch_time
+    from .simlog import read_real_bets
+
+    delta = zone.utcoffset(None) if zone else None
+    return format_ready(state, read_real_bets(args.data), time.time(),
+                        int(delta.total_seconds() // 60) if delta is not None else None, switch_time(args.data), title)
+
+
+def _wait_state(url: str, password: str, seconds: float) -> dict:
+    """/api/state; ditunggu paling lama ``seconds`` sampai dashboard menjawab dan API prediksi tersambung."""
+    import time
+
+    from .ready import from_state
+    from .status import StatusError, fetch_state
+
+    until = time.time() + seconds
+    while True:
+        try:
+            state = fetch_state(url, password)
+            if (from_state(state) or {}).get("code") != "api" or time.time() >= until:
+                return state
+        except StatusError:
+            if time.time() >= until:
+                raise
+        time.sleep(2.0)
+
+
+def _beli(args: argparse.Namespace, zone) -> int:
+    """btc5m-nyala / btc5m-mati: tombol auto-tembak dashboard lewat satu perintah."""
+    import base64
+    import json
+    import os
+    import time
+    import urllib.error
+    import urllib.request
+
+    from .status import StatusError
+
+    load_env_file(args.env_file)
+    password = args.password or os.environ.get("BOT_DASHBOARD_PASSWORD", "").strip()
+    if not password:
+        print(f"Password dashboard tidak ditemukan di {args.env_file}. Jalankan sebagai root.")
+        return 1
+    on = args.aksi == "nyala"
+    try:
+        _wait_state(args.url, password, 60.0)            # dashboard mungkin baru dinyalakan ulang
+        req = urllib.request.Request(args.url.rstrip("/") + "/api/auto", data=json.dumps({"enabled": on}).encode(),
+                                     headers={"Content-Type": "application/json", "Authorization": "Basic "
+                                              + base64.b64encode(f"admin:{password}".encode()).decode()})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10):
+            pass
+        time.sleep(0.5)
+        state = _wait_state(args.url, password, 60.0 if on else 0.0)
+    except urllib.error.HTTPError as exc:
+        try:
+            reason = json.loads(exc.read()).get("error")
+        except (ValueError, AttributeError):
+            reason = None
+        print(f"[GAGAL] {reason or f'dashboard menjawab error {exc.code}'}")
+        return 1
+    except (StatusError, OSError) as exc:
+        print(f"[GAGAL] {exc}")
+        return 1
+    if on:
+        print(_ready_text(args, zone, state, "PEMBELIAN OTOMATIS DINYALAKAN"))
+        return 0
+    print("PEMBELIAN OTOMATIS DIMATIKAN\n Bot tetap hidup, tetapi tidak membeli lagi.\n Yang sudah dibeli ditunggu sampai\n"
+          " rondenya selesai.\n Nyalakan lagi: btc5m-nyala")
+    return 0
+
+
 def _cek_vps(args: argparse.Namespace, zone) -> int:
     import os
     import time
     from datetime import datetime
 
     from . import health
-    from .status import StatusError, fetch_state
+    from .status import StatusError
 
     load_env_file(args.env_file)
     password = args.password or os.environ.get("BOT_DASHBOARD_PASSWORD", "").strip()
+    state, problem = {}, ""
+    if password:
+        try:
+            state = _wait_state(args.url, password, args.tunggu)
+        except StatusError as exc:
+            problem = str(exc)
+    else:
+        problem = f"password dashboard tidak terbaca dari {args.env_file} (jalankan sebagai root)"
+    if state:
+        print(_ready_text(args, zone, state, args.judul))
+    else:
+        print(f"{args.judul}\n❌ BELUM: {problem}")
+    if args.log or not args.singkat:
+        from .ready import trouble_lines
+
+        delta = zone.utcoffset(None) if zone else None
+        print("\n".join(trouble_lines(health.recent_trouble(),
+                                      int(delta.total_seconds() // 60) if delta is not None else None)))
+    if args.singkat:
+        return 0 if state else 1
     stamp = datetime.fromtimestamp(time.time(), zone).strftime("%d-%m %H:%M:%S") if zone else time.ctime()
-    print(f"CEK VPS & BOT · {stamp}")
+    print(f"\nCEK VPS & BOT · {stamp}")
     rows = [("Server", *health.check_server()),
             ("Layanan bot", *health.check_service(health.SERVICE)),
             ("Caddy HTTPS", *health.check_service("caddy"))]
     rows += health.check_dashboard(args.url, health.public_domain())
-    if password:
-        try:
-            rows += health.check_bot(fetch_state(args.url, password))
-        except StatusError as exc:
-            rows.append(("Data bot", health.FAIL, str(exc)))
+    if state:
+        rows += health.check_bot(state)
     else:
-        rows.append(("Data bot", health.WARN, f"password dashboard tidak terbaca dari {args.env_file} "
-                                              "(jalankan sebagai root)"))
+        rows.append(("Data bot", health.FAIL if password else health.WARN, problem))
     log = health.check_log()
     if log is not None:
         rows.append(("Log 1 jam", *log))

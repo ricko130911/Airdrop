@@ -34,7 +34,9 @@ saat update password tidak dicetak lagi, jadi output update aman untuk dibagikan
 
 | Perlu | Perintah |
 |---|---|
-| **Cek VPS & bot sehat?** | `btc5m-cek` (server, layanan, dashboard, data tiap aset, auto-tembak, Telegram, log 1 jam) |
+| **Bot siap membeli?** | `btc5m-cek --singkat`: ya atau belum, sebabnya, dan cara memperbaikinya, plus pembelian terakhir dan hasil 24 jam |
+| **Nyalakan / hentikan pembelian** | `btc5m-nyala` / `btc5m-mati` (sama dengan tombol auto-tembak di dashboard; bot dan dashboard tetap hidup) |
+| **Cek VPS & bot sehat?** | `btc5m-cek` (jawaban di atas, lalu server, layanan, dashboard, data tiap aset, auto-tembak, Telegram, log 1 jam) |
 | **Cek LIVE uang asli** | `btc5m-live` (sekali) atau `btc5m-live --pantau` (diperbarui tiap 5 detik, Ctrl+C keluar) |
 | **Riwayat simulasi** | `btc5m-sim` (24 jam terakhir), `btc5m-sim --jam 0` (semua), `--baris 100` (riwayat lebih panjang). Di dashboard: kartu **🧪 Riwayat simulasi** (24 jam / Semua), terpisah dari buku uang asli |
 | **Mode Rutin** | `btc5m-rutin` (24 jam terakhir), `--jam 6`, `--jam 0` (semua): berapa kali beli, berapa yang terjual cepat, menang/kalah tiap cara beli & market, dan adu aturan beli |
@@ -50,6 +52,7 @@ saat update password tidak dicetak lagi, jadi output update aman untuk dibagikan
 
 1. **Tanpa login (dari HP):** buka `https://IP-DENGAN-STRIP.sslip.io/healthz`. Jawaban `ok` = VPS, HTTPS
    dan bot hidup. `macet: ...` = bot hidup tapi loop-nya berhenti (jalankan `systemctl restart btc5m-bot`).
+   Di belakangnya tertulis `beli: siap` atau `beli: tertahan (sebabnya)` dan versi kodenya, tanpa angka uang.
    Halaman tidak terbuka sama sekali = VPS mati atau HTTPS bermasalah → cek panel Vultr.
 2. **Panel Vultr:** status server harus **Running**. Jika macet, tekan **Restart**. Bot menyala sendiri
    setelah VPS hidup (layanan systemd aktif otomatis, dan dimulai ulang 5 detik setelah crash).
@@ -64,6 +67,26 @@ saat update password tidak dicetak lagi, jadi output update aman untuk dibagikan
    ke-36.063). Jalankan ulang perintah instal: installer kini memilih port kosong (8090–8199), menyimpannya
    sebagai `BOT_PORT` di env, dan memperbarui Caddy, `btc5m-live` & `btc5m-cek`. Cek pemakai port:
    `ss -ltnp | grep 8080`.
+
+### Bot hidup tetapi tidak membeli
+
+Bot yang hidup belum tentu membeli: 26–27 Desember bot hidup 21 jam tanpa satu pun pembelian, dan tidak ada yang
+memberi tahu. Sejak itu jawabannya sama di empat tempat:
+
+- **Dashboard:** kotak di paling atas, hijau "Siap membeli pakai uang asli" atau merah "Bot TIDAK membeli" dengan
+  sebabnya. Mematikan tombol auto-tembak sekarang ditanya dulu, supaya tidak mati karena tersentuh.
+- **Setiap update:** installer menulis jawabannya sebelum update (beserta order yang ditolak, gangguan API, dan kapan bot
+  sempat mati dalam 24 jam) dan sekali lagi di baris paling bawah.
+- **`btc5m-cek --singkat`** kapan saja, dan `/healthz` tanpa login.
+- **Telegram:** satu pesan bila uang asli diizinkan tetapi bot tertahan lebih dari 10 menit (tombol OFF, API Binance tidak
+  tersambung, atau saldo di catatan bot habis), dan satu lagi saat bot siap membeli lagi.
+
+| Sebab | Yang dilakukan |
+|---|---|
+| tombol auto-tembak OFF, atau `BOT_EDGE_NYATA=tidak` | `btc5m-nyala` |
+| API Binance belum tersambung | dicoba lagi tiap 20 detik; bila tetap gagal: `btc5m-api-cek` |
+| batas rugi / target harian tercapai | lanjut sendiri jam 00.00 |
+| rem otomatis | lanjut sendiri setelah hasil simulasinya pulih |
 
 **Keamanan:** setelah instal, segera ganti password root VPS dengan `passwd`, apalagi jika password
 lama pernah terlihat di screenshot. Lebih aman lagi pakai SSH key.
@@ -315,8 +338,9 @@ taruhan):
 
 - 18 dari 23 hari untung, turun terdalam dari puncaknya ±$10. Tiga perempat pembelian terjual sebelum ronde selesai,
   biasanya 19 detik setelah dibeli dan untung 18%.
-- **Bukan jaminan.** Di 7 jam yang tidak dipakai saat merancang aturannya (26 Desember 16.12–23.15 WIB), keduanya
-  menghasilkan 41 menang / 17 kalah dan −$6,1. "Beli murah" sendiri hampir impas dan paling berisiko, jadi rem otomatisnya
+- **Bukan jaminan.** Di 28 jam yang tidak dipakai saat merancang aturannya (26 Desember 16.12 – 27 Desember 20.20 WIB,
+  akhir pekan), hasilnya sekitar impas: lewat mesin bot 142 pembelian, 104 untung / 38 rugi, +$1,6; dengan cara hitung
+  tabel di atas 171 pembelian dan −$3,8. "Beli murah" sendiri hampir impas dan paling berisiko, jadi rem otomatisnya
   terpisah: bila cara itu merugi, uang aslinya istirahat dan "arah kuat" tetap jalan.
 - **Satu kekalahan menghapus ±5 kemenangan**, karena menang dijual di sekitar +18% sedangkan kalah −100%. Dengan target
   +10% impasnya 10 menang : 1 kalah bila semua untungnya pas 10%.

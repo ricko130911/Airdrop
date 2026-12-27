@@ -13,7 +13,8 @@ Rute:
   GET  /api/simulasi     riwayat & hasil simulasi semua market, ?jam=24 (0 = semua)
   GET  /api/taruhan.csv  unduh catatan taruhan
   GET  /api/journal.csv  unduh jurnal sinyal
-  GET  /healthz          cek hidup tanpa password: 200 "ok", atau 503 bila loop bot macet
+  GET  /healthz          cek hidup tanpa password: 200 "ok", atau 503 bila loop bot macet; ditambah siap membeli atau
+                         tertahan apa (satu kata) dan versi kodenya, tanpa angka uang
 
 Multi-market: ?aset=ETH memilih aset (bawaan durasi terpendek), ?aset=ETH&durasi=15m memilih
 market tertentu (durasi 5m/15m/1h); bawaan market pertama. Catatan taruhan uang asli, pengaturan
@@ -42,10 +43,12 @@ from .binance import BinanceRest
 from .config import Settings
 from .engine import BotEngine
 from .ledger import OPEN, result_key
+from .ready import code_version
 from .rounds import parse_durations
 from .simlog import sim_report
 
 USERNAME = "admin"
+VERSION = code_version()         # dibaca saat bot dinyalakan: versi yang BERJALAN, bukan yang baru diunduh
 SIM_ROWS = 100                   # riwayat simulasi di dashboard (lengkapnya: btc5m-sim --jam 0 --baris 0)
 
 
@@ -226,6 +229,12 @@ class Dashboard:
             return True, "ok (memulai)"
         return True, "ok"
 
+    def health_text(self, text: str) -> str:
+        """Jawaban /healthz: siap membeli atau tertahan apa (satu kata), dan versinya. Tanpa angka uang atau wallet."""
+        block = self.engine.blocked()
+        return (f"{text} · beli: {'siap' if block is None else 'tertahan (' + block['code'] + ')'}"
+                + (f" · versi {VERSION}" if VERSION else ""))
+
     def sync_account_settings(self) -> None:
         """Pengaturan modal dipakai bersama; salin ke pembukuan simulasi tiap aset."""
         for eng in self.engines.values():
@@ -261,6 +270,7 @@ class Dashboard:
         data["backtest"] = worker.summary if worker else None
         data["backtest_status"] = worker.status if worker else "mati"
         data["zone_offset_minutes"] = self.zone_offset_minutes
+        data["version"] = VERSION
         data["assets"] = self.assets()
         return data
 
@@ -302,7 +312,7 @@ class Dashboard:
                 path = self.path.split("?", 1)[0]
                 if path == "/healthz":
                     healthy, text = app.health()
-                    self._send(200 if healthy else 503, text.encode(), "text/plain; charset=utf-8")
+                    self._send(200 if healthy else 503, app.health_text(text).encode(), "text/plain; charset=utf-8")
                     return
                 if not self._authorized():
                     return

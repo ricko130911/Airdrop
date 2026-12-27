@@ -212,6 +212,8 @@ class BotEngine:
         self._routine_info: tuple[tuple, dict] | None = None
         self._digest_hour: int | None = None         # jam terakhir yang sudah diringkas ke Telegram
         self._fail_told = 0.0
+        self._idle: tuple[str, float, bool] = ("", 0.0, False)   # (penahan pembelian, sejak, sudah dikabarkan)
+        self._idle_next = 0.0
         self._jobs: "queue.Queue[tuple]" = queue.Queue()
         self.zone_offset_minutes: int | None = None
         self.rest = rest or BinanceRest()
@@ -583,6 +585,7 @@ class BotEngine:
                         self._check_order(item, checks)
                 if self.primary:
                     self._routine_digest()
+                    self._idle_watch()
                 if self.primary and now - last_redeem >= 60:
                     last_redeem = now
                     claimed = trader.redeem_claimable()
@@ -600,7 +603,8 @@ class BotEngine:
         assert trader is not None
         try:
             trader.setup()
-            self.emit("info", f"API prediksi tersambung. Wallet {trader.status()['wallet']}, "
+            self.emit("auto" if self.primary else "info",
+                      f"API prediksi tersambung. Wallet {trader.status()['wallet']}, "
                               f"mode {trader.settings.mode}, auto-tembak "
                               f"{'ON' if trader.enabled else 'OFF'}.")
         except Exception as exc:  # noqa: BLE001
@@ -1251,6 +1255,42 @@ class BotEngine:
             if self.telegram is not None:
                 self.telegram.send(self.telegram.fmt_brake(
                     name, why, self.ledger.summary(self.zone_offset_minutes, now=self.clock.now())))
+
+    def blocked(self, data: dict | None = None) -> dict | None:
+        """Yang menahan semua pembelian uang asli sekarang (None = siap membeli), lihat ``ready.blocker``.
+        ``data``: isi ``snapshot`` yang sudah dihitung."""
+        from .ready import blocker
+
+        auto, edge, acc = ((data["auto"], data["edge"]["settings"], data["account"]) if data is not None else
+                           (self.trader.status() if self.trader is not None else None, self.edge.to_dict(),
+                            self.account()))
+        rests = self.routine_rests() if self.edge.routine_mode and self._routine_live() else {}
+        return blocker(auto, edge, acc, rest_text(rests, self.edge) if rests and all(rests.values()) else "",
+                       any(e._live_allowed() for e in self.peers or [self]))
+
+    def _idle_watch(self) -> None:
+        """Uang asli diizinkan tetapi tidak bisa membeli (tombol OFF, API putus, saldo kurang) selama ``IDLE_AFTER``:
+        kabarkan sekali lewat Telegram, lalu sekali lagi begitu bot siap membeli."""
+        from .ready import IDLE_AFTER, IDLE_CODES
+
+        now = time.time()
+        if now < self._idle_next:
+            return
+        self._idle_next = now + 15.0
+        block = self.blocked()
+        code = block["code"] if block is not None else ""
+        if code != self._idle[0]:
+            told = self._idle[2] and code in IDLE_CODES       # sebabnya berganti: cukup satu kabar
+            if self._idle[2] and not code:
+                self.emit("auto", "Bot siap membeli lagi pakai uang asli.")
+                if self.telegram is not None:
+                    self.telegram.send(self.telegram.fmt_idle(None))
+            self._idle = (code, now, bool(told))
+        elif block is not None and code in IDLE_CODES and not self._idle[2] and now - self._idle[1] >= IDLE_AFTER:
+            self._idle = (code, self._idle[1], True)
+            self.emit("warning", f"Bot TIDAK membeli pakai uang asli: {block['why']}. {block['fix']}.")
+            if self.telegram is not None:
+                self.telegram.send(self.telegram.fmt_idle(block))
 
     # ------------------------------------------------------------------ jual cepat
     def _sell_scan(self, rs: RoundState, checks: list) -> tuple[dict[bool, str], dict[str, dict]]:
@@ -2368,6 +2408,7 @@ class BotEngine:
         data["edge"] = {"enabled": self.edge.enabled, "mode": self.edge_mode(), "note": self.mode_note(),
                         "basis": self.basis_info(),
                         "settings": self.edge.to_dict(), "status": dict(self.edge_status), "sim": sim}
+        data["block"] = self.blocked(data)
         data["learning"] = self.learner.status() if self.learner is not None else None
         data["telegram"] = self.telegram.status() if self.telegram is not None else {"enabled": False}
         source = self if self.primary or self.primary_engine is None else self.primary_engine
