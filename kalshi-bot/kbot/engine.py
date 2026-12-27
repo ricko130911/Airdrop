@@ -51,6 +51,7 @@ class Engine:
         self.prices = prices or Binance()
         self.db = store or Store(f"{cfg.data_dir}/kbot.db")
         self.seeds = seeds or {}
+        self.learned = self.seeds.get("until", 0)  # bekalnya belajar s.d. sini
         self.series = {}        # ticker seri -> info
         self.assets = {}        # ticker seri -> Asset
         self.brains = {}        # kelompok -> Learner, dipakai bersama
@@ -81,7 +82,7 @@ class Engine:
         self.traded = set()     # ticker yang sudah punya sinyal
         self.used = set()       # ronde yang sudah dibeli sebelum bot menyala
         self.looked = {}        # ticker -> menit terakhir ditimbang untuk dibeli
-        self.missed = {}        # ticker -> kapan order terakhir tak terisi
+        self.missed = {}        # ticker -> (sampai kapan, kenapa batal membeli)
         self.guesses = 0        # tebakan yang dihitung sejak bot menyala
         self.rows = {}          # ticker -> baris dasbor
         self.cash = {}          # shard -> saldo uang asli
@@ -123,12 +124,18 @@ class Engine:
             self.scores[t] = Score(self.seeds.get("scores", {}).get(t))
             self.trained[t] = self.scores[t].n
             self.returns[t] = []
+        # Bekal yang lebih baru di repo menggantikan otak lama. Yang dipelajari
+        # bot ini sesudah bekal itu dibuat, diulang dari catatannya sendiri.
+        edition = self.seeds.get("edition", 0)
+        newer = edition > (self.db.get("edition") or 0)
         for g in {self.group(t) for t in self.series}:
-            state = self.db.get(f"brain:{g}")
-            self.brains[g] = Learner(
-                state or self.seeds.get("brains", {}).get(g))
+            seed = self.seeds.get("brains", {}).get(g)
+            state = None if newer and seed else self.db.get(f"brain:{g}")
+            self.brains[g] = Learner(state or seed)
             if not state:
-                self.relearn(g)
+                self.relearn(g, self.learned if seed else 0)
+                self.db.put(f"brain:{g}", self.brains[g].state())
+        self.db.put("edition", edition)
         for t, s in self.series.items():
             if not s["avg60"] or s["coin"].startswith("CRYPTO"):
                 continue
@@ -140,11 +147,13 @@ class Engine:
                 continue
             if closes and time.time() / 60 - closes[-1][0] < 5:
                 self.assets[t].seed(closes)
-        for t, d in self.db.q(
-                "SELECT ticker, ll_market-ll_bot FROM markets "
+        for t, end, d in self.db.q(
+                "SELECT ticker, close_ts, ll_market-ll_bot FROM markets "
                 "WHERE ll_bot IS NOT NULL ORDER BY close_ts"):
-            if t.split("-")[0] in self.scores:
-                self.scores[t.split("-")[0]].add(100 * d)
+            t = t.split("-")[0]
+            # Ronde yang sudah ada di bekal tidak dihitung dua kali.
+            if t in self.scores and (end > self.learned or not self.trained[t]):
+                self.scores[t].add(100 * d)
         self.open_account()
         quiet = time.time() - (self.db.one("SELECT MAX(ts) FROM samples") or 0)
         if STUCK < quiet < 1e9:
@@ -178,7 +187,8 @@ class Engine:
         sim, now = self.db.get("sim") or {}, time.time()
         if sim.get("start") != self.cfg.paper_balance:
             sim.update(start=self.cfg.paper_balance, since=now)
-        rule = f"{RULE} yakin {self.cfg.max_left}" if self.stake else RULE
+        rule = (f"{RULE} yakin {self.cfg.max_left} tenang {st.CALM}"
+                if self.stake else RULE)
         if sim.get("rule") != rule:
             sim.update(rule=rule, proof=now)
         self.db.put("sim", sim)
@@ -208,12 +218,13 @@ class Engine:
                 self.gates[t] = st.gate(
                     pairs, [v for _, v in self.returns[t]], self.cfg)
 
-    def relearn(self, g):
-        """Belum ada otak tersimpan: ulangi semua pelajaran di database."""
+    def relearn(self, g, since=0):
+        """Ulangi semua pelajaran di database dari ronde sesudah `since`."""
         brain = self.brains[g]
         done = [r for r in self.db.q(
             "SELECT ticker, close_ts, result FROM markets "
-            "WHERE result IN ('yes','no') ORDER BY close_ts")
+            "WHERE result IN ('yes','no') AND close_ts>? ORDER BY close_ts",
+            since)
             if r["ticker"].split("-")[0] in self.series
             and self.group(r["ticker"].split("-")[0]) == g]
         size = Counter(r["close_ts"] for r in done)
@@ -510,8 +521,9 @@ class Engine:
             return "masuk"
         if self.closed(m):
             return self.closed(m)
-        if now < self.missed.get(m.ticker, -9) + 3:
-            return "lolos"
+        until, why = self.missed.get(m.ticker, (0, ""))
+        if now < until:
+            return why
         if left > c.max_left:
             return "awal"
         if left < c.min_left:
@@ -573,7 +585,7 @@ class Engine:
         real = self.cfg.mode == "live"
         s = st.decide(book, p, sd, self.cfg, rate, max(self.paper_cash(), 50.0),
                       self.stake)
-        if not s:
+        if not s or self.stake and self.jumpy(m, s, now):
             return
         ok, why = self.permit(m)
         self.track(m)
@@ -592,7 +604,7 @@ class Engine:
         self.db.put("tries", self.tries)
         if not n:
             log.debug("LOLOS %s %s @%.3f", m.ticker, s.side, s.price)
-            self.missed[m.ticker] = now
+            self.missed[m.ticker] = now + 3, "lolos"
             return
         self.traded.add(m.ticker)
         self.db.q("INSERT INTO signals VALUES(?,?,?,?,?,NULL)", m.ticker, now,
@@ -604,6 +616,25 @@ class Engine:
             self.db.q("INSERT INTO trades VALUES(?,?,?,?,?,?,?,?,?,?,NULL)",
                       uuid.uuid4().hex, m.ticker, now, "paper", s.side, n,
                       avg, fees, s.p, "filled")
+
+    def jumpy(self, m, s, now):
+        """Mode yakin: lewati kalau harga sisi ini baru saja naik.
+
+        Dilihat dari transaksi siapa pun selama `CALM` detik terakhir. Kalau
+        catatannya gagal diambil, permintaannya memunculkan kesalahan jaringan
+        dan bot tidak membeli di menit ini.
+        """
+        p = self.api.prints(m.ticker, now - st.CALM)
+        gain = p[-1] - p[0] if p else 0.0
+        if (gain if s.side == "yes" else -gain) > 1e-6:
+            log.info("DILEWATI %s %s @%.3f: harganya baru naik %.1f sen",
+                     m.ticker, s.side, s.price, abs(gain) * 100)
+            self.missed[m.ticker] = now + 20, "naik"
+        elif time.time() - now > 1:  # jawabannya lama: harganya sudah basi
+            self.missed[m.ticker] = now + 3, "lolos"
+        else:
+            return False
+        return True
 
     def live_buy(self, m, book, p, sd, now, rate):
         """Kirim order asli -> (jumlah, harga rata-rata) yang terbeli.

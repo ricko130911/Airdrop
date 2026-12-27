@@ -131,9 +131,8 @@ buruk dari tabel di atas:
 
 Yang sudah dicoba dan **tidak** dipakai karena tidak terbukti membantu: order
 antre (maker), memilih koin/arah dari hasil transaksi sebelumnya, rem otomatis,
-batas risiko per ronde, momentum hitungan detik, rumus volatilitas lain,
-ketimpangan antrean di order book, dan melatih ulang otak dengan harga resmi per
-detik.
+batas risiko per ronde, momentum hitungan detik, rumus volatilitas lain, dan
+ketimpangan antrean di order book.
 
 Dengan harga resmi seperti dari WebSocket, uji setia yang sama menjadi:
 
@@ -255,10 +254,13 @@ modal pilihan Anda (bawaannya $10). Bot menimbang saat sisa waktunya 2:00 dan
 1:00, lalu membeli koin pertama yang memenuhi semuanya:
 
 - bot yakin **95% ke atas**,
-- harganya **90 sampai 95 sen**, dan
-- setelah biaya, harganya tidak lebih mahal daripada peluang menurut bot.
+- harganya **90 sampai 95 sen**,
+- setelah biaya, harganya tidak lebih mahal daripada peluang menurut bot, dan
+- harganya **tidak baru naik** dalam 3 detik terakhir (dilihat dari transaksi
+  semua orang di pasar itu, tepat sebelum order dikirim).
 
-Syarat itu tidak terpenuhi di setiap ronde: sekitar 2 sampai 10 kali sehari.
+Syarat itu jarang terpenuhi: sekitar 2 sampai 3 kali sehari, dan ada hari tanpa
+pembelian sama sekali.
 
 Mode ini langsung menyala tanpa menunggu simulasi, menggantikan uji 1 kontrak.
 Perintahnya menanyakan modal dan batas rugi total, lalu menunggu kata SETUJU.
@@ -278,61 +280,97 @@ $0,50, sekali salah rugi $9,52:
 
 Beda sebesar itu antara 2 dan 3 menit sebagian pasti kebetulan.
 
-#### Backtest 10.000 ronde (12 September sampai 27 Desember 2026)
+#### Backtest 25.000 ronde (18 Maret sampai 27 Desember 2026)
 
-Kali ini dengan harga resmi Kalshi per detik, yang lebih mirip bot sungguhan.
-Kolom tengah adalah ujian yang jujur: 58 hari yang belum pernah dipakai untuk
-memilih aturan atau melatih otak bot. Satu tembakan $10 per ronde, saat sisa
-waktunya 2:00 atau 1:00, biaya sudah dipotong:
+Dengan harga resmi Kalshi per detik, yang lebih mirip bot sungguhan: 10.000 ronde
+terakhir, ditambah 15.029 ronde acak yang lebih lama dan belum pernah dipakai
+untuk apa pun. Satu tembakan $10 per ronde, saat sisa waktunya 2:00 atau 1:00,
+biaya sudah dipotong. Sekali benar +$0,50, sekali salah -$9,50, jadi impasnya 1
+salah dari 20:
 
-| Cara menembak | 58 hari yang belum pernah dipakai | 46 hari terakhir |
+| Mode yakin | Kali beli | Salah | Hasil | Per hari |
+|---|---|---|---|---|
+| tanpa saringan "baru naik" | 1.073 | 33 (1 dari 33) | +$205 | +$0,79 |
+| **dengan saringan** (yang dipakai) | 601 | 10 (1 dari 60) | +$200 | +$0,77 |
+| yang dilewati saringan | 482 | 24 (1 dari 20) | $0 | $0 |
+
+Untungnya hampir sama, tapi salahnya tinggal sepertiga. Dengan saringan, sepuluh
+bulan itu semuanya untung (paling kecil Agustus, +$6). Dari 282 hari kalender,
+217 untung, 10 rugi (terburuk $9,50), dan 55 tanpa pembelian.
+
+Otak di tabel ini sama dengan otak bawaan bot sekarang (`seed.json`): dilatih di
+46 hari terakhir, 9 koin, dengan harga resmi per detik. Ronde di 46 hari itu
+ditebak dulu, baru dipelajari. Otak bawaan yang lama (BTC 45 hari, koin lain 10
+hari, harga perkiraan) untungnya sama tapi salahnya dua kali lipat: 830 kali, 21
+salah, +$207. Di 17.204 pasar yang belum pernah dilihat keduanya, tebakan otak
+baru juga lebih tepat (t = 1,8 dan 4,6 di dua masa yang diuji terpisah). Karena
+itu diganti. Untuk uji 1 kontrak dan simulasi biasa bedanya tidak berarti: di 2
+menit terakhir ronde, dua-duanya kira-kira impas. Saat bot diperbarui, otak
+lamanya diganti sekali, lalu yang ia pelajari sendiri sesudahnya diulang dari
+catatannya.
+
+**Kenapa ini belum bukti:**
+
+- Saringan itu ditemukan dari sebagian data yang sama, setelah mencoba belasan
+  cara membagi. Di ronde yang belum dilihat saat saringannya dikunci, salahnya
+  turun dari 1 dari 45 (360 kali, +$99) menjadi 1 dari 106 (211 kali, +$85).
+  Selisih sebesar itu masih muncul 1 dari 16 kali karena kebetulan saja.
+- Hitungan itu menganggap order selalu terisi. Kalau yang dihitung hanya tembakan
+  yang terbukti bisa terisi (dalam 3 detik ada yang membeli 10 kontrak di arah
+  yang sama, paling mahal 95 sen): 395 kali, 9 salah, +$113, atau +$0,44 per
+  hari. Tembakan yang mudah terisi memang lebih sering salah.
+- Dengan uang asli belum pernah dicoba.
+
+**Modal besar tidak banyak menolong**, karena penjualnya sedikit. Kalau tiap
+pembelian dibatasi sebanyak yang benar-benar dibeli orang dalam 3 detik itu:
+
+| Paling banyak per tembakan | Per hari | Sekali salah |
 |---|---|---|
-| asal tembak favorit, 83-95 sen | 4.031 kali, salah 1 dari 11, -$446 | 3.369 kali, salah 1 dari 11, -$523 |
-| asal tembak favorit, 83-90 sen (untung $1-$2) | 2.810 kali, salah 1 dari 7, -$617 | 2.526 kali, salah 1 dari 7, -$439 |
-| dengan otak bot, 83-90 sen (untung $1-$2) | 311 kali, salah 1 dari 9, +$51 | 126 kali, salah 1 dari 6, -$65 |
-| **mode yakin** (untung $0,50) | 357 kali, salah 1 dari 26, +$38 | 111 kali, salah 1 dari 56, +$35 |
+| 10 kontrak (sekitar $10) | +$0,53 | -$10 |
+| 30 kontrak | +$1,22 | -$29 |
+| 100 kontrak | +$2,63 | -$95 |
 
-**Untungnya belum terbukti dan tidak konsisten.** Impasnya 1 salah dari 20. Di 58
-hari itu, hasil sebagus ini masih muncul 1 dari 5 kali walau sebenarnya cuma
-impas. Dari 106 hari kalender, 81 untung (biasanya $2), 15 rugi (biasanya $7,
-terburuk $15,52) dan 10 tanpa pembelian. Rata-ratanya +$0,69 per hari.
-
-Hitungan itu menganggap order selalu terisi di harga penawaran. Kalau yang
-dihitung hanya tembakan yang terbukti bisa terisi (dalam 3 detik ada yang membeli
-10 kontrak di arah yang sama, paling mahal 95 sen), 58 hari itu hanya impas: 274
-kali, 14 salah, +$3. Tembakan yang mudah terisi memang lebih sering salah.
-
-Menembak lebih mepet lagi tidak membantu. Di 45 detik terakhir (transaksi asli
-dari 1.888 ronde acak) salahnya 1 dari 11, dan untungnya hilang begitu
-informasinya telat satu detik.
-
-Lebih pasti lagi tidak bisa tanpa untungnya ikut hilang, karena harganya sudah
-memuat kepastian itu. Semua pasar saat sisa waktunya 2 menit, 46 hari:
-
-| Harga | Untung dari $10 kalau benar | Salah |
-|---|---|---|
-| 90-95 sen | $0,77 | 1 dari 12 |
-| 95-97 sen | $0,39 | 1 dari 22 |
-| 97-98 sen | $0,24 | 1 dari 49 |
-| 98-99 sen | $0,14 | 1 dari 62 |
-| 99 sen ke atas | $0,07 | 1 dari 151 |
-
-Menimbang tiap detik di 2 menit terakhir juga diuji, dengan transaksi asli dari
-548 pasar. Hasilnya tidak lebih baik: bot jadi membeli justru saat harganya
-sedang jatuh.
-
-Kalau mode yakin dimulai di hari mana pun sepanjang 10.000 ronde itu, setelah 7
-hari / setelah 30 hari:
+Kalau dimulai di hari mana pun sepanjang data itu, setelah 7 hari / setelah 30
+hari:
 
 | Modal | Batas rugi | Sedang untung | Batas rugi sudah habis |
 |---|---|---|---|
-| $10 | $10 | 62% / 54% | 25% / 46% |
-| $10 | $20 | 73% / 76% | 3% / 16% |
-| $10 | $29 | 74% / 92% | 0% / 0% |
-| $5 | $20 | 74% / 92% | 0% / 0% |
+| $5 | $10 | 87% / 98% | 0% / 1% |
+| $5 | $20 | 87% / 100% | 0% / 0% |
+| $10 | $10 | 84% / 90% | 5% / 9% |
+| $10 | $20 | 87% / 99% | 0% / 1% |
 
-Angka itu mengandaikan ke depannya sebagus 10.000 ronde ini. Kalau sebenarnya
-cuma impas, batas rugi lebih cepat habis.
+Angka itu mengandaikan ke depannya sebagus data lama. Kalau sebenarnya cuma
+impas, batas rugi lebih cepat habis.
+
+#### Cara lain yang diuji dan tidak dipakai
+
+Di 10.000 ronde terakhir, dengan modal $10:
+
+| Cara menembak | Hasil |
+|---|---|
+| asal tembak favorit, 83-95 sen | 7.400 kali, salah 1 dari 11, -$969 |
+| dengan otak bot, 83-90 sen (untung $1-$2) | 437 kali, salah 1 dari 8, -$14 |
+
+- Lebih mepet lagi: di 45 detik terakhir (transaksi asli dari 1.888 ronde acak)
+  salahnya 1 dari 11, dan untungnya hilang begitu informasinya telat satu detik.
+- Lebih pasti lagi: harga di atas 95 sen sudah memuat kepastian itu. Di 97-98 sen
+  untungnya $0,24 dari $10 dan salahnya 1 dari 49.
+- Menimbang tiap detik di 2 menit terakhir (548 pasar): bot jadi membeli justru
+  saat harganya sedang jatuh.
+
+Di luar pasar 15 menit, semuanya dengan data asli Kalshi:
+
+| Cara | Hasil |
+|---|---|
+| hadiah untuk order yang menunggu, dan bunga saldo | hanya untuk pengguna di Amerika |
+| dua pasar yang pasti saling menutup | hampir tidak ada; yang ketemu cuma satu, $2,62, terkunci sampai 2030 |
+| membeli yang hampir pasti (98-99,5 sen) sehari sebelum selesai | 911 kali, 4 salah, kira-kira impas |
+| cuaca memakai prakiraan resmi | rugi sekitar $2 dari $10 |
+| pasar kripto per jam | impas |
+| memasang harga beli dan jual | rugi sekitar 1 sen per kontrak |
+| menjual parlay | impas |
+| mengikuti lonjakan harga, atau pasar yang baru dibuka | kebanyakan rugi |
 
 ### Penuh: `MODE=live`
 
@@ -346,9 +384,9 @@ ulang tiap 00:00 WIB).
 
 ## Belum teruji
 
-- Mode yakin dengan uang asli: order di atas 1 kontrak baru diuji dengan akun
-  tiruan. Empat order asli pertama (1 kontrak, 27 Des 2026) semuanya terisi dan
-  cocok dengan catatan Kalshi.
+- Mode yakin dengan uang asli: order di atas 1 kontrak dan saringan "baru naik"
+  baru diuji dengan akun tiruan. Empat order asli pertama (1 kontrak, 27 Des
+  2026) semuanya terisi dan cocok dengan catatan Kalshi.
 - Komoditas, indeks, forex: baru diuji dengan data tiruan, karena bursanya
   tutup saat bot dibuat (akhir pekan).
 

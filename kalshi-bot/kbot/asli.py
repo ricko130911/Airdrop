@@ -28,18 +28,21 @@ uang yang siap hilang.
 BIG = f"""UJI UANG ASLI: MODE YAKIN
 • satu pasar kripto per ronde
 • hanya di {st.SURE["max_left"] // 60} menit terakhir ronde
-• sekitar 2 sampai 10 kali sehari, jadi
-  tidak setiap ronde
+• sekitar 2-3 kali sehari, kadang tidak
+  ada sama sekali
 • hanya kalau bot yakin {st.SURE["min_sure"]:.0%} ke atas
   dan harganya {100 * st.SURE["min_price"]:.0f} sen atau lebih
+• dilewati kalau harganya baru naik
+  dalam {st.CALM} detik terakhir
 • benar: untung sekitar 5% dari modal
 • salah: hampir seluruh modal hilang
 • berhenti sendiri di batas rugi
-Di 10.000 ronde terakhir: 468 kali beli,
-16 salah, rata-rata +$0,69 per hari dengan
-modal $10. Satu yang salah menghapus 19
-kemenangan, jadi ada hari yang rugi $15.
-Untungnya BELUM terbukti. Pakai hanya
+Di 25.000 ronde (Maret-Desember 2026):
+601 kali beli, 10 salah. Dengan modal $10
+kira-kira +$0,44 sampai $0,77 per hari.
+Satu yang salah menghapus 19 kemenangan.
+Itu hitungan dari data lama, BELUM
+terbukti dengan uang asli. Pakai hanya
 uang yang siap hilang.
 Saran: batas rugi minimal dua kali modal,
 supaya sekali salah belum habis.

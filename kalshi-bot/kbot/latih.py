@@ -2,8 +2,9 @@
 
 Setiap pasar ditebak DULU sebelum hasilnya dipelajari, jadi angka laporan
 bukan hasil mencontek. Unduhan bisa dilanjutkan kalau terputus. Bot yang
-sedang jalan tidak terpengaruh; hasilnya disimpan di latihan.json (berkas
-seed.json di repo dibuat dengan cara yang sama).
+sedang jalan tidak terpengaruh; hasilnya disimpan di latihan.json. Berkas
+seed.json di repo dibuat dengan cara yang sama, tapi harga acuannya harga resmi
+Kalshi per detik. `edition` di berkas itu naik setiap isinya diganti.
 """
 import json
 import math

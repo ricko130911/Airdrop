@@ -412,6 +412,73 @@ def test_sure_mode_needs_a_sure_bot_and_a_fair_price(p, ask, count):
         assert 9.4 < s.count * s.avg + fee(s.avg, s.count) <= 10
 
 
+@pytest.mark.parametrize("tape,buys", [
+    ([], 1), ([.93], 1), ([.92, .95, .92], 1), ([.94, .93], 1),
+    ([.92, .93], 0), ([.94, .92, .941], 0)])
+def test_sure_mode_skips_a_price_that_just_jumped(sure, tape, buys):
+    """Di situ salahnya paling sering. Menit berikutnya boleh lagi."""
+    e = sure()
+    e.api.tape = tape
+    late(e, 5)
+    assert len(e.api.orders) == buys
+    assert whys(e) == (["masuk", "ronde"] if buys else ["naik", "naik"])
+    e.api.tape = []
+    play(e, END + 5, 35)
+    assert len(e.api.orders) == buys
+    play(e, END + 40, 25)
+    assert len(e.api.orders) == 1 and whys(e) == ["masuk", "ronde"]
+
+
+@pytest.mark.parametrize("side,tape,skip", [
+    ("yes", [.93, .94], True), ("yes", [.94, .93], False),
+    ("no", [.07, .06], True), ("no", [.06, .07], False),
+    ("no", [.07, .07], False), ("no", [], False)])
+def test_a_jump_is_measured_on_the_side_being_bought(sure, side, tape, skip):
+    e = sure()
+    e.api.tape = tape
+    s = st.Signal(side, .94, .94, 10, .96, .01)
+    assert e.jumpy(e.api.mk("KXBTC15M"), s, clock[0]) is skip
+
+
+def test_sure_mode_does_not_buy_blind(sure):
+    """Catatan transaksinya gagal atau lama diambil: menit ini tidak membeli."""
+    e = sure()
+    e.api.tape = KalshiError(429, "x")
+    late(e, 5)
+    assert e.api.orders == [] and not e.missed
+
+    def slow(*a):
+        clock[0] += 1.2
+        return []
+    e.api.prints = slow
+    play(e, END + 61, 1)
+    assert e.api.orders == []
+    assert {why for _, why in e.missed.values()} == {"lolos"}
+
+
+def test_small_trial_does_not_ask_for_recent_prices(make):  # noqa: F811
+    e = trial(make)
+    e.api.tape = KalshiError(429, "x")
+    play(e)
+    assert len(e.api.orders) == 1
+
+
+def test_recent_prices_come_in_order(monkeypatch):
+    """Kalshi mengirim yang terbaru dulu; satu order bisa memakan dua harga."""
+    def one(ms, p):
+        return {"created_time": f"2026-12-27T14:58:{ms}Z",
+                "yes_price_dollars": p, "count_fp": "1.00"}
+
+    def call(method, path, params=None, **kw):
+        assert (method, path) == ("GET", "/markets/trades")
+        assert params["ticker"] == "T" and params["min_ts"] == 1798383497
+        return {"trades": [one("20.5", "0.9500"), one("18.25", "0.9400"),
+                           one("18.25", "0.9300"), one("17.4", "0.1000")]}
+    k = Kalshi()
+    monkeypatch.setattr(k, "_call", call)
+    assert k.prints("T", 1798383497.5) == [.93, .94, .95]
+
+
 def test_sure_mode_buys_again_in_the_next_round(sure):
     e = sure()
     late(e)
@@ -455,7 +522,7 @@ def test_proof_restarts_when_the_mode_changes(sure, make):  # noqa: F811
     assert make().sim == first
     e = sure()
     assert (e.sim["proof"], e.sim["since"]) == (T0 + 50, first["since"])
-    assert e.sim["rule"] == "2 yakin 120"  # jendela waktunya ikut dihitung
+    assert e.sim["rule"] == "2 yakin 120 tenang 3"  # syaratnya ikut dihitung
     clock[0] = T0 + 60
     assert sure().sim["proof"] == T0 + 50
     assert make().sim["proof"] == T0 + 60
@@ -588,7 +655,7 @@ def test_command_starts_the_sure_mode(hp, capsys):
     assert "Modal per ronde dalam dolar, 1-10\n(Enter = 10)" in text
     assert "Batas rugi total dalam dolar, 10-30\n(Enter = 10)" in text
     assert "3 kali salah, lalu berhenti" in text
-    assert "Simulasi kripto" not in text and "468 kali beli" in text
+    assert "Simulasi kripto" not in text and "601 kali beli" in text
     assert "hanya di 2 menit terakhir ronde" in text
     assert max(map(len, text.split("\n"))) <= 44
     hp.api.rounds = 0

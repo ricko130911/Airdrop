@@ -241,6 +241,7 @@ class FakeApi:
         self.mode, self.found, self.closed = "fill", "sama", set()
         self.said = None
         self.book = Book([(0.50, 1000)], [(0.51, 1000)])
+        self.tape = []  # harga YES di transaksi beberapa detik terakhir
 
     def series_15m(self):
         return [{"ticker": t, "rate": 0.07, "coin": c, "avg60": a}
@@ -262,6 +263,12 @@ class FakeApi:
 
     def books(self, ts):
         return {t: self.book for t in ts}
+
+    def prints(self, t, since):
+        assert since == clock[0] - st.CALM
+        if isinstance(self.tape, Exception):
+            raise self.tape
+        return self.tape
 
     def live(self, event):
         now = int(clock[0])
@@ -323,10 +330,10 @@ def make(tmp_path, monkeypatch):
     seed = Learner().state()
     seed["w"] = [0, 1.6, 0, 0, 0, 0]
 
-    def f(**kw):
+    def f(seeds=None, **kw):
         cfg = Config(**{"data_dir": str(tmp_path), "only": "BTC", **kw})
         e = Engine(cfg, FakeApi(), FakePrices(), Store(tmp_path / "a.db"),
-                   {"brains": {"kripto": seed}})
+                   seeds or {"brains": {"kripto": seed}})
         e.start()
         return e
     return f
@@ -486,6 +493,34 @@ def test_old_lessons_are_kept_after_update(make):
     assert e2.scores["KXBTC15M"].n == 4
     days = json.loads(e2.brain)["days"]
     assert sum(d[1] for d in days) == 4 and sum(d[2] for d in days) == 40
+
+
+def test_newer_seed_replaces_the_brain_once(make):
+    """Bekal baru dipakai; hanya pelajaran sesudah bekal itu yang diulang."""
+    e = make()
+    x = [logit(0.45), 0.3, 0.1, 1.0, 0.1, 0.0]
+    for k in range(4):
+        t, end = f"KXBTC15M-old{k}", T0 - 900 * (k + 1)
+        e.db.q("INSERT INTO markets VALUES(?,?,100,'yes',0.8,0.7)", t, end)
+        for i in range(3):
+            e.db.q("INSERT INTO samples VALUES(?,?,?,0.45,0.52,0.45)", t,
+                   end - 300 + 60 * i, json.dumps(x))
+    wise = Learner()
+    wise.n, wise.steps, wise.w[1] = 5000, 60000, 0.2
+    new = {"edition": 2, "until": T0 - 900 * 3, "scores": {
+        "KXBTC15M": {"n": 700, "total": 9.0, "sq": 1.0, "pts": [9.0]}},
+        "brains": {"kripto": wise.state()}}
+    e = make(new)
+    first = e.brains["kripto"].state()
+    assert (first["n"], first["steps"]) == (5002, 60004)
+    assert (e.trained["KXBTC15M"], e.scores["KXBTC15M"].n) == (700, 702)
+    # Pasar yang tidak ada di bekal: semua skornya sendiri tetap dihitung.
+    assert make({**new, "scores": {}}).scores["KXBTC15M"].n == 4
+    # Langsung tersimpan, dan tidak diganti lagi saat menyala berikutnya.
+    assert e.db.get("brain:kripto") == first and e.db.get("edition") == 2
+    e.brains["kripto"].n += 1
+    e.db.put("brain:kripto", e.brains["kripto"].state())
+    assert make(new).brains["kripto"].n == 5003
 
 
 def test_simulation_starts_at_new_balance_and_keeps_proof(make):

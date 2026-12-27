@@ -10,6 +10,9 @@ from .model import logit, sigmoid
 # arah yang hampir pasti. Harganya hampir selalu 94-95 sen: dengan modal $10,
 # menang sekitar $0,50 dan kalah sekitar $9,50.
 SURE = {"min_sure": 0.95, "min_edge": 0.0, "min_price": 0.90, "max_left": 120}
+# Harganya baru naik dalam sekian detik terakhir = dilewati. Dari 33 pembelian
+# yang salah di 25.000 ronde, 24 terjadi sesudah lonjakan seperti itu.
+CALM = 3
 
 
 @dataclass

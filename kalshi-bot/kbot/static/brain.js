@@ -73,6 +73,7 @@ function chipRow(rows) {
 const REASON = {
   siap: () => ["Menunggu pergantian menit", "Untung harapannya cukup. Bot membeli kalau itu masih berlaku saat menitnya berganti."],
   lolos: () => ["Harga keburu berubah", "Untung harapannya cukup, tapi harga di Kalshi sudah naik sebelum order sampai. Dicoba lagi di pergantian menit berikutnya."],
+  naik: () => ["Dilewati", "Harganya baru saja naik. Di uji 25.000 ronde, sebagian besar pembelian yang salah terjadi sesudah lonjakan seperti itu. Dinilai lagi di pergantian menit berikutnya."],
   masuk: () => ["Sudah ambil sinyal", "Bot tidak masuk dua kali di pasar yang sama."],
   awal: r => ["Belum masuk", `Bot baru membeli mulai sisa waktu ${clock(r.max_left)}.`],
   akhir: r => ["Tidak masuk", `Bot tidak membeli lagi di ${r.min_left} detik terakhir.`],
@@ -186,7 +187,7 @@ function trial(t, shown) {
   $("trial").hidden = !t; if (!t) return;
   $("trialS").hidden = shown;
   const sent = t.sent ? ` Order terkirim ${count(t.sent)}, terisi ${count(t.filled)}, cocok dengan catatan Kalshi ${count(t.same)} dari ${count(t.checked)}. Hasil ${usd(t.total)} dari ${count(t.n)} yang selesai.` : "";
-  const how = t.bet ? `Mode yakin: satu pasar kripto per ronde, modal sekitar $${t.bet.toFixed(2)}, hanya di ${t.late / 60} menit terakhir dan kalau bot yakin ${pct(t.sure)} ke atas.` : "Satu kontrak per pasar kripto.";
+  const how = t.bet ? `Mode yakin: satu pasar kripto per ronde, modal sekitar $${t.bet.toFixed(2)}, hanya di ${t.late / 60} menit terakhir, kalau bot yakin ${pct(t.sure)} ke atas dan harganya tidak baru naik.` : "Satu kontrak per pasar kripto.";
   set($("trialT"), `${t.why[0].toUpperCase() + t.why.slice(1)}. ${how} Sisa batas rugi $${Math.max(0, t.left).toFixed(2)} dari $${t.usd.toFixed(2)}.${sent}`);
   set($("trialE"), t.refused ? `Order terakhir ditolak Kalshi: ${t.refused}.` : "");
 }
