@@ -899,7 +899,7 @@ def test_command_starts_the_sure_mode(hp, capsys):
     assert c.trial_now == 0
     text = capsys.readouterr().out
     assert "Isi 1 atau 2" in text
-    assert "Isi angka 2.5 sampai 30" in text and "2 kali salah" in text
+    assert "Isi angka 2.5 sampai 30" in text and "3 kali salah" in text
     for back in ({"now": True}, {}):  # kembali ke 1 kontrak
         hp.api.rounds = 0
         hp.run("", "SETUJU", **back)
@@ -912,6 +912,25 @@ def test_command_starts_the_sure_mode(hp, capsys):
     asli.stop(config.load(hp.env), hp.env)
     c = config.load(hp.env)
     assert c.trial_bet == c.trial_sure == 0
+
+
+@pytest.mark.parametrize("usd,bet,times", [
+    (14, 10, 2), (29, 10, 3), (26, 10, 3), (10, 10, 1), (5, 2.5, 3), (7, 7, 1)])
+def test_promised_number_of_losses_is_real(sure, usd, bet, times):
+    """Kalimat "sekitar 2 kali salah, lalu berhenti" dicoba di bot yang kalah."""
+    assert asli.wrongs(usd, bet, .95) == times
+    e = sure(Book([(.95, 1000)], [(.06, 1000)]), usd=usd, trial_bet=bet)
+    mk = e.api.mk
+    for r in range(times + 1):
+        start = T0 + 900 * r
+        e.api.result, e.api.status = "", "active"
+        e.api.mk = lambda s: replace(mk(s), ticker=f"{s}-{r}", open_ts=start,
+                                     close_ts=start + 900)
+        play(e, start + 750, 40)
+        e.api.result, e.api.status = "no", "finalized"
+        play(e, start + 910, 3)
+    assert len(e.api.orders) == times
+    assert e.trial()["state"] == "habis" and -usd <= e.db.total("live") < -.8 * usd
 
 
 def test_sure_mode_gives_up_after_three_wrong_choices(hp, capsys):

@@ -12,7 +12,7 @@ import uuid
 import requests
 
 from . import config, strategy as st
-from .kalshi import Kalshi, KalshiError
+from .kalshi import Kalshi, KalshiError, fee
 from .kunci import can_buy, explain, insist, restart, settings
 from .store import Store
 
@@ -146,6 +146,19 @@ def second(text):
     raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
 
 
+def wrongs(usd, bet, price):
+    """Berapa kali salah, tanpa pernah benar, sampai batas rugi habis.
+
+    Sisa yang kurang dari modal tetap dipakai dengan jumlah lebih kecil, sama
+    seperti Engine.live_buy.
+    """
+    n, unit = 0, price + fee(price, 1)
+    while usd >= unit:
+        usd -= max(1, int(min(bet, usd) / unit)) * unit
+        n += 1
+    return n
+
+
 def main(cfg, env=config.BASE / ".env", now=False, sure=False):
     least = cfg.gate_trades
     print(BIG if sure else SMALL, flush=True)
@@ -199,8 +212,9 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
             bet = usd * st.GROW
             print(f"\nModal mulai ${bet:.2f} per ronde, lalu ikut\n"
                   f"hasilnya, paling tinggi ${cfg.daily_loss_usd:g}.")
-        elif sure:  # sekali salah hilang sekitar 95% modal: dibulatkan
-            ends = f":\n{max(1, round(usd / bet / .95))} kali salah, lalu berhenti"
+        elif sure:
+            ends = (f":\nsekitar {wrongs(usd, bet, cfg.max_price)} kali salah, "
+                    "lalu berhenti")
         word = input(f"\nRugi paling banyak ${usd:.2f}{ends}.\n"
                      "Ketik SETUJU, atau Enter untuk batal: ")
     except (KeyboardInterrupt, EOFError):
