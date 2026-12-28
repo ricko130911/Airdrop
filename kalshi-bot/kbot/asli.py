@@ -26,7 +26,7 @@ Untungnya BELUM terbukti. Pakai hanya
 uang yang siap hilang.
 """
 BIG = f"""UJI UANG ASLI: MODE YAKIN
-• satu pasar kripto per ronde
+• satu pasar kripto per ronde, selain BTC
 • hanya di {st.SURE["max_left"] // 60} menit terakhir ronde
 • beberapa kali sehari, kadang tidak ada
   sama sekali
@@ -48,13 +48,30 @@ supaya sekali salah belum habis.
 LEVELS = """
 Seberapa sering membeli?
 1 = biasa: kalau bot yakin 95% ke atas.
-    2-4 kali sehari, salah 1 dari 49.
+    3 kali sehari, salah 1 dari 61.
 2 = lebih sering: yakin 94,5% ke atas.
-    4-5 kali sehari, salah 1 dari 36.
+    5 kali sehari, salah 1 dari 38.
 Impasnya salah 1 dari 20. Dengan modal
-$10 untungnya $0,60-1,10 sehari (1) atau
-$0,80-1,30 sehari (2), tapi salahnya di
-cara 2 dua kali lebih banyak.
+$10 untungnya $0,50-1,10 sehari (1) atau
+$0,60-1,20 sehari (2). Tapi di hari
+pertama sesudah uji itu (28 Desember)
+salahnya 2 dari 4 (1) dan 3 dari 9 (2).
+(Enter = 1): """
+START = f"""
+Kapan mulai memakai uang asli?
+1 = otomatis: selama {st.RECENT} pembelian simulasi
+    terakhir tidak rugi. Menunggu sekitar
+    1-2 minggu, dan jeda sendiri kalau
+    simulasinya rugi lagi.
+2 = sekarang juga. Satu-satunya rem
+    adalah batas rugi.
+(Enter = 1): """
+GROWTH = f"""
+Modal per ronde?
+1 = tumbuh: {100 * st.GROW:g}% dari sisa batas rugi.
+    Naik sendiri sesudah untung, turun
+    sendiri sesudah rugi.
+2 = tetap.
 (Enter = 1): """
 
 
@@ -119,19 +136,18 @@ def ask(what, low, top, usual):
     raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
 
 
-def often():
-    """Seberapa sering mode yakin membeli? -> batas yakinnya"""
-    text = LEVELS
+def second(text):
+    """Pertanyaan berpilihan 1 atau 2 (Enter = 1). -> True kalau 2"""
     for _ in range(3):
         word = input(text).strip()
         if word in ("", "1", "2"):
-            return st.OFTEN if word == "2" else st.SURE["min_sure"]
+            return word == "2"
         text = "✗ Isi 1 atau 2: "
     raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
 
 
 def main(cfg, env=config.BASE / ".env", now=False, sure=False):
-    now, least = now or sure, cfg.gate_trades
+    least = cfg.gate_trades
     print(BIG if sure else SMALL, flush=True)
     api = Kalshi(cfg.key_id, cfg.key_path)
     if not api.key:
@@ -157,22 +173,33 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
     if not sure:  # simulasi cara biasa tidak berkata apa-apa tentang mode yakin
         print(f"Simulasi kripto: {n} transaksi selesai"
               + (f",\n  rata-rata {100 * sum(v for _, v in done) / n:+.2f} "
-                 f"sen per kontrak (t = {st.strength(done):.1f})" if n else ""))
-    print("Mulai LANGSUNG: tanpa menunggu simulasi,\n"
-          "dan tidak jeda walau simulasinya rugi.\n"
-          "Satu-satunya rem adalah batas rugi." if now else
-          f"Uang asli baru dipakai setelah {least}\n"
-          "transaksi simulasi, dan hanya selama\n"
-          f"{least} yang terakhir tidak rugi.", flush=True)
-    top, bet, level, ends = math.floor(cash), 0, 0, ""
+                 f"sen per kontrak (t = {st.evidence(done):.1f})" if n else ""))
+        print("Mulai LANGSUNG: tanpa menunggu simulasi,\n"
+              "dan tidak jeda walau simulasinya rugi.\n"
+              "Satu-satunya rem adalah batas rugi." if now else
+              f"Uang asli baru dipakai setelah {least}\n"
+              "transaksi simulasi, dan hanya selama\n"
+              f"{least} yang terakhir tidak rugi.", flush=True)
+    top, bet, level, grow, ends = math.floor(cash), 0, 0, False, ""
+    low, usual = 1, 5
     try:
         if sure:
-            level = often()
-            most = min(top, cfg.max_trade_usd)
-            bet = ask("Modal per ronde", 1, most, most)
-        usd = ask("Batas rugi total", max(1, bet), top,
-                  max(bet, min(cfg.trial_usd or 5, top)))
-        if sure:  # sekali salah hilang sekitar 95% modal: jumlahnya dibulatkan
+            level = st.OFTEN if second(LEVELS) else st.SURE["min_sure"]
+            now = second(START)
+            # Modal awalnya minimal $1, kira-kira harga satu kontrak.
+            grow = top * st.GROW >= 1 and not second(GROWTH)
+            if grow:
+                low, usual = math.ceil(1 / st.GROW), 20
+            else:
+                most = min(top, cfg.max_trade_usd)
+                low = bet = ask("Modal per ronde", 1, most, most)
+        usd = ask("Batas rugi total", low, top,
+                  max(low, min(cfg.trial_usd or usual, top)))
+        if grow:
+            bet = usd * st.GROW
+            print(f"\nModal mulai ${bet:.2f} per ronde, lalu ikut\n"
+                  f"hasilnya, paling tinggi ${cfg.daily_loss_usd:g}.")
+        elif sure:  # sekali salah hilang sekitar 95% modal: dibulatkan
             ends = f":\n{max(1, round(usd / bet / .95))} kali salah, lalu berhenti"
         word = input(f"\nRugi paling banyak ${usd:.2f}{ends}.\n"
                      "Ketik SETUJU, atau Enter untuk batal: ")
@@ -192,23 +219,31 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
                          "Tidak ada yang diubah. Coba lagi.")
     settings(env, MODE="live", TRIAL_USD=f"{usd:g}",
              TRIAL_FROM=int(time.time()), TRIAL_NOW=int(now),
-             TRIAL_BET=f"{bet:g}", TRIAL_SURE=f"{level:g}")
+             TRIAL_BET=f"{bet:g}", TRIAL_SURE=f"{level:g}",
+             TRIAL_GROW=int(grow))
     restart()
-    cfg.trial_now = int(now)
-    state, why = st.trial_gate(done, cfg)
-    print(f"✓ Uji uang asli menyala, batas rugi ${usd:.2f}\n  "
-          + (f"Modal per ronde ${bet:.2f}. Bot membeli\n"
-             "  di akhir ronde kalau sudah hampir pasti." if sure else
-             "Bot membeli mulai sekarang." if state == "aktif" else
-             f"Sekarang {why}.\n  Setelah itu mulai sendiri.\n"
-             "  Tanpa menunggu: kbot asli langsung")
-          + "\n\nLihat hasilnya: kbot status"
-            "\nBerhenti kapan saja: kbot simulasi")
+    if sure:
+        note = (f"Modal {'mulai' if grow else 'per ronde'} ${bet:.2f}.\n  "
+                + ("Bot membeli di akhir ronde, kalau\n"
+                   "  arahnya sudah hampir pasti." if now else
+                   "Sekarang simulasi dulu. Uang asli baru\n"
+                   f"  dipakai selama {st.RECENT} pembelian simulasi\n"
+                   "  terakhir tidak rugi. Itu berjalan sendiri."))
+    else:
+        cfg.trial_now = int(now)
+        state, why = st.trial_gate(done, cfg)
+        note = ("Bot membeli mulai sekarang." if state == "aktif" else
+                f"Sekarang {why}.\n  Setelah itu mulai sendiri.\n"
+                "  Tanpa menunggu: kbot asli langsung")
+    print(f"✓ Uji uang asli {'siap' if sure and not now else 'menyala'}, "
+          f"batas rugi ${usd:.2f}\n  {note}\n\n"
+          "Lihat hasilnya: kbot status\n"
+          "Berhenti kapan saja: kbot simulasi")
 
 
 def stop(cfg, env=config.BASE / ".env"):
     settings(env, MODE="paper", TRIAL_USD=0, TRIAL_NOW=0, TRIAL_BET=0,
-             TRIAL_SURE=0)
+             TRIAL_SURE=0, TRIAL_GROW=0)
     restart()
     print("✓ Kembali ke simulasi. Bot tidak membeli\n"
           "  lagi. Yang sudah terbeli selesai sendiri\n"

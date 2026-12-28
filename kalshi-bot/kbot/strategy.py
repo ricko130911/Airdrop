@@ -10,11 +10,16 @@ from .model import logit, sigmoid
 # arah yang hampir pasti. Harganya hampir selalu 94-95 sen: dengan modal $10,
 # menang sekitar $0,50 dan kalah sekitar $9,50.
 SURE = {"min_sure": 0.95, "min_edge": 0.0, "min_price": 0.90, "max_left": 120}
-OFTEN = 0.945  # pilihan "lebih sering": belinya 1,4 kali, salahnya 2 kali
+OFTEN = 0.945  # pilihan "lebih sering": belinya 1,4 kali, salahnya 2,3 kali
 # Harga belinya naik 1 sen atau lebih dalam 3 detik terakhir = dilewati. Di
-# 25.000 ronde, yang seperti itu salah 1 dari 15; yang dibeli 1 dari 49.
+# 25.000 ronde, yang seperti itu salah 1 dari 17; yang dibeli 1 dari 61.
 CALM, JUMP = 3, 0.01
 LOOK = 30  # menimbang tiap sekian detik: sisa 2:00, 1:30, dan 1:00
+# BTC dilewati: di 25.000 ronde salahnya di sana 1 dari 18, jadi tidak untung.
+# Pasarnya paling ramai, harganya sudah memuat semua yang diketahui bot.
+SKIP = ("BTC",)
+GROW = 0.2  # modal tumbuh: bagian dari sisa batas rugi untuk tiap ronde
+RECENT = 30  # uang asli menunggu sekian pembelian simulasi yang tidak rugi
 
 
 def sure(cfg):
@@ -163,6 +168,21 @@ def strength(pairs):
     return tstat(list(rounds.values())) if len(rounds) >= 10 else 0.0
 
 
+def evidence(pairs):
+    """Kekuatan bukti untung dari [(ronde, laba per kontrak)].
+
+    Yang terkecil dari dua ukuran: t-stat, dan jaraknya dari pasar yang
+    harganya wajar (menang sesering harga belinya). Di mode yakin kalah itu
+    jarang tapi besar, jadi t-stat saja sudah tinggi sebelum kalah pertama.
+    """
+    # Menang = 1 - harga, kalah = -harga: ragamnya harga x (1 - harga).
+    fair = sum(abs(v) * (1 - abs(v)) for _, v in pairs)
+    if fair <= 0:
+        return 0.0
+    return min(strength(pairs), sum(v for _, v in pairs) / math.sqrt(fair),
+               key=abs)
+
+
 def gate(group, own, cfg):
     """Boleh pakai uang asli di sebuah pasar? -> (boleh, alasan)
 
@@ -173,7 +193,7 @@ def gate(group, own, cfg):
     n = len(group)
     if n < cfg.gate_trades:
         return False, f"bukti {n}/{cfg.gate_trades} sinyal"
-    t = strength(group)
+    t = evidence(group)
     if t < cfg.gate_t:
         return False, f"belum terbukti untung (t={t:.1f}/{cfg.gate_t:g})"
     if sum(v for _, v in group[-100:]) <= 0:
@@ -188,11 +208,13 @@ def trial_gate(group, cfg):
 
     Syaratnya ringan: simulasinya sudah cukup banyak dan yang terakhir tidak
     rugi. Ini bukan bukti untung, hanya tanda bahwa bot bekerja wajar.
-    Pengguna boleh melewatinya; batas ruginya tetap berlaku.
+    Pengguna boleh melewatinya; batas ruginya tetap berlaku. Mode yakin
+    membeli jauh lebih jarang, jadi yang dilihat lebih sedikit: kalau 2 dari
+    30 salah, sudah rugi.
     """
     if cfg.trial_now:
         return "aktif", "aktif, tanpa menunggu simulasi"
-    n, least = len(group), cfg.gate_trades
+    n, least = len(group), RECENT if cfg.trial_bet > 0 else cfg.gate_trades
     if n < least:
         return "tunggu", f"menunggu simulasi {n}/{least}"
     if sum(v for _, v in group[-least:]) <= 0:

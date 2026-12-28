@@ -109,16 +109,21 @@ def table(rows, wide):
 
 
 def trial(t):
-    """Keadaan uji uang asli, dua atau tiga baris."""
+    """Keadaan uji uang asli, beberapa baris."""
     if not t:
         return [paint("d", " menyiapkan…")]
-    going = t["state"] == "aktif"
-    out = [" " + paint("g" if going else "y", t["why"]),
-           paint("d", f" sisa batas rugi ${max(0, t['left']):.2f} "
-                      f"dari ${t['usd']:.2f}")]
-    if t.get("bet"):
-        out.insert(1, paint("d", f" mode yakin {100 * t['sure']:g}%+: "
-                                 f"${t['bet']:g}, {t['late'] // 60} mnt akhir"))
+    going, grow = t["state"] == "aktif", t.get("grow")
+    out = [" " + paint("g" if going else "y", t["why"])]
+    if t.get("bet") or grow:
+        bet = f"{t['bet']:.2f}".removesuffix(".00")
+        out.append(paint("d", f" mode yakin {100 * t['sure']:g}%+: "
+                              f"${bet}, {t['late'] // 60} mnt akhir"))
+    if grow:
+        out.append(paint("d", f" modal tumbuh: {100 * grow:g}% dari sisa "
+                              "batas rugi"))
+    out.append(paint("d", f" sisa batas rugi ${max(0, t['left']):.2f} "
+                          + (f"(awal ${t['usd']:.2f})" if grow else
+                             f"dari ${t['usd']:.2f}")))
     if t["sent"]:
         out.append(paint("d", f" order terkirim {t['sent']}, "
                               f"terisi {t['filled']}"))
@@ -150,6 +155,8 @@ def render(cfg, db, now=None, cols=W):
     out.append(box(" " + paint("w", f"{int(left // 60):02d}:{int(left % 60):02d}")
                    + " " + paint(tone, "━" * done)
                    + paint("line", "━" * (n - done)), w))
+    if alive and v.get("five"):
+        out.append(box(paint("o", " Kalshi sudah membuka pasar 5 menit!"), w))
     rows = v.get("rows", []) if alive else []
     main = [r for r in rows if not r["coin"].startswith("CRYPTO")]
     race = [r for r in rows if r["coin"].startswith("CRYPTO")]

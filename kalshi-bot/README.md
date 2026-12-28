@@ -28,7 +28,7 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | `kbot cek` | tes koneksi, API key, saldo, WebSocket |
 | `kbot asli` | uji uang asli kecil, dengan batas rugi |
 | `kbot asli langsung` | sama, tapi mulai membeli tanpa menunggu simulasi |
-| `kbot asli yakin` | satu pasar per ronde, di akhir ronde, hanya arah yang hampir pasti, modal sampai $10 |
+| `kbot asli yakin` | satu pasar per ronde, di akhir ronde, hanya arah yang hampir pasti; modalnya bisa tumbuh |
 | `kbot simulasi` | berhenti memakai uang asli |
 | `kbot log` | log berjalan |
 | `kbot henti` / `mulai` / `ulang` | kontrol bot |
@@ -195,7 +195,7 @@ saldo, jadi dengan $100 sekitar $2 per pasar.
 
 Selama uang asli menyala, jumlahnya disamakan: tiap pembelian asli ditiru persis
 (jumlah dan harganya), dan simulasi memakai modal yang sama: 1 kontrak di uji
-kecil, atau modal pilihan Anda di mode yakin.
+kecil, atau modal mode yakin.
 
 ## Uang asli
 
@@ -249,9 +249,9 @@ harga itu.
 
 ### Mode yakin: `kbot asli yakin`
 
-Satu pasar kripto saja per ronde 15 menit, hanya di **2 menit terakhir**, dengan
-modal pilihan Anda (bawaannya $10). Bot menimbang tiga kali, saat sisa waktunya
-2:00, 1:30, dan 1:00, lalu membeli koin pertama yang memenuhi semuanya:
+Satu pasar kripto saja per ronde 15 menit, selain BTC, hanya di **2 menit
+terakhir**. Bot menimbang tiga kali, saat sisa waktunya 2:00, 1:30, dan 1:00,
+lalu membeli koin pertama yang memenuhi semuanya:
 
 - bot yakin **95% ke atas** (pilihan "lebih sering": 94,5% ke atas),
 - harganya **90 sampai 95 sen**,
@@ -263,27 +263,45 @@ Order butuh waktu sampai ke Kalshi, dan harganya bisa bergeser sedikit di jalan.
 Karena itu batas harga di ordernya adalah harga tertinggi yang masih memenuhi
 syarat di atas. Kalau harganya tidak bergeser, yang dibayar tetap harga semula.
 
-Syarat itu terpenuhi sekitar 2 sampai 4 kali sehari (pilihan "lebih sering": 4
-sampai 5 kali), dan ada hari tanpa pembelian sama sekali.
+Syarat itu terpenuhi sekitar 3 kali sehari (pilihan "lebih sering": 5 kali), dan
+ada hari tanpa pembelian sama sekali.
 
-Mode ini langsung menyala tanpa menunggu simulasi, menggantikan uji 1 kontrak.
-Perintahnya menanyakan seberapa sering membeli, modal, dan batas rugi total,
-lalu menunggu kata SETUJU. Untuk mengganti pilihan, jalankan lagi (batas ruginya
-dihitung dari awal lagi). Kembali ke 1 kontrak dengan `kbot asli langsung`, atau
-berhenti dengan `kbot simulasi`.
+Perintahnya menanyakan empat hal, lalu menunggu kata SETUJU. Menekan Enter
+berarti memilih jawaban pertama:
 
-**Kenapa hanya 2 menit terakhir?** Hasilnya di 46 hari terakhir (9 koin, modal
-$10, biaya Kalshi sudah dipotong, order dianggap selalu terisi, belum memakai
-saringan lonjakan). Sekali benar untung $0,50, sekali salah rugi $9,50:
+1. **Seberapa sering membeli:** biasa atau lebih sering.
+2. **Kapan mulai:** *otomatis* berarti bot menyimulasikan mode ini dulu. Uang
+   asli baru dipakai selama 30 pembelian simulasi terakhir tidak rugi, dan
+   berhenti sendiri begitu merugi lagi (2 dari 30 salah sudah rugi). *Sekarang
+   juga* berarti tanpa menunggu; satu-satunya rem adalah batas rugi.
+3. **Modal per ronde:** *tumbuh* atau *tetap* (lihat di bawah).
+4. **Batas rugi total.** Posisi terbuka dihitung rugi penuh, jadi ruginya tidak
+   bisa melewati batas itu.
 
-| Boleh membeli mulai | Pembelian | Salah | Hasil total | Titik terendah |
-|---|---|---|---|---|
-| **sisa 2 menit** | 111 | 2 (1 dari 56) | +$35 | $0 |
-| sisa 3 menit | 197 | 9 (1 dari 22) | +$7 | -$2 |
-| sisa 5 menit | 431 | 19 (1 dari 23) | +$23 | -$14 |
-| kapan saja | 825 | 37 (1 dari 22) | +$40 | -$37 |
+Untuk mengganti pilihan, jalankan lagi (batas ruginya dihitung dari awal lagi).
+Kembali ke 1 kontrak dengan `kbot asli langsung`, atau berhenti dengan
+`kbot simulasi`. Hitungan 30 simulasinya mulai dari nol setiap pindah cara.
 
-Beda sebesar itu antara 2 dan 3 menit sebagian pasti kebetulan.
+#### Modal tumbuh
+
+Modal tiap ronde adalah 20% dari sisa batas rugi, paling tinggi $30. Dengan batas
+$20, modalnya mulai dari $4. Sesudah untung modalnya naik sendiri, sesudah rugi
+turun sendiri. Uang sendiri yang bisa hilang tetap $20; yang ikut ditambahkan
+hanya untung yang sudah didapat.
+
+Batas $20 itu menjadi berapa? Angka tengah, dan dalam kurung 5% terburuk sampai
+5% terbaik (hari-hari di data lama diacak ulang, cara biasa):
+
+| Kalau ke depannya | 1 bulan | 3 bulan | 1 tahun |
+|---|---|---|---|
+| sebagus data lama (salah 1 dari 61) | $30 (19-42) | $61 (30-107) | $370 (169-559) |
+| hanya terisi kalau terbukti ada penjualnya | $26 (16-36) | $44 (19-82) | $270 (80-465) |
+| salahnya 2 kali lebih sering (1 dari 31) | $26 (15-39) | $42 (16-86) | $210 (50-426) |
+| cuma impas (1 dari 20) | $19 (10-33) | $17 (6-44) | $12 (1-62) |
+| salah 1 dari 10 | $9 (2-20) | $1 (0-7) | $1 (0-1) |
+
+Jadi modal tumbuh memperbesar untung hanya kalau untungnya memang ada. Sesudah
+modalnya mencapai $30 per ronde pun, untung di data lama sekitar $1,25 sehari.
 
 #### Backtest 25.000 ronde (18 Maret sampai 27 Desember 2026)
 
@@ -297,82 +315,120 @@ impasnya 1 salah dari 20:
 
 | Mode yakin | Terisi | Salah | Hasil | Per hari | 46 hari terakhir |
 |---|---|---|---|---|---|
-| versi pertama (27 Des, siang) | 432 kali (1,7 per hari) | 9 (1 dari 48) | +$125 | +$0,48 | 41 kali (0,9 per hari) |
-| **1 = biasa**, yakin 95% | 977 kali (3,7 per hari) | 20 (1 dari 49) | +$287 | +$1,10 | 124 kali (2,7 per hari) |
-| **2 = lebih sering**, yakin 94,5% | 1.384 kali (5,3 per hari) | 38 (1 dari 36) | +$336 | +$1,29 | 180 kali (3,9 per hari) |
+| **1 = biasa**, yakin 95% | 855 kali (3,3 per hari) | 14 (1 dari 61) | +$285 | +$1,09 | 111 kali, 1 salah |
+| **2 = lebih sering**, yakin 94,5% | 1.221 kali (4,7 per hari) | 32 (1 dari 38) | +$311 | +$1,19 | 165 kali, 5 salah |
 
-Versi pertama membeli lebih jarang karena tiga hal. Hasil cara biasa kalau satu
-di antaranya dikembalikan:
+Hasil cara biasa kalau satu aturannya diubah:
 
-| Yang dikembalikan | Terisi | Salah | Hasil |
+| Yang diubah | Terisi | Salah | Hasil |
 |---|---|---|---|
-| saringan lonjakan yang lama: naik sedikit pun dilewati | 730 kali | 15 | +$214 |
-| hanya menimbang di sisa 2:00 dan 1:00 | 633 kali | 14 | +$176 |
-| batas order = harga yang terlihat | 865 kali | 17 | +$260 |
+| BTC ikut dibeli | 1.059 kali | 25 (1 dari 42) | +$279 |
+| tanpa saringan lonjakan | 1.342 kali | 43 (1 dari 31) | +$239 |
+| hanya menimbang di sisa 2:00 dan 1:00 | 484 kali | 6 (1 dari 81) | +$179 |
+| batas order = harga yang terlihat | 794 kali | 14 (1 dari 57) | +$254 |
 
-Tanpa saringan lonjakan sama sekali: 1.242 kali, 38 salah, +$239. Yang melonjak
-saja: 289 kali, 19 salah (1 dari 15), -$47.
+Dengan cara biasa, sepuluh bulan itu semuanya untung (Mei paling kecil, +$8).
+Dari 283 hari kalender, 245 untung, 14 rugi (terburuk -$9), dan 24 tanpa
+pembelian. Dengan cara lebih sering, 30 hari rugi (terburuk -$18), dan November
+hanya impas.
 
-Dengan cara biasa, sepuluh bulan itu semuanya untung (November dan Juli paling
-kecil, sekitar +$14,50; Maret hanya separuh bulan, +$11,50). Dari 283 hari
-kalender, 248 untung, 18 rugi (terburuk -$17), dan 17 tanpa pembelian. Dengan
-cara lebih sering, Juli rugi $1 dan Oktober impas. Di 46 hari terakhir hasil
-kedua cara sama, +$62.
+**Kenapa BTC dilewati?** Pembelian di BTC saja: 229 kali, 13 salah (1 dari 18),
+-$13. Pasarnya paling ramai, jadi harganya sudah memuat semua yang diketahui bot.
+Beda sebesar itu dengan koin lain jarang terjadi secara kebetulan (peluangnya
+sekitar 1%, sesudah memperhitungkan bahwa ada 9 koin yang dibandingkan).
 
-Otak di tabel ini sama dengan otak bawaan bot sekarang (`seed.json`): dilatih di
-46 hari terakhir, 9 koin, dengan harga resmi per detik. Ronde di 46 hari itu
-ditebak dulu, baru dipelajari. Otak bawaan yang lama (BTC 45 hari, koin lain 10
-hari, harga perkiraan) untungnya sama tapi salahnya dua kali lipat: 830 kali, 21
-salah, +$207, dibanding 601 kali, 10 salah, +$200 (keduanya dengan aturan versi
-pertama, tanpa jeda order). Di 17.204 pasar yang belum pernah dilihat keduanya,
-tebakan otak baru juga lebih tepat (t = 1,8 dan 4,6 di dua masa yang diuji
-terpisah). Karena itu diganti. Untuk uji 1 kontrak dan simulasi biasa bedanya
-tidak berarti: di 2 menit terakhir ronde, dua-duanya kira-kira impas. Saat bot
-diperbarui, otak lamanya diganti sekali, lalu yang ia pelajari sendiri
-sesudahnya diulang dari catatannya.
+**Kenapa hanya 2 menit terakhir?** Hasilnya di 46 hari terakhir (9 koin, modal
+$10, biaya sudah dipotong, order dianggap selalu terisi, belum memakai saringan
+lonjakan):
 
-**Kenapa ini belum bukti:**
+| Boleh membeli mulai | Pembelian | Salah | Hasil total | Titik terendah |
+|---|---|---|---|---|
+| **sisa 2 menit** | 111 | 2 (1 dari 56) | +$35 | $0 |
+| sisa 3 menit | 197 | 9 (1 dari 22) | +$7 | -$2 |
+| sisa 5 menit | 431 | 19 (1 dari 23) | +$23 | -$14 |
+| kapan saja | 825 | 37 (1 dari 22) | +$40 | -$37 |
+
+Beda sebesar itu antara 2 dan 3 menit sebagian pasti kebetulan.
+
+Otak di uji ini sama dengan otak bawaan bot sekarang (`seed.json`): dilatih di 46
+hari terakhir, 9 koin, dengan harga resmi per detik. Ronde di 46 hari itu ditebak
+dulu, baru dipelajari. Di 17.204 pasar yang belum pernah dilihat, tebakannya
+lebih tepat daripada otak bawaan sebelumnya (t = 1,8 dan 4,6 di dua masa yang
+diuji terpisah). Saat bot diperbarui, otak lamanya diganti sekali, lalu yang ia
+pelajari sendiri sesudahnya diulang dari catatannya.
+
+#### Hari pertama sesudah uji: jauh lebih buruk
+
+Aturan yang sama diputar ulang di ronde yang belum ada di data itu, 27 Desember
+17:45 sampai 28 Desember 12:45 WIB:
+
+| Mode yakin | Terisi | Salah | Hasil |
+|---|---|---|---|
+| biasa | 4 kali | 2 | -$18 |
+| lebih sering | 9 kali | 3 | -$25 |
+
+Sembilan bulan sebelumnya, 2 salah dari 4 atau 3 salah dari 9 berturut-turut
+tidak pernah terjadi. Sebabnya: semua koin melonjak serentak di 2 menit terakhir
+ronde. Pada 28 Desember itu terjadi di 7 dari 51 ronde, padahal biasanya sekitar
+3 dari 100. Hari seperti itu tidak bisa dikenali sebelumnya: di data lama,
+seringnya lonjakan dalam 1 sampai 24 jam terakhir tidak ada hubungannya dengan
+salah atau benarnya pembelian berikutnya.
+
+Satu hari bisa kebetulan, bisa juga berarti pasarnya berubah. Karena itu bawaannya
+sekarang **menunggu simulasi**. Di data lama, syarat 30 pembelian itu terpenuhi
+92% dari waktu dan menyisakan $249 dari untung $270. Kalau sebenarnya salah 1
+dari 10, rugi per 100 pembelian turun dari $51 menjadi $9.
+
+**Kenapa backtest ini belum bukti:**
 
 - Aturannya dipilih setelah mencoba puluhan cara di data yang sama. Di ronde
   yang belum dilihat saat saringan pertamanya dikunci, hasilnya memang masih
-  bagus (cara biasa 347 kali, 6 salah, +$112), tapi di situ pembelian sesudah
-  lonjakan juga tidak rugi (116 kali, 4 salah). Jadi saringan lonjakan bisa saja
-  hanya kebetulan.
-- Yang paling kuat buktinya adalah menimbang di sisa 1:30. Aturannya dikunci
-  dulu, baru datanya diunduh. Pembelian tambahannya di ronde itu: 341 kali, 4
-  salah (1 dari 85), +$130 (dihitung tanpa jeda order). Kalshi hanya menyimpan
-  harga per menit, jadi harga di sisa 1:30 diperkirakan dari transaksi 3 detik
-  terakhir. Dicoba di sisa 2:00 dan 1:00, cara itu tidak membuat hasilnya lebih
-  bagus daripada harga yang tercatat (194 kali terisi dibanding 184).
+  bagus (cara biasa 323 kali, 5 salah, +$110), tapi di situ pembelian sesudah
+  lonjakan juga tidak rugi (199 kali, 9 salah, +$10). Jadi saringan lonjakan bisa
+  saja hanya kebetulan.
+- Kalshi hanya menyimpan harga per menit, jadi harga di sisa 1:30 diperkirakan
+  dari transaksi 3 detik terakhir. Pembelian yang ditambahkan oleh cek di sisa
+  1:30: 371 kali, 8 salah (1 dari 46), +$105.
 - Terisi atau tidaknya order ditebak dari transaksi orang lain. Kalau yang
   dihitung hanya yang terbukti bisa terisi penuh (dalam 3 detik ada yang membeli
-  10 kontrak di arah yang sama, paling mahal 95 sen): cara biasa 655 kali, 19
-  salah (1 dari 34), +$0,59 per hari; lebih sering 939 kali, 30 salah, +$0,80
+  10 kontrak di arah yang sama, paling mahal 95 sen): cara biasa 474 kali, 11
+  salah (1 dari 43), +$0,53 per hari; lebih sering 687 kali, 20 salah, +$0,66
   per hari. Pembelian yang mudah terisi memang lebih sering salah.
-- Dengan uang asli belum pernah dicoba.
+- Dengan uang asli belum cukup dicoba untuk menilai apa pun.
 
-**Modal besar tidak banyak menolong**, karena penjualnya sedikit. Kalau tiap
-pembelian dibatasi sebanyak yang benar-benar dibeli orang dalam 3 detik itu:
+Koreksi: README sebelum 28 Desember menyebut salah 1 dari 49 dan 1 dari 36.
+Angka itu terlalu bagus. Data sisa 1:30 waktu itu hanya diunduh untuk ronde yang
+harganya masih tinggi di sisa 1:00, jadi sebagian ronde yang berbalik arah
+terlewat. Sesudah diunduh ulang tanpa syarat itu, angkanya 1 dari 42 dan 1 dari
+34 (BTC masih ikut). Untungnya hampir tidak berubah, karena yang terlewat
+ternyata juga banyak pembelian yang benar.
+
+#### Kenapa bukan $50 sampai $100 sehari?
+
+Modal lebih besar hanya menolong sedikit. Kalau tiap pembelian dibatasi sebanyak
+yang benar-benar dibeli orang dalam 3 detik itu, untungnya paling tinggi sekitar
+$2 sehari, lalu malah menyusut:
 
 | Paling banyak per tembakan | Per hari | Sekali salah |
 |---|---|---|
-| 10 kontrak (sekitar $10) | +$0,64 | -$10 |
-| 30 kontrak | +$1,41 | -$29 |
-| 100 kontrak | +$2,65 | -$95 |
+| 10 kontrak (sekitar $10) | +$0,57 | -$10 |
+| 30 kontrak | +$1,18 | -$29 |
+| 100 kontrak | +$1,88 | -$95 |
+| 300 kontrak | +$0,68 | -$286 |
+| 1.000 kontrak | +$0,39 | -$940 |
 
-Kalau dimulai di sembarang waktu, setelah 7 hari / setelah 30 hari (hari-hari di
-data itu diacak ulang 6.000 kali):
+Yang menahannya bukan jumlah penjual: di 5 ronde yang direkam, order book-nya
+biasanya berisi ribuan kontrak sampai 95 sen. Keunggulannya sendiri yang hanya
+ada di saat sepi. Di saat ramai, ketika pembelian besar bisa terisi, harganya
+sudah benar.
 
-| Modal | Batas rugi | Biasa: untung | batas habis | Lebih sering: untung | batas habis |
-|---|---|---|---|---|---|
-| $5 | $10 | 86% / 92% | 3% / 7% | 81% / 89% | 5% / 10% |
-| $5 | $20 | 86% / 96% | 0% / 1% | 82% / 95% | 0% / 1% |
-| $10 | $10 | 78% / 80% | 10% / 19% | 71% / 70% | 19% / 30% |
-| $10 | $20 | 86% / 92% | 3% / 6% | 81% / 89% | 4% / 9% |
-| $10 | $30 | 86% / 95% | 1% / 2% | 82% / 94% | 1% / 3% |
+#### Pasar 5 menit
 
-Angka itu mengandaikan ke depannya sebagus data lama. Kalau sebenarnya cuma
-impas, batas rugi lebih cepat habis.
+Kalshi belum punya. Seri `KXBTC5M` ("BTC 5 min") sudah terdaftar, tapi sampai 28
+Desember 2026 belum pernah ada pasarnya, dan pasar terpendek yang buka umurnya 15
+menit. Bot memeriksanya tiap jam. Begitu dibuka, pengumumannya muncul di `kbot`
+dan di website. Bot belum membeli di sana: caranya harus diuji dulu dengan data
+pasar itu.
 
 #### Cara lain yang diuji dan tidak dipakai
 
@@ -428,9 +484,8 @@ ulang tiap 00:00 WIB).
 
 ## Belum teruji
 
-- Mode yakin dengan uang asli: order di atas 1 kontrak, saringan lonjakan, dan
-  order yang mengejar harga baru diuji dengan akun tiruan. Empat order asli pertama (1 kontrak, 27 Des
-  2026) semuanya terisi dan cocok dengan catatan Kalshi.
+- Mode yakin menunggu simulasinya, modal tumbuh, dan pengumuman pasar 5 menit:
+  baru diuji dengan akun dan pasar tiruan.
 - Komoditas, indeks, forex: baru diuji dengan data tiruan, karena bursanya
   tutup saat bot dibuat (akhir pekan).
 

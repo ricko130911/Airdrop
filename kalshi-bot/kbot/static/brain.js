@@ -74,7 +74,7 @@ const turn = r => r.min_sure ? "sisa 2:00, 1:30, atau 1:00" : "pergantian menit 
 const REASON = {
   siap: r => ["Menunggu waktunya", `Untung harapannya cukup. Bot membeli kalau itu masih berlaku di ${turn(r)}.`],
   lolos: r => ["Harga keburu berubah", `Untung harapannya cukup, tapi harga di Kalshi sudah naik sebelum order sampai. Dicoba lagi di ${turn(r)}.`],
-  naik: r => ["Dilewati", `Harganya baru saja naik 1 sen atau lebih. Di uji 25.000 ronde, pembelian sesudah lonjakan seperti itu rugi: salah 1 dari 15. Dinilai lagi di ${turn(r)}.`],
+  naik: r => ["Dilewati", `Harganya baru saja naik 1 sen atau lebih. Di uji 25.000 ronde, pembelian sesudah lonjakan seperti itu rugi: salah 1 dari 17. Dinilai lagi di ${turn(r)}.`],
   masuk: () => ["Sudah ambil sinyal", "Bot tidak masuk dua kali di pasar yang sama."],
   awal: r => ["Belum masuk", `Bot baru membeli mulai sisa waktu ${clock(r.max_left)}.`],
   akhir: r => ["Tidak masuk", `Bot tidak membeli lagi di ${r.min_left} detik terakhir.`],
@@ -84,6 +84,7 @@ const REASON = {
   ragu: r => ["Belum masuk", `Mode yakin menunggu sampai bot yakin ${level(r.min_sure)} ke atas.`],
   ronde: () => ["Tidak masuk", "Mode yakin hanya membeli satu pasar per ronde, dan ronde ini sudah terpakai."],
   kripto: () => ["Tidak masuk", "Mode yakin hanya untuk pasar kripto."],
+  ramai: () => ["Tidak masuk", "Mode yakin melewati BTC. Di uji 25.000 ronde salahnya di sana 1 dari 18, jadi tidak untung. Di koin lain 1 dari 61."],
   target: () => ["Menunggu", "Kalshi belum mengumumkan harga target ronde ini."],
   data: () => ["Menunggu", "Data harga sedang diperbarui."],
 };
@@ -189,8 +190,9 @@ function trial(t, shown) {
   $("trial").hidden = !t; if (!t) return;
   $("trialS").hidden = shown;
   const sent = t.sent ? ` Order terkirim ${count(t.sent)}, terisi ${count(t.filled)}, cocok dengan catatan Kalshi ${count(t.same)} dari ${count(t.checked)}. Hasil ${usd(t.total)} dari ${count(t.n)} yang selesai.` : "";
-  const how = t.bet ? `Mode yakin: satu pasar kripto per ronde, modal sekitar $${t.bet.toFixed(2)}, hanya di ${t.late / 60} menit terakhir, kalau bot yakin ${level(t.sure)} ke atas dan harganya tidak baru melonjak.` : "Satu kontrak per pasar kripto.";
-  set($("trialT"), `${t.why[0].toUpperCase() + t.why.slice(1)}. ${how} Sisa batas rugi $${Math.max(0, t.left).toFixed(2)} dari $${t.usd.toFixed(2)}.${sent}`);
+  const grow = t.grow ? ` (${level(t.grow)} dari sisa batas rugi, jadi naik sesudah untung dan turun sesudah rugi)` : "";
+  const how = t.bet || grow ? `Mode yakin: satu pasar kripto per ronde, modal sekitar $${t.bet.toFixed(2)}${grow}, hanya di ${t.late / 60} menit terakhir, kalau bot yakin ${level(t.sure)} ke atas dan harganya tidak baru melonjak.` : "Satu kontrak per pasar kripto.";
+  set($("trialT"), `${t.why[0].toUpperCase() + t.why.slice(1)}. ${how} Sisa batas rugi $${Math.max(0, t.left).toFixed(2)}${grow ? ", mulai" : ""} dari $${t.usd.toFixed(2)}.${sent}`);
   set($("trialE"), t.refused ? `Order terakhir ditolak Kalshi: ${t.refused}.` : "");
 }
 

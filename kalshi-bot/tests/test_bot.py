@@ -7,7 +7,7 @@ import requests
 
 from kbot import strategy as st, ui
 from kbot.config import Config
-from kbot.engine import STUCK, Engine, day_start
+from kbot.engine import FIVE, STUCK, Engine, day_start
 from kbot.feed import Asset, flow, unroll
 from kbot.kalshi import Book, Kalshi, KalshiError, Market, fee
 from kbot.learner import Learner, Score, features
@@ -161,16 +161,36 @@ def test_gate_needs_proof_across_rounds():
 
     def opened(vals, per=1, own=(1.0,)):
         return st.gate([(i // per, v) for i, v in enumerate(vals)], own, cfg)[0]
-    good = [0.5, -0.3] * 100
+    good = [0.5, -0.3] * 110
     assert opened(good)
     assert not opened(good[:98])                       # kurang sinyal
     assert not opened([0.5, -0.5] * 100)               # tidak untung
     assert not opened([0.5] * 500 + [-0.3] * 100)      # belakangan merugi
+    # Harga 95 sen: salah 1 dari 121 masih bisa kebetulan.
+    assert not opened([.05] * 60 + [-.95] + [.05] * 60)
     assert not opened(good, own=[-0.1]) and not opened(good, own=[])
     # 9 koin yang untung bersama di 12 ronde bukan 108 bukti terpisah.
     herd = [v for v in [0.5, -0.4] * 6 for _ in range(9)]
     assert st.tstat(herd) > st.strength(
         [(i // 9, v) for i, v in enumerate(herd)])
+
+
+def test_evidence_waits_for_the_rare_big_loss():
+    """Harga 95 sen: menang terus belum bukti, karena kalahnya memang jarang."""
+    def t(wins, losses):
+        vals = [.05] * wins + [-.95] * losses
+        return st.evidence([(i, v + i % 2 * 1e-4) for i, v in enumerate(vals)])
+    assert st.strength([(i, .05 + i % 2 * 1e-4) for i in range(12)]) > 100
+    assert t(12, 0) == pytest.approx(.6 / (12 * .0475) ** .5, abs=.02)
+    # 1 salah dari 100, padahal wajarnya 5: peluang kebetulannya 1 dari 27.
+    assert t(99, 1) == pytest.approx(4 / 4.75 ** .5, abs=.02)
+    assert t(841, 14) > 4
+    assert t(19, 1) == pytest.approx(0, abs=.02) and -2 < t(15, 3) < -1
+    assert st.evidence([]) == 0
+    # Koin yang untung bersama di ronde yang sama tetap satu bukti.
+    herd = [(i // 9, v) for i, v in enumerate(
+        v for v in [0.5, -0.4] * 60 for _ in range(9))]
+    assert st.evidence(herd) == st.strength(herd) > 0
 
 
 def path(n, sigma=0.8, seed=4):
@@ -253,7 +273,7 @@ class FakeApi:
                       self.result, 2, 2, "BTC")
 
     def markets(self, s, *a):
-        return ([] if s in self.closed else [self.mk(s)]), ""
+        return ([] if s in self.closed or s not in SER else [self.mk(s)]), ""
 
     def market(self, t):
         return self.mk(t.split("-")[0])
@@ -353,7 +373,7 @@ def play(e, start=T0 + 100, n=30):
 
 
 def prove(e):
-    e.returns["KXBTC15M"] = [(i, v) for i, v in enumerate([0.5, -0.3] * 100)]
+    e.returns["KXBTC15M"] = [(i, v) for i, v in enumerate([0.5, -0.3] * 110)]
     e.judge()
 
 
@@ -609,6 +629,29 @@ def live(make, **kw):
 
 def live_trades(e):
     return e.db.q("SELECT * FROM trades WHERE mode='live'")
+
+
+def test_five_minute_markets_are_announced_once_open(make, monkeypatch):
+    """Serinya sudah terdaftar, tapi pasarnya belum ada: dicek tiap jam."""
+    e, asked = make(), []
+    markets = e.api.markets
+    monkeypatch.setattr(e.api, "markets", lambda s, *a: (
+        asked.append(clock[0]) if s == FIVE else None) or markets(s, *a))
+
+    def news():
+        e.publish(clock[0])
+        e.publish(clock[0] + 1)
+        return (json.loads(e.snap)["five"],
+                "pasar 5 menit" in ui.render(e.cfg, e.db, clock[0] + 1))
+    play(e, n=3)
+    assert news() == (False, False) and len(asked) == 1
+    monkeypatch.setitem(SER, FIVE, ("BTC", True))
+    play(e, T0 + 3500, 1)
+    assert news() == (False, False) and len(asked) == 1
+    play(e, T0 + 3700, 3)
+    assert news() == (True, True) and len(asked) == 2
+    assert FIVE not in e.series and not any(
+        t.startswith(FIVE) for t in e.markets)  # hanya kabar
 
 
 def test_live_needs_gate(make):

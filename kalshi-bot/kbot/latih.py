@@ -205,4 +205,4 @@ def show(name, diffs, rets):
     avg = sum(r for _, r in rets) / len(rets) * 100 if rets else 0
     print(f"{name:<6}{len(diffs):>6}{sum(d for _, d in diffs):>+8.1f}"
           f"{st.strength(diffs):>6.2f}{len(rets):>7}{avg:>+8.2f}"
-          f"{st.strength(rets):>6.2f}", flush=True)
+          f"{st.evidence(rets):>6.2f}", flush=True)

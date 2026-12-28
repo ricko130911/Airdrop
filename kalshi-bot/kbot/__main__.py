@@ -107,7 +107,7 @@ def main():
             raise SystemExit(f"✗ kbot {cmd} tidak mengenal: {' '.join(more)}")
         from . import asli, saldo
         if cmd == "asli":
-            asli.main(cfg, now=bool(more), sure=more == ["yakin"])
+            asli.main(cfg, now=more == ["langsung"], sure=more == ["yakin"])
         elif cmd == "simulasi":
             asli.stop(cfg)
         else:

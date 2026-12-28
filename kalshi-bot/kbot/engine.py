@@ -31,6 +31,9 @@ log = logging.getLogger("bot")
 NET = (requests.RequestException, KalshiError, KeyError, ValueError, IndexError)
 RULE = 2  # cara memilih saat membeli; naikkan kalau berubah (lihat open_account)
 STUCK = 300  # detik tanpa satu putaran pun = bagian bot itu macet
+# Pasar 5 menit: serinya sudah terdaftar di Kalshi, tapi belum pernah dibuka
+# (28 Des 2026). Dicek tiap jam supaya ada kabarnya di dasbor.
+FIVE = "KXBTC5M"
 
 
 def day_start(now, tz):
@@ -41,7 +44,8 @@ def day_start(now, tz):
 
 class Engine:
     def __init__(self, cfg, api=None, prices=None, store=None, seeds=None):
-        # Modal tetap selama uji uang asli: 0 = satu kontrak; None = tanpa uji.
+        # Modal selama uji uang asli: 0 = satu kontrak; None = tanpa uji. Kalau
+        # modalnya tumbuh, ini modal awalnya; yang dipakai adalah bet().
         self.stake = (cfg.trial_bet if cfg.mode == "live" and cfg.trial_usd > 0
                       else None)
         self.cfg = st.sure(cfg) if self.stake else cfg
@@ -75,6 +79,7 @@ class Engine:
         self.waiting = []       # ticker yang ditunggu hasilnya
         self.live_at = {}       # ticker -> kapan TWAP terakhir diambil
         self.scan_at = {}       # seri -> kapan pasar dicari lagi
+        self.five = False       # Kalshi sudah membuka pasar 5 menit?
         self.sampled = {}       # ticker -> menit catatan terakhir
         self.notes = {}         # ticker -> isi catatan terakhir
         self.changed = set()    # kelompok yang otaknya belum disimpan
@@ -188,7 +193,8 @@ class Engine:
             sim.update(start=self.cfg.paper_balance, since=now)
         c = self.cfg
         rule = (f"{RULE} yakin {c.min_sure} {c.max_left} tiap {st.LOOK} tenang "
-                f"{st.CALM} {st.JUMP}" if self.stake else RULE)
+                f"{st.CALM} {st.JUMP} tanpa {' '.join(st.SKIP)}"
+                if self.stake else RULE)
         if sim.get("rule") != rule:
             sim.update(rule=rule, proof=now)
         self.db.put("sim", sim)
@@ -211,7 +217,7 @@ class Engine:
                            key=lambda r: r[0])
             n = len(pairs)
             self.proof[g] = [n, sum(v for _, v in pairs) / max(n, 1),
-                             st.strength(pairs)]
+                             st.evidence(pairs)]
             if g == "kripto":
                 self.ready = st.trial_gate(pairs, self.cfg)
             for t in ts:
@@ -391,6 +397,9 @@ class Engine:
                 for d in (self.markets, self.books, self.live_at, self.notes,
                           self.sampled, self.rows, self.looked, self.missed):
                     d.pop(t, None)
+        if now >= self.scan_at.get(FIVE, 0):
+            self.scan_at[FIVE] = now + 3600
+            self.five = bool(self.api.markets(FIVE, "open", 1)[0])
 
     def _scan(self, series):
         try:
@@ -512,6 +521,8 @@ class Engine:
             return None
         if self.group(m.series) != "kripto":
             return "kripto"
+        if self.series[m.series]["coin"] in st.SKIP:
+            return "ramai"
         taken = m.close_ts in self.used or any(
             x.close_ts == m.close_ts and (t in self.traded or t in self.checks)
             for t, x in list(self.markets.items()))
@@ -572,6 +583,18 @@ class Engine:
         return (self.cfg.trial_usd + self.db.total("live", self.cfg.trial_from)
                 - self.db.open_risk("live"))
 
+    def bet(self):
+        """Modal untuk ronde ini selama uji uang asli; None = tanpa uji.
+
+        Modal tumbuh: bagian tetap dari sisa batas rugi. Naik sesudah untung,
+        turun sesudah rugi. Yang ditambahkan hanya untung yang sudah didapat,
+        jadi uang sendiri yang bisa hilang tetap sebesar batas rugi awal.
+        """
+        if not (self.stake and self.cfg.trial_grow):
+            return self.stake
+        return min(st.GROW * max(0.0, self.trial_left()),
+                   self.cfg.daily_loss_usd)
+
     def permit(self, m):
         """Boleh memakai uang asli di pasar ini? -> (boleh, alasan)"""
         if self.cfg.trial_usd <= 0:
@@ -587,7 +610,7 @@ class Engine:
         # uang asli, simulasi membeli dengan modal yang sama.
         real = self.cfg.mode == "live"
         s = st.decide(book, p, sd, self.cfg, rate, max(self.paper_cash(), 50.0),
-                      self.stake)
+                      self.bet())
         if not s or self.stake and self.jumpy(m, book, s.side, now):
             return
         ok, why = self.permit(m)
@@ -651,7 +674,7 @@ class Engine:
         cash = self.cash.get(i)
         if cash is None:
             cash = self.api.balance(i)
-        s = st.decide(book, p, sd, self.cfg, rate, cash, self.stake)
+        s = st.decide(book, p, sd, self.cfg, rate, cash, self.bet())
         if not s:
             log.warning("Saldo live kurang di shard %d ($%.2f)", i, cash)
             return None
@@ -864,7 +887,7 @@ class Engine:
                 "rows": [r for t, r in self.rows.items() if t in live],
                 "lag": max(ages) if ages else None,
                 "ws": self.stream.info() if self.stream else None,
-                "trial": self.stats.get("trial")}
+                "trial": self.stats.get("trial"), "five": self.five}
         if now - self.saved >= 1:  # untuk dasbor terminal; hemat tulis disk
             self.saved = now
             self.db.put("view", {**view, "wallet": self.owned()})
@@ -909,8 +932,10 @@ class Engine:
                 state, why = "habis", "berhenti: batas rugi tercapai"
         n, win = self.db.tally("live", c.trial_from)
         return {"state": state, "why": why, "usd": c.trial_usd,
-                "bet": c.trial_bet, "sure": c.min_sure, "late": c.max_left,
-                "left": min(left, c.trial_usd),  # saat untung tetap penuh
+                "bet": self.bet(), "sure": c.min_sure, "late": c.max_left,
+                "grow": st.GROW if self.stake and c.trial_grow else 0,
+                # Modal tetap: saat untung, sisa batas ruginya tetap penuh.
+                "left": left if c.trial_grow else min(left, c.trial_usd),
                 "total": self.db.total("live", c.trial_from), "n": n,
                 "win": win, **self.sent, "refused": self.refused}
 
