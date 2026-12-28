@@ -629,7 +629,7 @@ class Engine:
         self.tries = [self.tries[0] + 1, self.tries[1] + (n > 0)]
         self.db.put("tries", self.tries)
         if not n:
-            log.debug("LOLOS %s %s @%.3f", m.ticker, s.side, s.price)
+            log.info("LOLOS %s %s @%.3f", m.ticker, s.side, s.price)
             self.missed[m.ticker] = now + 3, "lolos"
             return
         self.traded.add(m.ticker)

@@ -353,8 +353,9 @@ def test_sure_mode_buys_one_market_per_round(sure):
     assert .5 < e.db.total("live") < 1  # untung sekali benar
 
 
-def test_sure_mode_gives_the_round_to_another_coin(sure):
+def test_sure_mode_gives_the_round_to_another_coin(sure, caplog):
     """Order pertama tidak terisi: koin lain boleh, tapi tetap satu yang isi."""
+    caplog.set_level("INFO")  # tingkat yang dipakai bot
     e = sure()
     buy, e.api.mode = e.api.buy, "miss"
 
@@ -367,6 +368,7 @@ def test_sure_mode_gives_the_round_to_another_coin(sure):
     (a, *_), (b, *_) = e.api.orders
     assert a != b and (e.sent["sent"], e.sent["filled"]) == (2, 1)
     assert [r["ticker"] for r in live_trades(e)] == [b]
+    assert f"LOLOS {a} yes @0.95" in caplog.text
 
 
 def test_sure_mode_waits_for_an_unclear_order(sure):
