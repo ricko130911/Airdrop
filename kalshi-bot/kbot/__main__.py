@@ -21,11 +21,14 @@ HELP = """Perintah:
   python -m kbot asli     uji uang asli kecil, dengan batas rugi
   python -m kbot asli langsung   sama, tanpa menunggu simulasi
   python -m kbot asli yakin      satu pasar per ronde, di akhir ronde
+  python -m kbot asli 5          uang asli di pasar 5 menit
   python -m kbot simulasi berhenti memakai uang asli
+  python -m kbot simulasi 5      berhenti hanya di pasar 5 menit
   python -m kbot web      alamat website
   python -m kbot latih    uji otak bot di riwayat terbaru"""
 
-WORDS = {"asli": ("langsung", "yakin"), "simulasi": (), "saldo": ("web", "tutup")}
+WORDS = {"asli": ("langsung", "yakin", "5"), "simulasi": ("5",),
+         "saldo": ("web", "tutup")}
 
 
 def setup_log(cfg):
@@ -50,7 +53,9 @@ def speed(fn, n=5):
 def check(cfg):
     api = Kalshi(cfg.key_id, cfg.key_path)
     ms, _ = api.markets("KXBTC15M")
-    print(f"✓ Kalshi terhubung, {len(api.series_15m())} seri 15 menit")
+    mins = [s["mins"] for s in api.short_series()]
+    print(f"✓ Kalshi terhubung: {mins.count(15)} seri 15 menit,\n"
+          f"  {mins.count(5)} seri 5 menit")
     from .feed import Binance
     bin_ = Binance()
     print(f"✓ Binance terhubung, BTC ${bin_.prices(['BTC'])['BTC']:,.2f}")
@@ -73,7 +78,7 @@ def check(cfg):
         print(f"✗ API key: {explain(e)}")
         return
     print(f"✓ API key valid. Saldo ${total:.2f}")
-    print(f"  Bisa dipakai di pasar kripto 15 menit: ${here:.2f}")
+    print(f"  Bisa dipakai di pasar kripto: ${here:.2f}")
     if here < 1 <= total:
         print("! Saldo ada di shard lain; pindahkan dulu antar shard.")
     if cfg.stream:
@@ -103,10 +108,14 @@ def main():
         install_key(cfg)
     elif cmd in WORDS:
         more = sys.argv[2:]
+        if more == ["5", "menit"]:
+            more = ["5"]
         if more and (len(more) > 1 or more[0] not in WORDS[cmd]):
             raise SystemExit(f"✗ kbot {cmd} tidak mengenal: {' '.join(more)}")
         from . import asli, saldo
-        if cmd == "asli":
+        if more == ["5"]:
+            (asli.five if cmd == "asli" else asli.stop_five)(cfg)
+        elif cmd == "asli":
             asli.main(cfg, now=more == ["langsung"], sure=more == ["yakin"])
         elif cmd == "simulasi":
             asli.stop(cfg)

@@ -16,10 +16,16 @@ const NAME = {BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", XRP: "XRP", DOGE: 
   GOLD: "Emas", SILVER: "Perak", PLATINUM: "Platinum", PALLADIUM: "Paladium", COPPER: "Tembaga",
   COFFEE: "Kopi", NATGAS: "Gas alam", WTI: "Minyak WTI", BRENT: "Minyak Brent", INX: "S&P 500",
   NDQ: "Nasdaq 100", DJIA: "Dow Jones"};
-export const ORDER = Object.keys(NAME);
-export const color = c => COLOR[c] || "#9fb4ff";
-export const name = c => NAME[c] || (/^[A-Z]{6}$/.test(c) ? c.slice(0, 3) + "/" + c.slice(3) : c);
-export const short = c => c.length === 6 ? (c.startsWith("USD") ? c.slice(3) : c.slice(0, 3)) : c.slice(0, 4);
+const ORDER = Object.keys(NAME);
+/* Nama tampilan dari ticker: KXBTC15M-... jadi BTC, KXBTC5M-... jadi BTC5m (sama seperti coin_of di bot). */
+export const coinOf = t => { const s = t.split("-")[0].replace(/^KX/, ""); return s.endsWith("15M") ? s.slice(0, -3) : s.endsWith("5M") ? s.slice(0, -2) + "5m" : s; };
+const five = c => c.endsWith("5m"), base = c => five(c) ? c.slice(0, -2) : c;
+/* Urutan tampil: pasar 5 menit dulu, lalu menurut daftar nama di atas. */
+export const rank = c => { const i = ORDER.indexOf(base(c)); return (i < 0 ? 99 : i) - (five(c) ? 100 : 0); };
+export const color = c => COLOR[base(c)] || "#9fb4ff";
+export const name = c => five(c) ? base(c) + " 5 menit" : NAME[c] || (/^[A-Z]{6}$/.test(c) ? c.slice(0, 3) + "/" + c.slice(3) : c);
+export const short = c => five(c) ? short(base(c)) + " 5m" : c.length === 6 ? (c.startsWith("USD") ? c.slice(3) : c.slice(0, 3)) : c.slice(0, 4);
+export const clock = s => String(s / 60 | 0).padStart(2, "0") + ":" + String(s % 60 | 0).padStart(2, "0");
 const fmts = {};
 export const price = (v, d) => v == null ? "–" :
   (fmts[d] ||= new Intl.NumberFormat("en-US", {minimumFractionDigits: d, maximumFractionDigits: d})).format(v);

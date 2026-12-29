@@ -1,7 +1,8 @@
-"""kbot asli [langsung|yakin]: uji uang asli kecil dengan batas rugi.
+"""kbot asli [langsung|yakin|5]: uji uang asli kecil dengan batas rugi.
 
 langsung: tanpa menunggu simulasi. yakin: satu pasar per ronde, di akhir ronde,
-hanya arah yang hampir pasti, modal lebih besar. kbot simulasi: kembali.
+hanya arah yang hampir pasti, modal lebih besar. 5: pasar 5 menit, dengan cara
+yang sama dan modal sendiri. kbot simulasi: kembali.
 
 Uji ini hanya menyala lewat perintah ini, setelah pengguna mengetik SETUJU.
 """
@@ -45,6 +46,27 @@ siap hilang.
 Saran: batas rugi minimal dua kali modal,
 supaya sekali salah belum habis.
 """
+FIVE = f"""UANG ASLI DI PASAR 5 MENIT
+• sekarang baru ada BTC; koin lain ikut
+  dibeli kalau Kalshi membukanya
+• hanya di {st.SURE["max_left"] // 60} menit terakhir ronde, kalau
+  bot yakin {100 * st.SURE["min_sure"]:.0f}% ke atas dan harganya
+  {100 * st.SURE["min_price"]:.0f}-95 sen
+• perkiraan 5 pembelian sehari
+• benar: untung sekitar 5% dari modal
+• salah: hampir seluruh modal hilang
+• jeda sendiri selama hasil terakhirnya
+  rugi; simulasinya jalan terus, dan uang
+  asli lanjut lagi sesudah hasilnya pulih
+• berhenti sendiri di batas rugi
+Impasnya salah 1 dari 20. Pasar ini baru
+dibuka 29 Desember: di 20 jam pertamanya
+cara ini membeli 4 kali, semuanya benar.
+Itu terlalu sedikit untuk jadi bukti. Di
+BTC 15 menit cara yang sama salah 1 dari
+18, jadi tidak untung. Pakai hanya uang
+yang siap hilang.
+"""
 LEVELS = """
 Seberapa sering membeli?
 1 = biasa: kalau bot yakin 95% ke atas.
@@ -73,24 +95,37 @@ Modal per ronde?
     sendiri sesudah rugi.
 2 = tetap.
 (Enter = 1): """
+KEEP = """
+Pasar 15 menit yang sedang berjalan?
+1 = tetap membeli juga.
+2 = berhenti; uang asli hanya di pasar
+    5 menit.
+(Enter = 1): """
 
 
-def practice(cfg):
+def practice(cfg, mins=15):
     """Sinyal simulasi kripto yang sudah selesai: [(ronde, laba per kontrak)]"""
     db = Store(f"{cfg.data_dir}/kbot.db")
-    coins = {s["ticker"] for s in db.get("series") or [] if s["avg60"]}
-    since = (db.get("sim") or {}).get("proof", 0)
+    coins = {s["ticker"] for s in db.get("series") or []
+             if s["avg60"] and s.get("mins", 15) == mins}
+    since = (db.get("sim") or {}).get("proof5" if mins == 5 else "proof", 0)
     return [(o, v) for t, o, v in db.proof(since) if t.split("-")[0] in coins]
 
 
-def open_btc(api):
-    """Pasar BTC yang sedang buka."""
-    now = time.time()
-    for m in insist(api.markets, "KXBTC15M", "open", 20)[0]:
-        if m.open_ts <= now < m.close_ts - 5:
-            return m
-    raise SystemExit("✗ Pasar BTC sedang tidak buka. Coba lagi\n"
-                     "  sebentar lagi. Tidak ada yang diubah.")
+def open_btc(api, mins=15):
+    """Pasar BTC yang sedang buka. Saat ronde berganti, ditunggu sebentar:
+    Kalshi menampilkan ronde baru 3 sampai 20 detik sesudah dibuka."""
+    for i in range(20):
+        now = time.time()
+        for m in insist(api.markets, f"KXBTC{mins}M", "open", 20)[0]:
+            if m.open_ts <= now < m.close_ts - 5:
+                return m
+        if i == 1:
+            print("Menunggu ronde baru di Kalshi...", flush=True)
+        time.sleep(2)
+    raise SystemExit(f"✗ Pasar BTC {mins} menit sedang tidak buka.\n"
+                     "  Coba lagi sebentar lagi. Tidak ada yang\n"
+                     "  diubah.")
 
 
 def knock(api, m):
@@ -159,9 +194,8 @@ def wrongs(usd, bet, price):
     return n
 
 
-def main(cfg, env=config.BASE / ".env", now=False, sure=False):
-    least = cfg.gate_trades
-    print(BIG if sure else SMALL, flush=True)
+def enter(cfg, mins=15):
+    """Pastikan akunnya bisa membeli -> (api, saldo di bursa kripto)"""
     api = Kalshi(cfg.key_id, cfg.key_path)
     if not api.key:
         raise SystemExit(f"✗ {api.key_error}.\n  Pasang dulu: kbot kunci")
@@ -169,18 +203,48 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
         if not can_buy(insist(api.key_info)[1]):
             raise SystemExit("✗ API key ini hanya boleh membaca. Buat yang\n"
                              "  boleh membeli, lalu: kbot kunci")
-        cash = insist(api.balance, open_btc(api).exchange_index)
+        cash = insist(api.balance, open_btc(api, mins).exchange_index)
     except KalshiError as e:
         raise SystemExit(f"✗ {explain(e)}")
     except requests.RequestException as e:
         raise SystemExit(f"✗ Kalshi tidak terjangkau\n  ({type(e).__name__})\n"
                          "Coba lagi sebentar lagi.")
-    if cfg.mode == "live" and cfg.trial_usd > 0:
-        print("! Uji sudah menyala. Kalau dimulai lagi,\n"
-              "  batas ruginya dihitung dari nol.\n")
     print(f"Saldo di bursa kripto: ${cash:.2f}")
     if cash < 1:
         raise SystemExit(f"✗ Kurang dari $1. Pindahkan saldo di\n  {FUND}")
+    return api, cash
+
+
+def agree(api, text, mins=15):
+    """Tunggu kata SETUJU, lalu buktikan ordernya diterima Kalshi."""
+    try:
+        word = input(f"\n{text}.\nKetik SETUJU, atau Enter untuk batal: ")
+    except (KeyboardInterrupt, EOFError):
+        word = ""
+        print()
+    if word.strip().lower() != "setuju":
+        raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
+    print()
+    try:
+        knock(api, open_btc(api, mins))  # ronde bisa sudah berganti
+    except KalshiError as e:
+        raise SystemExit(f"✗ Order uji ditolak:\n  {e.reason}\n"
+                         "Tidak ada yang diubah.")
+    except requests.RequestException as e:
+        raise SystemExit(f"✗ Kalshi tidak menjawab\n  ({type(e).__name__})\n"
+                         "Tidak ada yang diubah. Coba lagi.")
+
+
+def main(cfg, env=config.BASE / ".env", now=False, sure=False):
+    least = cfg.gate_trades
+    print(BIG if sure else SMALL, flush=True)
+    if cfg.mode == "live" and cfg.trial_usd > 0:
+        print("! Uji sudah menyala. Kalau dimulai lagi,\n"
+              "  batas ruginya dihitung dari nol.\n")
+        if cfg.trial_five > 0:
+            print("! Pasar 5 menit ikut memakai batas itu,\n"
+                  f"  ${cfg.trial_five:g} per pembelian.\n")
+    api, cash = enter(cfg)
     done = practice(cfg)
     n = len(done)
     if not sure:  # simulasi cara biasa tidak berkata apa-apa tentang mode yakin
@@ -215,26 +279,14 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
         elif sure:
             ends = (f":\nsekitar {wrongs(usd, bet, cfg.max_price)} kali salah, "
                     "lalu berhenti")
-        word = input(f"\nRugi paling banyak ${usd:.2f}{ends}.\n"
-                     "Ketik SETUJU, atau Enter untuk batal: ")
     except (KeyboardInterrupt, EOFError):
-        word = ""
         print()
-    if word.strip().lower() != "setuju":
         raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
-    print()
-    try:
-        knock(api, open_btc(api))  # dicari lagi: ronde bisa sudah berganti
-    except KalshiError as e:
-        raise SystemExit(f"✗ Order uji ditolak:\n  {e.reason}\n"
-                         "Tidak ada yang diubah.")
-    except requests.RequestException as e:
-        raise SystemExit(f"✗ Kalshi tidak menjawab\n  ({type(e).__name__})\n"
-                         "Tidak ada yang diubah. Coba lagi.")
+    agree(api, f"Rugi paling banyak ${usd:.2f}{ends}")
     settings(env, MODE="live", TRIAL_USD=f"{usd:g}",
              TRIAL_FROM=int(time.time()), TRIAL_NOW=int(now),
              TRIAL_BET=f"{bet:g}", TRIAL_SURE=f"{level:g}",
-             TRIAL_GROW=int(grow))
+             TRIAL_GROW=int(grow), TRIAL_MAIN=1)
     restart()
     if sure:
         note = (f"Modal {'mulai' if grow else 'per ronde'} ${bet:.2f}.\n  "
@@ -255,9 +307,91 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
           "Berhenti kapan saja: kbot simulasi")
 
 
+def remaining(cfg):
+    """Sisa batas rugi uji yang sedang menyala -> (sisa, posisi berjalan)"""
+    if cfg.mode != "live" or cfg.trial_usd <= 0:
+        return 0.0, 0.0
+    db = Store(f"{cfg.data_dir}/kbot.db")
+    held = db.open_risk("live")
+    return cfg.trial_usd + db.total("live", cfg.trial_from) - held, held
+
+
+def five(cfg, env=config.BASE / ".env"):
+    """Uang asli di pasar 5 menit.
+
+    Uji yang sedang menyala tetap jalan, dan batas ruginya dipakai bersama.
+    """
+    print(FIVE, flush=True)
+    api, cash = enter(cfg, 5)
+    on, (left, held) = cfg.mode == "live" and cfg.trial_usd > 0, remaining(cfg)
+    if on and left < 1 <= left + held:
+        raise SystemExit("! Batas ruginya sedang terpakai posisi yang\n"
+                         "  berjalan. Coba lagi 15 menit lagi.\n"
+                         "Tidak ada yang diubah.")
+    share, more, top = on and left >= 1, {}, math.floor(cash)
+    if share:
+        print(f"Batas rugi dipakai bersama pasar lain:\nsisa ${left:.2f} dari "
+              f"${cfg.trial_usd:.2f}")
+    elif on:
+        print("Batas rugi yang lama sudah habis.")
+    done = practice(cfg, 5)
+    if done:
+        print(f"Simulasi 5 menit: {len(done)} pembelian,\n"
+              f"  {sum(v > 0 for _, v in done)} benar")
+    try:
+        main_on = bool(on and cfg.trial_main and not second(KEEP))
+        # Posisi yang sedang berjalan sebentar lagi kembali jadi saldo.
+        most = math.floor(min(held + min(cash, left if share else cash),
+                              cfg.max_trade_usd))
+        print("\nContoh modal per pembelian:")
+        unit = cfg.max_price + fee(cfg.max_price, 1)
+        for usd in (1, 2, 5, 10):
+            if usd <= most:
+                n = int(usd / unit)
+                print(f"${usd}: benar +${n * (1 - unit):.2f}, "
+                      f"salah -${n * unit:.2f}")
+        bet = ask("Modal per pembelian", 1, most, min(st.QUICK, most))
+        if not share:
+            left = ask("Batas rugi total", min(math.ceil(bet), top), top,
+                       min(max(5 * bet, 5), top))
+            more = {"TRIAL_USD": f"{left:g}", "TRIAL_FROM": int(time.time())}
+            if not on:
+                more.update(TRIAL_NOW=0, TRIAL_BET=0, TRIAL_SURE=0,
+                            TRIAL_GROW=0)
+    except (KeyboardInterrupt, EOFError):
+        print()
+        raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
+    agree(api, f"Modal ${bet:.2f} per pembelian, rugi paling\n"
+               f"banyak ${left:.2f}"
+               + (" bersama pasar 15 menit" if main_on else ""), 5)
+    settings(env, MODE="live", TRIAL_FIVE=f"{bet:g}", TRIAL_MAIN=int(main_on),
+             **more)
+    restart()
+    state, why = st.quick_gate(done)
+    print(f"✓ Uang asli menyala di pasar 5 menit,\n  ${bet:.2f} per pembelian"
+          + (", mulai sekarang.\n" if state == "aktif" else
+             f".\n  Sekarang {why}\n  di simulasi, lalu mulai sendiri.\n")
+          + ("  Pasar 15 menit tetap seperti biasa.\n" if main_on else
+             "  Pasar 15 menit hanya simulasi.\n")
+          + "\nLihat hasilnya: kbot status\n"
+          "Berhenti di sini saja: kbot simulasi 5\n"
+          "Berhenti semuanya: kbot simulasi")
+
+
+def stop_five(cfg, env=config.BASE / ".env"):
+    """Hanya pasar 5 menit yang kembali ke simulasi."""
+    if not cfg.trial_main:  # tidak ada lagi yang memakai uang asli
+        return stop(cfg, env)
+    settings(env, TRIAL_FIVE=0)
+    restart()
+    print("✓ Pasar 5 menit kembali ke simulasi.\n"
+          "  Yang sudah terbeli selesai sendiri saat\n"
+          "  pasarnya tutup.")
+
+
 def stop(cfg, env=config.BASE / ".env"):
     settings(env, MODE="paper", TRIAL_USD=0, TRIAL_NOW=0, TRIAL_BET=0,
-             TRIAL_SURE=0, TRIAL_GROW=0)
+             TRIAL_SURE=0, TRIAL_GROW=0, TRIAL_FIVE=0, TRIAL_MAIN=1)
     restart()
     print("✓ Kembali ke simulasi. Bot tidak membeli\n"
           "  lagi. Yang sudah terbeli selesai sendiri\n"

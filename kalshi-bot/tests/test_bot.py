@@ -7,9 +7,9 @@ import requests
 
 from kbot import strategy as st, ui
 from kbot.config import Config
-from kbot.engine import FIVE, STUCK, Engine, day_start
+from kbot.engine import STUCK, Engine, day_start
 from kbot.feed import Asset, flow, unroll
-from kbot.kalshi import Book, Kalshi, KalshiError, Market, fee
+from kbot.kalshi import Book, Kalshi, KalshiError, Market, coin_of, fee
 from kbot.learner import Learner, Score, features
 from kbot.model import eff_seconds, fair_prob, logit, norm_cdf, sigmoid
 from kbot.store import Store
@@ -253,6 +253,12 @@ def test_exact_strike_beats_rounded():
 
 SER = {"KXBTC15M": ("BTC", True), "KXGOLD15M": ("GOLD", False),
        "KXCRYPTOLEAD15M": ("CRYPTOLEAD", True)}
+FIVE = "KXBTC5M"
+
+
+def span(s):
+    """Panjang ronde seri tiruan, dalam detik."""
+    return 900 if s.endswith("15M") else 300
 
 
 class FakeApi:
@@ -262,13 +268,15 @@ class FakeApi:
         self.said = None
         self.book = Book([(0.50, 1000)], [(0.51, 1000)])
         self.tape = []  # harga YES di transaksi beberapa detik terakhir
+        self.cats = {}
 
-    def series_15m(self):
-        return [{"ticker": t, "rate": 0.07, "coin": c, "avg60": a}
+    def short_series(self):
+        return [{"ticker": t, "rate": 0.07, "coin": coin_of(t), "src": c,
+                 "mins": span(t) // 60, "avg60": a}
                 for t, (c, a) in SER.items()]
 
     def mk(self, s):
-        return Market(f"{s}-1", s, T0, T0 + 900,
+        return Market(f"{s}-1", s, T0, T0 + span(s),
                       None if "LEAD" in s else 100.0, self.status,
                       self.result, 2, 2, "BTC")
 
@@ -629,29 +637,6 @@ def live(make, **kw):
 
 def live_trades(e):
     return e.db.q("SELECT * FROM trades WHERE mode='live'")
-
-
-def test_five_minute_markets_are_announced_once_open(make, monkeypatch):
-    """Serinya sudah terdaftar, tapi pasarnya belum ada: dicek tiap jam."""
-    e, asked = make(), []
-    markets = e.api.markets
-    monkeypatch.setattr(e.api, "markets", lambda s, *a: (
-        asked.append(clock[0]) if s == FIVE else None) or markets(s, *a))
-
-    def news():
-        e.publish(clock[0])
-        e.publish(clock[0] + 1)
-        return (json.loads(e.snap)["five"],
-                "pasar 5 menit" in ui.render(e.cfg, e.db, clock[0] + 1))
-    play(e, n=3)
-    assert news() == (False, False) and len(asked) == 1
-    monkeypatch.setitem(SER, FIVE, ("BTC", True))
-    play(e, T0 + 3500, 1)
-    assert news() == (False, False) and len(asked) == 1
-    play(e, T0 + 3700, 3)
-    assert news() == (True, True) and len(asked) == 2
-    assert FIVE not in e.series and not any(
-        t.startswith(FIVE) for t in e.markets)  # hanya kabar
 
 
 def test_live_needs_gate(make):

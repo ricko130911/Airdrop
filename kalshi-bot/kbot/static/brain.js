@@ -1,5 +1,5 @@
 // Halaman "Otak bot": menggambar angka yang benar-benar dipakai bot saat ini.
-import {$, el, set, calm, ORDER, color, name, short, price, cent, usd, wib, pct, signed, count, lead, verdict, keep} from "./util.js";
+import {$, el, set, calm, rank, coinOf, color, name, short, clock, price, cent, usd, wib, pct, signed, count, lead, verdict, keep} from "./util.js";
 
 const SENSES = ["Harga pasar", "Jarak target", "Gerak wajar", "Sisa waktu", "Gerak 5 menit", "Arus beli/jual", "Pengalaman"], XP = 6;
 const THOUGHTS = ["Pasar", "Model", "Momentum", "Arus", "Kebiasaan"], PUSH = [0, 1, 2, 4, 3]; // urutan dorongan di data bot
@@ -10,7 +10,7 @@ const BELIEFS = {pasar: "Percaya harga pasar", model_awal: "Percaya model, awal 
 const UP = "#1dffa8", DOWN = "#ff3f7a", SKY = "#27e0ff", DIM = "#6f75a0", GOLD = "#ffc53d";
 const tone = v => v > 0 ? "up" : v < 0 ? "down" : "dim";
 
-let coin = keep("coin") || "BTC", row = null, rules = null, know = null, version = 0, shown = false, geo = null;
+let coin = keep("coin") || "BTC", row = null, rules = null, own = null, know = null, version = 0, shown = false, geo = null;
 
 /* ---------- kerangka ---------- */
 function node(box, label) {
@@ -32,7 +32,7 @@ const meters = (box, list) => list.map(([t, d, every]) => {
 });
 const fill = (o, part) => { o.bar.style.transform = `scaleX(${Math.max(0, Math.min(1, part)).toFixed(4)})`; };
 const pace = meters($("pace"), [["Tiap detik", "Menghitung ulang peluang semua pasar", 1], ["Tiap menit", "Belajar dari gerak harga pasar", 60],
-  ["Tiap 15 menit", "Belajar dari hasil ronde", 900], ["Tiap hari", "Rapor hari ini", 86400]]);
+  ["Tiap 5 menit", "Belajar dari hasil ronde", 300], ["Tiap hari", "Rapor hari ini", 86400]]);
 const proof = meters($("proof"), [["Transaksi selesai", "Satu sinyal per pasar, semua koin"], ["Kekuatan bukti", "Makin tinggi, makin kecil peluang kebetulan"]]);
 const beliefs = Object.fromEntries(Object.entries(BELIEFS).map(([k, t]) => {
   const o = {band: el("i"), dot: el("u"), v: el("b", "", "–")}, box = el("div", "belief"), track = el("p");
@@ -60,7 +60,6 @@ function chipRow(rows) {
       o.b.style.setProperty("--k", color(r.coin)); o.b.append(el("i"), short(r.coin) + " ", o.v);
       o.b.onclick = () => pick(r.coin); o.b.classList.toggle("on", r.coin === coin);
       chips.set(r.coin, o);
-      const rank = c => { const i = ORDER.indexOf(c); return i < 0 ? 99 : i; };
       const after = [...chips].find(([c]) => rank(c) > rank(r.coin));
       $("chips").insertBefore(o.b, after ? after[1].b : null);
     }
@@ -81,15 +80,14 @@ const REASON = {
   tipis: () => ["Tidak masuk", "Salah satu sisi order book kosong, jadi harganya tidak bisa dipercaya."],
   lebar: r => ["Belum masuk", `Selisih harga beli dan jual terlalu lebar. Maksimal ${cent(r.max_spread)}.`],
   batas: r => ["Belum masuk", `Harganya di luar batas ${cent(r.min_price)} sampai ${cent(r.max_price)}.`],
-  ragu: r => ["Belum masuk", `Mode yakin menunggu sampai bot yakin ${level(r.min_sure)} ke atas.`],
-  ronde: () => ["Tidak masuk", "Mode yakin hanya membeli satu pasar per ronde, dan ronde ini sudah terpakai."],
+  ragu: r => ["Belum masuk", `Bot menunggu sampai yakin ${level(r.min_sure)} ke atas.`],
+  ronde: () => ["Tidak masuk", "Hanya satu pembelian per ronde, dan ronde ini sudah terpakai."],
   kripto: () => ["Tidak masuk", "Mode yakin hanya untuk pasar kripto."],
-  ramai: () => ["Tidak masuk", "Mode yakin melewati BTC. Di uji 25.000 ronde salahnya di sana 1 dari 18, jadi tidak untung. Di koin lain 1 dari 61."],
+  ramai: () => ["Tidak masuk", "Mode yakin melewati BTC 15 menit. Di uji 25.000 ronde salahnya di sana 1 dari 18, jadi tidak untung. Di koin lain 1 dari 61."],
   target: () => ["Menunggu", "Kalshi belum mengumumkan harga target ronde ini."],
   data: () => ["Menunggu", "Data harga sedang diperbarui."],
 };
 const level = p => pct(p, Math.round(p * 1000) % 10 ? 1 : 0);
-const clock = s => String(s / 60 | 0).padStart(2, "0") + ":" + String(s % 60 | 0).padStart(2, "0");
 
 export function update(rows, view) {
   const stats = view.stats; chipRow(rows); rules = stats.rules; trial(stats.trial, "wallet" in view); rhythm(view);
@@ -98,7 +96,7 @@ export function update(rows, view) {
   const r = rows.find(x => x.coin === coin);
   $("brain").classList.toggle("stale", !r || r.bot == null);
   if (!r) { set($("verdict"), "Menunggu"); set($("why"), "Ronde baru belum dibuka."); return; }
-  row = r;
+  row = r; own = r.mins === 5 ? stats.quick : stats.rules;
   const has = r.bot != null, d = r.digits, p = r.bot;
   set($("mindT"), "Cara bot berpikir: " + name(r.coin));
   set(senses[0].v, pct(r.market, 1));
@@ -128,12 +126,12 @@ export function update(rows, view) {
 function decide(r) {
   const edge = (r.bets || []).map(b => b && b[0] - b[1]), best = edge[1] == null || edge[0] >= edge[1] ? 0 : 1;
   const [head, text] = r.why === "kurang" ? ["Belum masuk",
-    `Pilihan terbaik ${best ? "DOWN" : "UP"}, tapi untung harapannya ${signed(edge[best] * 100, 2)}¢ per kontrak. Syaratnya minimal +${(rules.min_edge * 100).toFixed(2)}¢.`] : REASON[r.why](rules);
+    `Pilihan terbaik ${best ? "DOWN" : "UP"}, tapi untung harapannya ${signed(edge[best] * 100, 2)}¢ per kontrak. Syaratnya minimal +${(own.min_edge * 100).toFixed(2)}¢.`] : REASON[r.why](own);
   set($("verdict"), head + "."); set($("why"), text); $("verdict").className = r.why === "masuk" ? "up" : "gold";
   bets.forEach((o, i) => {
-    const e = edge[i], x = e == null ? 0 : Math.max(-10, Math.min(10, e * 100)) * 5, ok = e >= rules.min_edge;
+    const e = edge[i], x = e == null ? 0 : Math.max(-10, Math.min(10, e * 100)) * 5, ok = e >= own.min_edge;
     o.bar.style.cssText = `left:${50 + Math.min(0, x)}%;width:${Math.abs(x)}%;background:var(${ok ? "--up" : "--gold"})`;
-    o.need.style.left = 50 + rules.min_edge * 500 + "%";
+    o.need.style.left = 50 + own.min_edge * 500 + "%";
     set(o.v, e == null ? "–" : signed(e * 100) + "¢");
     set(o.sub, e == null ? "tidak ada yang menjual" : `peluang menang ${pct(r.bets[i][0], 1)}, harga + biaya ${(r.bets[i][1] * 100).toFixed(1)}¢`);
   });
@@ -151,8 +149,9 @@ function learned() {
     o.band.style.cssText = `left:${a}%;width:${b - a}%`; o.dot.style.left = x(at) + "%";
     set(o.v, (k === "pasar" ? (100 + at * 100).toFixed(1) : signed(at * 100)) + "%");
   }
-  set($("shared"), me.group === "kripto" ? "Satu otak untuk semua koin kripto: pelajaran dari satu koin langsung dipakai koin lain." :
-    "Komoditas, indeks, dan mata uang berbagi satu otak, terpisah dari kripto.");
+  set($("shared"), {kripto: "Satu otak untuk semua koin kripto: pelajaran dari satu koin langsung dipakai koin lain.",
+    lima: "Pasar 5 menit punya otak sendiri. Isinya disalin dari otak kripto 15 menit, lalu belajar dari 288 ronde sehari.",
+    lain: "Komoditas, indeks, dan mata uang berbagi satu otak, terpisah dari kripto."}[me.group]);
   const [k, avg, sure] = know.proof[me.group], goal = rules?.gate_t ?? 3, least = rules?.gate_trades ?? 100;
   set(proof[0].v, count(k)); set(proof[0].sub, `perlu ${count(least)}`); fill(proof[0], k / least);
   set(proof[1].v, "t = " + sure.toFixed(1)); set(proof[1].sub, `terbukti mulai ${goal}`); fill(proof[1], sure / goal);
@@ -173,7 +172,7 @@ function learned() {
   const box = $("feed"); box.replaceChildren();
   if (!know.recent.length) box.append(el("p", "dim", "Belum ada. Pelajaran pertama masuk beberapa menit setelah ronde ini tutup."));
   for (const m of know.recent) {
-    const c = m.ticker.split("-")[0].slice(2, -3), v = (m.ll_market - m.ll_bot) * 100, e = el("div", "lesson"), up = m.result === "yes";
+    const c = coinOf(m.ticker), v = (m.ll_market - m.ll_bot) * 100, e = el("div", "lesson"), up = m.result === "yes";
     const who = el("b", "", short(c)); who.style.color = color(c);
     e.append(el("span", "dim num", wib(m.close_ts)), who, el("span", up ? "up" : "down", up ? "UP" : "DOWN"),
       el("span", "dim", `bot ${pct(Math.exp(-m.ll_bot), 1)}, pasar ${pct(Math.exp(-m.ll_market), 1)}`), el("b", tone(parseFloat(signed(v))), signed(v)));
@@ -191,8 +190,9 @@ function trial(t, shown) {
   $("trialS").hidden = shown;
   const sent = t.sent ? ` Order terkirim ${count(t.sent)}, terisi ${count(t.filled)}, cocok dengan catatan Kalshi ${count(t.same)} dari ${count(t.checked)}. Hasil ${usd(t.total)} dari ${count(t.n)} yang selesai.` : "";
   const grow = t.grow ? ` (${level(t.grow)} dari sisa batas rugi, jadi naik sesudah untung dan turun sesudah rugi)` : "";
-  const how = t.bet || grow ? `Mode yakin: satu pasar kripto per ronde, modal sekitar $${t.bet.toFixed(2)}${grow}, hanya di ${t.late / 60} menit terakhir, kalau bot yakin ${level(t.sure)} ke atas dan harganya tidak baru melonjak.` : "Satu kontrak per pasar kripto.";
-  set($("trialT"), `${t.why[0].toUpperCase() + t.why.slice(1)}. ${how} Sisa batas rugi $${Math.max(0, t.left).toFixed(2)}${grow ? ", mulai" : ""} dari $${t.usd.toFixed(2)}.${sent}`);
+  const f = t.five, five = f ? ` Pasar 5 menit: modal $${f.bet.toFixed(2)} per pembelian${t.main ? ", " + f.why : ""}.${f.n ? ` Di sana ${count(f.win)} dari ${count(f.n)} benar, hasil ${usd(f.total)}.` : ""}` : "";
+  const how = !t.main ? "Uang asli hanya di pasar 5 menit." : t.bet || grow ? `Mode yakin 15 menit: satu pasar kripto per ronde, modal sekitar $${t.bet.toFixed(2)}${grow}, hanya di ${t.late / 60} menit terakhir, kalau bot yakin ${level(t.sure)} ke atas dan harganya tidak baru melonjak.` : "Satu kontrak per pasar kripto 15 menit.";
+  set($("trialT"), `${t.why[0].toUpperCase() + t.why.slice(1)}. ${how}${five} Sisa batas rugi $${Math.max(0, t.left).toFixed(2)}${grow ? ", mulai" : ""} dari $${t.usd.toFixed(2)}.${sent}`);
   set($("trialE"), t.refused ? `Order terakhir ditolak Kalshi: ${t.refused}.` : "");
 }
 

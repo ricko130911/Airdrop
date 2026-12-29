@@ -22,7 +22,7 @@ timedatectl set-ntp true || true   # tanda tangan API butuh jam akurat
 
 cat > /etc/systemd/system/kbot.service <<EOF
 [Unit]
-Description=Bot Kalshi 15 menit
+Description=Bot Kalshi 15 dan 5 menit
 After=network-online.target
 Wants=network-online.target
 

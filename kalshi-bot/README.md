@@ -1,14 +1,16 @@
-# KBOT: Bot Kalshi 15 Menit
+# KBOT: Bot Kalshi 15 dan 5 Menit
 
-Memantau **semua** pasar 15 menit di Kalshi sekaligus, menghitung peluang
-UP/DOWN, belajar dari setiap hasil, dan (kalau diizinkan) membeli sendiri.
+Memantau **semua** pasar 15 menit dan 5 menit di Kalshi sekaligus, menghitung
+peluang UP/DOWN, belajar dari setiap hasil, dan (kalau diizinkan) membeli sendiri.
 
 - **Kripto** (24 jam): BTC, ETH, SOL, XRP, DOGE, BNB, HYPE, ZEC, NEAR
+- **BTC 5 menit** (24 jam): dibuka Kalshi 29 Desember 2026
 - **Komoditas, indeks, forex** (hanya saat jam bursa): emas, perak, minyak,
   gas, S&P 500, Nasdaq, USD/JPY, dan lainnya
 - **Lomba koin**: hanya ditampilkan, tidak diperdagangkan
 
-Seri baru di Kalshi ditemukan otomatis setiap kali bot dimulai.
+Seri baru di Kalshi dicari tiap jam. Kalau ada, bot memuat ulang dirinya sendiri
+di awal ronde, lalu langsung mengikutinya.
 
 ## Pasang / perbarui di VPS (Ubuntu 24.04)
 
@@ -29,7 +31,9 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | `kbot asli` | uji uang asli kecil, dengan batas rugi |
 | `kbot asli langsung` | sama, tapi mulai membeli tanpa menunggu simulasi |
 | `kbot asli yakin` | satu pasar per ronde, di akhir ronde, hanya arah yang hampir pasti; modalnya bisa tumbuh |
+| `kbot asli 5` | uang asli di pasar 5 menit, dengan modal sendiri |
 | `kbot simulasi` | berhenti memakai uang asli |
+| `kbot simulasi 5` | berhenti memakai uang asli di pasar 5 menit saja |
 | `kbot log` | log berjalan |
 | `kbot henti` / `mulai` / `ulang` | kontrol bot |
 | `kbot perbarui` | ambil versi terbaru |
@@ -95,7 +99,8 @@ Buka `http://IP-VPS:8088` di browser. Tidak perlu kunci.
 
 ▲ hijau: TWAP di atas target. ▼ merah: di bawah. Untuk komoditas, indeks, dan
 forex, kolom TWAP60s berisi harga terakhir, karena pasar itu selesai di harga
-penutupan. Putar HP ke lanskap (87+ kolom) untuk kolom harga, selisih, peluang
+penutupan. Pasar 5 menit ada di bagian sendiri dengan sisa waktunya, dan
+namanya berakhiran `5m`. Putar HP ke lanskap (87+ kolom) untuk kolom harga, selisih, peluang
 pasar, model, dan edge.
 
 ## Hasil uji
@@ -166,8 +171,8 @@ cara yang diuji, dan hitungan bukti untungnya mulai lagi dari nol.
    (beberapa kali per detik) dipakai untuk saat-saat sesudah harga resmi terakhir.
 2. **Model.** Peluang dari jarak ke target, sisa waktu, dan seberapa liar harga
    biasanya bergerak.
-3. **Otak.** Satu otak untuk semua koin kripto. Awalnya = harga pasar, lalu
-   bergeser hanya sejauh ada buktinya. Yang ditimbang: ketegasan harga pasar,
+3. **Otak.** Satu otak untuk semua koin kripto 15 menit; pasar 5 menit punya otak
+   sendiri. Awalnya = harga pasar, lalu bergeser hanya sejauh ada buktinya. Yang ditimbang: ketegasan harga pasar,
    model, momentum, dan arus beli/jual 2 menit di Binance. Harga pasar dihitung
    dari harga yang masih berlaku untuk 20 kontrak; sisa kecil di harga terbaik
    (kadang hanya 0,01 kontrak) tidak dihitung.
@@ -181,7 +186,8 @@ Bot bekerja dan belajar tanpa henti:
 |---|---|
 | tiap detik | harga, order book, dan selisih Kalshi-Binance diperbarui; peluang semua pasar dihitung ulang (sampai 25 kali per detik) |
 | tiap menit | satu kesempatan membeli per pasar; belajar: apakah harga pasar menyusul dugaan bot? |
-| tiap 15 menit | belajar dari hasil akhir ronde, dan seberapa jauh harga biasanya bergerak |
+| tiap ronde (15 atau 5 menit) | belajar dari hasil akhirnya, dan seberapa jauh harga biasanya bergerak |
+| tiap jam | mencari pasar baru di Kalshi |
 | tiap hari | rapor harian; pelajaran lama pelan-pelan memudar (separuh dalam 36 hari) |
 | macet 5 menit | bot mencatat letak macetnya di log, lalu menyala lagi sendiri |
 
@@ -195,7 +201,7 @@ saldo, jadi dengan $100 sekitar $2 per pasar.
 
 Selama uang asli menyala, jumlahnya disamakan: tiap pembelian asli ditiru persis
 (jumlah dan harganya), dan simulasi memakai modal yang sama: 1 kontrak di uji
-kecil, atau modal mode yakin.
+kecil, modal mode yakin, atau modal pasar 5 menit.
 
 ## Uang asli
 
@@ -422,14 +428,6 @@ biasanya berisi ribuan kontrak sampai 95 sen. Keunggulannya sendiri yang hanya
 ada di saat sepi. Di saat ramai, ketika pembelian besar bisa terisi, harganya
 sudah benar.
 
-#### Pasar 5 menit
-
-Kalshi belum punya. Seri `KXBTC5M` ("BTC 5 min") sudah terdaftar, tapi sampai 28
-Desember 2026 belum pernah ada pasarnya, dan pasar terpendek yang buka umurnya 15
-menit. Bot memeriksanya tiap jam. Begitu dibuka, pengumumannya muncul di `kbot`
-dan di website. Bot belum membeli di sana: caranya harus diuji dulu dengan data
-pasar itu.
-
 #### Cara lain yang diuji dan tidak dipakai
 
 Di 10.000 ronde terakhir, dengan modal $10:
@@ -472,6 +470,68 @@ Di luar pasar 15 menit, semuanya dengan data asli Kalshi:
 | menjual parlay | impas |
 | mengikuti lonjakan harga, atau pasar yang baru dibuka | kebanyakan rugi |
 
+### Pasar 5 menit: `kbot asli 5`
+
+Kalshi membukanya 29 Desember 2026 pukul 01:20 WIB, dan baru untuk BTC. Aturannya
+sama dengan pasar 15 menit: UP menang kalau rata-rata 60 detik sebelum tutup tidak
+di bawah rata-rata 60 detik sebelum buka.
+
+Di sana bot selalu memakai cara mode yakin: hanya di 2 menit terakhir, yakin 95%
+ke atas, harga 90 sampai 95 sen, tidak sesudah harganya melonjak. Jalurnya
+terpisah dari pasar 15 menit: otak, modal, dan hitungan untungnya sendiri. Yang
+dipakai bersama hanya harga BTC dan batas rugi.
+
+- **Simulasi** berjalan sendiri di semua mode, $2 per pembelian.
+- **Uang asli** hanya menyala lewat `kbot asli 5`. Perintah itu menanyakan apakah
+  pasar 15 menit tetap membeli dan berapa modal per pembelian di pasar 5 menit,
+  lalu menunggu kata SETUJU. Kalau uji uang asli sudah menyala, batas ruginya
+  dipakai bersama; kalau belum, ditanyakan juga.
+- **Remnya:** uang asli jeda selama 30 pembelian terakhir di pasar itu, termasuk
+  yang simulasi, tidak untung. Simulasinya jalan terus, dan uang asli menyala lagi
+  sesudah hasilnya pulih. Satu yang salah baru tertutup oleh sekitar 20 yang benar,
+  jadi jedanya bisa beberapa hari.
+- **Berhenti:** `kbot simulasi 5` hanya untuk pasar 5 menit, `kbot simulasi` untuk
+  semuanya.
+
+| Modal | Sekali benar (paling sedikit) | Sekali salah |
+|---|---|---|
+| $1 | +$0,05 | -$0,95 |
+| $2 | +$0,09 | -$1,91 |
+| $5 | +$0,23 | -$4,77 |
+| $10 | +$0,47 | -$9,53 |
+
+#### Seberapa terbukti?
+
+**Belum.** Pasarnya baru sehari. Aturan yang persis sama diputar ulang di 242 ronde
+pertamanya (20 jam, harga resmi per detik):
+
+| Cara | Pembelian | Salah |
+|---|---|---|
+| **cara bot**, yakin 95% | 4 | 0 |
+| yakin 94,5% | 5 | 0 |
+| asal beli unggulan 90-95 sen, dilihat tiap menit | 89 | 6 (1 dari 15), kira-kira impas |
+
+Empat pembelian terlalu sedikit untuk membuktikan apa pun. Dua petunjuk lain saling
+bertentangan:
+
+- **Mendukung:** di 71.499 ronde 5 menit tiruan dari harga BTC di Binance (Januari
+  sampai September 2026), arah yang peluangnya 95-99% menurut model di sisa 2 menit
+  berbalik 3-4 dari 100 kali. Dengan harga 94-95 sen, impasnya 5-6 dari 100.
+- **Menentang:** di pasar BTC 15 menit cara yang sama salah 1 dari 18, jadi rugi
+  tipis. Pasar yang ramai sudah memuat semua yang diketahui bot.
+
+Perkiraannya sekitar 5 pembelian sehari. Kalau pasarnya sepintar BTC 15 menit,
+hasilnya sekitar nol. Kalau seperti koin lain di mode yakin, sekitar +$0,33 sehari
+dengan modal $2, atau +$1,70 dengan modal $10.
+
+Yang juga diuji di sana dan tidak dipakai:
+
+| Cara | Hasil |
+|---|---|
+| UP di pasar 5 menit dan DOWN di pasar 15 menit yang tutup bersamaan, supaya pasti untung | selisihnya ada di beberapa ronde, tapi sudah hilang saat ordernya tiba: 3 dari 4 percobaan gagal terisi, dan dengan jeda 0,6 detik hasilnya rugi |
+| menilai pasar 5 menit dari harga pasar 15 menit | rugi sekitar 5 sen per kontrak |
+| ikut membeli sesudah orang lain membeli di 90-95 sen | 35 ronde, 1 salah; di BTC 15 menit rugi 2 sen per kontrak |
+
 ### Penuh: `MODE=live`
 
 Isi `MODE=live` dan `TRIAL_USD=0` di `.env`, lalu `kbot ulang` dan `kbot cek`.
@@ -484,8 +544,10 @@ ulang tiap 00:00 WIB).
 
 ## Belum teruji
 
-- Mode yakin menunggu simulasinya, modal tumbuh, dan pengumuman pasar 5 menit:
-  baru diuji dengan akun dan pasar tiruan.
+- Mode yakin menunggu simulasinya dan modal tumbuh: baru diuji dengan akun dan
+  pasar tiruan.
+- Pasar 5 menit: jalur ordernya diuji dengan data Kalshi yang asli, tapi ordernya
+  sendiri tiruan.
 - Komoditas, indeks, forex: baru diuji dengan data tiruan, karena bursanya
   tutup saat bot dibuat (akhir pekan).
 

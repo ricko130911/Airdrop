@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from . import strategy as st
 from .engine import day_start
+from .kalshi import coin_of
 from .store import Store
 
 W = 44
@@ -73,6 +74,15 @@ def label(coin):
     return NAMES.get(coin, coin.replace("RATE", ""))[:5]
 
 
+def tint(coin):
+    """Warna koin; BTC 5 menit memakai warna BTC."""
+    return COLOR.get(coin.removesuffix("5m"), "1;97")
+
+
+def clock(left):
+    return f"{int(left // 60):02d}:{int(left % 60):02d}"
+
+
 def table(rows, wide):
     """Satu baris per pasar. Kolom tambahan muncul kalau layar lebar."""
     head = f" {'ASET':<5}{'TARGET':>10}{'TWAP60s':>10}{'UP':>6}{'DOWN':>6}"
@@ -87,7 +97,7 @@ def table(rows, wide):
         mark = " " if up is None else "▲" if up else "▼"
         p = r.get("bot")
         line = (paint(tone, mark)
-                + pad(paint(COLOR.get(r["coin"], "1;97"), label(r["coin"])), 5)
+                + pad(paint(tint(r["coin"]), label(r["coin"])), 5)
                 + pad(paint("w", price(k, r["digits"])), 10, True)
                 + pad(paint(tone, price(tw, r["digits"])), 10, True)
                 + pad(paint("g", cents(r["up"])), 6, True)
@@ -121,6 +131,17 @@ def trial(t):
     if grow:
         out.append(paint("d", f" modal tumbuh: {100 * grow:g}% dari sisa "
                               "batas rugi"))
+    five = t.get("five")
+    if five:
+        bet = f"{five['bet']:.2f}".removesuffix(".00")
+        only = "" if t["main"] else "hanya "
+        out.append(paint("d", f" {only}pasar 5 menit: ${bet} per pembelian"))
+        if t["main"] and five["state"] != t["state"]:
+            tone = "g" if five["state"] == "aktif" else "y"
+            out.append(paint(tone, f" 5 menit {five['why']}"))
+        if t["main"] and five["n"]:
+            out.append(paint("d", f" 5 menit {five['n']} selesai, {five['win']} "
+                                  "menang ") + usd(five["total"]))
     out.append(paint("d", f" sisa batas rugi ${max(0, t['left']):.2f} "
                           + (f"(awal ${t['usd']:.2f})" if grow else
                              f"dari ${t['usd']:.2f}")))
@@ -143,22 +164,21 @@ def render(cfg, db, now=None, cols=W):
     v = db.get("view") or {}
     alive = now - v.get("ts", 0) < 30
     zone = ZoneInfo(cfg.tz)
-    clock = dt.datetime.fromtimestamp(now, zone).strftime("%H:%M:%S")
+    hour = dt.datetime.fromtimestamp(now, zone).strftime("%H:%M:%S")
     out = [paint("line", "╭" + "─" * (w - 2) + "╮")]
     state = paint("g", "● AKTIF") if alive else paint("r", "● MATI ")
-    out.append(box(pad(paint("o", " ⚡KBOT ") + paint("w", "KALSHI 15 MENIT"),
-                       w - 18) + state + paint("d", f" {clock}"), w))
+    out.append(box(pad(paint("o", " ⚡KBOT ") + paint("w", "KALSHI 15/5 MENIT"),
+                       w - 18) + state + paint("d", f" {hour}"), w))
     left = 900 - now % 900
     n = w - 10
     done = round((900 - left) / 900 * n)
     tone = "g" if left > 300 else "y" if left > 60 else "r"
-    out.append(box(" " + paint("w", f"{int(left // 60):02d}:{int(left % 60):02d}")
-                   + " " + paint(tone, "━" * done)
+    out.append(box(" " + paint("w", clock(left)) + " " + paint(tone, "━" * done)
                    + paint("line", "━" * (n - done)), w))
-    if alive and v.get("five"):
-        out.append(box(paint("o", " Kalshi sudah membuka pasar 5 menit!"), w))
     rows = v.get("rows", []) if alive else []
-    main = [r for r in rows if not r["coin"].startswith("CRYPTO")]
+    five = [r for r in rows if r.get("mins") == 5]
+    main = [r for r in rows if r not in five
+            and not r["coin"].startswith("CRYPTO")]
     race = [r for r in rows if r["coin"].startswith("CRYPTO")]
     crypto = sorted((r for r in main if r["avg60"]),
                     key=lambda r: (list(COLOR).index(r["coin"])
@@ -167,10 +187,11 @@ def render(cfg, db, now=None, cols=W):
     if not rows:
         out += [rule(w=w), box(" Menunggu data..." if alive else
                                " Bot tidak berjalan. Ketik: kbot mulai", w)]
-    for title, part in (("KRIPTO", crypto),
-                        ("KOMODITAS·INDEKS·FOREX", other)):
+    for title, part in ((f"5 MENIT · SISA {clock(300 - now % 300)}", five),
+                        (f"KRIPTO 15 MENIT ({len(crypto)})", crypto),
+                        (f"KOMODITAS·INDEKS·FOREX ({len(other)})", other)):
         if part:
-            out.append(rule(title=f"{title} ({len(part)})", w=w))
+            out.append(rule(title=title, w=w))
             out += [box(x, w) for x in table(part, wide)]
     if race:
         out.append(rule(title="LOMBA KOIN 15 MENIT", w=w))
@@ -209,8 +230,7 @@ def render(cfg, db, now=None, cols=W):
                 "ts>=?) ORDER BY ts DESC LIMIT 4", sim)
     for r in last:
         when = dt.datetime.fromtimestamp(r["ts"], zone).strftime("%H:%M")
-        coin = label(r["ticker"].split("-")[0].removeprefix("KX")
-                     .removesuffix("15M"))
+        coin = label(coin_of(r["ticker"].split("-")[0]))
         side = paint("g", "UP  ") if r["side"] == "yes" else paint("r", "DOWN")
         res = usd(r["pnl"]) if r["pnl"] is not None else paint("y", "berjalan")
         out.append(box(f" {paint('d', when)} {coin:<5} {side} "

@@ -12,7 +12,7 @@ from kbot.kalshi import Book, Kalshi, KalshiError, Market, fee
 from kbot.kunci import can_buy, settings
 from kbot.store import Store
 from test_bot import (SER, T0, clock, live_trades, make, play,  # noqa: F401
-                      prove)
+                      prove, span)
 
 GOOD = [0.5, -0.4] * 50  # 100 simulasi, sedikit untung
 
@@ -577,7 +577,8 @@ def test_sure_mode_never_passes_the_limit(sure, usd, lost, count):
 @pytest.mark.parametrize("off", [
     {"trial_bet": 0}, {"mode": "paper"}, {"trial_usd": 0}])
 def test_sure_mode_needs_a_stake_and_a_trial(make, off):  # noqa: F811
-    e = make(**{"mode": "live", "trial_usd": 29, "trial_bet": 10, **off})
+    e = make(**{"mode": "live", "trial_usd": 29, "trial_bet": 10, "only": "",
+                **off})
     assert not e.stake and not e.cfg.min_sure and e.cfg.min_price == .05
     assert e.closed(e.api.mk("KXGOLD15M")) is None
 
@@ -783,10 +784,11 @@ class Akun:
     def key_info(self):
         return "hp", self.scopes
 
-    def markets(self, *a):
+    def markets(self, series, *a):
         now, self.rounds = asli.time.time(), self.rounds + 1
-        return [Market(f"KXBTC15M-{i}", "E", now + 900 * (i - self.rounds) - 60,
-                       now + 900 * (i - self.rounds) + 840, 1.0, "active", "",
+        n = span(series)
+        return [Market(f"{series}-{i}", "E", now + n * (i - self.rounds) - 60,
+                       now + n * (i - self.rounds) + n - 60, 1.0, "active", "",
                        2) for i in range(5)], ""
 
     def balance(self, shard):

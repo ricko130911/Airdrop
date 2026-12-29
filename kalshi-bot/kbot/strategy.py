@@ -20,12 +20,18 @@ LOOK = 30  # menimbang tiap sekian detik: sisa 2:00, 1:30, dan 1:00
 SKIP = ("BTC",)
 GROW = 0.2  # modal tumbuh: bagian dari sisa batas rugi untuk tiap ronde
 RECENT = 30  # uang asli menunggu sekian pembelian simulasi yang tidak rugi
+QUICK = 2.0  # modal per pembelian di pasar 5 menit selama simulasi
 
 
 def sure(cfg):
     """Pengaturan dengan syarat mode yakin."""
     return replace(cfg, **{**SURE, "min_sure": cfg.trial_sure
                            or SURE["min_sure"]})
+
+
+def quick(cfg):
+    """Pengaturan pasar 5 menit: selalu syarat mode yakin yang biasa."""
+    return replace(cfg, **SURE)
 
 
 @dataclass
@@ -219,6 +225,18 @@ def trial_gate(group, cfg):
         return "tunggu", f"menunggu simulasi {n}/{least}"
     if sum(v for _, v in group[-least:]) <= 0:
         return "jeda", f"jeda: {least} simulasi terakhir rugi"
+    return "aktif", "aktif"
+
+
+def quick_gate(group):
+    """Uang asli di pasar 5 menit -> (keadaan, keterangan)
+
+    Boleh langsung mulai, tapi jeda selama pembelian terakhirnya (paling banyak
+    `RECENT`) rugi. Simulasinya jalan terus, jadi menyala lagi sendiri.
+    """
+    last = [v for _, v in group[-RECENT:]]
+    if last and sum(last) <= 0:
+        return "jeda", f"jeda: {len(last)} pembelian terakhir rugi"
     return "aktif", "aktif"
 
 

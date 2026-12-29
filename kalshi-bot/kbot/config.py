@@ -43,6 +43,8 @@ class Config:
     trial_bet: float = 0.0         # >0 = mode yakin: modal per ronde
     trial_sure: float = 0.0        # batas yakinnya; 0 = bawaan
     trial_grow: int = 0            # 1 = modalnya ikut naik dan turun
+    trial_five: float = 0.0        # >0 = modal per pembelian di pasar 5 menit
+    trial_main: int = 1            # 0 = uang asli hanya di pasar 5 menit
 
 
 def load(path=None):

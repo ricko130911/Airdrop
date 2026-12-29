@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 """
 
 
+# Pembelian di pasar 5 menit, menurut nama serinya (KXBTC5M, bukan KXBTC15M).
+FIVE = " AND ticker LIKE '%5M-%' AND ticker NOT LIKE '%15M-%'"
+
+
 class Store:
     def __init__(self, path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -65,16 +69,18 @@ class Store:
                       "JOIN markets USING(ticker) WHERE ret IS NOT NULL "
                       "AND ts>=? ORDER BY close_ts", since)
 
-    def total(self, mode, since=0):
-        return self.one("SELECT COALESCE(SUM(pnl),0) FROM trades "
-                        "WHERE mode=? AND ts>=?", mode, since)
+    def total(self, mode, since=0, mins=None):
+        """Laba yang sudah pasti. mins=5: hanya pasar 5 menit."""
+        return self.one("SELECT COALESCE(SUM(pnl),0) FROM trades WHERE mode=? "
+                        "AND ts>=?" + (FIVE if mins == 5 else ""), mode, since)
 
     def open_risk(self, mode, since=0):
         return self.one("SELECT COALESCE(SUM(count*price+fees),0) FROM trades "
                         "WHERE mode=? AND pnl IS NULL AND ts>=?", mode, since)
 
-    def tally(self, mode, since=0):
-        """(transaksi selesai, menang)"""
+    def tally(self, mode, since=0, mins=None):
+        """(transaksi selesai, menang). mins=5: hanya pasar 5 menit."""
         return tuple(self.q(
             "SELECT COUNT(*), COALESCE(SUM(pnl>0),0) FROM trades WHERE mode=? "
-            "AND count>0 AND pnl IS NOT NULL AND ts>=?", mode, since)[0])
+            "AND count>0 AND pnl IS NOT NULL AND ts>=?"
+            + (FIVE if mins == 5 else ""), mode, since)[0])

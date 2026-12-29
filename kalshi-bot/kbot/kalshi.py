@@ -19,6 +19,7 @@ log = logging.getLogger("kalshi")
 PROD = "https://api.elections.kalshi.com"
 ROOT = "/trade-api/v2"
 ENOUGH = 20  # kontrak; harga terbaik yang isinya kurang dari ini hanya sisa
+MINS = {"fifteen_min": 15, "five_min": 5}  # panjang ronde yang diikuti bot
 
 
 REFUSED = {
@@ -71,6 +72,19 @@ def load_key(pem):
 
 def parse_ts(s):
     return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+
+
+def coin_of(series):
+    """Nama tampilan satu seri: KXBTC15M -> BTC, KXBTC5M -> BTC5m."""
+    name = series.removeprefix("KX")
+    if name.endswith("15M"):
+        return name[:-3]
+    return name[:-2] + "5m" if name.endswith("5M") else name
+
+
+def is_five(ticker):
+    """Pasar 5 menit? KXBTC5M-... ya, KXBTC15M-... bukan."""
+    return coin_of(ticker.split("-")[0]).endswith("5m")
 
 
 def fee(price, count, rate=0.07):
@@ -281,8 +295,12 @@ class Kalshi:
                if t["taker_outcome_side"] == side]
         return [p for at, p in sorted(got, key=lambda x: x[0]) if at >= since]
 
-    def series_15m(self):
-        """Semua seri 15 menit di Kalshi, ditemukan otomatis."""
+    def short_series(self):
+        """Semua seri 15 menit dan 5 menit di Kalshi, ditemukan otomatis.
+
+        coin: nama tampilan. src: koin sumber harganya; BTC 15 menit dan BTC
+        5 menit memakai harga resmi yang sama.
+        """
         out = []
         for cat in ("Crypto", "Commodities", "Financials"):
             # Kategori yang sudah berhasil tak diminta ulang saat coba lagi.
@@ -290,16 +308,20 @@ class Kalshi:
                 self.cats[cat] = self._call(
                     "GET", "/series", {"category": cat}, tries=5)["series"]
             for s in self.cats[cat] or []:
-                t = s["ticker"]
-                if s.get("frequency") != "fifteen_min" or t.endswith("TEST"):
+                t, mins = s["ticker"], MINS.get(s.get("frequency"))
+                if not mins or t.endswith("TEST"):
                     continue
                 if not str(s.get("fee_type", "")).startswith("quadratic"):
                     continue
-                src = [x["name"] for x in s.get("settlement_sources") or []]
+                avg60 = "CF Benchmarks" in [
+                    x["name"] for x in s.get("settlement_sources") or []]
+                if mins == 5 and not avg60:
+                    continue  # cara membelinya baru diuji di kripto
+                coin = coin_of(t)
                 out.append({
                     "ticker": t, "rate": 0.07 * float(s["fee_multiplier"]),
-                    "coin": t.removeprefix("KX").removesuffix("15M"),
-                    "avg60": "CF Benchmarks" in src})
+                    "coin": coin, "src": coin.removesuffix("5m"),
+                    "mins": mins, "avg60": avg60})
         return out
 
     def live(self, event):

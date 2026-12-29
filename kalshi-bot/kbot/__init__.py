@@ -1,1 +1,1 @@
-"""Bot prediksi BTC 15 menit untuk Kalshi."""
+"""Bot prediksi pasar 15 dan 5 menit untuk Kalshi."""

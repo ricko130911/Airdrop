@@ -1,4 +1,4 @@
-import {$, el, set, calm, ORDER, color, name, short, price, cent, qty, usd, wib, pct, count, lead, verdict, keep} from "./util.js";
+import {$, el, set, calm, rank, coinOf, color, name, short, clock, price, cent, qty, usd, wib, pct, count, lead, verdict, keep} from "./util.js";
 import * as brain from "./brain.js";
 
 let data = null, seen = 0, skew = 0, view = "cards", sure = false, lastOrder = "";
@@ -10,7 +10,7 @@ function makeCard(r) {
   const box = el("article", "card"), inn = el("div", "in"), o = {box, r, live: r.spot, twap: r.twap};
   box.style.setProperty("--k", color(r.coin));
   const top = el("div", "top"), id = el("div");
-  id.append(el("h2", "", name(r.coin)), el("small", "", "tutup " + wib(r.close)));
+  o.sub = el("small", "", "tutup " + wib(r.close)); id.append(el("h2", "", name(r.coin)), o.sub);
   o.call = el("button", "call none"); o.call.title = "Lihat cara bot berpikir"; o.call.onclick = () => { brain.pick(r.coin); go("brain"); };
   o.callT = el("span", "", "menunggu");
   o.call.append(el("i"), o.callT);
@@ -86,14 +86,14 @@ function draw(o, t) {
   const g = cv.getContext("2d"), r = o.r, pts = hist.get(r.ticker) || [];
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   if (!r.strike || o.live == null) return;
-  const t0 = r.close - 900, k = r.strike, tw = o.twap ?? o.live;
+  const len = r.mins * 60, t0 = r.close - len, k = r.strike, tw = o.twap ?? o.live;
   let span = Math.abs(o.live - k);
   for (const p of pts) span = Math.max(span, Math.abs(p[1] - k), Math.abs(p[2] - k));
   span = Math.max(span * 1.15, k * 1e-5);
   o.span = o.span ? o.span + (span - o.span) * .12 : span;
-  const X = s => 4 + Math.min(1, Math.max(0, (s - t0) / 900)) * (W - 14), Y = v => H / 2 - (v - k) / o.span * (H / 2 - 8);
+  const X = s => 4 + Math.min(1, Math.max(0, (s - t0) / len)) * (W - 14), Y = v => H / 2 - (v - k) / o.span * (H / 2 - 8);
   g.strokeStyle = "#ffffff12"; g.lineWidth = 1;
-  for (let i = 1; i < 15; i++) { const x = X(t0 + i * 60); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+  for (let i = 1; i < r.mins; i++) { const x = X(t0 + i * 60); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
   if (r.avg60) { g.fillStyle = "#a86bff26"; g.fillRect(X(r.close - 60), 0, W - 10 - X(r.close - 60), H); }
   const line = i => { g.beginPath(); let f = 1; for (const p of pts) { f ? g.moveTo(X(p[0]), Y(p[i])) : g.lineTo(X(p[0]), Y(p[i])); f = 0; } g.lineTo(X(t), Y(i === 1 ? o.live : tw)); };
   const x0 = pts.length ? X(pts[0][0]) : X(t);
@@ -134,13 +134,13 @@ function fillRow(r) {
 /* ---------- bagian lain ---------- */
 const TRIAL = {tunggu: ["Menunggu", "gold"], jeda: ["Jeda", "gold"], habis: ["Berhenti", "down"]};
 function stats(d) {
-  const s = d.stats, trial = s.trial, live = s.mode === "live" && !trial, m = s.money[live ? "live" : "paper"];
+  const s = d.stats, trial = s.trial, on = trial && (trial.five?.state === "aktif" ? "aktif" : trial.state), live = s.mode === "live" && !trial, m = s.money[live ? "live" : "paper"];
   const open = Object.values(d.smart).filter(x => x.gate).length, brain = verdict(s.tested, s.t, s.rules.gate_t), sign = v => v < 0 ? "down" : v > 0 ? "up" : "";
   const list = [live ? ["Uang asli total", usd(m.total), sign(m.total)] : ["Saldo simulasi", "$" + (s.start + m.total).toFixed(2), "sky"],
     [live ? "Uang asli hari ini" : "Laba hari ini", usd(m.today), sign(m.today)],
     ["Transaksi / menang", m.n + (m.n ? " / " + Math.round(m.win / m.n * 100) + "%" : ""), ""],
     ["Kecerdasan bot", brain[0], brain[1]], ["Pasar dipelajari", count(d.learned), ""],
-    trial ? ["Uji uang asli", ...trial.refused ? ["Ditolak", "down"] : TRIAL[trial.state] || [usd(trial.total), sign(trial.total) || "up"]] :
+    trial ? ["Uji uang asli", ...trial.refused ? ["Ditolak", "down"] : TRIAL[on] || [usd(trial.total), sign(trial.total) || "up"]] :
       ["Izin uang asli", open ? open + " pasar terbuka" : "Terkunci", open ? "up" : "gold"]];
   if ("wallet" in d) list.unshift(["Saldo asli", d.wallet && d.ts - d.wallet.at < 120 ? usd(d.wallet.total).slice(1) : "–", "gold"]);
   const box = $("stats");
@@ -152,7 +152,7 @@ function trades(d) {
   const box = $("trades"); box.replaceChildren();
   if (!d.stats.trades.length) box.append(el("p", "dim", "Belum ada transaksi. Bot hanya masuk kalau peluangnya cukup menutup biaya."));
   for (const t of d.stats.trades) {
-    const e = el("div", "deal"), up = t.side === "yes", c = t.ticker.split("-")[0].slice(2, -3), who = el("span");
+    const e = el("div", "deal"), up = t.side === "yes", c = coinOf(t.ticker), who = el("span");
     who.append(el("b", "", short(c)), " ", el("small", t.mode === "live" ? "gold" : "dim", t.mode === "live" ? "uang asli" : "simulasi")); who.firstChild.style.color = color(c);
     e.append(el("span", "dim num", wib(t.ts)), who,
       el("span", "num " + (up ? "up" : "down"), `${up ? "UP" : "DOWN"} ${+t.count.toFixed(2)}×${cent(t.price)}`),
@@ -201,11 +201,14 @@ function loadHist() {
     for (const [k, v] of Object.entries(h)) { const last = v.length ? v[v.length - 1][0] : 0; hist.set(k, v.concat((hist.get(k) || []).filter(p => p[0] > last))); }
   }).catch(() => {});
 }
+const latest = new Map(); // koin -> baris terakhir
 function onData(d) {
   data = d; seen = Date.now(); skew = d.ts - seen / 1000;
-  const main = d.rows.filter(r => !r.coin.startsWith("CRYPTO"));
-  const rank = r => { const i = ORDER.indexOf(r.coin); return i < 0 ? 99 : i; };
-  main.sort((a, b) => sure ? Math.abs((b.bot ?? .5) - .5) - Math.abs((a.bot ?? .5) - .5) : rank(a) - rank(b) || a.coin.localeCompare(b.coin));
+  const main = d.rows.filter(r => !r.coin.startsWith("CRYPTO")), live = [...main];
+  // Kalshi menampilkan ronde baru beberapa detik sesudah yang lama tutup. Sampai itu kartunya tetap, supaya halaman tak melompat.
+  for (const r of main) latest.set(r.coin, r);
+  for (const [c, r] of latest) if (d.ts > r.close + 30) latest.delete(c); else if (!live.some(x => x.coin === c)) main.push(r);
+  main.sort((a, b) => sure ? Math.abs((b.bot ?? .5) - .5) - Math.abs((a.bot ?? .5) - .5) : rank(a.coin) - rank(b.coin) || a.coin.localeCompare(b.coin));
   $("empty").hidden = main.length > 0;
   const keep = new Set(main.map(r => r.ticker));
   for (const [k, o] of cards) if (!keep.has(k)) { eye.unobserve(o.box); o.box.remove(); cards.delete(k); hist.delete(k); }
@@ -216,8 +219,8 @@ function onData(d) {
     if (!o) cards.set(r.ticker, o = makeCard(r));
     fillCard(o, r); fillRow(r);
     const h = hist.get(r.ticker) || []; if (!hist.has(r.ticker)) hist.set(r.ticker, h);
-    if (r.spot != null && (!h.length || d.ts - h[h.length - 1][0] >= 2)) h.push([d.ts, r.spot, r.twap ?? r.spot]);
-    if (r.strike && h.length && h[0][0] > r.close - 885) need = true;
+    if (r.spot != null && d.ts <= r.close && (!h.length || d.ts - h[h.length - 1][0] >= 2)) h.push([d.ts, r.spot, r.twap ?? r.spot]);
+    if (r.strike && h.length && h[0][0] > r.close - r.mins * 60 + 15) need = true;
   }
   if (need && Date.now() - histAt > 20000) loadHist();
   // Urutan "paling yakin" hanya digeser tiap 5 detik supaya tak melompat-lompat.
@@ -226,8 +229,7 @@ function onData(d) {
     lastOrder = order; onData.at = Date.now();
     for (const r of main) { $("cards").append(cards.get(r.ticker).box); $("tbody").append(rowsT.get(r.ticker).tr); }
   } else for (const r of main) if (!cards.get(r.ticker).box.isConnected) { $("cards").append(cards.get(r.ticker).box); $("tbody").append(rowsT.get(r.ticker).tr); }
-  tape(main); race(d.rows.filter(r => r.coin.startsWith("CRYPTO"))); stats(d); trades(d); brain.update(main, d);
-  $("news").hidden = !d.five;
+  tape(main); race(d.rows.filter(r => r.coin.startsWith("CRYPTO"))); stats(d); trades(d); brain.update(live, d);
 }
 onData.at = 0;
 
@@ -255,7 +257,7 @@ function frame(ms) {
   if (!calm || !stars.painted) { paintSky(ms / 1000); stars.painted = true; }
   const t = now(), left = Math.max(0, 900 - t % 900), old = Date.now() - seen;
   if (data) {
-    set($("left"), String(left / 60 | 0).padStart(2, "0") + ":" + String(left % 60 | 0).padStart(2, "0"));
+    set($("left"), clock(left));
     set($("next"), wib(t, true) + " WIB"); $("bar").style.transform = `scaleX(${left / 900})`;
     document.body.classList.toggle("hot", left < 60);
     const ok = old < 6000; $("dot").className = ok ? "ok" : "bad"; set($("state"), ok ? "Langsung" : "Terputus");
@@ -269,6 +271,7 @@ function frame(ms) {
     const r = o.r;
     for (const [a, b] of [["live", r.spot], ["twap", r.twap]]) o[a] = b == null ? null : o[a] == null || calm ? b : o[a] + (b - o[a]) * e;
     if (!o.on || view !== "cards") continue;
+    if (r.mins === 5) set(o.sub, "sisa " + clock(Math.max(0, r.close - t)));
     set(o.liveT, price(o.live, r.digits)); set(o.twapT, price(o.twap, r.digits));
     if (r.strike && o.live != null) { o.liveT.parentNode.className = "live " + (o.live >= r.strike ? "u" : "d"); const x = o.live - r.strike; set(o.diff, (x >= 0 ? "+" : "-") + price(Math.abs(x), r.digits)); }
     draw(o, Math.min(t, r.close));

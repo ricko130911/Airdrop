@@ -15,7 +15,7 @@ import requests
 
 from . import strategy as st
 from .feed import BIN, flow
-from .kalshi import Book, Kalshi, KalshiError
+from .kalshi import Book, Kalshi, KalshiError, coin_of
 from .learner import Learner, Score, features
 from .model import Vol, clamp, eff_seconds, fair_prob, logloss
 
@@ -164,9 +164,9 @@ def replay(coins, cfg):
 def main(cfg, days=30, only=None):
     api, coins = Kalshi(), {}
     os.makedirs(cfg.data_dir, exist_ok=True)
-    for s in patient(api.series_15m):
+    for s in patient(api.short_series):
         coin = s["coin"]
-        if not s["avg60"] or (only and coin not in only):
+        if s["mins"] != 15 or not s["avg60"] or (only and coin not in only):
             continue
         print(f"Mengunduh riwayat {coin}...", flush=True)
         rows = fetch_markets(api, s["ticker"],
@@ -194,7 +194,7 @@ def report(cfg, coins, path):
         for _, d in diffs[t]:
             score.add(d)
         scores[t] = score.state()
-        show(t.removeprefix("KX").removesuffix("15M"), diffs[t], rets[t])
+        show(coin_of(t), diffs[t], rets[t])
     show("SEMUA", sum(diffs.values(), []), sum(rets.values(), []))
     print("SKOR > 0: tebakan lebih dekat ke hasil daripada harga pasar.")
     print("t > 3 baru boleh disebut terbukti; di bawah itu bisa kebetulan.")
