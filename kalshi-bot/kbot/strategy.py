@@ -91,11 +91,13 @@ def chase(p, cfg, rate):
     return price
 
 
-def decide(book, p_up, sd, cfg, rate, bankroll, stake=None):
+def decide(book, p_up, sd, cfg, rate, bankroll, stake=None,
+           snap=lambda side, price: price):
     """Sisi, harga, dan jumlah yang layak dibeli; None kalau tidak ada.
 
     stake: modal tetap, minimal satu kontrak, berapa pun saldonya (uji uang
     asli). None = ukuran menurut Kelly dan saldo.
+    snap: membulatkan harga ke yang diterima bursa (Market.snap).
     """
     if book.mid is None or book.spread > cfg.max_spread:
         return None
@@ -117,7 +119,7 @@ def decide(book, p_up, sd, cfg, rate, bankroll, stake=None):
         if cfg.min_sure:
             # Mode yakin: sebelum order sampai, 3 dari 10 kali harganya sudah
             # bergeser sedikit. Selama masih memenuhi syarat, tetap dibeli.
-            limit = chase(p, cfg, rate)
+            limit = max(limit, snap(side, chase(p, cfg, rate)))
             n = min(n, max(1, int(size / (limit + rate * limit * (1 - limit)))))
         # Harga rata-rata untuk n kontrak bulat.
         left, paid = n, 0.0

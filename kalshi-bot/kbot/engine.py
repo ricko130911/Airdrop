@@ -683,7 +683,7 @@ class Engine:
         # uang asli, simulasi membeli dengan modal yang sama.
         real, g = self.cfg.mode == "live", self.group(m.series)
         s = st.decide(book, p, sd, self.rules(g), rate,
-                      max(self.paper_cash(), 50.0), self.bet(g))
+                      max(self.paper_cash(), 50.0), self.bet(g), m.snap)
         if not s or self.strict(g) and self.jumpy(m, book, s.side, now):
             return
         ok, why = self.permit(m)
@@ -747,7 +747,8 @@ class Engine:
         cash = self.cash.get(i)
         if cash is None:
             cash = self.api.balance(i)
-        s = st.decide(book, p, sd, self.rules(g), rate, cash, self.bet(g))
+        s = st.decide(book, p, sd, self.rules(g), rate, cash, self.bet(g),
+                      m.snap)
         if not s:
             log.warning("Saldo live kurang di shard %d ($%.2f)", i, cash)
             return None

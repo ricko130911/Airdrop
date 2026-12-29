@@ -254,11 +254,26 @@ def test_exact_strike_beats_rounded():
 SER = {"KXBTC15M": ("BTC", True), "KXGOLD15M": ("GOLD", False),
        "KXCRYPTOLEAD15M": ("CRYPTOLEAD", True)}
 FIVE = "KXBTC5M"
+# Harga yang diterima Kalshi di pasar kripto 15 menit; di 5 menit tiap 1 sen.
+FINE = ((0.0, 0.1, 0.001), (0.1, 0.9, 0.01), (0.9, 1.0, 0.001))
 
 
 def span(s):
     """Panjang ronde seri tiruan, dalam detik."""
     return 900 if s.endswith("15M") else 300
+
+
+def grid(s):
+    """Seperti `price_ranges` Kalshi; yang per 1 sen dibiarkan bawaan."""
+    return () if span(s) == 300 else (FINE,)
+
+
+def accepted(ticker, side, price):
+    """Harga ordernya ada di daftar harga yang sah?"""
+    yes = round(100 * (price if side == "yes" else 1 - price), 6)
+    if span(ticker.split("-")[0]) == 900 and not 10 <= yes <= 90:
+        yes = round(10 * yes, 5)
+    return 0 < yes and yes == int(yes)
 
 
 class FakeApi:
@@ -278,7 +293,7 @@ class FakeApi:
     def mk(self, s):
         return Market(f"{s}-1", s, T0, T0 + span(s),
                       None if "LEAD" in s else 100.0, self.status,
-                      self.result, 2, 2, "BTC")
+                      self.result, 2, 2, "BTC", *grid(s))
 
     def markets(self, s, *a):
         return ([] if s in self.closed or s not in SER else [self.mk(s)]), ""
@@ -319,6 +334,7 @@ class FakeApi:
     def answer(self, ticker, side, count, price, cid, shard):
         self.orders.append((ticker, side, count, price))
         assert shard == 2  # bursa pasar itu, supaya Kalshi tak perlu mencari
+        assert accepted(ticker, side, price), (ticker, side, price)
         if self.mode == "timeout":
             raise ConnectionError("timeout")
         if self.mode == "408":

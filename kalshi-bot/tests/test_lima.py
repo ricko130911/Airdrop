@@ -13,8 +13,8 @@ from kbot.kalshi import (Book, Kalshi, KalshiError, Market, coin_of, fee,
 from kbot.learner import Learner
 from kbot.store import Store
 from test_asli import CLEAR, LOSS, WIN, hp, past, twins  # noqa: F401
-from test_bot import (FIVE, SER, T0, FakeApi, clock, live_trades,  # noqa: F401
-                      make, play, span)
+from test_bot import (FINE, FIVE, SER, T0, FakeApi, accepted,  # noqa: F401
+                      clock, grid, live_trades, make, play, span)
 
 BTC, ETH = "KXBTC15M", "KXETH15M"
 UNIT = .93 + .07 * .93 * .07  # harga satu kontrak di buku CLEAR
@@ -43,7 +43,7 @@ class Rounds(FakeApi):
         t = f"{s}-{k + 1}"
         return Market(t, t, end - n, end, 100.0,
                       "finalized" if done else "active",
-                      self.win if done else "", 2, 2, "BTC")
+                      self.win if done else "", 2, 2, "BTC", *grid(s))
 
     def market(self, t):
         s, k = t.split("-")
@@ -115,6 +115,106 @@ def test_finds_five_and_fifteen_minute_series(monkeypatch):
         {"ticker": "KXGOLD15M", "coin": "GOLD", "src": "GOLD", "rate": .07,
          "mins": 15, "avg60": False}]
     assert asked == list(found)
+
+
+# --- harga yang diterima Kalshi ---
+def bands(*steps):
+    """price_ranges seperti jawaban Kalshi: (dari, sampai, kelipatan)."""
+    return [{"start": f"{a:.4f}", "end": f"{b:.4f}", "step": f"{c:.4f}"}
+            for a, b, c in steps]
+
+
+GRIDS = {
+    "linear_cent": bands((0, 1, .01)),
+    "deci_cent": bands((0, 1, .001)),
+    "tapered_deci_cent": bands((0, .1, .001), (.1, .9, .01), (.9, 1, .001)),
+    "center_half_edge_quint_cent": bands((0, .1, .002), (.1, .9, .005),
+                                         (.9, 1, .002)),
+    "center_deci_edge_centi_cent": bands((0, .01, .0001), (.01, .99, .001),
+                                         (.99, 1, .0001)),
+    "hanya halus di atas 50 sen": bands((0, .5, .01), (.5, 1, .001)),
+    "tidak disebut": []}
+
+
+def market(ranges, ticker="KXBTC5M-26DEC291000-00"):
+    return Market.parse({
+        "ticker": ticker, "event_ticker": "E", "status": "active",
+        "open_time": "2026-12-29T14:55:00Z", "price_ranges": ranges,
+        "close_time": "2026-12-29T15:00:00Z", "exchange_index": 2})
+
+
+@pytest.mark.parametrize("name", GRIDS)
+def test_price_is_rounded_to_one_the_exchange_accepts(name):
+    """Yang tertinggi di antara semua harga sah yang tidak lebih mahal."""
+    m = market(GRIDS[name])
+    valid = {round(float(b["start"]) + i * float(b["step"]), 4)
+             for b in GRIDS[name] or bands((0, 1, .01))
+             for i in range(round((float(b["end"]) - float(b["start"]))
+                                  / float(b["step"])) + 1)}
+    for i in range(10001):
+        price = i / 10000
+        assert m.snap("yes", price) == max(x for x in valid if x <= price)
+        no = m.snap("no", price)
+        assert round(1 - no, 4) == min(x for x in valid
+                                       if x >= round(1 - price, 4))
+    assert m.snap("yes", .1 + .2) == m.snap("no", .1 + .2) == .3
+
+
+@pytest.mark.parametrize("p,limit", [(.951, .947), (.049, .94)])
+def test_each_side_is_rounded_on_its_own(p, limit):
+    """NO 94,7 sen = YES 5,3 sen, yang di sini tidak sah."""
+    m = market(GRIDS["hanya halus di atas 50 sen"])
+    asks = [[(.93, 1000)], [(.08, 1000)]]
+    s = st.decide(Book(*asks if p > .5 else asks[::-1]), p, 0,
+                  Config(**st.SURE), .07, 100, 10, m.snap)
+    assert s.price == limit
+
+
+@pytest.mark.parametrize("p,ask,five,eth", [
+    (.951, .93, .94, .947), (.953, .94, .94, .949), (.96, .93, .95, .95)])
+@pytest.mark.parametrize("up", [True, False])
+def test_order_price_is_valid_in_both_markets(lima, up, p, ask, five, eth):
+    """Kalshi menolak 94,7 sen di pasar 5 menit, tapi menerimanya di ETH."""
+    asks = [[(ask, 1000)], [(round(1.01 - ask, 2), 1000)]]
+    side = "yes" if up else "no"
+    e = lima(Book(*asks if up else asks[::-1]), trial_bet=10., trial_now=1)
+    e.api.win = side
+    for b in e.brains.values():
+        b.predict = lambda x: (p if up else 1 - p, 0)
+    play(e, T0 + 750, 80)
+    assert sorted((t, s, price) for t, s, _, price in e.api.orders) == [
+        (f"{FIVE}-3", side, five), (f"{ETH}-1", side, eth)]
+    assert e.refused is None and e.sent["filled"] == 2
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_simulation_buys_as_many_as_real_money(lima, on):
+    """$1,9 cukup untuk dua kontrak di batas 94 sen, tapi tidak di 94,7."""
+    e = lima(only="BTC5M", trial_five=1.9)
+    e.brains[LIMA].predict = lambda x: (.951, 0)
+    e.permit = lambda m: (on, "diuji")
+    play(e, T0 + 178, 8)
+    assert len(e.api.orders) == on
+    assert [(r["mode"], r["count"]) for r in e.db.q(
+        "SELECT * FROM trades ORDER BY mode")] == [("live", 2)] * on + [
+        ("paper", 2)]
+
+
+@pytest.mark.parametrize("ask,got", [(.94, .94), (.95, None), (.92, .92)])
+def test_small_move_while_the_order_is_on_its_way(lima, ask, got):
+    """Batasnya 94 sen: naik ke situ masih dibeli, lebih dari itu tidak."""
+    e = lima(only="BTC5M")
+    e.brains[LIMA].predict = lambda x: (.951, 0)
+    buy = e.api.buy
+
+    def moved(*order):
+        e.api.book = Book([(ask, 1000)], [(round(1.01 - ask, 2), 1000)])
+        return buy(*order)
+    e.api.buy = moved
+    play(e, T0 + 178, 8)
+    real, fake = twins(e)
+    assert real == fake
+    assert [r[3] for r in real] == pytest.approx([got] if got else [])
 
 
 @pytest.mark.parametrize("only,want", [

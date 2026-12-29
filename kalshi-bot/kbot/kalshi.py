@@ -3,6 +3,7 @@ import base64
 import datetime as dt
 import json
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ PROD = "https://api.elections.kalshi.com"
 ROOT = "/trade-api/v2"
 ENOUGH = 20  # kontrak; harga terbaik yang isinya kurang dari ini hanya sisa
 MINS = {"fifteen_min": 15, "five_min": 5}  # panjang ronde yang diikuti bot
+CENT = ((0.0, 1.0, 0.01),)  # harga per 1 sen: sah di semua pasar Kalshi
 
 
 REFUSED = {
@@ -105,6 +107,7 @@ class Market:
     exchange_index: int
     digits: int = 2
     name: str = ""
+    grid: tuple = CENT  # harga YES yang diterima: (dari, sampai, kelipatan)
 
     @classmethod
     def parse(cls, m):
@@ -118,11 +121,29 @@ class Market:
                    m["status"], m.get("result") or "",
                    m.get("exchange_index", 0),
                    int(extra.get("round_digits") or 2),
-                   m.get("yes_sub_title") or "")
+                   m.get("yes_sub_title") or "",
+                   tuple((float(x["start"]), float(x["end"]), float(x["step"]))
+                         for x in m.get("price_ranges") or ()) or CENT)
 
     @property
     def series(self):
         return self.ticker.split("-")[0]
+
+    def snap(self, side, price):
+        """Harga beli tertinggi yang sah dan tidak melebihi `price`.
+
+        Kalshi menolak order yang harganya di luar kelipatan pasarnya: 1 sen di
+        pasar 5 menit; 0,1 sen di atas 90 sen di pasar kripto 15 menit.
+        """
+        found = []
+        for low, high, step in self.grid:
+            if side == "yes" and price > low - 1e-9:
+                n = math.floor((min(price, high) - low) / step + 1e-6)
+                found.append(low + n * step)
+            elif side == "no" and 1 - price < high + 1e-9:
+                n = math.ceil((max(1 - price, low) - low) / step - 1e-6)
+                found.append(1 - low - n * step)
+        return round(max(found), 4)
 
 
 def price_for(levels, n=ENOUGH):

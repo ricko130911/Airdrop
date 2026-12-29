@@ -481,6 +481,11 @@ ke atas, harga 90 sampai 95 sen, tidak sesudah harganya melonjak. Jalurnya
 terpisah dari pasar 15 menit: otak, modal, dan hitungan untungnya sendiri. Yang
 dipakai bersama hanya harga BTC dan batas rugi.
 
+Harga di sana berjalan per 1 sen, sedangkan di pasar kripto 15 menit per 0,1 sen
+begitu di atas 90 sen. Order yang harganya di luar kelipatan itu ditolak Kalshi,
+jadi bot membaca kelipatannya dari tiap pasar dan membulatkan batas harganya ke
+bawah.
+
 - **Simulasi** berjalan sendiri di semua mode, $2 per pembelian.
 - **Uang asli** hanya menyala lewat `kbot asli 5`. Perintah itu menanyakan apakah
   pasar 15 menit tetap membeli dan berapa modal per pembelian di pasar 5 menit,
