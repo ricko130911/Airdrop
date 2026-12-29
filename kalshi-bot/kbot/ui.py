@@ -3,6 +3,7 @@ import datetime as dt
 import re
 import shutil
 import sys
+import textwrap
 import time
 import unicodedata
 from zoneinfo import ZoneInfo
@@ -153,7 +154,8 @@ def trial(t):
             "d" if t["same"] == t["checked"] else "r",
             f"cocok dengan catatan Kalshi: {t['same']}/{t['checked']}"))
     if t["refused"]:
-        out.append(" " + paint("r", f"ditolak: {t['refused']}"[:W - 4]))
+        out += [" " + paint("r", x) for x in
+                textwrap.wrap(f"ditolak: {t['refused']}", W - 4)[:4]]
     return out
 
 

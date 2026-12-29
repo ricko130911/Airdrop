@@ -8,7 +8,7 @@ import requests
 
 from kbot import __main__ as cli, asli, config, strategy as st, ui
 from kbot.config import Config
-from kbot.kalshi import Book, Kalshi, KalshiError, Market, fee
+from kbot.kalshi import REFUSED, Book, Kalshi, KalshiError, Market, fee
 from kbot.kunci import can_buy, settings
 from kbot.store import Store
 from test_bot import (SER, T0, clock, live_trades, make, play,  # noqa: F401
@@ -196,6 +196,16 @@ def test_refusal_is_shown_until_an_order_is_accepted(make):  # noqa: F811
     assert e.sent["filled"] == 0
 
 
+@pytest.mark.parametrize("why", [
+    *REFUSED.values(), "lokasi atau akun tidak diizinkan: " + "Not here " * 9])
+def test_whole_reason_of_a_refusal_fits_a_phone(make, why):  # noqa: F811
+    e = trial(make)
+    e.refused = why
+    lines = [ui.ANSI.sub("", x) for x in ui.trial(e.trial())]
+    assert all(len(x) <= ui.W - 2 for x in lines)
+    assert f"ditolak: {why}".strip() in " ".join(x.strip() for x in lines)
+
+
 def test_counters_restart_with_a_new_trial(make):  # noqa: F811
     e = trial(make)
     e.count(sent=1, filled=True)
@@ -284,6 +294,8 @@ def test_order_is_found_by_its_own_id(monkeypatch):
 
 
 @pytest.mark.parametrize("status,body,refused,text", [
+    (400, '{"error":{"code":"invalid_price","message":"invalid price"}}',
+     True, "harga ordernya tidak sah"),
     (400, '{"error":{"code":"insufficient_balance"}}', True, "saldo"),
     (403, '{"error":{"code":"permission_denied"}}', True, "tidak boleh membeli"),
     (403, '{"error":{"code":"Trading_not_allowed_in_X"}}', True,

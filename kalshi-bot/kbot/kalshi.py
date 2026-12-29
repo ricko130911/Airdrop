@@ -31,6 +31,7 @@ REFUSED = {
     "trading_is_paused": "Kalshi sedang menghentikan perdagangan",
     "exchange_is_paused": "Kalshi sedang menghentikan bursa",
     "market_inactive": "pasarnya tidak sedang buka",
+    "invalid_price": "harga ordernya tidak sah",
     "TRADING_BLOCKED": "akun ini tidak boleh bertransaksi; hubungi Kalshi",
     "too_many_requests": "terlalu banyak permintaan sekaligus"}
 
