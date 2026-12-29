@@ -329,9 +329,12 @@ def five(cfg, env=config.BASE / ".env"):
                          "  berjalan. Coba lagi 15 menit lagi.\n"
                          "Tidak ada yang diubah.")
     share, more, top = on and left >= 1, {}, math.floor(cash)
+    # Untung selama uji ini ikut menambah yang bisa hilang sejak sekarang.
+    gain = round(max(0.0, left + held - cfg.trial_usd), 2)
     if share:
-        print(f"Batas rugi dipakai bersama pasar lain:\nsisa ${left:.2f} dari "
-              f"${cfg.trial_usd:.2f}")
+        print("Batas rugi dipakai bersama pasar lain:\nsisa "
+              f"${left - gain:.2f} dari ${cfg.trial_usd:.2f}"
+              + (f", ditambah untung\n${gain:.2f} selama uji ini" if gain else ""))
     elif on:
         print("Batas rugi yang lama sudah habis.")
     done = practice(cfg, 5)
@@ -363,7 +366,8 @@ def five(cfg, env=config.BASE / ".env"):
         raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
     agree(api, f"Modal ${bet:.2f} per pembelian, rugi paling\n"
                f"banyak ${left:.2f}"
-               + (" bersama pasar 15 menit" if main_on else ""), 5)
+               + (" bersama pasar 15 menit" if main_on else "")
+               + (f"\n(termasuk untung ${gain:.2f} tadi)" if gain else ""), 5)
     settings(env, MODE="live", TRIAL_FIVE=f"{bet:g}", TRIAL_MAIN=int(main_on),
              **more)
     restart()
@@ -372,7 +376,9 @@ def five(cfg, env=config.BASE / ".env"):
           + (", mulai sekarang.\n" if state == "aktif" else
              f".\n  Sekarang {why}\n  di simulasi, lalu mulai sendiri.\n")
           + ("  Pasar 15 menit tetap seperti biasa.\n" if main_on else
-             "  Pasar 15 menit hanya simulasi.\n")
+             "  Pasar 15 menit hanya simulasi.\n"
+             + ("  Menyalakannya lagi: kbot asli yakin\n"
+                if cfg.trial_bet and on else ""))
           + "\nLihat hasilnya: kbot status\n"
           "Berhenti di sini saja: kbot simulasi 5\n"
           "Berhenti semuanya: kbot simulasi")

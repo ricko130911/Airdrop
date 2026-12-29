@@ -44,8 +44,11 @@ class Engine:
     def __init__(self, cfg, api=None, prices=None, store=None, seeds=None):
         # Modal selama uji uang asli: 0 = satu kontrak; None = tanpa uji. Kalau
         # modalnya tumbuh, ini modal awalnya; yang dipakai adalah bet().
+        # Mode yakin tetap disimulasikan walau uang aslinya (trial_main) hanya
+        # di pasar 5 menit.
         trial = cfg.mode == "live" and cfg.trial_usd > 0
-        self.stake = cfg.trial_bet if trial and cfg.trial_main else None
+        self.stake = (cfg.trial_bet if trial and (cfg.trial_main
+                                                  or cfg.trial_bet) else None)
         self.cfg = st.sure(cfg) if self.stake else cfg
         # Pasar 5 menit: syarat dan modalnya sendiri, juga selama simulasi.
         self.quick = st.quick(cfg)
@@ -1017,12 +1020,13 @@ class Engine:
             if not c.trial_main:
                 state, why = s, w
         n, win = self.db.tally("live", c.trial_from)
+        grow = st.GROW if c.trial_main and self.stake and c.trial_grow else 0
         return {"state": state, "why": why, "usd": c.trial_usd,
                 "main": bool(c.trial_main), "five": five,
-                "bet": self.bet(), "sure": c.min_sure, "late": c.max_left,
-                "grow": st.GROW if self.stake and c.trial_grow else 0,
+                "bet": self.bet() if c.trial_main else 0, "grow": grow,
+                "sure": c.min_sure, "late": c.max_left,
                 # Modal tetap: saat untung, sisa batas ruginya tetap penuh.
-                "left": left if c.trial_grow else min(left, c.trial_usd),
+                "left": left if grow else min(left, c.trial_usd),
                 "total": self.db.total("live", c.trial_from), "n": n,
                 "win": win, **self.sent, "refused": self.refused}
 

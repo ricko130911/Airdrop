@@ -140,9 +140,11 @@ def trial(t):
         if t["main"] and five["state"] != t["state"]:
             tone = "g" if five["state"] == "aktif" else "y"
             out.append(paint(tone, f" 5 menit {five['why']}"))
-        if t["main"] and five["n"]:
+        if t["main"] or t["n"] > five["n"]:  # hitungan di bawah: semua pasar
             out.append(paint("d", f" 5 menit {five['n']} selesai, {five['win']} "
-                                  "menang ") + usd(five["total"]))
+                                  "menang ") + usd(five["total"])
+                       if five["n"] else
+                       paint("d", " 5 menit: belum ada yang selesai"))
     out.append(paint("d", f" sisa batas rugi ${max(0, t['left']):.2f} "
                           + (f"(awal ${t['usd']:.2f})" if grow else
                              f"dari ${t['usd']:.2f}")))

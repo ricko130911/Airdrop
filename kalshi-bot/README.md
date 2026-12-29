@@ -490,7 +490,8 @@ bawah.
 - **Uang asli** hanya menyala lewat `kbot asli 5`. Perintah itu menanyakan apakah
   pasar 15 menit tetap membeli dan berapa modal per pembelian di pasar 5 menit,
   lalu menunggu kata SETUJU. Kalau uji uang asli sudah menyala, batas ruginya
-  dipakai bersama; kalau belum, ditanyakan juga.
+  dipakai bersama; kalau belum, ditanyakan juga. Kalau pasar 15 menit dihentikan,
+  mode yakin di sana tetap disimulasikan, dan `kbot asli yakin` menyalakannya lagi.
 - **Remnya:** uang asli jeda selama 30 pembelian terakhir di pasar itu, termasuk
   yang simulasi, tidak untung. Simulasinya jalan terus, dan uang asli menyala lagi
   sesudah hasilnya pulih. Satu yang salah baru tertutup oleh sekitar 20 yang benar,

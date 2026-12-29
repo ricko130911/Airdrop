@@ -190,7 +190,7 @@ function trial(t, shown) {
   $("trialS").hidden = shown;
   const sent = t.sent ? ` Order terkirim ${count(t.sent)}, terisi ${count(t.filled)}, cocok dengan catatan Kalshi ${count(t.same)} dari ${count(t.checked)}. Hasil ${usd(t.total)} dari ${count(t.n)} yang selesai.` : "";
   const grow = t.grow ? ` (${level(t.grow)} dari sisa batas rugi, jadi naik sesudah untung dan turun sesudah rugi)` : "";
-  const f = t.five, five = f ? ` Pasar 5 menit: modal $${f.bet.toFixed(2)} per pembelian${t.main ? ", " + f.why : ""}.${f.n ? ` Di sana ${count(f.win)} dari ${count(f.n)} benar, hasil ${usd(f.total)}.` : ""}` : "";
+  const f = t.five, five = f ? ` Pasar 5 menit: modal $${f.bet.toFixed(2)} per pembelian${t.main ? ", " + f.why : ""}.${f.n ? ` Di sana ${count(f.win)} dari ${count(f.n)} benar, hasil ${usd(f.total)}.` : t.n ? " Di sana belum ada yang selesai." : ""}` : "";
   const how = !t.main ? "Uang asli hanya di pasar 5 menit." : t.bet || grow ? `Mode yakin 15 menit: satu pasar kripto per ronde, modal sekitar $${t.bet.toFixed(2)}${grow}, hanya di ${t.late / 60} menit terakhir, kalau bot yakin ${level(t.sure)} ke atas dan harganya tidak baru melonjak.` : "Satu kontrak per pasar kripto 15 menit.";
   set($("trialT"), `${t.why[0].toUpperCase() + t.why.slice(1)}. ${how}${five} Sisa batas rugi $${Math.max(0, t.left).toFixed(2)}${grow ? ", mulai" : ""} dari $${t.usd.toFixed(2)}.${sent}`);
   set($("trialE"), t.refused ? `Order terakhir ditolak Kalshi: ${t.refused}.` : "");

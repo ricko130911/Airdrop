@@ -514,8 +514,8 @@ def test_two_lanes_together_never_pass_the_limit(lima, usd):
 
 
 def test_only_the_five_minute_lane_can_use_real_money(lima):
-    """TRIAL_MAIN=0: pasar 15 menit kembali ke simulasi biasa."""
-    e = lima(trial_main=0, trial_bet=10., trial_now=1, trial_grow=1)
+    """TRIAL_MAIN=0 tanpa mode yakin: pasar 15 menit simulasi biasa."""
+    e = lima(trial_main=0)
     assert e.stake is None and e.cfg.min_sure == 0
     e.returns[BTC] = list(enumerate([.5, -.3] * 110))
     e.judge()
@@ -527,6 +527,46 @@ def test_only_the_five_minute_lane_can_use_real_money(lima):
     assert any(t.startswith(BTC) for t in paper(e))
     t = e.trial()
     assert not t["main"] and t["state"] == t["five"]["state"]
+
+
+@pytest.mark.parametrize("grow,count", [(0, 10), (1, 2)])
+def test_sure_mode_is_still_simulated_without_real_money(lima, grow, count):
+    """Uang aslinya pindah ke 5 menit; cara di 15 menit dan buktinya tetap."""
+    first = lima(trial_bet=10., trial_now=1, trial_grow=grow).sim
+    clock[0] = T0 + 50
+    e = lima(trial_main=0, trial_bet=10., trial_now=1, trial_grow=grow)
+    assert e.sim == first and e.cfg.min_sure == .95
+    play(e, T0 + 750, 80)
+    assert tickers(e) == [f"{FIVE}-3"]
+    assert {r["ticker"]: r["count"] for r in e.db.q(
+        "SELECT * FROM trades WHERE mode='paper'")} == {
+            f"{FIVE}-3": 2, f"{ETH}-1": count}
+    assert e.rows[f"{BTC}-1"]["why"] == "ramai"
+    # Dasbornya hanya menyebut yang memakai uang asli.
+    past(e, 3.0, T0 + 5)
+    t = e.trial()
+    assert (t["main"], t["bet"], t["grow"], t["n"]) == (False, 0, 0, 1)
+    assert t["left"] == 14
+    assert "mode yakin" not in "".join(ui.trial(t))
+
+
+@pytest.mark.parametrize("main,old,five,line", [
+    (0, 0, 0, None), (0, 0, 2, None), (1, 0, 0, "5 menit: belum ada yang selesai"),
+    (0, 4, 0, "5 menit: belum ada yang selesai"),
+    (0, 4, 2, "5 menit 2 selesai, 1 menang -$1.41"),
+    (1, 4, 2, "5 menit 2 selesai, 1 menang -$1.41")])
+def test_results_of_the_lane_are_not_mixed_with_the_others(
+        lima, main, old, five, line):
+    """Jumlah di bawahnya menghitung semua pasar selama uji ini."""
+    e = lima(trial_main=main, trial_bet=10., trial_now=1)
+    for i in range(old):
+        past(e, .49 + i / 1000)
+    for v in (.5, -1.91)[:five]:
+        e.db.q("INSERT INTO trades VALUES(?,?,?,'live','yes',2,.94,0,.96,"
+               "'filled',?)", str(v), f"{FIVE}-{v}", T0 + 9, v)
+    text = [ui.ANSI.sub("", x).strip() for x in ui.trial(e.trial())]
+    assert [x for x in text if x.startswith("5 menit")] == [line] * bool(line)
+    assert all(len(x) <= ui.W - 3 for x in text)
 
 
 def test_proof_of_each_lane_is_separate(lima):
@@ -875,12 +915,14 @@ def test_joins_a_running_trial(cmd, capsys):
     assert cmd.api.orders == [("KXBTC5M-2", "no", 1, .01, 2)]
     assert len(cmd.restarts) == 1 and "TRIAL_FIVE=2" in cmd.restarts[0]
     text = narrow(capsys)
-    assert "sisa $14.50 dari $14.00" in text
+    assert ("sisa $14.00 dari $14.00, ditambah untung\n$0.50 selama uji ini"
+            in text)
     assert "Modal per pembelian dalam dolar, 1-10\n(Enter = 2)" in text
     assert "Batas rugi total" not in text
     assert "$2: benar +$0.09, salah -$1.91" in text
     assert "$10: benar +$0.47, salah -$9.53" in text
-    assert "banyak $14.50 bersama pasar 15 menit." in text
+    assert ("banyak $14.50 bersama pasar 15 menit\n(termasuk untung $0.50 "
+            "tadi)." in text)
     assert "mulai sekarang" in text and "tetap seperti biasa" in text
 
 
@@ -889,7 +931,9 @@ def test_can_replace_the_15_minute_lane(cmd, capsys):
     c = cmd.five("2", "5", "SETUJU")
     assert (c.trial_five, c.trial_main, c.trial_bet) == (5, 0, 10)
     text = narrow(capsys)
-    assert "Pasar 15 menit hanya simulasi" in text
+    assert ("Pasar 15 menit hanya simulasi.\n  Menyalakannya lagi: "
+            "kbot asli yakin\n") in text
+    assert "sisa $14.00 dari $14.00\n" in text and "untung $" not in text
     assert "banyak $14.00.\n" in text
     # Lain kali tidak ditanya lagi, dan hentinya menghentikan semuanya.
     c = cmd.five("", "SETUJU")
@@ -909,6 +953,8 @@ def test_starts_a_new_trial_from_simulation(cmd, capsys):
     text = narrow(capsys)
     assert "Batas rugi total dalam dolar, 2-30\n(Enter = 10)" in text
     assert "sedang berjalan?" not in text
+    cmd.five("", "SETUJU")  # mode yakin belum pernah menyala di uji ini
+    assert "Menyalakannya lagi" not in text + narrow(capsys)
 
 
 def test_asks_for_a_new_limit_when_the_old_one_is_used_up(cmd, capsys):
@@ -935,6 +981,16 @@ def test_stake_fits_what_is_left(cmd, capsys, pnls, cash, most):
     cmd.api.cash = cash
     cmd.five("", "", "SETUJU")
     assert f"dalam dolar, 1-{most}\n(Enter = 2)" in narrow(capsys)
+
+
+def test_profit_next_to_an_open_position(cmd, capsys):
+    running(cmd.env)
+    money(cmd.db, .5, None)
+    held = cmd.db.open_risk("live")
+    cmd.five("", "", "SETUJU")
+    text = narrow(capsys)
+    assert f"sisa ${14 - held:.2f} dari $14.00, ditambah untung\n$0.50" in text
+    assert f"banyak ${14.5 - held:.2f} bersama" in text
 
 
 def test_waits_for_an_open_position(cmd):
