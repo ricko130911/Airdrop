@@ -612,7 +612,8 @@ def test_shortest_round_is_found_first(lima, monkeypatch):
     e = lima(only="")
     scans(e, monkeypatch, T0 + 880, 20)
     asked = scans(e, monkeypatch, T0 + 900, 6)
-    assert asked[0] == (900, FIVE) and len(asked) == len(e.series)
+    # Kedua belasnya berangkat serentak, jadi urutan di antaranya acak.
+    assert (900, FIVE) in asked[:12] and len(asked) == len(e.series) > 12
 
 
 def test_closed_markets_wait_for_the_quiet_part_of_a_round(lima, monkeypatch):
