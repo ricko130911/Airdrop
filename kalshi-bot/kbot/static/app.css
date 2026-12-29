@@ -50,6 +50,11 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .coin{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:50%;color:var(--k);border:2px solid var(--k);box-shadow:0 0 16px -2px var(--k),inset 0 0 14px -4px var(--k);font-size:13px;font-weight:700;line-height:1.1;text-align:center}
 .top h2{font-size:20px;line-height:1.1}
 .top small{font-size:13px;color:var(--dim)}
+.top small b{font-size:17px;color:var(--sky);text-shadow:0 0 14px #27e0ff80}
+.rest{height:4px;margin-top:10px;border-radius:2px;background:var(--line);overflow:hidden}
+.rest i{display:block;height:100%;transform-origin:0 0;border-radius:2px;background:linear-gradient(90deg,var(--vio),var(--sky))}
+.last .top small b{color:var(--down);text-shadow:0 0 14px #ff3f7a;animation:beat 1s infinite}
+.last .rest i{background:var(--down)}
 .call{margin-left:auto;flex:none;white-space:nowrap;min-height:0;background:none;display:flex;align-items:center;gap:6px;padding:5px 12px;border-radius:99px;font-size:15px;color:var(--b);border:1px solid var(--b);box-shadow:0 0 16px -4px var(--b)}
 .call i{width:12px;height:14px;background:currentColor;clip-path:polygon(50% 0,100% 50%,68% 50%,68% 100%,32% 100%,32% 50%,0 50%);transition:transform .5s;animation:nudge 1s infinite alternate}
 .call.dn i{rotate:180deg}.call.none i{display:none}

@@ -4,13 +4,16 @@ import * as brain from "./brain.js";
 let data = null, seen = 0, skew = 0, view = "cards", sure = false, lastOrder = "";
 const cards = new Map(), rowsT = new Map(), hist = new Map();
 const now = () => Date.now() / 1000 + skew;
+const until = (close, t = now()) => Math.max(0, close - t); // detik sampai tutup
 
 /* ---------- kartu ---------- */
 function makeCard(r) {
   const box = el("article", "card"), inn = el("div", "in"), o = {box, r, live: r.spot, twap: r.twap};
   box.style.setProperty("--k", color(r.coin));
   const top = el("div", "top"), id = el("div");
-  o.sub = el("small", "", "tutup " + wib(r.close)); id.append(el("h2", "", name(r.coin)), o.sub);
+  const rest = el("small"), track = el("div", "rest");
+  o.restT = el("span", "", "sisa "); o.rest = el("b", "", clock(until(r.close))); o.bar = el("i");
+  rest.append(o.restT, o.rest); track.append(o.bar); id.append(el("h2", "", name(r.coin)), rest);
   o.call = el("button", "call none"); o.call.title = "Lihat cara bot berpikir"; o.call.onclick = () => { brain.pick(r.coin); go("brain"); };
   o.callT = el("span", "", "menunggu");
   o.call.append(el("i"), o.callT);
@@ -42,7 +45,7 @@ function makeCard(r) {
   o.duel = el("div", "duel"); o.duel.append(el("i"), el("u"));
   const legs = el("div", "legs"); o.mk = el("span", "dim"); o.md = el("span", "dim"); legs.append(o.mk, o.md);
   odds.append(ol, o.duel, legs);
-  inn.append(top, live, two, o.cv, ask, book, odds); box.append(inn);
+  inn.append(top, track, live, two, o.cv, ask, book, odds); box.append(inn);
   box._o = o; eye.observe(box);
   return o;
 }
@@ -120,7 +123,9 @@ function fillRow(r) {
     o.td[0].style.color = color(r.coin); set(o.td[0], short(r.coin));
     const m = el("span", "mini"); o.mini = el("i"); m.append(o.mini); o.td[6].append(m);
     o.td[4].className = "up"; o.td[5].className = "down"; rowsT.set(r.ticker, o);
+    o.rest = el("td"); o.td[0].after(o.rest);
   }
+  o.r = r;
   const cls = v => !r.strike || v == null ? "" : v >= r.strike ? "up" : "down", d = o.td, tot = r.depth[0] + r.depth[1];
   set(d[1], price(r.strike, r.digits)); set(d[2], price(r.spot, r.digits)); d[2].className = cls(r.spot);
   set(d[3], price(r.twap, r.digits)); d[3].className = cls(r.twap);
@@ -162,7 +167,7 @@ function trades(d) {
 }
 const lanes = new Map();
 function race(rows) {
-  $("race").hidden = !rows.length;
+  $("race").hidden = !rows.length; race.close = rows[0]?.close;
   const keep = new Set(rows.map(r => r.ticker));
   for (const [k, l] of lanes) if (!keep.has(k)) { l.e.remove(); lanes.delete(k); }
   rows.sort((a, b) => (b.up ?? 0) - (a.up ?? 0)).forEach((r, i) => {
@@ -267,11 +272,15 @@ function frame(ms) {
   }
   const e = 1 - Math.exp(-dt * 7);
   if (view === "brain") brain.frame(t, ms / 1000);
+  if (race.close) set($("raceT"), "sisa " + clock(until(race.close, t)));
+  if (view === "table") for (const o of rowsT.values()) { const rest = until(o.r.close, t); set(o.rest, clock(rest)); o.rest.className = rest < 60 ? "down" : "sky"; }
   for (const o of cards.values()) {
     const r = o.r;
     for (const [a, b] of [["live", r.spot], ["twap", r.twap]]) o[a] = b == null ? null : o[a] == null || calm ? b : o[a] + (b - o[a]) * e;
     if (!o.on || view !== "cards") continue;
-    if (r.mins === 5) set(o.sub, "sisa " + clock(Math.max(0, r.close - t)));
+    const rest = until(r.close, t);
+    set(o.restT, rest ? "sisa " : "ronde selesai"); set(o.rest, rest ? clock(rest) : "");
+    o.box.classList.toggle("last", rest < 60); o.bar.style.transform = `scaleX(${Math.min(1, rest / r.mins / 60)})`;
     set(o.liveT, price(o.live, r.digits)); set(o.twapT, price(o.twap, r.digits));
     if (r.strike && o.live != null) { o.liveT.parentNode.className = "live " + (o.live >= r.strike ? "u" : "d"); const x = o.live - r.strike; set(o.diff, (x >= 0 ? "+" : "-") + price(Math.abs(x), r.digits)); }
     draw(o, Math.min(t, r.close));

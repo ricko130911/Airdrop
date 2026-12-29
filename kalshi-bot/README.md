@@ -73,8 +73,9 @@ Matikan dengan `STREAM=0` di `.env`, lalu `kbot ulang`.
 
 Buka `http://IP-VPS:8088` di browser. Tidak perlu kunci.
 
-- **Kartu / Tabel**: harga target, live, TWAP 60 detik, ask UP/DOWN, kedalaman
-  order book, peluang dan arah bot untuk tiap pasar.
+- **Kartu / Tabel**: hitung mundur, harga target, live, TWAP 60 detik, ask
+  UP/DOWN, kedalaman order book, peluang dan arah bot untuk tiap pasar. Hitung
+  mundurnya merah di menit terakhir.
 - **Otak bot**: apa yang dilihat bot, seberapa besar tiap alasan menggeser
   tebakannya, kenapa ia membeli atau tidak, bukti untung, apa saja yang sudah
   dipelajari, dan rapor harian. Ketuk arah bot di kartu untuk langsung ke sini.
