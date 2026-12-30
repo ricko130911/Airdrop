@@ -87,6 +87,16 @@ const REASON = {
   target: () => ["Menunggu", "Kalshi belum mengumumkan harga target ronde ini."],
   data: () => ["Menunggu", "Data harga sedang diperbarui."],
 };
+/* Mode tengah punya waktu dan syarat sendiri; alasan lainnya sama seperti di atas. */
+const MID = {
+  siap: r => ["Siap", "Harganya cocok. Bot membeli di pergantian menit berikutnya kalau masih cocok."],
+  lolos: r => ["Harga keburu berubah", "Harga di Kalshi sudah naik sebelum order sampai. Dicoba lagi di pergantian menit berikutnya."],
+  awal: r => ["Belum waktunya", `Mode ini mulai menilai di sisa ${clock(r.max_left)}.`],
+  akhir: r => ["Sudah lewat", "Mode ini hanya membeli di pertengahan ronde."],
+  batas: r => ["Belum cocok", `Belum ada arah yang harganya ${cent(r.min_price)} sampai ${cent(r.max_price)}.`],
+  ragu: r => ["Belum cocok", "Belum ada yang menjual arah yang dijagokan."],
+  ronde: r => ["Tidak membeli", `Sudah ada ${r.most} koin yang dibeli di ronde ini.`],
+};
 const level = p => pct(p, Math.round(p * 1000) % 10 ? 1 : 0);
 
 export function update(rows, view) {
@@ -120,7 +130,15 @@ export function update(rows, view) {
     set($("say"), `Harga pasar memberi UP ${pct(r.market, 1)}. ` + (small ? "Bot setuju dengan pasar." :
       `Bot menggesernya ${signed(move)} poin menjadi ${pct(p, 1)}, terutama karena ${[`harga pasar biasanya ${(r.push[0] > 0) === (r.market > .5) ? "kurang" : "terlalu"} tegas`, "hitungan modelnya sendiri", "momentum", "kebiasaan yang dipelajari", "arus beli/jual di Binance"][top]}.`));
   } else set($("say"), "Bot belum menebak.");
-  decide(r);
+  decide(r); middle(r, stats.middle);
+}
+
+function middle(r, m) {
+  $("mid").hidden = !r.mid; if (!r.mid) return;
+  const [head, text] = (MID[r.mid] || REASON[r.mid])(m);
+  set($("midV"), head + "."); set($("midW"), text); $("midV").className = r.mid === "masuk" ? "up" : "gold";
+  set($("midR"), `${cent(m.min_price)} sampai ${cent(m.max_price)}`); set($("midN"), String(m.most));
+  set($("midT"), `Simulasi dengan modal sekitar $${m.bet.toFixed(2)} per pembelian: ` + (m.n ? `${count(m.win)} dari ${count(m.n)} benar, hasil ${usd(m.total)}.` : "belum ada yang selesai."));
 }
 
 function decide(r) {
@@ -190,9 +208,10 @@ function trial(t, shown) {
   $("trialS").hidden = shown;
   const sent = t.sent ? ` Order terkirim ${count(t.sent)}, terisi ${count(t.filled)}, cocok dengan catatan Kalshi ${count(t.same)} dari ${count(t.checked)}. Hasil ${usd(t.total)} dari ${count(t.n)} yang selesai.` : "";
   const grow = t.grow ? ` (${level(t.grow)} dari sisa batas rugi, jadi naik sesudah untung dan turun sesudah rugi)` : "";
-  const f = t.five, five = f ? ` Pasar 5 menit: modal $${f.bet.toFixed(2)} per pembelian${t.main ? ", " + f.why : ""}.${f.n ? ` Di sana ${count(f.win)} dari ${count(f.n)} benar, hasil ${usd(f.total)}.` : t.n ? " Di sana belum ada yang selesai." : ""}` : "";
-  const how = !t.main ? "Uang asli hanya di pasar 5 menit." : t.bet || grow ? `Mode yakin 15 menit: satu pasar kripto per ronde, modal sekitar $${t.bet.toFixed(2)}${grow}, hanya di ${t.late / 60} menit terakhir, kalau bot yakin ${level(t.sure)} ke atas dan harganya tidak baru melonjak.` : "Satu kontrak per pasar kripto 15 menit.";
-  set($("trialT"), `${t.why[0].toUpperCase() + t.why.slice(1)}. ${how}${five} Sisa batas rugi $${Math.max(0, t.left).toFixed(2)}${grow ? ", mulai" : ""} dari $${t.usd.toFixed(2)}.${sent}`);
+  const side = (x, name) => x ? ` ${name}: modal $${x.bet.toFixed(2)} per pembelian${x.why === t.why ? "" : ", " + x.why}.${x.n ? ` Di sana ${count(x.win)} dari ${count(x.n)} benar, hasil ${usd(x.total)}.` : t.n ? " Di sana belum ada yang selesai." : ""}` : "";
+  const more = side(t.mid, "Mode tengah") + side(t.five, "Pasar 5 menit"), only = [t.mid && "mode tengah", t.five && "pasar 5 menit"].filter(Boolean).join(" dan ");
+  const how = !t.main ? `Uang asli hanya di ${only}.` : t.bet || grow ? `Mode yakin 15 menit: satu pasar kripto per ronde, modal sekitar $${t.bet.toFixed(2)}${grow}, hanya di ${t.late / 60} menit terakhir, kalau bot yakin ${level(t.sure)} ke atas dan harganya tidak baru melonjak.` : "Satu kontrak per pasar kripto 15 menit.";
+  set($("trialT"), `${t.why[0].toUpperCase() + t.why.slice(1)}. ${how}${more} Sisa batas rugi $${Math.max(0, t.left).toFixed(2)}${grow ? ", mulai" : ""} dari $${t.usd.toFixed(2)}.${sent}`);
   set($("trialE"), t.refused ? `Order terakhir ditolak Kalshi: ${t.refused}.` : "");
 }
 

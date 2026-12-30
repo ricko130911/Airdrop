@@ -132,19 +132,21 @@ def trial(t):
     if grow:
         out.append(paint("d", f" modal tumbuh: {100 * grow:g}% dari sisa "
                               "batas rugi"))
-    five = t.get("five")
-    if five:
-        bet = f"{five['bet']:.2f}".removesuffix(".00")
-        only = "" if t["main"] else "hanya "
-        out.append(paint("d", f" {only}pasar 5 menit: ${bet} per pembelian"))
-        if t["main"] and five["state"] != t["state"]:
-            tone = "g" if five["state"] == "aktif" else "y"
-            out.append(paint(tone, f" 5 menit {five['why']}"))
-        if t["main"] or t["n"] > five["n"]:  # hitungan di bawah: semua pasar
-            out.append(paint("d", f" 5 menit {five['n']} selesai, {five['win']} "
-                                  "menang ") + usd(five["total"])
-                       if five["n"] else
-                       paint("d", " 5 menit: belum ada yang selesai"))
+    side = [(x, name, short) for x, name, short in (
+        (t.get("mid"), "mode tengah", "tengah"),
+        (t.get("five"), "pasar 5 menit", "5 menit")) if x]
+    alone = len(side) == 1 and not t["main"]
+    for x, name, short in side:
+        bet = f"{x['bet']:.2f}".removesuffix(".00")
+        out.append(paint("d", f" {'hanya ' * alone}{name}: ${bet} per pembelian"))
+        if x["state"] != t["state"]:
+            tone = "g" if x["state"] == "aktif" else "y"
+            out.append(paint(tone, f" {short} {x['why']}"))
+        if not alone or t["n"] > x["n"]:  # hitungan di bawah: semua pasar
+            out.append(paint("d", f" {short} {x['n']} selesai, {x['win']} "
+                                  "menang ") + usd(x["total"])
+                       if x["n"] else
+                       paint("d", f" {short}: belum ada yang selesai"))
     out.append(paint("d", f" sisa batas rugi ${max(0, t['left']):.2f} "
                           + (f"(awal ${t['usd']:.2f})" if grow else
                              f"dari ${t['usd']:.2f}")))
@@ -253,6 +255,10 @@ def render(cfg, db, now=None, cols=W):
         out.append(box(f" hari ini {usd(today)} · total {usd(total)}", w))
         rate = f"{win / cnt:.0%}" if cnt else "—"
         out.append(box(paint("d", f" {cnt} transaksi selesai · menang {rate}"), w))
+        cnt, win = db.tally(mode, since, "tengah")
+        if mode == "paper" and cnt:
+            out.append(box(paint("d", f" mode tengah: {win} dari {cnt} benar ")
+                           + usd(db.total(mode, since, "tengah")), w))
     last = db.q("SELECT * FROM trades WHERE count>0 AND (mode='live' OR "
                 "ts>=?) ORDER BY ts DESC LIMIT 4", sim)
     for r in last:

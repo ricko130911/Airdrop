@@ -116,9 +116,11 @@ def test_trial_ends_when_the_limit_is_reached(make):  # noqa: F811
 def test_trial_is_for_crypto_only_and_off_by_default(make):  # noqa: F811
     e = trial(make, only="")
     gold, btc = (SimpleNamespace(series=s) for s in ("KXGOLD15M", "KXBTC15M"))
-    assert e.permit(btc) == (True, "aktif") and not e.permit(gold)[0]
+    assert e.permit(btc, "kripto") == (True, "aktif")
+    assert not e.permit(gold, "lain")[0]
     e = make(mode="live", key_id="k", key_path="p")
-    assert e.permit(btc) == e.gates["KXBTC15M"] and e.trial() is None
+    assert e.permit(btc, "kripto") == e.gates["KXBTC15M"]
+    assert e.trial() is None
     assert make().trial() is None and Config().trial_usd == 0
 
 
@@ -155,7 +157,8 @@ def test_simulation_alone_also_buys_one_contract(make, trouble):  # noqa: F811
     elif trouble == "batas rugi":
         past(e, -0.98)
     if trouble == "bukan kripto":
-        e.maybe_trade(e.api.mk("KXGOLD15M"), e.api.book, .6, 0, T0 + 100, .07)
+        e.maybe_trade(e.api.mk("KXGOLD15M"), e.api.book, .6, 0, T0 + 100, .07,
+                      "lain")
     else:
         play(e)
     paper = e.db.q("SELECT count FROM trades WHERE mode='paper'")
@@ -550,14 +553,15 @@ def test_sure_mode_buys_again_in_the_next_round(sure):
     e = sure()
     late(e)
     m = e.api.mk("KXETH15M")
-    assert e.closed(m) == "ronde"
-    assert e.closed(replace(m, ticker="KXETH15M-2", close_ts=T0 + 1800)) is None
+    assert e.closed(m, "kripto") == "ronde"
+    assert e.closed(replace(m, ticker="KXETH15M-2", close_ts=T0 + 1800),
+                    "kripto") is None
 
 
 def test_sure_mode_is_for_crypto_only(sure):
     e = sure(only="")
-    assert e.closed(e.api.mk("KXGOLD15M")) == "kripto"
-    assert e.closed(e.api.mk("KXETH15M")) is None
+    assert e.closed(e.api.mk("KXGOLD15M"), "lain") == "kripto"
+    assert e.closed(e.api.mk("KXETH15M"), "kripto") is None
 
 
 def test_sure_mode_skips_bitcoin(sure):
@@ -592,7 +596,7 @@ def test_sure_mode_needs_a_stake_and_a_trial(make, off):  # noqa: F811
     e = make(**{"mode": "live", "trial_usd": 29, "trial_bet": 10, "only": "",
                 **off})
     assert not e.stake and not e.cfg.min_sure and e.cfg.min_price == .05
-    assert e.closed(e.api.mk("KXGOLD15M")) is None
+    assert e.closed(e.api.mk("KXGOLD15M"), "lain") is None
 
 
 def test_proof_restarts_when_the_mode_changes(sure, make):  # noqa: F811

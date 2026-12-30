@@ -53,6 +53,14 @@ def test_book_flips_bids_into_asks():
     assert b.spread == pytest.approx(0.01)
 
 
+def test_spread_is_exact():
+    """Selisih tepat 2 atau 3 sen tidak boleh dianggap lebih lebar."""
+    for cents in range(1, 100):
+        for wide in (1, 2, 3):
+            b = Book([(cents / 100, 9)], [((100 + wide - cents) / 100, 9)])
+            assert b.spread == wide / 100
+
+
 def test_learner_starts_at_market_and_learns_only_real_bias():
     x = features(0.4, 0.6, 0, 600)
     assert Learner().predict(x)[0] == pytest.approx(0.4)

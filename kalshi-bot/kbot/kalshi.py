@@ -208,7 +208,8 @@ class Book:
 
     @property
     def spread(self):
-        return price_for(self.yes_asks) + price_for(self.no_asks) - 1
+        # Dibulatkan: 0.97 + 0.05 - 1 di komputer sedikit lebih dari 0.02.
+        return round(price_for(self.yes_asks) + price_for(self.no_asks) - 1, 4)
 
 
 class Kalshi:

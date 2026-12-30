@@ -21,14 +21,16 @@ HELP = """Perintah:
   python -m kbot asli     uji uang asli kecil, dengan batas rugi
   python -m kbot asli langsung   sama, tanpa menunggu simulasi
   python -m kbot asli yakin      satu pasar per ronde, di akhir ronde
+  python -m kbot asli tengah     unggulan di tengah ronde, 95-99 sen
   python -m kbot asli 5          uang asli di pasar 5 menit
   python -m kbot simulasi berhenti memakai uang asli
+  python -m kbot simulasi tengah berhenti hanya di mode tengah
   python -m kbot simulasi 5      berhenti hanya di pasar 5 menit
   python -m kbot web      alamat website
   python -m kbot latih    uji otak bot di riwayat terbaru"""
 
-WORDS = {"asli": ("langsung", "yakin", "5"), "simulasi": ("5",),
-         "saldo": ("web", "tutup")}
+WORDS = {"asli": ("langsung", "yakin", "tengah", "5"),
+         "simulasi": ("tengah", "5"), "saldo": ("web", "tutup")}
 
 
 def setup_log(cfg):
@@ -115,6 +117,8 @@ def main():
         from . import asli, saldo
         if more == ["5"]:
             (asli.five if cmd == "asli" else asli.stop_five)(cfg)
+        elif more == ["tengah"]:
+            (asli.middle if cmd == "asli" else asli.stop_middle)(cfg)
         elif cmd == "asli":
             asli.main(cfg, now=more == ["langsung"], sure=more == ["yakin"])
         elif cmd == "simulasi":

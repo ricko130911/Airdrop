@@ -140,7 +140,7 @@ function fillRow(r) {
 /* ---------- bagian lain ---------- */
 const TRIAL = {tunggu: ["Menunggu", "gold"], jeda: ["Jeda", "gold"], habis: ["Berhenti", "down"]};
 function stats(d) {
-  const s = d.stats, trial = s.trial, on = trial && (trial.five?.state === "aktif" ? "aktif" : trial.state), live = s.mode === "live" && !trial, m = s.money[live ? "live" : "paper"];
+  const s = d.stats, trial = s.trial, on = trial && ([trial.mid, trial.five].some(x => x?.state === "aktif") ? "aktif" : trial.state), live = s.mode === "live" && !trial, m = s.money[live ? "live" : "paper"];
   const open = Object.values(d.smart).filter(x => x.gate).length, brain = verdict(s.tested, s.t, s.rules.gate_t), sign = v => v < 0 ? "down" : v > 0 ? "up" : "";
   const list = [live ? ["Uang asli total", usd(m.total), sign(m.total)] : ["Saldo simulasi", "$" + (s.start + m.total).toFixed(2), "sky"],
     [live ? "Uang asli hari ini" : "Laba hari ini", usd(m.today), sign(m.today)],

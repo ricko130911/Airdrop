@@ -20,7 +20,18 @@ LOOK = 30  # menimbang tiap sekian detik: sisa 2:00, 1:30, dan 1:00
 SKIP = ("BTC",)
 GROW = 0.2  # modal tumbuh: bagian dari sisa batas rugi untuk tiap ronde
 RECENT = 30  # uang asli menunggu sekian pembelian simulasi yang tidak rugi
-QUICK = 2.0  # modal per pembelian di pasar 5 menit selama simulasi
+QUICK = 2.0  # modal simulasi di pasar 5 menit dan mode tengah
+
+
+# Mode tengah (`kbot asli tengah`): arah yang dijagokan pasar di tengah ronde
+# dibeli saat harganya 95-99 sen. Di situ harganya sedikit terlalu murah. Itu
+# hasil hitungan dari riwayat, bukan tebakan otak bot, jadi untung harapan
+# menurut otak tidak disyaratkan; arahnya saja yang harus sama.
+MID_COINS = ("BTC", "ETH", "SOL", "XRP", "DOGE")  # di koin lain tidak untung
+MIDDLE = {"min_sure": 0.5, "min_edge": -1.0, "min_price": 0.95,
+          "max_price": 0.99, "max_spread": 0.02, "slip": 0.01,
+          "min_left": 475, "max_left": 660}
+PER_ROUND = 3  # paling banyak sekian pasar per ronde: salahnya sering bersamaan
 
 
 def sure(cfg):
@@ -32,6 +43,11 @@ def sure(cfg):
 def quick(cfg):
     """Pengaturan pasar 5 menit: selalu syarat mode yakin yang biasa."""
     return replace(cfg, **SURE)
+
+
+def middle(cfg):
+    """Pengaturan mode tengah."""
+    return replace(cfg, **MIDDLE)
 
 
 @dataclass
@@ -106,20 +122,22 @@ def decide(book, p_up, sd, cfg, rate, bankroll, stake=None,
         edge = p - unit
         if edge < cfg.min_edge or p < cfg.min_sure or unit >= 1:
             continue
+        top = round(price_for(levels, 1) + cfg.slip, 4)
+        c = replace(cfg, max_price=min(cfg.max_price, top))
         cap = min(bankroll * cfg.max_trade_pct, cfg.max_trade_usd)
         size = min(bankroll * cfg.kelly * edge / (1 - unit), cap)
         if stake is not None:
             size = max(stake, unit)
         elif size < unit <= cap:
             size = unit  # saldo kecil: minimal satu kontrak
-        n, _, limit = walk(levels, p, cfg, rate, size)
+        n, _, limit = walk(levels, p, c, rate, size)
         n = int(n + 1e-9)
         if n < 1:
             continue
         if cfg.min_sure:
             # Mode yakin: sebelum order sampai, 3 dari 10 kali harganya sudah
             # bergeser sedikit. Selama masih memenuhi syarat, tetap dibeli.
-            limit = max(limit, snap(side, chase(p, cfg, rate)))
+            limit = max(limit, snap(side, chase(p, c, rate)))
             n = min(n, max(1, int(size / (limit + rate * limit * (1 - limit)))))
         # Harga rata-rata untuk n kontrak bulat.
         left, paid = n, 0.0

@@ -32,6 +32,7 @@ class Config:
     min_price: float = 0.05
     max_price: float = 0.95
     min_sure: float = 0.0          # peluang menang minimum menurut bot
+    slip: float = 1.0              # batas order: sekian di atas harga sekarang
     min_left: int = 45             # detik sebelum tutup
     max_left: int = 840
     # Gerbang uang asli
@@ -45,7 +46,8 @@ class Config:
     trial_sure: float = 0.0        # batas yakinnya; 0 = bawaan
     trial_grow: int = 0            # 1 = modalnya ikut naik dan turun
     trial_five: float = 0.0        # >0 = modal per pembelian di pasar 5 menit
-    trial_main: int = 1            # 0 = uang asli hanya di pasar 5 menit
+    trial_mid: float = 0.0         # >0 = modal per pembelian mode tengah
+    trial_main: int = 1            # 0 = uang asli hanya di dua jalur di atas
 
 
 def load(path=None):

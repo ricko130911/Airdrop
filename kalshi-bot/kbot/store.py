@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS trades(
   id TEXT PRIMARY KEY, ticker TEXT, ts REAL, mode TEXT, side TEXT,
   count REAL, price REAL, fees REAL, p REAL, status TEXT, pnl REAL,
   UNIQUE(ticker, mode));
+CREATE TABLE IF NOT EXISTS lanes(ticker TEXT PRIMARY KEY, lane TEXT);
 CREATE TABLE IF NOT EXISTS flips(
   ticker TEXT, n INT, ts REAL, run INT, side TEXT, count INT, price REAL,
   cost REAL, PRIMARY KEY(ticker, n));
@@ -24,8 +25,12 @@ CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 """
 
 
-# Pembelian di pasar 5 menit, menurut nama serinya (KXBTC5M, bukan KXBTC15M).
-FIVE = " AND ticker LIKE '%5M-%' AND ticker NOT LIKE '%15M-%'"
+# Pembelian satu jalur saja. Pasar 5 menit dikenali dari nama serinya (KXBTC5M,
+# bukan KXBTC15M), mode tengah dari catatan saat membeli.
+ONLY = {None: "",
+        "lima": " AND ticker LIKE '%5M-%' AND ticker NOT LIKE '%15M-%'",
+        "tengah": " AND ticker IN (SELECT ticker FROM lanes "
+                  "WHERE lane='tengah')"}
 
 
 class Store:
@@ -66,24 +71,29 @@ class Store:
             "SELECT close_ts, ll_market-ll_bot FROM markets "
             "WHERE ll_bot IS NOT NULL ORDER BY close_ts DESC LIMIT 2000")]
 
-    def proof(self, since):
-        """[(ticker, ronde, laba per kontrak)] sinyal simulasi yang selesai."""
-        return self.q("SELECT ticker, close_ts, ret FROM signals "
-                      "JOIN markets USING(ticker) WHERE ret IS NOT NULL "
-                      "AND ts>=? ORDER BY close_ts", since)
+    def proof(self, since, middle=False):
+        """[(ticker, ronde, laba per kontrak)] sinyal simulasi yang selesai.
 
-    def total(self, mode, since=0, mins=None):
-        """Laba yang sudah pasti. mins=5: hanya pasar 5 menit."""
+        middle=True: hanya mode tengah. False: semuanya selain itu, karena
+        yang dibuktikan cara membeli lain.
+        """
+        return self.q("SELECT ticker, close_ts, ret FROM signals "
+                      "JOIN markets USING(ticker) LEFT JOIN lanes USING(ticker) "
+                      "WHERE ret IS NOT NULL AND ts>=? AND (lane IS 'tengah')=? "
+                      "ORDER BY close_ts", since, middle)
+
+    def total(self, mode, since=0, lane=None):
+        """Laba yang sudah pasti; lane: hanya jalur itu (lihat ONLY)."""
         return self.one("SELECT COALESCE(SUM(pnl),0) FROM trades WHERE mode=? "
-                        "AND ts>=?" + (FIVE if mins == 5 else ""), mode, since)
+                        "AND ts>=?" + ONLY[lane], mode, since)
 
     def open_risk(self, mode, since=0):
         return self.one("SELECT COALESCE(SUM(count*price+fees),0) FROM trades "
                         "WHERE mode=? AND pnl IS NULL AND ts>=?", mode, since)
 
-    def tally(self, mode, since=0, mins=None):
-        """(transaksi selesai, menang). mins=5: hanya pasar 5 menit."""
+    def tally(self, mode, since=0, lane=None):
+        """(transaksi selesai, menang); lane: hanya jalur itu."""
         return tuple(self.q(
             "SELECT COUNT(*), COALESCE(SUM(pnl>0),0) FROM trades WHERE mode=? "
-            "AND count>0 AND pnl IS NOT NULL AND ts>=?"
-            + (FIVE if mins == 5 else ""), mode, since)[0])
+            "AND count>0 AND pnl IS NOT NULL AND ts>=?" + ONLY[lane],
+            mode, since)[0])

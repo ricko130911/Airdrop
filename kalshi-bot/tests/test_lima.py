@@ -192,7 +192,7 @@ def test_simulation_buys_as_many_as_real_money(lima, on):
     """$1,9 cukup untuk dua kontrak di batas 94 sen, tapi tidak di 94,7."""
     e = lima(only="BTC5M", trial_five=1.9)
     e.brains[LIMA].predict = lambda x: (.951, 0)
-    e.permit = lambda m: (on, "diuji")
+    e.permit = lambda m, g: (on, "diuji")
     play(e, T0 + 178, 8)
     assert len(e.api.orders) == on
     assert [(r["mode"], r["count"]) for r in e.db.q(
@@ -396,8 +396,8 @@ def test_only_simulated_until_it_is_switched_on(lima, kw):
     assert (r["mode"], r["count"]) == ("paper", 2)
     if e.trial():
         assert e.trial()["five"] is None
-        assert e.permit(e.api.mk(FIVE)) == (
-            False, "uang asli tidak dinyalakan di pasar ini")
+        assert e.permit(e.api.mk(FIVE), LIMA) == (
+            False, "uang asli tidak dinyalakan di jalur ini")
     if kw.get("trial_bet"):  # yang 15 menit tidak berubah
         play(e, T0 + 760, 40)
         assert e.api.orders == [(f"{ETH}-1", "yes", 10, .95)]
@@ -422,7 +422,8 @@ def test_restart_remembers_the_lane(lima, bought, blocked):
     e = lima(trial_bet=10., trial_now=1)
     e.used = {(is_five(bought), T0 + 900)}
     clock[0] = T0 + 700
-    shut = {s for s in (FIVE, ETH) if e.closed(e.api.mk(s)) == "ronde"}
+    shut = {s for s in (FIVE, ETH)
+            if e.closed(e.api.mk(s), e.group(s)) == "ronde"}
     assert shut == {blocked}
 
 
@@ -519,7 +520,7 @@ def test_only_the_five_minute_lane_can_use_real_money(lima):
     assert e.stake is None and e.cfg.min_sure == 0
     e.returns[BTC] = list(enumerate([.5, -.3] * 110))
     e.judge()
-    assert e.gates[BTC][0] and not e.permit(e.api.mk(BTC))[0]
+    assert e.gates[BTC][0] and not e.permit(e.api.mk(BTC), "kripto")[0]
     play(e, T0 + 170, 60)
     e.api.book = Book([(.50, 1000)], [(.51, 1000)])
     play(e, T0 + 300, 130)
@@ -703,10 +704,10 @@ def test_money_in_the_five_minute_lane_is_counted_by_name(tmp_path):
                                   ("KXBTC5M-3", None))):
         db.q("INSERT INTO trades VALUES(?,?,?,'live','yes',2,.9,0,.9,'filled',"
              "?)", str(i), t, i, pnl)
-    assert db.total("live", 0, 5) == pytest.approx(-1.8)
-    assert db.tally("live", 0, 5) == (2, 1) and db.tally("live") == (4, 3)
+    assert db.total("live", 0, LIMA) == pytest.approx(-1.8)
+    assert db.tally("live", 0, LIMA) == (2, 1) and db.tally("live") == (4, 3)
     assert db.total("live") == pytest.approx(10.2)
-    assert db.tally("live", 1, 5) == (1, 0)
+    assert db.tally("live", 1, LIMA) == (1, 0)
 
 
 # --- seri baru dan bagian lain ---

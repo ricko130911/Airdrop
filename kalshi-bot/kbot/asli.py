@@ -1,14 +1,16 @@
-"""kbot asli [langsung|yakin|5]: uji uang asli kecil dengan batas rugi.
+"""kbot asli [langsung|yakin|tengah|5]: uji uang asli kecil dengan batas rugi.
 
 langsung: tanpa menunggu simulasi. yakin: satu pasar per ronde, di akhir ronde,
-hanya arah yang hampir pasti, modal lebih besar. 5: pasar 5 menit, dengan cara
-yang sama dan modal sendiri. kbot simulasi: kembali.
+hanya arah yang hampir pasti, modal lebih besar. tengah: yang dijagokan pasar di
+tengah ronde. 5: pasar 5 menit, dengan cara mode yakin. Dua yang terakhir punya
+modal sendiri. kbot simulasi: kembali.
 
 Uji ini hanya menyala lewat perintah ini, setelah pengguna mengetik SETUJU.
 """
 import math
 import time
 import uuid
+from dataclasses import dataclass
 
 import requests
 
@@ -67,6 +69,24 @@ BTC 15 menit cara yang sama salah 1 dari
 18, jadi tidak untung. Pakai hanya uang
 yang siap hilang.
 """
+MIDDLE = f"""UANG ASLI DI MODE TENGAH
+• membeli arah yang dijagokan pasar di
+  tengah ronde 15 menit: sisa 11:00,
+  10:00, 9:00, dan 8:00
+• hanya kalau harganya {100 * st.MIDDLE["min_price"]:.0f} sampai {100 * st.MIDDLE["max_price"]:.0f} sen
+• hanya {", ".join(st.MID_COINS)}
+• paling banyak {st.PER_ROUND} koin per ronde
+• benar: untung 1 sampai 5% dari modal
+• salah: hampir seluruh modal hilang
+• berhenti sendiri di batas rugi
+Di 305 hari data lama dengan modal $2:
+total +$110, untung di 8 dari 11 bulan dan
+2 dari 3 hari, tapi sempat turun $26 dulu.
+27 sampai 30 Desember 2026: rugi $5.
+Modal $10 berarti 5 kalinya, untung dan
+ruginya. Belum terbukti dengan uang asli,
+jadi mulai dari $2.
+"""
 LEVELS = """
 Seberapa sering membeli?
 1 = biasa: kalau bot yakin 95% ke atas.
@@ -103,13 +123,30 @@ Pasar 15 menit yang sedang berjalan?
 (Enter = 1): """
 
 
-def practice(cfg, mins=15):
+@dataclass(frozen=True)
+class Side:
+    """Jalur yang modalnya sendiri, di samping pasar 15 menit yang biasa."""
+    key: str      # modalnya di pengaturan
+    word: str     # kbot asli ...
+    name: str
+    text: str     # yang dibaca pengguna sebelum memilih
+    price: float  # harga di contoh modal
+    mins: int = 15
+
+
+PASAR5 = Side("trial_five", "5", "pasar 5 menit", FIVE, 0.95, 5)
+TENGAH = Side("trial_mid", "tengah", "mode tengah", MIDDLE, 0.97)
+
+
+def practice(cfg, mins=15, middle=False):
     """Sinyal simulasi kripto yang sudah selesai: [(ronde, laba per kontrak)]"""
     db = Store(f"{cfg.data_dir}/kbot.db")
     coins = {s["ticker"] for s in db.get("series") or []
              if s["avg60"] and s.get("mins", 15) == mins}
-    since = (db.get("sim") or {}).get("proof5" if mins == 5 else "proof", 0)
-    return [(o, v) for t, o, v in db.proof(since) if t.split("-")[0] in coins]
+    since = 0 if middle else (db.get("sim") or {}).get(
+        "proof5" if mins == 5 else "proof", 0)
+    return [(o, v) for t, o, v in db.proof(since, middle)
+            if t.split("-")[0] in coins]
 
 
 def open_btc(api, mins=15):
@@ -241,9 +278,10 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
     if cfg.mode == "live" and cfg.trial_usd > 0:
         print("! Uji sudah menyala. Kalau dimulai lagi,\n"
               "  batas ruginya dihitung dari nol.\n")
-        if cfg.trial_five > 0:
-            print("! Pasar 5 menit ikut memakai batas itu,\n"
-                  f"  ${cfg.trial_five:g} per pembelian.\n")
+        for x in (TENGAH, PASAR5):
+            if getattr(cfg, x.key) > 0:
+                print(f"! {x.name.capitalize()} ikut memakai batas itu,\n"
+                      f"  ${getattr(cfg, x.key):g} per pembelian.\n")
     api, cash = enter(cfg)
     done = practice(cfg)
     n = len(done)
@@ -316,19 +354,22 @@ def remaining(cfg):
     return cfg.trial_usd + db.total("live", cfg.trial_from) - held, held
 
 
-def five(cfg, env=config.BASE / ".env"):
-    """Uang asli di pasar 5 menit.
+def side(cfg, env, way):
+    """Uang asli di satu jalur sampingan.
 
     Uji yang sedang menyala tetap jalan, dan batas ruginya dipakai bersama.
     """
-    print(FIVE, flush=True)
-    api, cash = enter(cfg, 5)
+    print(way.text, flush=True)
+    api, cash = enter(cfg, way.mins)
     on, (left, held) = cfg.mode == "live" and cfg.trial_usd > 0, remaining(cfg)
     if on and left < 1 <= left + held:
         raise SystemExit("! Batas ruginya sedang terpakai posisi yang\n"
                          "  berjalan. Coba lagi 15 menit lagi.\n"
                          "Tidak ada yang diubah.")
     share, more, top = on and left >= 1, {}, math.floor(cash)
+    # Yang lain tetap seperti sekarang. Kalau uji baru dimulai: hanya jalur ini.
+    rest = {k: getattr(cfg, k) if on else 0
+            for k in ("trial_main", TENGAH.key, PASAR5.key) if k != way.key}
     # Untung selama uji ini ikut menambah yang bisa hilang sejak sekarang.
     gain = round(max(0.0, left + held - cfg.trial_usd), 2)
     if share:
@@ -337,17 +378,18 @@ def five(cfg, env=config.BASE / ".env"):
               + (f", ditambah untung\n${gain:.2f} selama uji ini" if gain else ""))
     elif on:
         print("Batas rugi yang lama sudah habis.")
-    done = practice(cfg, 5)
+    done = practice(cfg, way.mins, way is TENGAH)
     if done:
-        print(f"Simulasi 5 menit: {len(done)} pembelian,\n"
-              f"  {sum(v > 0 for _, v in done)} benar")
+        print(f"Simulasi {way.name.removeprefix('pasar ')}: {len(done)} "
+              f"pembelian,\n  {sum(v > 0 for _, v in done)} benar")
     try:
-        main_on = bool(on and cfg.trial_main and not second(KEEP))
+        if way is PASAR5 and any(rest.values()) and second(KEEP):
+            rest = dict.fromkeys(rest, 0)
         # Posisi yang sedang berjalan sebentar lagi kembali jadi saldo.
         most = math.floor(min(held + min(cash, left if share else cash),
                               cfg.max_trade_usd))
         print("\nContoh modal per pembelian:")
-        unit = cfg.max_price + fee(cfg.max_price, 1)
+        unit = way.price + fee(way.price, 1)
         for usd in (1, 2, 5, 10):
             if usd <= most:
                 n = int(usd / unit)
@@ -364,40 +406,60 @@ def five(cfg, env=config.BASE / ".env"):
     except (KeyboardInterrupt, EOFError):
         print()
         raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
+    also = any(rest.values())
     agree(api, f"Modal ${bet:.2f} per pembelian, rugi paling\n"
                f"banyak ${left:.2f}"
-               + (" bersama pasar 15 menit" if main_on else "")
-               + (f"\n(termasuk untung ${gain:.2f} tadi)" if gain else ""), 5)
-    settings(env, MODE="live", TRIAL_FIVE=f"{bet:g}", TRIAL_MAIN=int(main_on),
-             **more)
+               + (" bersama pasar 15 menit" if also and way is PASAR5 else
+                  " bersama yang lain" if also else "")
+               + (f"\n(termasuk untung ${gain:.2f} tadi)" if gain else ""),
+          way.mins)
+    settings(env, MODE="live", **{way.key.upper(): f"{bet:g}"},
+             **{k.upper(): f"{v:g}" for k, v in rest.items()}, **more)
     restart()
-    state, why = st.quick_gate(done)
-    print(f"✓ Uang asli menyala di pasar 5 menit,\n  ${bet:.2f} per pembelian"
+    state, why = st.quick_gate(done) if way is PASAR5 else ("aktif", "")
+    print(f"✓ Uang asli menyala di {way.name},\n  ${bet:.2f} per pembelian"
           + (", mulai sekarang.\n" if state == "aktif" else
              f".\n  Sekarang {why}\n  di simulasi, lalu mulai sendiri.\n")
-          + ("  Pasar 15 menit tetap seperti biasa.\n" if main_on else
-             "  Pasar 15 menit hanya simulasi.\n"
-             + ("  Menyalakannya lagi: kbot asli yakin\n"
-                if cfg.trial_bet and on else ""))
+          + ("  Pasar 15 menit " if way is PASAR5 else "  Yang lain ")
+          + ("tetap seperti biasa.\n" if also else "hanya simulasi.\n")
+          + ("  Menyalakannya lagi: kbot asli yakin\n"
+             if cfg.trial_bet and on and not also else "")
           + "\nLihat hasilnya: kbot status\n"
-          "Berhenti di sini saja: kbot simulasi 5\n"
+          f"Berhenti di sini saja: kbot simulasi {way.word}\n"
           "Berhenti semuanya: kbot simulasi")
 
 
-def stop_five(cfg, env=config.BASE / ".env"):
-    """Hanya pasar 5 menit yang kembali ke simulasi."""
-    if not cfg.trial_main:  # tidak ada lagi yang memakai uang asli
-        return stop(cfg, env)
-    settings(env, TRIAL_FIVE=0)
+def five(cfg, env=config.BASE / ".env"):
+    side(cfg, env, PASAR5)
+
+
+def middle(cfg, env=config.BASE / ".env"):
+    side(cfg, env, TENGAH)
+
+
+def stop_side(cfg, env, way, other):
+    """Hanya jalur ini yang kembali ke simulasi."""
+    if not (cfg.trial_main or getattr(cfg, other.key)):
+        return stop(cfg, env)  # tidak ada lagi yang memakai uang asli
+    settings(env, **{way.key.upper(): 0})
     restart()
-    print("✓ Pasar 5 menit kembali ke simulasi.\n"
+    print(f"✓ {way.name.capitalize()} kembali ke simulasi.\n"
           "  Yang sudah terbeli selesai sendiri saat\n"
           "  pasarnya tutup.")
 
 
+def stop_five(cfg, env=config.BASE / ".env"):
+    stop_side(cfg, env, PASAR5, TENGAH)
+
+
+def stop_middle(cfg, env=config.BASE / ".env"):
+    stop_side(cfg, env, TENGAH, PASAR5)
+
+
 def stop(cfg, env=config.BASE / ".env"):
     settings(env, MODE="paper", TRIAL_USD=0, TRIAL_NOW=0, TRIAL_BET=0,
-             TRIAL_SURE=0, TRIAL_GROW=0, TRIAL_FIVE=0, TRIAL_MAIN=1)
+             TRIAL_SURE=0, TRIAL_GROW=0, TRIAL_FIVE=0, TRIAL_MID=0,
+             TRIAL_MAIN=1)
     restart()
     print("✓ Kembali ke simulasi. Bot tidak membeli\n"
           "  lagi. Yang sudah terbeli selesai sendiri\n"

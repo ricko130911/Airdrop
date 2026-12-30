@@ -31,8 +31,10 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | `kbot asli` | uji uang asli kecil, dengan batas rugi |
 | `kbot asli langsung` | sama, tapi mulai membeli tanpa menunggu simulasi |
 | `kbot asli yakin` | satu pasar per ronde, di akhir ronde, hanya arah yang hampir pasti; modalnya bisa tumbuh |
+| `kbot asli tengah` | unggulan di tengah ronde 15 menit, dengan modal sendiri |
 | `kbot asli 5` | uang asli di pasar 5 menit, dengan modal sendiri |
 | `kbot simulasi` | berhenti memakai uang asli |
+| `kbot simulasi tengah` | berhenti memakai uang asli di mode tengah saja |
 | `kbot simulasi 5` | berhenti memakai uang asli di pasar 5 menit saja |
 | `kbot log` | log berjalan |
 | `kbot henti` / `mulai` / `ulang` | kontrol bot |
@@ -182,7 +184,8 @@ cara yang diuji, dan hitungan bukti untungnya mulai lagi dari nol.
    (kadang hanya 0,01 kontrak) tidak dihitung.
 4. **Masuk.** Kalau untung harapan setelah biaya >= `MIN_EDGE` (1 sen). Ditimbang
    sekali per menit, tepat setelah menitnya berganti, persis seperti di uji.
-   Satu posisi per pasar, ditahan sampai selesai.
+   Satu posisi per pasar, ditahan sampai selesai. Mode yakin, mode tengah, dan
+   pasar 5 menit punya syarat sendiri.
 
 Bot bekerja dan belajar tanpa henti:
 
@@ -205,7 +208,7 @@ saldo, jadi dengan $100 sekitar $2 per pasar.
 
 Selama uang asli menyala, jumlahnya disamakan: tiap pembelian asli ditiru persis
 (jumlah dan harganya), dan simulasi memakai modal yang sama: 1 kontrak di uji
-kecil, modal mode yakin, atau modal pasar 5 menit.
+kecil, modal mode yakin, modal mode tengah, atau modal pasar 5 menit.
 
 ### Martingale BTC 15 menit (hanya simulasi)
 
@@ -545,6 +548,88 @@ Di luar pasar 15 menit, semuanya dengan data asli Kalshi:
 | menjual parlay | impas |
 | mengikuti lonjakan harga, atau pasar yang baru dibuka | kebanyakan rugi |
 
+### Mode tengah: `kbot asli tengah`
+
+Cara kedua membeli di pasar 15 menit, jauh sebelum waktunya mode yakin. Di sisa
+11:00, 10:00, 9:00, dan 8:00 bot melihat lima koin besar (BTC, ETH, SOL, XRP,
+DOGE) dan membeli arah yang dijagokan pasar kalau:
+
+- harganya 95 sampai 99 sen,
+- selisih harga beli dan jualnya paling banyak 2 sen,
+- di ronde itu belum ada 3 koin yang dibeli dengan cara ini.
+
+Batas ordernya 1 sen di atas harga yang terlihat, dan posisinya ditahan sampai
+selesai. Yang dipakai hanya harganya, bukan tebakan otak bot. Di riwayat, arah
+yang dibeli dengan cara ini rata-rata berharga 96,4 sen dan menang 97,4 kali dari
+100, jadi harganya sedikit terlalu murah. Kebiasaan ini dikenal di banyak pasar
+taruhan: orang lebih suka membeli kejutan, sehingga unggulan kurang laku.
+
+- **Simulasi** berjalan sendiri di semua mode, $2 per pembelian. Hasilnya ada di
+  tab Otak bot.
+- **Uang asli** hanya menyala lewat `kbot asli tengah`: pilih modal per pembelian,
+  lalu ketik SETUJU. Kalau uji uang asli sudah menyala, yang lain tetap jalan dan
+  batas ruginya dipakai bersama; kalau belum, batasnya ditanyakan juga.
+- **Remnya** batas rugi itu dan rugi maksimum $30 per hari. Tidak ada jeda sesudah
+  salah: sekali salah baru tertutup oleh sekitar 30 yang benar, jadi bot akan jeda
+  hampir terus.
+- **Berhenti:** `kbot simulasi tengah` hanya untuk cara ini, `kbot simulasi` untuk
+  semuanya.
+
+| Modal | Sekali benar (di harga 97 sen) | Sekali salah |
+|---|---|---|
+| $1 | +$0,03 | -$0,97 |
+| $2 | +$0,06 | -$1,94 |
+| $5 | +$0,14 | -$4,86 |
+| $10 | +$0,28 | -$9,72 |
+
+#### Seberapa terbukti?
+
+**Di riwayat ada untungnya, tapi tipis. Dengan uang asli belum terbukti.** Aturan
+yang sama dengan bot, biaya sudah dipotong:
+
+| Ronde | Pembelian | Salah | Impasnya | Untung per kontrak |
+|---|---|---|---|---|
+| 10 Januari sampai 10 November 2026, 28.805 ronde, hanya dilihat di sisa 10:00 dan 8:00 | 7.279 | 189 (1 dari 39) | 244 (1 dari 30) | +0,75 sen (± 0,22) |
+| bagiannya yang baru dibuka sesudah aturannya dikunci | 3.264 | 82 (1 dari 40) | 109 | +0,83 sen (± 0,33) |
+| 10 November sampai 27 Desember, dengan harga beli dan jual yang asli | 1.905 | 48 (1 dari 40) | 64 | +0,87 sen (± 0,40) |
+| 27 sampai 30 Desember, 305 ronde | 159 | 8 (1 dari 20) | 6 | -1,54 sen (± 2,10) |
+
+Yang di baris pertama, kalau dibeli dengan modal tetap selama 305 hari itu:
+
+| Modal | Total | Bulan untung | Minggu untung | Hari untung | Turun terdalam |
+|---|---|---|---|---|---|
+| $2 | +$110 | 8 dari 11 | 33 dari 45 | 211 dari 305 | -$26 |
+| $5 | +$274 | 8 dari 11 | 33 dari 45 | 211 dari 305 | -$65 |
+| $10 | +$548 | 8 dari 11 | 33 dari 45 | 211 dari 305 | -$131 |
+
+Jadi untungnya tidak datang tiap hari, apalagi tiap jam. Februari, Maret, dan
+November rugi. Turun terdalam dihitung dari saldo tertinggi sebelumnya: sekitar
+13 kali modal per pembelian. Jadi sisa batas rugi sebaiknya paling sedikit 15 kali
+modalnya.
+
+**Kenapa ini belum bukti:**
+
+- Untungnya habis kalau harga belinya sedikit lebih mahal. Dengan tambahan 0,3 sen
+  per kontrak sisanya +0,47 sen, dengan 0,8 sen sudah nol. Kalau dibayar semahal
+  pembeli lain yang paling mahal dalam 4 detik berikutnya: +0,28 sen (± 0,25).
+- Aturannya ditemukan sesudah mencoba ratusan gabungan harga dan waktu. Hampir
+  semuanya hilang di data baru; yang ini bertahan, tapi untungnya mengecil.
+- Koinnya bergerak bersama, jadi salahnya bisa bersamaan: di 28 dari 154 ronde yang
+  ada salahnya, lebih dari satu koin salah sekaligus. Karena itu dibatasi 3 koin.
+  Batas ini dipilih sesudah melihat hasilnya: dengan modal $2 dan batas 2 koin
+  totalnya +$84, turun terdalamnya sama; tanpa batas +$122 dan -$29.
+- Kalshi hanya menyimpan harga per menit untuk ronde lama, jadi harga belinya
+  diperkirakan dari transaksi 3 detik terakhir. Baris ketiga memakai harga yang
+  asli.
+
+Yang diuji dan tidak dipakai:
+
+| Cara | Hasil |
+|---|---|
+| aturan yang sama di BNB, HYPE, ZEC, dan NEAR | 3.710 kali, 116 salah, impasnya 115 |
+| memasang harga lalu menunggu, tanpa biaya | untung per kontrak lebih besar, tapi yang terisi kurang dari separuhnya; totalnya lebih kecil |
+| membeli tepat saat harga di Binance melonjak | rugi 1 sampai 4 sen per kontrak; harga di Kalshi berubah dalam 0,1 detik |
+
 ### Pasar 5 menit: `kbot asli 5`
 
 Kalshi membukanya 29 Desember 2026 pukul 01:20 WIB, dan baru untuk BTC. Aturannya
@@ -627,8 +712,8 @@ ulang tiap 00:00 WIB).
 
 - Mode yakin menunggu simulasinya dan modal tumbuh: baru diuji dengan akun dan
   pasar tiruan.
-- Pasar 5 menit: jalur ordernya diuji dengan data Kalshi yang asli, tapi ordernya
-  sendiri tiruan.
+- Pasar 5 menit dan mode tengah: jalur ordernya diuji dengan data Kalshi yang asli,
+  tapi ordernya sendiri tiruan.
 - Komoditas, indeks, forex: baru diuji dengan data tiruan, karena bursanya
   tutup saat bot dibuat (akhir pekan).
 
