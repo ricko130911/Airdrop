@@ -79,6 +79,9 @@ Buka `http://IP-VPS:8088` di browser. Tidak perlu kunci.
 - **Otak bot**: apa yang dilihat bot, seberapa besar tiap alasan menggeser
   tebakannya, kenapa ia membeli atau tidak, bukti untung, apa saja yang sudah
   dipelajari, dan rapor harian. Ketuk arah bot di kartu untuk langsung ke sini.
+- **Martingale**: simulasi martingale di BTC 15 menit dengan uang mainan: saldo,
+  pembelian yang sedang berjalan, dan besarnya tiap langkah
+  ([penjelasannya](#martingale-btc-15-menit-hanya-simulasi)).
 - **Grafik**: garis hijau/merah = harga live, putih = TWAP, kuning putus-putus =
   target, blok ungu = 60 detik penentu hasil.
 - Hanya untuk melihat; tidak ada tombol order dan tidak ada data rahasia. Tapi
@@ -203,6 +206,49 @@ saldo, jadi dengan $100 sekitar $2 per pasar.
 Selama uang asli menyala, jumlahnya disamakan: tiap pembelian asli ditiru persis
 (jumlah dan harganya), dan simulasi memakai modal yang sama: 1 kontrak di uji
 kecil, modal mode yakin, atau modal pasar 5 menit.
+
+### Martingale BTC 15 menit (hanya simulasi)
+
+Permainan terpisah dengan uang mainan $100. Uang asli dan simulasi di atas tidak
+tersentuh, dan bagian ini tidak punya jalur untuk mengirim order. Hasilnya tampil
+di tab Martingale di website dan di dasbor `kbot`.
+
+- Setiap ronde BTC 15 menit, begitu sisa waktunya 14:00, bot membeli arah yang
+  peluangnya lebih besar menurutnya, di harga order book saat itu ditambah biaya.
+- Pembelian pertama 1 kontrak. Sesudah salah, jumlah berikutnya dihitung supaya
+  satu kali benar menutup semua rugi sebelumnya dan masih untung $1. Sesudah
+  benar, kembali ke 1 kontrak.
+- Kalau saldonya tidak cukup untuk langkah berikutnya, ruginya diterima dan
+  hitungannya mulai lagi dari 1 kontrak. Kalau 1 kontrak pun tidak terbeli,
+  percobaan baru mulai dengan $100 lagi.
+
+Pada harga 51 sen urutannya 1, 4, 8, 17, 36, lalu 76 kontrak. Enam kali salah
+beruntun berarti rugi $75, dan langkah ketujuh butuh $85.
+
+Aturan yang sama dicoba di 4.403 ronde BTC asli (14 November sampai 30 Desember
+2026), mulai di 276 waktu yang berbeda. Yang sampai di ujung data diteruskan dari
+awal datanya:
+
+| Sesudah | Masih untung | Saldo (nilai tengah) | Saldo di bawah $10 |
+|---|---|---|---|
+| 1 hari | 58% | $130 | 10% |
+| 3 hari | 42% | $63 | 41% |
+| 7 hari | 24% | $0,54 | 65% |
+| 14 hari | 9% | $0,42 | 85% |
+| 30 hari | 2% | $0,36 | 98% |
+
+Separuh percobaan habis dalam 4,3 hari, dan tidak ada yang bertahan 46 hari.
+Target yang lebih kecil hanya memperlambatnya: dengan $0,50, 32% masih untung
+sesudah 7 hari dan 4% sesudah 30 hari. Jadi untung di hari-hari pertama belum
+berarti caranya berhasil.
+
+Penyebabnya harga, bukan ukuran pembeliannya: arah bot benar 60,5% di harga
+rata-rata 61,1 sen, belum termasuk biaya. Satu kontrak yang sama tiap ronde pun
+rugi 2,2 sen sekali beli, dan membesarkan pembelian tidak mengubah tandanya.
+
+Targetnya diatur `MARTINGALE` di `.env` (misalnya `MARTINGALE=2`), dan saldo
+awalnya mengikuti `PAPER_BALANCE`. `MARTINGALE=0` mematikannya. Sesudah diganti,
+jalankan `kbot ulang`; hitungannya dibuat ulang dari 0 dengan angka baru.
 
 ## Uang asli
 

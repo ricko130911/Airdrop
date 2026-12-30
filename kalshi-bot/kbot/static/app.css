@@ -105,12 +105,26 @@ th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:
 footer{margin-top:18px;font-size:13px;color:var(--dim)}
 #brain{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
 #brain .panel{margin:0}
-[data-view=brain] #race{display:none}
+[data-view=brain] #race,[data-view=martingale] :is(#race,#deals){display:none}
+.split,.split>div{display:grid;gap:16px;align-content:start;grid-template-columns:minmax(0,1fr)}
+.split .panel{margin:0}
+#betT{margin-top:10px;font-size:16px}
+#rungs{display:grid;grid-template-columns:max-content minmax(0,1fr) max-content;gap:6px 8px;align-items:center}
+.rung{--r:var(--vio);display:contents;color:var(--dim)}
+.rung b{font-size:14px;text-align:right}
+.rung p{position:relative;height:22px;border-radius:6px;background:#ffffff10;overflow:hidden}
+.rung i{display:block;height:100%;border-radius:6px;background:var(--r)}
+.rung span{position:absolute;right:4px;top:2px;padding:0 6px;border-radius:5px;background:#0c0a1c;color:var(--ink);font-size:13px;line-height:18px}.rung span:empty{display:none}
+.rung.salah{--r:var(--down);color:var(--down)}.rung.jalan{--r:var(--gold);color:var(--gold)}
+.rung.jalan i{box-shadow:0 0 14px var(--gold);animation:beat 1.2s infinite}
+.rung.kurang i{background:repeating-linear-gradient(115deg,var(--dim) 0 5px,transparent 5px 9px)}
+#rolls .deal{grid-template-columns:auto 1fr auto}
+.fact{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
 #chips{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 8px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .chip{flex:none;display:flex;align-items:center;gap:7px;min-height:44px;padding:0 13px;border:1px solid var(--line);border-radius:99px;background:#120f29;color:var(--ink)}
 .chip i{width:10px;height:10px;border-radius:50%;background:var(--k);box-shadow:0 0 10px var(--k)}
 .chip.on{background:#1d1840;color:var(--ink);border-color:var(--k);box-shadow:0 0 16px -3px var(--k)}
-#mind h2,#brain .panel h2{font-size:20px;margin:0 0 4px}
+#mind h2,#bet h2,:is(#brain,.split) .panel h2{font-size:20px;margin:0 0 4px}
 #mesh{position:relative;display:grid;grid-template-columns:minmax(0,1.14fr) minmax(0,1fr) auto;column-gap:clamp(28px,10%,140px);align-items:center;margin:14px 0}
 #wires{position:absolute;inset:0;width:100%;height:100%;margin:0}
 .col{position:relative;display:flex;flex-direction:column;gap:10px}
@@ -148,14 +162,14 @@ dl{margin:0;display:grid;gap:2px 14px;grid-template-columns:auto minmax(0,1fr);f
 .pace i{display:block;height:100%;background:linear-gradient(90deg,var(--vio),var(--sky));transform-origin:0 0}
 .scroll{overflow-x:auto}.scroll th,.scroll td{padding:8px 6px}.scroll tr>:first-child{padding-left:0}.scroll tr>:last-child{padding-right:0}.scroll tr:last-child td{border:0}
 .plot{position:relative;margin:6px 0}
-.plot canvas{display:block;width:100%;height:250px;touch-action:pan-y}.plot #purse{height:200px}
+.plot canvas{display:block;width:100%;height:250px;touch-action:pan-y}.plot :is(#purse,#game){height:200px}
 .plot::after{content:"";position:absolute;left:var(--x,-99px);top:var(--y,0);width:10px;height:10px;margin:-5px;border-radius:50%;background:var(--k);animation:halo 1.5s infinite;pointer-events:none}
 .tip{position:absolute;top:0;padding:2px 9px;border-radius:8px;background:#1d1840;font-style:normal;font-size:13px;white-space:nowrap;pointer-events:none}
 .lesson{display:grid;grid-template-columns:48px 54px 50px minmax(0,1fr) auto;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px;align-items:baseline}
-@media(min-width:1000px){#brain{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}.left,.right{display:grid;gap:16px;align-content:start;grid-template-columns:minmax(0,1fr)}#chips{grid-column:1/-1}#senses{gap:14px}#thoughts{gap:30px}.node{padding:9px 14px}.node b{font-size:17px}.plot #score{height:330px}.plot #purse{height:240px}}
+@media(min-width:1000px){#brain{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}.left,.right{display:grid;gap:16px;align-content:start;grid-template-columns:minmax(0,1fr)}#chips{grid-column:1/-1}#senses{gap:14px}#thoughts{gap:30px}.node{padding:9px 14px}.node b{font-size:17px}.plot #score{height:330px}.plot :is(#purse,#game){height:240px}.split{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}}
 [hidden]{display:none!important}
 @media(max-width:420px){.clock b{font-size:24px}.brand p{display:none}.brand svg{width:28px}#mesh{column-gap:18px}.node{padding:6px}#core{width:78px}}
-@media(max-width:700px){main{padding-top:12px}.stats{display:flex;gap:8px;overflow-x:auto;margin:0 -16px;padding:0 16px;scrollbar-width:none}.stats div{flex:none;padding:6px 12px}.stats b{font-size:16px}nav{margin:12px 0 14px;flex-wrap:nowrap;gap:8px}button{padding:0 9px;font-size:14px}}
+@media(max-width:700px){main{padding-top:12px}.stats{display:flex;gap:8px;overflow-x:auto;margin:0 -16px;padding:0 16px;scrollbar-width:none}.stats div{flex:none;padding:6px 12px}.stats b{font-size:16px}nav{margin:8px -16px 10px;padding:4px 16px;flex-wrap:nowrap;gap:8px;overflow-x:auto;scrollbar-width:none}nav>*{flex:none}button{padding:0 9px;font-size:14px}.seg button{padding:0 8px}}
 @keyframes spin{to{transform:rotate(1turn)}}
 @keyframes slide{to{transform:translateX(-50%)}}
 @keyframes flow{to{transform:translateX(52px)}}

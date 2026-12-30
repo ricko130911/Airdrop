@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from . import strategy as st, web
+from . import martingale, strategy as st, web
 from .feed import Asset, Binance, index_name
 from .kalshi import Kalshi, KalshiError, fee, is_five, price_for
 from .learner import NORMAL, Learner, Score, features
@@ -83,6 +83,7 @@ class Engine:
         self.check_at = 0       # kapan buku REST dicocokkan lagi
         self.results = {}       # ticker -> Market yang sudah selesai
         self.waiting = []       # ticker yang ditunggu hasilnya
+        self.martingale = None  # simulasi martingale; False = tidak dipakai
         self.live_at = {}       # ticker -> kapan TWAP terakhir diambil
         self.scan_at = {}       # seri -> kapan pasar dicari lagi
         self.more = set()       # seri yang dibuka Kalshi sesudah bot menyala
@@ -207,6 +208,8 @@ class Engine:
         self.used = {(is_five(t), r[0]) for t in self.traded for r in self.db.q(
             "SELECT close_ts FROM markets WHERE ticker=?", t)}
         self.waiting = self.db.pending(time.time() + 900)
+        if self.cfg.martingale <= 0 or martingale.SERIES not in self.series:
+            self.martingale = False
         for r in self.db.q("SELECT * FROM trades WHERE pnl IS NULL AND "
                            "status IN ('sent','unsure')"):
             self.reconcile(r["id"], r["ticker"], r["side"])
@@ -483,6 +486,12 @@ class Engine:
                 self.evaluate(m, at or time.time())
             except NET as e:
                 log.warning("%s: %s", m.ticker, e)
+        if self.martingale is not False:
+            try:
+                self.gamble(at or time.time(), done)
+            except Exception:  # uang mainan tak boleh menghentikan yang asli
+                log.exception("Simulasi martingale berhenti")
+                self.martingale = False
         if self.changed and now - self.brain_at > 5:
             for g in self.changed:
                 self.db.put(f"brain:{g}", self.brains[g].state())
@@ -578,6 +587,35 @@ class Engine:
     def strict(self, g):
         """Kelompok ini dibeli dengan cara mode yakin?"""
         return g == LIMA or bool(self.stake)
+
+    def gamble(self, now, done):
+        """Simulasi martingale: satu pembelian mainan per ronde BTC 15 menit.
+
+        Dijalankan sesudah semua pasar ditimbang dan tanpa jaringan, jadi tidak
+        pernah menunda pembelian lain. done: pasar yang hasilnya baru keluar.
+        """
+        g, btc = self.martingale, martingale.SERIES
+        if not g:
+            g = self.martingale = martingale.Martingale(
+                self.db, self.cfg.paper_balance, self.cfg.martingale,
+                self.series[btc]["rate"], now)
+            # Hasil yang tertunda tetap ditunggu walau bot lama tidak menyala.
+            if g.open and g.open["ticker"] not in self.waiting:
+                self.waiting.append(g.open["ticker"])
+        elif g.open and g.open["ticker"] in done:
+            g.load()
+        if g.open:
+            return g.cancel(now)
+        m = next((m for m in self.open_markets(now) if m.series == btc), None)
+        if not m or not (martingale.LATE <= m.close_ts - now
+                         <= martingale.EARLY):
+            return
+        p = self.rows.get(m.ticker, {}).get("bot")
+        at, book = self.book(m.ticker)
+        if p is None or now - at > 1 or book.mid is None or book.spread > 0.10:
+            return  # tebakan atau harganya belum jelas: coba lagi sebentar lagi
+        self.track(m)
+        g.buy(m.ticker, p, book, now)
 
     def closed(self, m):
         """Mode yakin: satu pasar per ronde. -> alasan tidak boleh
@@ -967,7 +1005,9 @@ class Engine:
                 "trial": self.stats.get("trial")}
         if now - self.saved >= 1:  # untuk dasbor terminal; hemat tulis disk
             self.saved = now
-            self.db.put("view", {**view, "wallet": self.owned()})
+            game = self.stats.get("martingale")
+            self.db.put("view", {**view, "wallet": self.owned(),
+                                 "martingale": game and game["now"]})
         if now - self.stats.get("at", 0) >= 2:
             self.stats = self.summary(now)
         rows = []
@@ -1049,6 +1089,7 @@ class Engine:
                 "max_left", "min_sure", "gate_trades", "gate_t")}
         return {"at": now, "mode": c.mode, "money": money,
                 "trial": self.trial(),
+                "martingale": self.martingale.view if self.martingale else None,
                 "start": c.paper_balance, "brain": self.brain_at,
                 "rules": rules(c), "quick": rules(self.quick),
                 "tested": len(diffs), "t": st.strength(diffs),

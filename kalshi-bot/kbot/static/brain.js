@@ -259,15 +259,15 @@ function drawScore() {
   chart("score", {own: track(me.score), rest, baseT: "setara pasar", c: color(coin), mark: me.trained,
     axis: (v, d) => signed(v, d < 1 ? 1 : 0), tip: p => [signed(p[1]), `setelah ${count(p[0])} pasar`]});
 }
-function drawPurse() {
-  const s = know?.purse; if (!s) return;
-  chart("purse", {own: track(s, s.start), base: s.start, baseT: "saldo awal", c: SKY,
-    axis: (v, d) => "$" + v.toFixed(d < 1 ? d < .1 ? 2 : 1 : 0), tip: p => ["$" + p[1].toFixed(2), `setelah ${count(p[0])} transaksi`]});
-}
-for (const [id, draw] of [["score", drawScore], ["purse", drawPurse]]) {
+/* Grafik saldo: garisnya mulai dari saldo awal. */
+export const cash = (id, s, start, c) => chart(id, {own: track(s, start), base: start, baseT: "saldo awal", c,
+  axis: (v, d) => "$" + v.toFixed(d < 1 ? d < .1 ? 2 : 1 : 0), tip: p => ["$" + p[1].toFixed(2), `setelah ${count(p[0])} transaksi`]});
+const drawPurse = () => { if (know) cash("purse", know.purse, know.purse.start, SKY); };
+export const touch = (id, draw) => {
   $(id).onpointermove = $(id).onpointerdown = e => { at[id] = e.offsetX; draw(); };
   $(id).onpointerleave = () => { at[id] = null; draw(); };
-}
+};
+touch("score", drawScore); touch("purse", drawPurse);
 
 /* ---------- jaringan bergerak ---------- */
 const mesh = $("mesh");

@@ -22,7 +22,7 @@
 <main>
   <section class="stats" id="stats"></section>
   <nav>
-    <div class="seg" id="view"><button data-v="cards" class="on">Kartu</button><button data-v="table">Tabel</button><button data-v="brain">Otak bot</button></div>
+    <div class="seg" id="view"><button data-v="cards" class="on">Kartu</button><button data-v="table">Tabel</button><button data-v="brain">Otak bot</button><button data-v="martingale" id="tabM">Martingale</button></div>
     <button id="sure" aria-pressed="false">Paling yakin</button>
   </nav>
   <p id="empty">Menunggu data pasar dari bot…</p>
@@ -74,8 +74,33 @@
         <div class="scroll"><table hidden><thead><tr><th>Hari<th>Pasar<th>Skor<th>Transaksi<th>Laba</tr></thead><tbody id="days"></tbody></table></div></section>
     </div>
   </section>
+  <section id="martingale" class="split" hidden>
+    <div>
+      <article class="card" id="bet"><div class="in">
+        <h2>Martingale BTC 15 menit</h2>
+        <p class="note">Simulasi dengan uang mainan. Uang asli tidak dipakai di sini.</p>
+        <div class="live" id="betL"><b id="betB">–</b><div><small class="dim">saldo mainan</small><span class="num" id="betG"></span></div></div>
+        <p id="betT">Menunggu data dari bot…</p>
+        <p class="note"><span id="betR"></span><span id="betP"></span><b id="betV"></b></p>
+        <div id="rungs"></div>
+        <p class="note">Jumlah kontrak dan modal tiap langkah kalau salah terus. Yang belum dibeli dihitung di harga 51¢.</p>
+      </div></article>
+      <section class="panel"><h2>Saldo martingale</h2>
+        <div class="plot"><canvas id="game" role="img" aria-label="Grafik saldo martingale"></canvas><i class="tip" hidden></i></div>
+        <p id="runs"></p></section>
+    </div>
+    <div>
+      <section class="panel"><h2>Hasil sejauh ini</h2><div id="facts"></div></section>
+      <section class="panel"><h2>Yang biasanya terjadi</h2>
+        <p class="note">Aturan yang sama dicoba di ronde BTC asli 14 November–30 Desember, mulai di 276 waktu yang berbeda, dengan saldo $100 dan target $1.</p>
+        <div class="scroll"><table><thead><tr><th>Sesudah<th>Masih untung<th>Sisa saldo</tr></thead><tbody>
+          <tr><td>1 hari<td>58 dari 100<td>$130</tr><tr><td>7 hari<td>24 dari 100<td>$0.54</tr><tr><td>30 hari<td>2 dari 100<td>$0.36</tr></tbody></table></div>
+        <p class="note">Sisa saldo = nilai tengah semua percobaan. Separuhnya habis dalam 4,3 hari. Untungnya kecil dan sering, lalu satu rentetan salah menghapus semuanya. Jadi untung di hari pertama belum berarti caranya berhasil.</p></section>
+      <section class="panel"><h2>Pembelian terakhir</h2><div id="rolls"></div></section>
+    </div>
+  </section>
   <section id="race" class="panel" hidden><h2>Lomba koin: siapa naik paling tinggi? <small class="sky num" id="raceT"></small></h2><div id="lanes"></div></section>
-  <section class="panel"><h2>Transaksi terakhir</h2><div id="trades"></div></section>
+  <section class="panel" id="deals"><h2>Transaksi terakhir</h2><div id="trades"></div></section>
   <footer>Peluang bot adalah perkiraan, bukan jaminan. Situs ini hanya untuk melihat; tidak ada tombol order.</footer>
 </main>
 <script type="module" src="app.js"></script>

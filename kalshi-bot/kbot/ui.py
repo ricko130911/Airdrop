@@ -161,6 +161,25 @@ def trial(t):
     return out
 
 
+def martingale(g):
+    """Simulasi martingale, tiga baris."""
+    deal, cash = g["open"], f"${g['balance']:,.2f}"
+    n, cost, state = next(s for s in g["steps"] if s[2] != "salah")
+    if deal:
+        side = paint("g", "UP") if deal["side"] == "yes" else paint("r", "DOWN")
+        step = (f" langkah {deal['step']}: {side} {deal['count']}×"
+                f"{cents(deal['price'])} (${deal['cost']:.2f})")
+    elif state == "kurang":  # rentetan ini tidak terbayar lagi
+        step = " saldo kurang, mulai lagi: 1 kontrak"
+    else:
+        step = f" berikutnya {n} kontrak (±${cost:.2f})"
+    rate = f"{g['win'] / g['n']:.0%}" if g["n"] else "—"
+    return [f" {paint('w', 'SALDO ' + cash)} {paint('d', 'dari')} "
+            f"${g['start']:,.0f}", step,
+            paint("d", f" {g['n']} selesai · benar {rate} · "
+                       f"habis {g['empty']}×")]
+
+
 def render(cfg, db, now=None, cols=W):
     now = now or time.time()
     wide = cols >= 87
@@ -241,6 +260,10 @@ def render(cfg, db, now=None, cols=W):
                        f"{r['count']:.4g}×{cents(r['price'])} "
                        f"{paint('o', 'ASLI ') if r['mode'] == 'live' else ''}{res}",
                        w))
+    game = v.get("martingale") if alive else None
+    if game:
+        out.append(rule(title="MARTINGALE BTC · UANG MAINAN", w=w))
+        out += [box(x, w) for x in martingale(game)]
     out.append(rule(title="OTAK BOT", w=w))
     smart = v.get("smart", {})
     diffs = db.diffs()

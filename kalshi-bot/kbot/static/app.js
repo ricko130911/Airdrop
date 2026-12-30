@@ -1,5 +1,6 @@
 import {$, el, set, calm, rank, coinOf, color, name, short, clock, price, cent, qty, usd, wib, pct, count, lead, verdict, keep} from "./util.js";
 import * as brain from "./brain.js";
+import * as game from "./martingale.js";
 
 let data = null, seen = 0, skew = 0, view = "cards", sure = false, lastOrder = "";
 const cards = new Map(), rowsT = new Map(), hist = new Map();
@@ -235,6 +236,8 @@ function onData(d) {
     for (const r of main) { $("cards").append(cards.get(r.ticker).box); $("tbody").append(rowsT.get(r.ticker).tr); }
   } else for (const r of main) if (!cards.get(r.ticker).box.isConnected) { $("cards").append(cards.get(r.ticker).box); $("tbody").append(rowsT.get(r.ticker).tr); }
   tape(main); race(d.rows.filter(r => r.coin.startsWith("CRYPTO"))); stats(d); trades(d); brain.update(live, d);
+  const play = d.stats.martingale; $("tabM").hidden = !play; game.update(play, main);
+  if (!play && view === "martingale") go("cards");
 }
 onData.at = 0;
 
@@ -272,6 +275,7 @@ function frame(ms) {
   }
   const e = 1 - Math.exp(-dt * 7);
   if (view === "brain") brain.frame(t, ms / 1000);
+  if (view === "martingale") game.frame(t);
   if (race.close) set($("raceT"), "sisa " + clock(until(race.close, t)));
   if (view === "table") for (const o of rowsT.values()) { const rest = until(o.r.close, t); set(o.rest, clock(rest)); o.rest.className = rest < 60 ? "down" : "sky"; }
   for (const o of cards.values()) {
@@ -290,8 +294,8 @@ function frame(ms) {
 function go(v) {
   view = v; document.body.dataset.view = v; keep("view", v);
   for (const b of $("view").children) b.classList.toggle("on", b.dataset.v === v);
-  $("cards").hidden = v !== "cards"; $("tablewrap").hidden = v !== "table"; $("sure").hidden = v === "brain";
-  brain.show(v === "brain"); scrollTo(0, 0);
+  $("cards").hidden = v !== "cards"; $("tablewrap").hidden = v !== "table"; $("sure").hidden = v !== "cards" && v !== "table";
+  brain.show(v === "brain"); game.show(v === "martingale"); scrollTo(0, 0);
 }
 $("view").onclick = ev => { const b = ev.target.closest("button"); if (b) go(b.dataset.v); };
 $("sure").onclick = () => {
@@ -307,4 +311,4 @@ function connect() {
 }
 // Hemat kuota: berhenti mengalir selama halaman tidak dilihat.
 document.addEventListener("visibilitychange", () => { if (document.hidden) src.close(); else connect(); });
-addEventListener("resize", size); size(); connect(); loadHist(); go(["table", "brain"].includes(keep("view")) ? keep("view") : "cards"); requestAnimationFrame(frame);
+addEventListener("resize", size); size(); connect(); loadHist(); go(["table", "brain", "martingale"].includes(keep("view")) ? keep("view") : "cards"); requestAnimationFrame(frame);
