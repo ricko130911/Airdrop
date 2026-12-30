@@ -240,30 +240,32 @@ keempat, $95 sesudah yang ketujuh.
 Aturan yang sama dicoba di 1.307 ronde BTC asli, dipilih acak antara 13 Agustus dan
 23 November 2026, detik demi detik dengan harga yang waktu itu sungguh dibayar
 orang di Kalshi. Arah pertamanya yang dijagokan pasar. 73% ronde sempat cukup
-murah untuk pembelian pertama. Dengan saldo $100:
+murah untuk pembelian pertama. Rata-rata 3 pembelian per ronde, terbanyak 7.
+Dengan saldo $100:
 
-| Satu ronde | |
-|---|---|
-| Berakhir untung | 96% |
-| Untungnya | $0,50 sampai $0,70, biasanya $0,51 |
-| Ruginya | rata-rata $21, terbesar $71 |
-| Pembelian | rata-rata 3, terbanyak 7 |
-| Rata-rata semua ronde | −$0,24 (ketelitian ±$0,17) |
-
-Saldo $100 sesudah beberapa hari, dengan ronde-ronde itu dalam urutan acak:
-
-| Sesudah | Masih untung | Saldo (nilai tengah) | Saldo di bawah $10 |
+| Untung minimal | $0,50 | $1 | $1,50 |
 |---|---|---|---|
-| 1 hari | 44% | $89 | 13% |
-| 3 hari | 29% | $21 | 47% |
-| 7 hari | 15% | $0,68 | 80% |
-| 14 hari | 6% | $0,58 | 93% |
-| 30 hari | 2% | $0,55 | 98% |
+| Ronde untung, dari 100 | 96 | 95 | 94 |
+| Jumlah untungnya | $50 | $97 | $143 |
+| Jumlah ruginya | −$74 | −$169 | −$223 |
+| Hasil akhir 100 ronde | −$24 | −$72 | −$80 |
+| Kalau untung, biasanya | $0,51 | $1,01 | $1,51 |
+| Kalau rugi, rata-rata | −$21 | −$32 | −$39 |
+| Rugi terbesar satu ronde | −$71 | −$99 | −$89 |
+| Saldo $100 sesudah 1 hari | $89 | $48 | $34 |
+| Saldo $100 sesudah 3 hari | $21 | $1,15 | $1,33 |
+| Saldo $100 sesudah 7 hari | $0,68 | $0,86 | $1,12 |
+| Masih untung sesudah 1 hari | 44% | 33% | 29% |
+| Masih untung sesudah 3 hari | 29% | 14% | 11% |
+| Masih untung sesudah 7 hari | 15% | 5% | 4% |
+| Masih untung sesudah 30 hari | 2% | <1% | <1% |
+
+Saldo (nilai tengah) dan "masih untung" berasal dari ronde-ronde itu dalam urutan
+acak, 1.000 percobaan. Ketelitian hasil akhir 100 ronde: ±$17, ±$31, dan ±$36.
 
 Jadi hampir tiap ronde untung sedikit, lalu satu ronde yang terus bolak-balik
-menghapus puluhan ronde untung. Untung di hari-hari pertama belum berarti caranya
-berhasil: separuh percobaan saldonya di bawah $10 dalam 4 hari. Dengan untung
-minimal yang lebih besar lebih cepat lagi: 2 hari dengan $1 atau $1,50.
+menghapus puluhan ronde untung. Untung minimal yang lebih besar mempercepatnya.
+Untung di hari-hari pertama belum berarti caranya berhasil.
 
 Penyebabnya: harga di Kalshi sudah adil. Sesudah berbalik, sisi yang baru menang
 kira-kira sesering harganya, jadi pembelian tambahan tidak menambah peluang. Yang

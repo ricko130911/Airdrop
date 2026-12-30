@@ -765,6 +765,29 @@ def test_page_and_readme_tell_the_same_rule():
     assert f"sisa {LAST // 60}:{LAST % 60:02d}" in part
 
 
+def test_page_and_readme_show_the_same_results():
+    """Hasil uji di website sama dengan di README, untuk ketiga pilihan."""
+    js = (Path(web.__file__).parent / "static/martingale.js").read_text()
+    past = re.search(r"const PAST = (\[.+\]);", js)[1]
+    past = json.loads(re.sub(r"(?<!\d)\.", "0.", past))
+    assert [r[0] for r in past] == [.5, 1, 1.5]
+    text = (config.BASE / "README.md").read_text()
+    text = text[text.index("### Martingale BTC"):text.index("## Uang asli")]
+
+    def money(v):
+        v, sign = abs(v), "−" if v < 0 else ""
+        return sign + ("$" + (f"{v:.2f}" if v < 10 else str(v))).replace(".", ",")
+    rows = [("Ronde untung, dari 100", lambda r: str(r[1])),
+            ("Jumlah untungnya", lambda r: money(r[2])),
+            ("Jumlah ruginya", lambda r: money(r[3])),
+            ("Hasil akhir 100 ronde", lambda r: money(r[2] + r[3])),
+            ("Saldo $100 sesudah 1 hari", lambda r: money(r[4])),
+            ("Saldo $100 sesudah 3 hari", lambda r: money(r[5])),
+            ("Saldo $100 sesudah 7 hari", lambda r: money(r[6]))]
+    for name, cell in rows:
+        assert f"| {name} | {' | '.join(map(cell, past))} |\n" in text
+
+
 def test_only_the_last_twelve_rounds_are_sent():
     t = Table()
     for _ in range(40):
