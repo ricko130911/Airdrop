@@ -302,7 +302,8 @@ Jadi sering untung kecil, lalu satu ronde yang kena gocek menghapus delapan rond
 untung atau lebih. Untung di hari-hari pertama belum berarti caranya berhasil.
 
 **Kenapa menunggu 80 sen, dan hanya sekali.** Aturan sebelumnya berbalik di 65
-sampai 75 sen, berapa kali pun. Di ronde yang sama, dengan untung minimal $1:
+sampai 75 sen, berapa kali pun. Di ronde yang sama, dengan pembelian pertama yang
+sama (2 kontrak) dan untung minimal $1:
 
 | | Dulu | Sekarang |
 |---|---|---|
