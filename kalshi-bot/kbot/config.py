@@ -1,6 +1,6 @@
 """Pengaturan dari file .env (lihat .env.example)."""
 import os
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
@@ -19,7 +19,7 @@ class Config:
     live_every: float = 15.0       # detik antar ambil TWAP per pasar
     data_dir: str = str(BASE / "data")
     paper_balance: float = 100.0   # saldo simulasi
-    martingale: float = 0.5        # simulasi martingale: untung per ronde; 0 = mati
+    martingale: float = 0.5        # martingale: untung minimal per ronde; 0 = mati
     # Ukuran posisi
     kelly: float = 0.25            # pecahan Kelly
     max_trade_usd: float = 10.0    # modal maksimum per pasar
@@ -48,6 +48,26 @@ class Config:
     trial_five: float = 0.0        # >0 = modal per pembelian di pasar 5 menit
     trial_mid: float = 0.0         # >0 = modal per pembelian mode tengah
     trial_main: int = 1            # 0 = uang asli hanya di dua jalur di atas
+    # Martingale dengan uang asli, dinyalakan dengan `kbot asli martingale`
+    martingale_usd: float = 0.0    # rugi paling banyak segini; 0 = uang mainan
+    martingale_from: float = 0.0   # dihitung sejak detik ini
+    martingale_stop: float = 0.0   # berhenti sesudah untung segini; 0 = terus
+    # Kabar ke bot Telegram, dipasang dengan `kbot telegram`. Tokennya rahasia:
+    # tidak ikut kalau pengaturan ini dicetak.
+    telegram_token: str = field(default="", repr=False)
+    telegram_chat: str = ""
+
+    @property
+    def flips(self):
+        """Martingale memakai uang asli?"""
+        return (self.mode == "live" and self.martingale_usd > 0
+                and self.martingale > 0)
+
+    @property
+    def full(self):
+        """Uang asli penuh: semua pasar, sesudah gerbang bukti terbuka?"""
+        return (self.mode == "live" and self.trial_usd <= 0
+                and self.martingale_usd <= 0)
 
 
 def load(path=None):

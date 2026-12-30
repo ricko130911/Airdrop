@@ -284,8 +284,10 @@ def main(cfg, env=config.BASE / ".env"):
     except (requests.RequestException, KalshiError, ValueError) as e:
         print(f"• Uji terhenti: {str(e)[:120]}")
     restart()
-    print("\nMode: " + ("simulasi. Bot tidak akan membeli apa pun."
-                         if cfg.mode != "live" else
-                         f"uji uang asli, batas rugi ${cfg.trial_usd:.2f}."
-                         if cfg.trial_usd > 0 else
-                         "UANG ASLI. Order baru dikirim setelah bukti untung."))
+    test = cfg.mode == "live" and cfg.trial_usd > 0
+    print("\nMode: " + (
+        "UANG ASLI. Order baru dikirim setelah bukti untung." if cfg.full else
+        " dan\n".join([f"uji uang asli, batas rugi ${cfg.trial_usd:.2f}"] * test
+                      + ["martingale uang asli, batas rugi "
+                         f"${cfg.martingale_usd:.2f}"] * cfg.flips) + "."
+        if test or cfg.flips else "simulasi. Bot tidak akan membeli apa pun."))

@@ -43,7 +43,9 @@ def pad(s, n, right=False):
 
 
 def usd(v):
-    return paint("g" if v >= 0 else "r", f"{'+' if v >= 0 else '-'}${abs(v):.2f}")
+    digits = 2 if abs(v) < 1000 else 0
+    return paint("g" if v >= 0 else "r",
+                 f"{'+' if v >= 0 else '-'}${abs(v):,.{digits}f}")
 
 
 def price(v, digits):
@@ -158,32 +160,56 @@ def trial(t):
             "d" if t["same"] == t["checked"] else "r",
             f"cocok dengan catatan Kalshi: {t['same']}/{t['checked']}"))
     if t["refused"]:
-        out += [" " + paint("r", x) for x in
-                textwrap.wrap(f"ditolak: {t['refused']}", W - 4)[:4]]
+        out += refusal(t["refused"])
     return out
 
 
+def refusal(why):
+    """Alasan Kalshi menolak order terakhir."""
+    return [" " + paint("r", x) for x in
+            textwrap.wrap(f"ditolak: {why}", W - 4)[:4]]
+
+
 def martingale(g):
-    """Simulasi martingale, beberapa baris."""
-    o, cash = g["open"], f"${g['balance']:,.2f}"
-    out = [f" {paint('w', 'SALDO ' + cash)} {paint('d', 'dari')} "
-           f"${g['start']:,.0f}"]
+    """Martingale dengan uang mainan atau uang asli, beberapa baris."""
+    o, real, cash = g["open"], g.get("real"), f"${g['balance']:,.2f}"
+    if real:
+        out = [f" {paint('w', 'HASIL')} {usd(g['balance'] - g['start'])} "
+               + paint("d", f"· batas rugi ${g['start']:,.0f}")]
+        if real["state"] != "aktif":
+            out.append(" " + paint("y", real["why"]))
+    else:
+        out = [f" {paint('w', 'SALDO ' + cash)} {paint('d', 'dari')} "
+               f"${g['start']:,.0f}"]
     if not o:
         _, n, cost, _, enough = g["next"][0]
-        out.append(f" pertama: {n} kontrak ≤{cents(g['rule']['top'])} "
-                   f"(±${cost:.2f})" if enough else
-                   " saldo habis, mulai lagi dari awal")
-    elif o["locked"]:
-        out.append(f" {len(o['deals'])}× beli, untung dikunci "
-                   + usd(min(o["up"], o["down"])))
-    else:
-        out += [f" {len(o['deals'])}× beli di ronde ini, modal "
-                f"${o['cost']:.2f}",
-                f" kalau {paint('g', 'UP')} {usd(o['up'])} · "
-                f"{paint('r', 'DOWN')} {usd(o['down'])}"]
+        if not real or real["state"] not in ("untung", "habis", "salah"):
+            out.append(f" pertama: {n} kontrak ≤{cents(g['rule']['top'])} "
+                       f"(±${cost:.2f})" if enough else
+                       " sisa kurang: mulai lagi dari awal"
+                       if g["start"] >= g["rule"].get("least", 0) else
+                       f" saldo terlalu kecil: perlu ${g['rule']['least']:.2f}")
+    elif "have" in o:  # tidak ada sesaat sesudah kbot perbarui
+        have = o["have"]
+        out += [f" {paint('w', 'POSISI')} {sum(have.values()):g} kontrak · "
+                f"modal ${o['cost']:,.2f}",
+                f" {paint('g', 'UP')}   {have['yes']:g} kontrak: "
+                f"{usd(o['up'])} kalau benar",
+                f" {paint('r', 'DOWN')} {have['no']:g} kontrak: "
+                f"{usd(o['down'])} kalau benar"]
     rate = f"{g['win'] / g['n']:.0%}" if g["n"] else "—"
-    return out + [paint("d", f" {g['n']} ronde · untung {rate} · "
-                             f"habis {g['empty']}×")]
+    out.append(paint("d", f" {g['n']} ronde · untung {rate}"
+                          + ("" if real else f" · habis {g['empty']}×")))
+    if real and real["sent"]:
+        out.append(paint("d", f" order terkirim {real['sent']}, "
+                              f"terisi {real['filled']}"))
+    if real and real["checked"]:
+        out.append(" " + paint(
+            "d" if real["same"] == real["checked"] else "r",
+            f"cocok dengan catatan Kalshi: {real['same']}/{real['checked']}"))
+    if real and real["refused"]:
+        out += refusal(real["refused"])
+    return out
 
 
 def render(cfg, db, now=None, cols=W):
@@ -237,10 +263,11 @@ def render(cfg, db, now=None, cols=W):
         if mine["here"] is not None:
             out.append(box(paint("d", " di bursa kripto, dipakai bot: "
                                       f"${mine['here']:,.2f}"), w))
-    real = cfg.mode == "live" or db.tally("live")[0]
-    modes = ("live", "paper") if real else ("paper",)
     sim = (db.get("sim") or {}).get("since", 0)
     test = cfg.mode == "live" and cfg.trial_usd > 0
+    # Martingale punya bagian sendiri di bawah.
+    real = cfg.full or test or db.tally("live")[0]
+    modes = ("live", "paper") if real else ("paper",)
     for mode in modes:
         since = sim if mode == "paper" else cfg.trial_from if test else 0
         cnt, win = db.tally(mode, since)
@@ -272,7 +299,8 @@ def render(cfg, db, now=None, cols=W):
                        w))
     game = v.get("martingale") if alive else None
     if game and "next" in game:  # tidak ada sesaat sesudah kbot perbarui
-        out.append(rule(title="MARTINGALE BTC · UANG MAINAN", w=w))
+        out.append(rule(title="MARTINGALE BTC · UANG "
+                        + ("ASLI" if game.get("real") else "MAINAN"), w=w))
         out += [box(x, w) for x in martingale(game)]
     out.append(rule(title="OTAK BOT", w=w))
     smart = v.get("smart", {})

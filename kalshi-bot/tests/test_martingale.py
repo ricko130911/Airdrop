@@ -9,7 +9,8 @@ import pytest
 
 from kbot import config, martingale as mg, strategy as st, ui, web
 from kbot.kalshi import Book, Market, fee
-from kbot.martingale import FLIP, LAST, LATE, MOST, TOP, Martingale, gain, take
+from kbot.martingale import (FIRST, FLIP, LAST, LATE, MOST, TOP, Martingale, gain,
+                             only, take)
 from kbot.store import Store
 from test_bot import T0, clock, make, play  # noqa: F401
 from test_lima import BTC, ETH, FIVE, fresh, lima, tickers  # noqa: F401
@@ -61,6 +62,10 @@ def test_bigger_orders_walk_up_the_book():
     assert take(levels, RATE, gain(60)) is None is take([], RATE, gain(.3))
     assert take([(.5, .9)], RATE, gain(.3)) is None
     assert take([(.5, .9), (.6, 2)], RATE, gain(.3))[:2] == (1, .6)
+    # Jumlah yang tepat, tidak kurang dan tidak lebih.
+    assert take(levels, RATE, only(5))[0] == 5 == int(2.9) + 3
+    assert take(levels, RATE, only(105))[0] == 105
+    assert take(levels, RATE, only(106)) is None
 
 
 # --- satu ronde ---
@@ -110,10 +115,74 @@ class Table:
 def test_first_purchase_is_the_side_the_bot_prefers_when_not_dear():
     for p, up, down, want in (
             (.5, TOP, .49, ("yes", 2)), (.499, TOP, .49, ("no", 2)),
-            (.9, TOP, .30, ("yes", 2)), (.6, .45, .56, ("yes", 1)),
+            (.9, TOP, .30, ("yes", 2)), (.6, .45, .56, ("yes", 2)),
+            (.9, .05, .96, ("yes", 2)),
             # Sisi satunya murah, tapi bukan itu yang dijagokan bot.
             (.6, TOP + .001, .30, None), (.4, .30, TOP + .01, None)):
         assert Table().see(up, 700, down, p) == want
+
+
+@pytest.mark.parametrize("target", [.01, .5, 1., 2., 25.])
+def test_first_purchase_is_always_two_contracts(target):
+    """Berapa pun harganya dan untung minimalnya, dan tidak pernah ditambah."""
+    assert FIRST == 2
+    for up in (.01, .10, .33, .49, .51, TOP):
+        t = Table(1e4, target)
+        assert t.see(up, p=.6) == ("yes", 2)
+        # Makin murah atau makin mahal, sebelum dan sesudah berbalik.
+        for more, down in ((.01, .60), (.30, .60), (.60, .60), (BACK, FLIP),
+                           (.50, .51), (FLIP, BACK), (MOST, .16)):
+            assert t.see(more, 600, down) is None or t.g.deals[-1]["side"] == "no"
+        assert [d["count"] for d in t.g.deals if d["side"] == "yes"] == [2]
+    t = Table(1e4, target)  # hanya ada satu yang jual: ditunggu
+    assert t.see(.50, depth=1.9, p=.6) is None
+    assert t.see(.50, depth=2, p=.6) == ("yes", 2)
+
+
+def test_nothing_to_buy_is_not_a_mistake():
+    """Juga di order book yang kosong."""
+    for need in (only(0), gain(0), gain(-3)):
+        assert take([(.5, 9)], RATE, need) is None is take([], RATE, need)
+
+
+def test_the_path_ahead_does_not_depend_on_the_number_of_sellers():
+    """Dialog `kbot asli martingale` memakainya dengan saldo sebesar apa pun."""
+    for target in (.01, .5, 9, 1e6):
+        g = Martingale(Store(":memory:"), 1e12, target, RATE, 0)
+        first, back = g.view["now"]["next"]
+        assert first == [None, 2, 1.07, .93, True] and back[4]
+        assert target - .005 <= back[3] < target + 1
+        # Rugi terburuknya persis yang harus terbayar untuk mulai.
+        assert g.least() == pytest.approx(first[2] + back[2] - 2, abs=.02)
+
+
+@pytest.mark.parametrize("target,least,worst", [
+    (.5, 6.38, 9.38), (1., 8.00, 11.96), (1.5, 10.43, 15.39), (2., 12.87, 17.97)])
+def test_the_worst_round_costs_what_we_say(target, least, worst):
+    """Berbalik di harga termahal, lalu kena gocek."""
+    for price, lost in ((FLIP, least), (MOST, worst)):
+        t = Table(target=target)
+        t.see(TOP, down=.49)
+        assert t.see(round(1.01 - price, 2), 600, price)[0] == "no"
+        assert t.end("yes") == pytest.approx(100 - lost, abs=.006)
+        assert t.g.whole(price) == pytest.approx(lost, abs=.006)
+    assert t.g.view["now"]["rule"]["worst"] == worst
+
+
+def test_a_wide_book_is_not_used():
+    """Selisih harga jual UP dan DOWN lebih dari 10 sen: belum jelas."""
+    for wide, buys in ((.10, 1), (.11, 0), (.30, 0)):
+        assert bool(Table().see(.52, down=.48 + wide, p=.6)) == buys
+        t = Table()
+        t.see(.51)
+        assert bool(t.see(round(1 - FLIP + wide, 2), 600, FLIP)) == buys
+
+
+def test_a_small_loss_is_still_a_loss():
+    t = Table()
+    assert t.see(.48, p=.6) == ("yes", 2)
+    t.end("no")
+    assert -1 < t.last["pnl"] < 0 and t.g.view["now"]["win"] == 0
 
 
 def test_first_purchase_has_its_own_window():
@@ -121,33 +190,32 @@ def test_first_purchase_has_its_own_window():
         assert bool(Table().see(.51, left)) == buys
 
 
-def test_flips_back_and_forth_inside_one_round():
-    t = Table()
+@pytest.mark.parametrize("target", [.5, 1., 1.5])
+def test_flips_only_once_inside_one_round(target):
+    t = Table(target=target)
     assert t.see(.51) == ("yes", 2)
-    cost, have = 2 * unit(.51), {"yes": 2, "no": 0}
-    for side, left in (("no", 600), ("yes", 500), ("no", 400), ("yes", 290),
-                       ("no", LAST)):
-        # Belum berbalik: tidak membeli apa pun, juga di arah yang sudah punya.
-        for up in (.50, .45, .55, .52):
-            assert t.see(up, left + 1) is None
-        up = FLIP if side == "yes" else BACK
-        got = t.see(up, left)
-        n = got[1]
-        assert got[0] == side
-        cost += n * unit(FLIP)
-        have[side] += n
-        # Cukup untuk menutup semuanya, dan satu lebih sedikit tidak cukup.
-        assert have[side] - cost >= .5 - 1e-9 > (
-            have[side] - cost - 1 + unit(FLIP))
-        assert t.see(up, left) is None  # arah yang sama tidak ditambah
+    # Belum berbalik: tidak membeli apa pun, juga di arah yang sudah punya.
+    for up in (.50, .45, .55, .52, .70):
+        assert t.see(up, 650) is None
+    side, n = t.see(BACK, 600)
+    cost = 2 * unit(.51) + n * unit(FLIP)
+    # Cukup untuk menutup semuanya, dan satu lebih sedikit tidak cukup.
+    assert side == "no" and n - cost >= target - 1e-9 > n - 1 - cost + unit(FLIP)
+    # Gocek: berapa kali pun berbalik lagi, tidak dikejar.
+    for left in range(590, LAST, -20):
+        for up in (.50, FLIP, .83, MOST, .92, BACK, .16):
+            assert t.see(up, left) is None
     o = t.g.open
-    assert [d["side"] for d in o["deals"]] == ["yes", "no"] * 3
-    assert (o["up"], o["down"]) == (round(have["yes"] - cost, 2),
-                                    round(have["no"] - cost, 2))
-    assert t.end("no") == pytest.approx(100 + have["no"] - cost)
-    assert t.last == {"ts": 900 + 200, "buys": 6, "result": "no",
-                      "pnl": round(have["no"] - cost, 2)}
-    assert t.g.view["longest"] == 6 and t.see(.51) == ("yes", 2)
+    assert [d["side"] for d in o["deals"]] == ["yes", "no"]
+    assert (o["up"], o["down"]) == (round(2 - cost, 2), round(n - cost, 2))
+    assert t.g.view["now"]["next"] == []
+    lose = Table(target=target)
+    lose.see(.51), lose.see(BACK, 600)
+    assert t.end("no") == pytest.approx(100 + n - cost)
+    assert lose.end("yes") == pytest.approx(102 - cost)
+    assert t.last == {"ts": 900 + 200, "buys": 2, "result": "no",
+                      "pnl": round(n - cost, 2)}
+    assert t.see(.51) == ("yes", 2) and t.g.view["longest"] == 2
 
 
 def test_flip_waits_for_a_real_turn_but_not_a_dear_price():
@@ -169,9 +237,11 @@ def test_flip_uses_only_sellers_that_are_not_dear():
     def plan(*asks):
         return t.g.plan(.4, Book([(BACK, 9)], list(asks)), 600)
     assert plan((FLIP, need - .1), (MOST + .01, 1e9)) is None is plan()
-    got = plan((FLIP, need - 1), (FLIP + .05, 99), (MOST + .01, 1e9))
-    assert got[1:3] == ("no", need) and got[4] == pytest.approx(
-        (need - 1) * unit(FLIP) + unit(FLIP + .05))
+    # Penjual termahalnya memberi untung lebih sedikit: perlu satu lagi.
+    got = plan((FLIP, need - 1), (MOST, 99), (MOST + .01, 1e9))
+    more = got[2] - need + 1
+    assert got[1] == "no" and more in (1, 2) and got[4] == pytest.approx(
+        (need - 1) * unit(FLIP) + more * unit(MOST))
     assert len(t.g.deals) == 1  # menimbang saja tidak membeli
 
 
@@ -216,50 +286,42 @@ def test_lock_after_a_flip_buys_only_the_difference():
 
 def test_without_enough_balance_the_round_is_left_alone():
     """Rugi terburuk satu ronde tidak pernah lebih besar dari saldonya."""
-    t = Table(start=5.0)
-    seen = [t.see(.51)]
-    for left in range(690, 100, -10):
-        seen.append(t.see(BACK if len(seen) % 2 else FLIP, left))
-        o = t.g.open
-        assert min(o["up"], o["down"]) >= -5
-        if not seen[-1]:
-            break
-    assert seen == [("yes", 2), ("no", 5), None]
-    assert not t.g.view["now"]["next"][0][4]
-    before = t.g.view["now"]["open"]
-    worst = min(before["up"], before["down"])
-    # Yang murah masih boleh dibeli untuk mengunci untungnya.
-    lose = "no" if before["down"] == worst else "yes"
-    t.end(lose)
-    assert t.last["pnl"] == worst == t.g.view["worst"]
-    assert t.g.balance == pytest.approx(5 + worst, abs=.006) and t.g.balance > 0
+    t = Table(start=7.0)
+    assert t.see(.51) == ("yes", 2)
+    assert t.see(.16, 600, MOST) is None  # rugi terburuknya $9: tidak terbayar
+    assert not t.g.deals[1:] and t.g.view["now"]["next"][0][4]
+    assert t.see(BACK, 590) == ("no", 9)  # di harga ini terbayar
+    o = t.g.open
+    assert -7 <= o["up"] < 0 < o["down"]
+    assert t.end("yes") == pytest.approx(7 + o["up"], abs=.006)
+    assert t.last["pnl"] == o["up"] == t.g.view["worst"] and t.g.balance > 0
 
 
-def test_empty_balance_starts_a_new_attempt():
-    t = Table(start=1.5)
+def test_a_round_starts_only_when_a_flip_is_affordable():
+    """Kalau tidak cukup sampai berbalik, percobaan baru dimulai."""
+    t = Table(start=7.0)
     t.see(.51)
-    assert t.end("no") == pytest.approx(1.5 - 2 * unit(.51))
+    left = 7 - 2 * unit(.51)
+    assert t.end("no") == pytest.approx(left) and 2 < left < t.g.least()
     now = t.g.view["now"]
     assert now["next"] == [[None, 2, 1.07, .93, False]] and now["empty"] == 0
-    assert t.see(.51) == ("yes", 2) and t.g.balance == 1.5
+    assert t.see(.51) == ("yes", 2) and t.g.balance == 7
     v = t.g.view
     assert v["now"]["empty"] == 1 and [n for _, n in v["runs"]] == [1, 0]
     assert v["score"]["n"] == 0 and v["now"]["n"] == 1
     t.end("yes")
-    assert t.g.balance == pytest.approx(3.5 - 2 * unit(.51))
+    assert t.g.balance == pytest.approx(9 - 2 * unit(.51))
     assert t.g.view["total"] == round(2 - 4 * unit(.51), 2)
 
 
 def test_never_spends_more_than_a_fresh_balance():
-    t = Table(start=1.0)
-    assert t.see(.51) is None  # butuh 2 kontrak: $1,05
-    assert t.see(.45, p=.6) == ("yes", 1)  # di 45 sen cukup 1: $0,47
-    assert t.end("no") == pytest.approx(1 - unit(.45))
-    assert t.see(.45, p=.6) == ("yes", 1) and t.end("no") < .1
-    assert t.see(.51) is None and len(t.g.runs) == 1
-    assert t.see(.45, p=.6) == ("yes", 1) and len(t.g.runs) == 2
-    assert t.end("yes") == pytest.approx(2 - unit(.45))
-    assert t.see(.51) == ("yes", 2)  # terbayar dari untungnya
+    t = Table(start=6.37)  # satu ronde bisa rugi $6,38
+    for up in (.51, .45, .01):
+        assert t.see(up, p=.6) is None
+    assert t.g.runs == [] and not t.g.view["now"]["next"][0][4]
+    t = Table(start=6.39)
+    assert t.see(.51) == ("yes", 2) and t.see(BACK, 600) == ("no", 9)
+    assert t.end("yes") >= 0
 
 
 def test_a_purchase_in_the_very_first_second_counts():
@@ -274,6 +336,13 @@ def by_hand(prices, cash, start, target):
     """Satu ronde, dihitung dengan cara lain. prices: [(sisa, UP, DOWN)]"""
     def cost(n, q):
         return n * (q + .07 * q * (1 - q))
+
+    def cover(paid, own, q):
+        n = 1
+        while own + n - paid - cost(n, q) < target - 1e-9:
+            n += 1
+        return n
+    full = cost(2, .52) - 2 + cost(cover(cost(2, .52), 0, .80), .80)
     own, paid, seen, last = {"yes": 0, "no": 0}, 0.0, [], None
     for left, up, down in prices:
         ask = {"yes": up, "no": down}
@@ -281,12 +350,10 @@ def by_hand(prices, cash, start, target):
             side = "yes" if up > down else "no"
             if not 300 <= left <= 840 or ask[side] > .52:
                 continue
-            n = 1
-            while n - cost(n, ask[side]) < target - 1e-9:
-                n += 1
-            if cost(n, ask[side]) > cash:
+            n = 2
+            if full > cash:
                 cash = start
-            if cost(n, ask[side]) > cash:
+            if full > cash:
                 continue
         else:
             side, q = OTHER[last], ask[OTHER[last]]
@@ -294,11 +361,9 @@ def by_hand(prices, cash, start, target):
                 continue
             n = own[last] - own[side]
             if own[last] - paid - cost(n, q) < target - 1e-6:
-                if left < LAST or not FLIP <= q <= MOST:
+                if len(seen) > 1 or left < 30 or not .80 <= q <= .85:
                     continue
-                n = 1
-                while own[side] + n - paid - cost(n, q) < target - 1e-9:
-                    n += 1
+                n = cover(paid, own[side], q)
                 if paid + cost(n, q) - own[last] > cash:
                     continue
         own[side] += n
@@ -308,7 +373,7 @@ def by_hand(prices, cash, start, target):
     return cash, seen, {s: own[s] - paid for s in own}
 
 
-@pytest.mark.parametrize("start,target", [(100., .5), (12., 1.), (4., 1.5)])
+@pytest.mark.parametrize("start,target", [(100., .5), (12., 1.), (11., 1.5)])
 def test_matches_a_separate_calculation(start, target):
     r, t = random.Random(start), Table(start, target)
     cash, most, broke, lost, runs, pnl = start, 0, 0, 0, [0], [0]
@@ -332,10 +397,10 @@ def test_matches_a_separate_calculation(start, target):
         pnl += [net[y]] if seen else []
         assert t.g.balance == pytest.approx(cash, abs=1e-6) and cash >= 0
         most, lost = max(most, len(seen)), lost + (net[y] < 0 and bool(seen))
-        if seen and net[y] > 0:
+        if len(seen) > 1 and net[y] > 0:
             assert net[y] >= target - 1e-6
     v = t.g.view
-    assert v["longest"] == most > 3 and v["now"]["empty"] == broke
+    assert v["longest"] == most >= 2 and v["now"]["empty"] == broke
     assert v["now"]["n"] - v["now"]["win"] == lost > 5
     assert (broke > 6) == (start < 100)
     assert [n for _, n in v["runs"]] == runs[-6:]
@@ -345,29 +410,17 @@ def test_matches_a_separate_calculation(start, target):
         pytest.approx(cash - start, abs=1e-3))
 
 
-def test_the_path_ahead_agrees_with_what_is_really_bought():
-    t = Table(start=30.0)
-    ahead = t.g.view["now"]["next"]
-    assert [x[0] for x in ahead] == [None] * len(ahead)
-    assert [x[4] for x in ahead] == [True] * (len(ahead) - 1) + [False]
-    assert ahead[0][1:4] == [2, 1.07, .93]
-    left, done = 700, []
-    for i, (_, n, cost, won, enough) in enumerate(ahead):
-        up = TOP if not i else BACK if i % 2 else FLIP
-        got = t.see(up, left - i)
-        assert bool(got) == enough
-        if not got:
-            break
-        done.append(got)
-        d, o = t.g.open["deals"][-1], t.g.open
-        assert (got, round(d["cost"], 2)) == (
-            (["yes", "no"][i % 2], n), pytest.approx(cost, abs=.0101))
-        assert o["down" if i % 2 else "up"] == pytest.approx(won, abs=.0101)
-        rest = t.g.view["now"]["next"]
-        assert [x[1:3] for x in rest] == [x[1:3] for x in ahead[i + 1:]]
-        assert [x[0] for x in rest] == [
-            ["yes", "no"][(i + 1 + k) % 2] for k in range(len(rest))]
-    assert len(done) == len(ahead) - 1 >= 4
+@pytest.mark.parametrize("target", [.5, 1., 1.5, 2.])
+def test_the_path_ahead_agrees_with_what_is_really_bought(target):
+    t = Table(start=30.0, target=target)
+    first, back = t.g.view["now"]["next"]
+    assert first == [None, 2, 1.07, .93, True] and back[0] is None and back[4]
+    assert t.see(TOP) == ("yes", 2)
+    (side, *rest), = t.g.view["now"]["next"]
+    assert side == "no" and rest == back[1:]
+    assert t.see(BACK, 600) == ("no", back[1])
+    assert t.g.deals[-1]["cost"] == pytest.approx(back[2], abs=.0051)
+    assert t.g.open["down"] == back[3] and t.g.view["now"]["next"] == []
 
 
 # --- di dalam mesin ---
@@ -420,30 +473,36 @@ def test_first_purchase_comes_a_minute_after_the_round_opens(game):
     assert e.waiting.count(f"{BTC}-1") == 1
 
 
-def test_flips_in_the_same_round_and_starts_small_in_the_next(game):
+def test_flips_once_and_starts_small_in_the_next_round(game):
     e = game()
     play(e, T0 + 57, 8)
     turn(e, 200, BACK)
-    turn(e, 201 + 3, BACK, 60)  # tetap di situ: tidak dibeli lagi
+    turn(e, 204, BACK, 60)  # tetap di situ: tidak dibeli lagi
     turn(e, 300, .50)
-    turn(e, 310, FLIP)
-    turn(e, 899 - LAST, BACK, 1)
-    turn(e, 901 - LAST, FLIP, 20)  # terlambat
+    turn(e, 310, FLIP, 60)  # gocek: tidak dikejar
+    turn(e, 400, BACK, 60)
     got = deals(e)
-    assert [x[:3] for x in got] == [(f"{BTC}-1", i + 1, s) for i, s in
-                                    enumerate(("yes", "no", "yes", "no"))]
+    n = got[1][3]
+    assert got == [(f"{BTC}-1", 1, "yes", 2), (f"{BTC}-1", 2, "no", n)]
     assert e.db.q("SELECT ts FROM flips ORDER BY n")[1]["ts"] == T0 + 200
-    up, down = (sum(x[3] for x in got if x[2] == s) for s in ("yes", "no"))
-    cost = 2 * unit(.51) + (up - 2 + down) * unit(FLIP)
     e.api.win = "no"
     play(e, T0 + 900, 8)
     now = e.martingale.view["now"]
-    assert now["balance"] == round(100 + down - cost, 2) >= 100.5
+    assert now["balance"] == round(
+        100 + n - 2 * unit(.51) - n * unit(FLIP), 2) >= 100.5
     assert (now["n"], now["win"], now["open"]) == (1, 1, None)
     e.api.book = EVEN
     rounds(e, 1, "no", "yes")  # yang salah tidak dibawa ke ronde berikutnya
-    assert deals(e)[4:] == [(f"{BTC}-2", 1, "yes", 2), (f"{BTC}-3", 1, "yes", 2)]
+    assert deals(e)[2:] == [(f"{BTC}-2", 1, "yes", 2), (f"{BTC}-3", 1, "yes", 2)]
     assert e.api.orders == []  # tidak pernah menjadi order
+
+
+@pytest.mark.parametrize("left,buys", [(LAST + 1, 2), (LAST - 1, 1)])
+def test_the_last_half_minute_is_too_late_to_flip(game, left, buys):
+    e = game()
+    play(e, T0 + 57, 8)
+    turn(e, 900 - left, BACK, left)
+    assert len(deals(e)) == buys
 
 
 def test_buys_at_the_price_being_asked(game):
@@ -452,14 +511,15 @@ def test_buys_at_the_price_being_asked(game):
     e.martingale.target = 5
     a = e.db.q("SELECT * FROM flips")[0]
     assert (a["side"], a["count"], a["price"], a["cost"]) == (
-        "no", 1, .45, pytest.approx(unit(.45)))
-    e.api.book = Book([(FLIP, 3), (.62, 1000)], [(.42, 1000)])
+        "no", 2, pytest.approx(.46), pytest.approx(unit(.45) + unit(.47)))
+    e.api.book = Book([(FLIP, 3), (.83, 1000)], [(BACK, 1000)])
     play(e, T0 + 100, 2)
     b = e.db.q("SELECT * FROM flips ORDER BY n")[1]
     n = b["count"]
-    assert b["cost"] == pytest.approx(3 * unit(FLIP) + (n - 3) * unit(.62))
-    assert b["price"] == pytest.approx((3 * FLIP + (n - 3) * .62) / n)
-    assert n - b["cost"] - unit(.45) >= 5
+    assert b["cost"] == pytest.approx(3 * unit(FLIP) + (n - 3) * unit(.83))
+    assert b["price"] == pytest.approx((3 * FLIP + (n - 3) * .83) / n)
+    assert n - b["cost"] - a["cost"] >= 5 > n - 1 - (
+        b["cost"] - unit(.83)) - a["cost"]
 
 
 def test_waits_inside_the_round_until_the_price_is_low(game):
@@ -544,17 +604,18 @@ def test_restart_continues_the_same_round(game):
     e = game()
     rounds(e, 0, "no", "yes")
     play(e, T0 + 1857, 8)
-    e.api.book = Book([(BACK, 1000)], [(FLIP, 1000)])
-    play(e, T0 + 1900, 3)
+    before = json.loads(json.dumps(e.martingale.view))
+    e = game()
+    play(e, T0 + 1880, 10)
+    assert e.martingale.view == before and len(deals(e)) == 3
+    turn(e, 1900, BACK)  # berbalik sesudah dinyalakan ulang
     before = json.loads(json.dumps(e.martingale.view))
     e = game(Book([(BACK, 1000)], [(FLIP, 1000)]))
     play(e, T0 + 1910, 30)
-    assert e.martingale.view == before
-    assert len(deals(e)) == 4 and e.waiting.count(f"{BTC}-3") == 1
-    e.api.book = Book([(FLIP, 1000)], [(BACK, 1000)])
-    play(e, T0 + 1950, 3)  # berbalik lagi sesudah dinyalakan ulang
-    assert [x[1:3] for x in deals(e)[2:]] == [(1, "yes"), (2, "no"), (3, "yes")]
-    e.api.win = "yes"
+    turn(e, 1950, FLIP, 30)  # dan yang kedua kali tidak dikejar
+    assert e.martingale.view == before and e.waiting.count(f"{BTC}-3") == 1
+    assert [x[1:3] for x in deals(e)[2:]] == [(1, "yes"), (2, "no")]
+    e.api.win = "no"
     play(e, T0 + 2700, 8)
     assert e.martingale.view["now"]["win"] == 2 and not e.martingale.open
 
@@ -615,7 +676,7 @@ def test_new_settings_start_over_even_inside_a_round(game, caplog):
     assert [x[1] for x in deals(e)] == [1, 1, 2]
     e = game(martingale=2.0)
     play(e, T0 + 1010, 5)
-    assert e.martingale.open["deals"][0]["count"] == 5
+    assert e.martingale.open["deals"][0]["count"] == 2
     assert len(e.martingale.open["deals"]) == 1  # yang lama tidak ikut
     now = e.martingale.view["now"]
     assert (now["n"], now["balance"], now["target"]) == (0, 100, 2)
@@ -630,6 +691,36 @@ def test_new_settings_start_over_even_inside_a_round(game, caplog):
     e = game(martingale=2.0, paper_balance=50)
     play(e, T0 + 2770, 3)
     assert e.martingale.view["now"]["balance"] == 50
+
+
+def test_a_new_rule_starts_over_too(game, monkeypatch):
+    """Hasil cara membeli yang lama tidak dicampur dengan yang sekarang."""
+    e = game()
+    play(e, T0 + 1, 2)
+    t, since = f"{BTC}-0", e.db.get("martingale")["since"]
+    e.db.q("INSERT INTO markets(ticker,close_ts,result) VALUES(?,?,'yes')", t,
+           T0 + 1)
+    # Ronde versi lama: enam kali membeli, rugi besar. Catatannya belum menyebut
+    # aturan mana yang dipakai.
+    for i in range(6):
+        e.db.q("INSERT INTO flips VALUES(?,?,?,1,'no',20,.6,12)", t, i + 1,
+               since + i / 10)
+    e.db.put("martingale", {"start": 100.0, "target": .5, "since": since})
+    e = game()
+    play(e, T0 + 30, 2)
+    now = e.martingale.view["now"]
+    assert (now["n"], now["balance"], e.martingale.view["worst"]) == (0, 100, 0)
+    assert len(deals(e)) == 6  # catatannya sendiri tidak dihapus
+    rounds(e, 0, "yes")
+    play(e, T0 + 910, 5)
+    kept = e.martingale.view
+    assert kept["now"]["n"] == 1 and kept["now"]["win"] == 1
+    for more, n in ((0, 1), (1, 0)):  # aturan sama: lanjut seperti biasa
+        monkeypatch.setattr(mg, "RULES", mg.RULES + more)
+        e = game()
+        play(e, T0 + 920 + more, 1)
+        assert e.martingale.view["now"]["n"] == n
+        assert (e.martingale.view == kept) == (not more)
 
 
 @pytest.mark.parametrize("kw", [{"martingale": 0}, {"only": "ETH"},
@@ -738,12 +829,16 @@ def test_website_gets_it_and_the_terminal_a_short_version(game):
         f"{BTC}-3", T0 + 2700, False)
     assert [(d["side"], d["price"]) for d in o["deals"]] == [
         ("yes", .51), ("no", pytest.approx(FLIP))]
+    n = o["deals"][1]["count"]
+    assert n > 2 and o["have"] == {"yes": 2, "no": n}  # posisi aktif
     assert e.db.get("view")["martingale"] == v["now"]
     assert v["now"]["rule"] == {"top": TOP, "early": 840, "late": LATE,
-                                "flip": FLIP, "most": MOST, "last": LAST}
+                                "flip": FLIP, "most": MOST, "last": LAST,
+                                "least": 6.38, "worst": 9.38}
     assert "/martingale.js" in web.FILES
     text = ui.render(e.cfg, e.db, clock[0])
     assert "MARTINGALE BTC · UANG MAINAN" in text and "SALDO $99.89" in text
+    assert f"{n + 2} kontrak · modal ${o['cost']:.2f}" in text
     view = e.db.get("view")
     e.db.put("view", {**view, "ts": clock[0] - 60})
     assert "MARTINGALE" not in ui.render(e.cfg, e.db, clock[0])  # bot mati
@@ -807,25 +902,35 @@ def test_terminal_says_what_is_going_on():
                        "pertama: 2 kontrak ≤52¢ (±$1.07)",
                        "0 ronde · untung — · habis 0×"]
     t.see(.51)
-    assert lines()[1:3] == ["1× beli di ronde ini, modal $1.05",
-                            "kalau UP +$0.95 · DOWN -$1.05"]
+    assert lines()[1:] == ["POSISI 2 kontrak · modal $1.05",
+                           "UP   2 kontrak: +$0.95 kalau benar",
+                           "DOWN 0 kontrak: -$1.05 kalau benar",
+                           "0 ronde · untung — · habis 0×"]
+    # Dari bot versi lama: belum ada jumlah kontraknya.
+    old = t.g.view["now"]
+    old = {**old, "open": {k: v for k, v in old["open"].items() if k != "have"}}
+    assert len(ui.martingale(old)) == 2
     t.see(.99, down=.02)
-    assert lines()[1:] == ["2× beli, untung dikunci +$0.90",
+    assert lines()[1:] == ["POSISI 4 kontrak · modal $1.10",
+                           "UP   2 kontrak: +$0.90 kalau benar",
+                           "DOWN 2 kontrak: +$0.90 kalau benar",
                            "0 ronde · untung — · habis 0×"]
     t.end("no")
-    for _ in range(8):
+    for _ in range(3):
         t.see(.51)
         t.end("no")
-    assert lines() == ["SALDO $1.46 dari $9",
+    assert lines() == ["SALDO $6.74 dari $9",
                        "pertama: 2 kontrak ≤52¢ (±$1.07)",
-                       "9 ronde · untung 11% · habis 0×"]
+                       "4 ronde · untung 25% · habis 0×"]
     t.see(.51)
     t.end("no")
-    assert lines()[:2] == ["SALDO $0.41 dari $9",
-                           "saldo habis, mulai lagi dari awal"]
+    assert lines()[:2] == ["SALDO $5.68 dari $9",
+                           "sisa kurang: mulai lagi dari awal"]
     t.see(.51)
-    assert lines()[::3] == ["SALDO $9.00 dari $9",
-                            "10 ronde · untung 10% · habis 1×"]
+    assert lines()[::4] == ["SALDO $9.00 dari $9",
+                            "5 ronde · untung 20% · habis 1×"]
+    t = Table(start=5.0)  # terlalu kecil untuk satu ronde pun
+    assert lines()[1] == "saldo terlalu kecil: perlu $6.38"
 
 
 @pytest.mark.parametrize("cols", [44, 120])
@@ -835,12 +940,12 @@ def test_terminal_lines_fit(game, cols):
     e.publish(clock[0])
     view = e.db.get("view")
     big = {"cost": 6424.57, "up": 1234.56, "down": -4321.09, "locked": False,
-           "deals": [0] * 14}
+           "have": {"yes": 12345, "no": 54321}, "deals": [0] * 14}
     for o, rows, ahead in (
             (None, 3, [None, 12345, 6424.57, 1.5, True]),
             (None, 3, [None, 12345, 6424.57, 1.5, False]),
-            (big, 4, ["yes", 1, 1., 1., True]),
-            ({**big, "down": 1234.56, "locked": True}, 3, None)):
+            (big, 5, ["yes", 1, 1., 1., True]),
+            ({**big, "down": 1234.56, "locked": True}, 5, None)):
         e.db.put("view", {**view, "martingale": {
             "start": 10000., "target": 1., "balance": 123456.78, "empty": 88,
             "n": 35040, "win": 21000, "open": o, "next": [ahead],

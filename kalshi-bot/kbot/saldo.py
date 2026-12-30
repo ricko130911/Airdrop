@@ -29,7 +29,8 @@ def look(cfg):
     if here is not None:
         print(f"• di bursa kripto, dipakai bot: ${here:.2f}")
         print(f"• di bursa lain: ${total - here:.2f}")
-    held = Store(f"{cfg.data_dir}/kbot.db").open_risk("live")
+    db = Store(f"{cfg.data_dir}/kbot.db")
+    held = db.open_risk("live") + db.flip_risk()
     if held:
         print(f"• di luar itu, posisi berjalan: ${held:.2f}")
 

@@ -45,7 +45,7 @@ function makeCard(r) {
   ol.append(o.pU, el("span", "", "Peluang arah bot"), o.pD);
   o.duel = el("div", "duel"); o.duel.append(el("i"), el("u"));
   const legs = el("div", "legs"); o.mk = el("span", "dim"); o.md = el("span", "dim"); legs.append(o.mk, o.md);
-  odds.append(ol, o.duel, legs);
+  o.pos = el("p", "pos gold"); odds.append(ol, o.duel, legs, o.pos);
   inn.append(top, track, live, two, o.cv, ask, book, odds); box.append(inn);
   box._o = o; eye.observe(box);
   return o;
@@ -79,7 +79,7 @@ function fillCard(o, r) {
   set(o.pD, p == null ? "–" : "DOWN " + pct(1 - p, 1));
   o.duel.style.setProperty("--p", p ?? .5); o.duel.style.setProperty("--m", (r.market ?? .5) * 100 + "%");
   set(o.mk, "Pasar " + pct(r.market));
-  set(o.md, r.traded ? "Bot sudah masuk" : "Model " + pct(r.model));
+  set(o.md, r.traded ? "Bot sudah masuk" : "Model " + pct(r.model)); set(o.pos, game.brief(data.stats.martingale, r.ticker));
 }
 
 /* ---------- grafik ---------- */
@@ -140,17 +140,19 @@ function fillRow(r) {
 /* ---------- bagian lain ---------- */
 const TRIAL = {tunggu: ["Menunggu", "gold"], jeda: ["Jeda", "gold"], habis: ["Berhenti", "down"]};
 function stats(d) {
-  const s = d.stats, trial = s.trial, on = trial && ([trial.mid, trial.five].some(x => x?.state === "aktif") ? "aktif" : trial.state), live = s.mode === "live" && !trial, m = s.money[live ? "live" : "paper"];
+  const s = d.stats, trial = s.trial, on = trial && ([trial.mid, trial.five].some(x => x?.state === "aktif") ? "aktif" : trial.state), live = s.full, flip = s.martingale?.now || {}, m = s.money[live ? "live" : "paper"];
   const open = Object.values(d.smart).filter(x => x.gate).length, brain = verdict(s.tested, s.t, s.rules.gate_t), sign = v => v < 0 ? "down" : v > 0 ? "up" : "";
   const list = [live ? ["Uang asli total", usd(m.total), sign(m.total)] : ["Saldo simulasi", "$" + (s.start + m.total).toFixed(2), "sky"],
     [live ? "Uang asli hari ini" : "Laba hari ini", usd(m.today), sign(m.today)],
     ["Transaksi / menang", m.n + (m.n ? " / " + Math.round(m.win / m.n * 100) + "%" : ""), ""],
     ["Kecerdasan bot", brain[0], brain[1]], ["Pasar dipelajari", count(d.learned), ""],
-    trial ? ["Uji uang asli", ...trial.refused ? ["Ditolak", "down"] : TRIAL[on] || [usd(trial.total), sign(trial.total) || "up"]] :
-      ["Izin uang asli", open ? open + " pasar terbuka" : "Terkunci", open ? "up" : "gold"]];
+    ...trial ? [["Uji uang asli", ...trial.refused ? ["Ditolak", "down"] : TRIAL[on] || [usd(trial.total), sign(trial.total) || "up"]]] :
+      flip.real ? [] : [["Izin uang asli", open ? open + " pasar terbuka" : "Terkunci", open ? "up" : "gold"]],
+    ...flip.real ? [["Martingale uang asli", usd(flip.balance - flip.start), sign(flip.balance - flip.start) || "up"]] : []];
   if ("wallet" in d) list.unshift(["Saldo asli", d.wallet && d.ts - d.wallet.at < 120 ? usd(d.wallet.total).slice(1) : "–", "gold"]);
   const box = $("stats");
   while (box.children.length < list.length) { const e = el("div"); e.append(el("span"), el("b")); box.append(e); }
+  while (box.children.length > list.length) box.lastChild.remove();
   list.forEach(([a, b, c], i) => { const e = box.children[i]; set(e.children[0], a); set(e.children[1], b); e.children[1].className = c; });
 }
 function trades(d) {

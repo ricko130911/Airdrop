@@ -16,19 +16,17 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
-import requests
-
-from . import martingale, strategy as st, web
+from . import martingale, strategy as st, telegram, web
 from .feed import Asset, Binance, index_name
-from .kalshi import Kalshi, KalshiError, fee, is_five, price_for
+from .kalshi import NET, Kalshi, KalshiError, fee, is_five, price_for
 from .learner import NORMAL, Learner, Score, features
+from .martingale_asli import Real
 from .model import (AVG, clamp, eff_seconds, fair_prob, logloss, logit,
                     norm_cdf, outlook, sigmoid)
 from .store import Store
 from .stream import Stream
 
 log = logging.getLogger("bot")
-NET = (requests.RequestException, KalshiError, KeyError, ValueError, IndexError)
 RULE = 2  # cara memilih saat membeli; naikkan kalau berubah (lihat open_account)
 STUCK = 300  # detik tanpa satu putaran pun = bagian bot itu macet
 LIMA = "lima"  # kelompok pasar 5 menit: otak, syarat, modal, bukti sendiri
@@ -88,6 +86,7 @@ class Engine:
         self.results = {}       # ticker -> Market yang sudah selesai
         self.waiting = []       # ticker yang ditunggu hasilnya
         self.martingale = None  # simulasi martingale; False = tidak dipakai
+        self.real = None        # martingale dengan uang asli
         self.live_at = {}       # ticker -> kapan TWAP terakhir diambil
         self.scan_at = {}       # seri -> kapan pasar dicari lagi
         self.more = set()       # seri yang dibuka Kalshi sesudah bot menyala
@@ -226,8 +225,7 @@ class Engine:
                      for r in self.db.q("SELECT close_ts FROM markets "
                                         "WHERE ticker=?", t)}
         self.waiting = self.db.pending(time.time() + 900)
-        if self.cfg.martingale <= 0 or martingale.SERIES not in self.series:
-            self.martingale = False
+        self.open_martingale()
         for r in self.db.q("SELECT * FROM trades WHERE pnl IS NULL AND "
                            "status IN ('sent','unsure')"):
             self.reconcile(r["id"], r["ticker"], r["side"])
@@ -235,6 +233,23 @@ class Engine:
                  "%d pasar dipelajari", self.cfg.mode, len(self.series),
                  sum(a.fast for a in self.feeds.values()),
                  sum(x.n for x in self.brains.values()))
+
+    def open_martingale(self):
+        """Uang mainan atau uang asli, menurut pengaturannya.
+
+        Order asli yang nasibnya belum jelas tetap dibereskan, juga sesudah
+        uang aslinya dimatikan.
+        """
+        c, btc = self.cfg, self.series.get(martingale.SERIES)
+        if not btc or c.martingale <= 0:
+            self.martingale = False
+        if btc and (c.flips or self.db.one(
+                "SELECT 1 FROM flips_asli WHERE status IN ('kirim','jawab')")):
+            self.real = Real(self.db, self.api, c, btc["rate"], time.time())
+        # Hasil ronde uang asli ditunggu berapa lama pun.
+        self.waiting += [r[0] for r in self.db.q(
+            "SELECT DISTINCT ticker FROM flips_asli JOIN markets USING(ticker) "
+            "WHERE result IS NULL") if r[0] not in self.waiting]
 
     def open_account(self):
         """Saldo simulasi mulai baru kalau PAPER_BALANCE diganti.
@@ -344,7 +359,8 @@ class Engine:
         """
         if self.cfg.mode == "live":
             for i in {m.exchange_index for m in self.open_markets(time.time())
-                      if any(self.permit(m, g)[0] for g in self.lanes(m))}:
+                      if any(self.permit(m, g)[0] for g in self.lanes(m))
+                      or self.cfg.flips and m.series == martingale.SERIES}:
                 self.cash[i] = self.api.balance(i)
 
     def do_wallet(self):
@@ -505,12 +521,14 @@ class Engine:
                 self.evaluate(m, at or time.time())
             except NET as e:
                 log.warning("%s: %s", m.ticker, e)
-        if self.martingale is not False:
+        if self.martingale is not False or self.real:
             try:
                 self.gamble(at or time.time(), done)
-            except Exception:  # uang mainan tak boleh menghentikan yang asli
-                log.exception("Simulasi martingale berhenti")
+            except Exception:  # tak boleh menghentikan pembelian yang lain
+                log.exception("Martingale berhenti")
                 self.martingale = False
+                if self.real:
+                    self.real.fail()
         if self.changed and now - self.brain_at > 5:
             for g in self.changed:
                 self.db.put(f"brain:{g}", self.brains[g].state())
@@ -617,12 +635,18 @@ class Engine:
         return g == LIMA or bool(self.stake) and g != TENGAH
 
     def gamble(self, now, done):
-        """Simulasi martingale di BTC 15 menit, dengan uang mainan.
+        """Martingale di BTC 15 menit. done: pasar yang hasilnya baru keluar.
 
-        Dijalankan sesudah semua pasar ditimbang dan tanpa jaringan, jadi tidak
-        pernah menunda pembelian lain. done: pasar yang hasilnya baru keluar.
+        Dijalankan sesudah semua pasar ditimbang, jadi yang lain didahulukan.
         """
         g, btc = self.martingale, martingale.SERIES
+        m = next((m for m in self.open_markets(now) if m.series == btc), None)
+        if self.real:
+            self.wager(m, now, done)
+            if self.real.on:
+                return  # uang mainannya menunggu
+        if g is False:
+            return
         if not g:
             g = self.martingale = martingale.Martingale(
                 self.db, self.cfg.paper_balance, self.cfg.martingale,
@@ -632,7 +656,6 @@ class Engine:
                 self.waiting.append(g.open["ticker"])
         elif g.open and g.open["ticker"] in done:
             g.finish()
-        m = next((m for m in self.open_markets(now) if m.series == btc), None)
         if g.open and (not m or m.ticker != g.open["ticker"]):
             return g.cancel(now)  # ronde sebelumnya belum ada hasilnya
         if not m:
@@ -645,6 +668,33 @@ class Engine:
         if deal:
             self.track(m)
             g.buy(m, now, deal)
+
+    def wager(self, m, now, done):
+        """Martingale dengan uang asli: batas rugi hari ini dan saldonya di sini,
+        aturan membelinya di martingale_asli.py."""
+        g = self.real
+        if g.broken or not g.follow(now, done) or not m or m.ticker in g.skip:
+            return
+        if g.deals and g.deals[0]["ticker"] != m.ticker:
+            return  # ronde sebelumnya belum ada hasilnya
+        (at, book), cash = self.book(m.ticker), self.cash.get(m.exchange_index)
+        if now - at > 1 or cash is None:
+            return
+        deal = g.next_order(self.rows.get(m.ticker, {}).get("bot"), book,
+                            m.close_ts - now, m.snap)
+        if not deal:
+            return
+        # Ronde baru hanya dimulai kalau terbayar sampai berbalik. Order yang
+        # mengurangi risiko boleh walau batas hari ini sudah tercapai.
+        risk, pay = ((g.extra(deal), g.cash(deal)) if g.deals
+                     else (g.least(), g.least()))
+        if risk and risk > self.day_left("live", now):
+            return g.block("hari", now)
+        if pay > cash:
+            return g.block("saldo", now)
+        self.track(m)
+        self.cash[m.exchange_index] = cash - max(0.0, g.cash(deal))
+        g.buy(m, now, deal)
 
     def closed(self, m, g):
         """Mode yakin: satu pasar per ronde. -> alasan tidak boleh
@@ -708,12 +758,22 @@ class Engine:
         return (self.cfg.paper_balance + self.db.total("paper", since)
                 - self.db.open_risk("paper", since))
 
-    def room(self, mode, now):
-        """Sisa batas rugi hari ini, posisi terbuka dihitung rugi penuh."""
+    def day_left(self, mode, now):
+        """Sisa batas rugi hari ini, posisi terbuka dihitung rugi penuh.
+
+        Batas ini untuk semua uang asli bersama, termasuk martingale.
+        """
         since = self.sim["since"] if mode == "paper" else 0
         today = max(since, day_start(now, self.cfg.tz))
         left = (self.cfg.daily_loss_usd + self.db.total(mode, today)
                 - self.db.open_risk(mode, since))
+        if mode == "live":
+            left += self.db.flipped(today) - self.db.flip_risk()
+        return left
+
+    def room(self, mode, now):
+        """Yang masih boleh hilang di pembelian berikutnya."""
+        left = self.day_left(mode, now)
         if mode == "live" and self.cfg.trial_usd > 0:
             left = min(left, self.trial_left())
         return left
@@ -743,9 +803,9 @@ class Engine:
         c = self.cfg
         on = {LIMA: c.trial_five, TENGAH: c.trial_mid}.get(g, c.trial_main)
         if c.trial_usd <= 0:
-            if g != TENGAH:
+            if g != TENGAH and not c.martingale_usd:
                 return self.gates[m.series]
-            on = 0  # hanya lewat `kbot asli tengah`, dengan batas rugi
+            on = 0  # hanya lewat perintah `kbot asli`, dengan batas rugi
         if g == "lain":
             return False, "uji uang asli hanya untuk kripto"
         if not on:
@@ -1121,7 +1181,7 @@ class Engine:
 
     def summary(self, now):
         """Angka hasil & kecerdasan untuk website."""
-        q = self.db.q
+        q, game = self.db.q, self.real if self.cfg.flips else self.martingale
         money = {}
         for mode, since in (("live", 0), ("paper", self.sim["since"])):
             n, win = self.db.tally(mode, since)
@@ -1136,9 +1196,9 @@ class Engine:
             return {k: getattr(c, k) for k in (
                 "min_edge", "max_spread", "min_price", "max_price", "min_left",
                 "max_left", "min_sure", "gate_trades", "gate_t")}
-        return {"at": now, "mode": c.mode, "money": money,
+        return {"at": now, "full": c.full, "money": money,
                 "trial": self.trial(),
-                "martingale": self.martingale.view if self.martingale else None,
+                "martingale": game.view if game else None,
                 "start": c.paper_balance, "brain": self.brain_at,
                 "rules": rules(c), "quick": rules(self.quick),
                 "middle": {**rules(self.mid), **self.middle()},
@@ -1208,6 +1268,8 @@ class Engine:
                      ("dompet", self.do_wallet, 30.0, 2.5)):
             threading.Thread(target=self._loop, args=part, name=part[0],
                              daemon=True).start()
+        # Di luar `beats`: Telegram yang macet bukan alasan menyalakan ulang bot.
+        telegram.start(self.cfg, self.db, self.stop)
         self.link()
         if "kripto" in self.brains:
             self.beats["tebakan kripto"] = time.monotonic()

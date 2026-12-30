@@ -1,4 +1,5 @@
-"""python -m kbot [run|status|pantau|saldo|cek|kunci|asli|simulasi|web|latih]"""
+"""python -m kbot [run|status|pantau|saldo|cek|kunci|asli|simulasi|telegram|web|
+latih]"""
 import json
 import logging
 import sys
@@ -23,23 +24,42 @@ HELP = """Perintah:
   python -m kbot asli yakin      satu pasar per ronde, di akhir ronde
   python -m kbot asli tengah     unggulan di tengah ronde, 95-99 sen
   python -m kbot asli 5          uang asli di pasar 5 menit
+  python -m kbot asli martingale ikut berbalik di BTC 15 menit
   python -m kbot simulasi berhenti memakai uang asli
   python -m kbot simulasi tengah berhenti hanya di mode tengah
   python -m kbot simulasi 5      berhenti hanya di pasar 5 menit
+  python -m kbot simulasi martingale  berhenti hanya di martingale
+  python -m kbot telegram kabar uang asli ke bot Telegram Anda
+  python -m kbot telegram mati   berhenti mengirim kabar
   python -m kbot web      alamat website
   python -m kbot latih    uji otak bot di riwayat terbaru"""
 
-WORDS = {"asli": ("langsung", "yakin", "tengah", "5"),
-         "simulasi": ("tengah", "5"), "saldo": ("web", "tutup")}
+WORDS = {"asli": ("langsung", "yakin", "tengah", "5", "martingale"),
+         "simulasi": ("tengah", "5", "martingale"), "saldo": ("web", "tutup"),
+         "telegram": ("mati",)}
+
+
+class Masked(logging.Formatter):
+    """Token Telegram tidak pernah masuk ke log, juga lewat isi kesalahan."""
+
+    def __init__(self, fmt, secret):
+        super().__init__(fmt)
+        self.secret = secret
+
+    def format(self, record):
+        text = super().format(record)
+        return text.replace(self.secret, "***") if self.secret else text
 
 
 def setup_log(cfg):
     Path(cfg.data_dir).mkdir(parents=True, exist_ok=True)
-    fmt = "%(asctime)s %(levelname)s %(message)s"
-    logging.basicConfig(level=logging.INFO, format=fmt, handlers=[
-        logging.StreamHandler(),
-        RotatingFileHandler(f"{cfg.data_dir}/bot.log", maxBytes=2_000_000,
-                            backupCount=3)])
+    where = [logging.StreamHandler(),
+             RotatingFileHandler(f"{cfg.data_dir}/bot.log", maxBytes=2_000_000,
+                                 backupCount=3)]
+    for x in where:
+        x.setFormatter(Masked("%(asctime)s %(levelname)s %(message)s",
+                              cfg.telegram_token))
+    logging.basicConfig(level=logging.INFO, handlers=where)
 
 
 def speed(fn, n=5):
@@ -68,6 +88,9 @@ def check(cfg):
         if near > 150:
             print("! VPS ini jauh dari server Kalshi. Bot butuh cepat; VPS di "
                   "Amerika Serikat lebih baik.")
+    if cfg.telegram_token and cfg.telegram_chat:
+        from .telegram import probe as ping
+        print(ping(cfg))
     if not api.key:
         print(f"• {api.key_error}. Bot tetap jalan (simulasi)."
               "\n  Pasang agar lebih cepat: kbot kunci")
@@ -96,7 +119,7 @@ def load_seeds():
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
     if cmd not in ("run", "status", "pantau", "saldo", "cek", "kunci",
-                   "asli", "simulasi", "latih", "web"):
+                   "asli", "simulasi", "telegram", "latih", "web"):
         print(HELP)
         return
     cfg = config.load()
@@ -114,17 +137,18 @@ def main():
             more = ["5"]
         if more and (len(more) > 1 or more[0] not in WORDS[cmd]):
             raise SystemExit(f"✗ kbot {cmd} tidak mengenal: {' '.join(more)}")
-        from . import asli, saldo
-        if more == ["5"]:
-            (asli.five if cmd == "asli" else asli.stop_five)(cfg)
-        elif more == ["tengah"]:
-            (asli.middle if cmd == "asli" else asli.stop_middle)(cfg)
+        from . import asli, saldo, telegram
+        own = {"5": (asli.five, asli.stop_five),
+               "tengah": (asli.middle, asli.stop_middle),
+               "martingale": (asli.flips, asli.stop_flips)}
+        if more and more[0] in own:
+            own[more[0]][cmd == "simulasi"](cfg)
         elif cmd == "asli":
             asli.main(cfg, now=more == ["langsung"], sure=more == ["yakin"])
         elif cmd == "simulasi":
             asli.stop(cfg)
         else:
-            saldo.main(cfg, *more)
+            {"saldo": saldo, "telegram": telegram}[cmd].main(cfg, *more)
     elif cmd == "web":
         import subprocess
         if not cfg.web_port:

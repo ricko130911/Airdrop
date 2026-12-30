@@ -272,6 +272,7 @@ def test_order_is_found_by_its_own_id(monkeypatch):
         return {"order_id": oid, "count_fp": n, "fee_cost": cost,
                 "yes_price_dollars": f"{1 - no:.4f}",
                 "no_price_dollars": f"{no:.4f}"}
+    status = {}
     fills = [part("A", "50.00", .9, "0.3150"), part("B", "0.60", .25, "0.0079"),
              part("B", "0.40", .30, "0.0059")]
 
@@ -283,7 +284,8 @@ def test_order_is_found_by_its_own_id(monkeypatch):
         assert path == "/portfolio/orders" and params["ticker"] == "T"
         return {"orders": [
             {"order_id": "A", "client_order_id": "", "fill_count_fp": "50.00"},
-            {"order_id": "B", "client_order_id": "x", "fill_count_fp": "1.00"},
+            {"order_id": "B", "client_order_id": "x", "fill_count_fp": "1.00",
+             **status},
             {"order_id": "C", "client_order_id": "z", "fill_count_fp": "0.00"}]}
     k = Kalshi()
     monkeypatch.setattr(k, "_call", call)
@@ -291,6 +293,12 @@ def test_order_is_found_by_its_own_id(monkeypatch):
     assert k.outcome("T", "yes", "x") == pytest.approx((1, .73, .0138))
     assert k.outcome("T", "no", "z") == (0, 0, 0)
     assert k.outcome("T", "no", "y") is None
+    # Order bot tidak pernah menunggu: statusnya masih yang lama.
+    status["status"] = "resting"
+    with pytest.raises(KalshiError, match="belum final"):
+        k.outcome("T", "no", "x")
+    status["status"] = "executed"
+    assert k.outcome("T", "no", "x") == pytest.approx((1, .27, .0138))
     fills.pop()  # catatannya menyusul: jangan pakai angka setengah jadi
     with pytest.raises(KalshiError, match="belum lengkap"):
         k.outcome("T", "no", "x")

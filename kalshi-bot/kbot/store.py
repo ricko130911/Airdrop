@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS lanes(ticker TEXT PRIMARY KEY, lane TEXT);
 CREATE TABLE IF NOT EXISTS flips(
   ticker TEXT, n INT, ts REAL, run INT, side TEXT, count INT, price REAL,
   cost REAL, PRIMARY KEY(ticker, n));
+CREATE TABLE IF NOT EXISTS flips_asli(
+  id TEXT PRIMARY KEY, ticker TEXT, ts REAL, side TEXT, want INT, top REAL,
+  count REAL, price REAL, cost REAL, status TEXT);
+CREATE TABLE IF NOT EXISTS told(id TEXT PRIMARY KEY, ts REAL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 """
 
@@ -90,6 +94,24 @@ class Store:
     def open_risk(self, mode, since=0):
         return self.one("SELECT COALESCE(SUM(count*price+fees),0) FROM trades "
                         "WHERE mode=? AND pnl IS NULL AND ts>=?", mode, since)
+
+    def flipped(self, since=0):
+        """Laba martingale uang asli yang sudah pasti."""
+        return self.one("SELECT COALESCE(SUM((side=result)*count-cost),0) "
+                        "FROM flips_asli JOIN markets USING(ticker) "
+                        "WHERE result IS NOT NULL AND ts>=?", since)
+
+    def flip_risk(self):
+        """Rugi terburuk ronde martingale uang asli yang belum selesai.
+
+        Sepasang UP dan DOWN bernilai $1 ke arah mana pun. Order yang nasibnya
+        belum jelas: modalnya dihitung, kontraknya belum.
+        """
+        return self.one(
+            "SELECT COALESCE(SUM(MAX(0,cost-MIN(up,down))),0) FROM ("
+            "SELECT SUM(cost) AS cost, SUM(count*(side='yes')) AS up, "
+            "SUM(count*(side='no')) AS down FROM flips_asli "
+            "JOIN markets USING(ticker) WHERE result IS NULL GROUP BY ticker)")
 
     def tally(self, mode, since=0, lane=None):
         """(transaksi selesai, menang); lane: hanya jalur itu."""

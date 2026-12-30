@@ -109,6 +109,12 @@ footer{margin-top:18px;font-size:13px;color:var(--dim)}
 .split,.split>div{display:grid;gap:16px;align-content:start;grid-template-columns:minmax(0,1fr)}
 .split .panel{margin:0}
 #betT{margin-top:10px;font-size:16px}
+#heldT{margin-top:10px;font-size:17px}
+#held{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}#held:empty,#heldN:empty{display:none}
+#held div{padding:8px 10px;border-radius:12px;border:1px solid var(--a);background:color-mix(in srgb,var(--a) 11%,transparent)}
+#held p{color:var(--a)}#held p b{font-size:26px;line-height:1.2}
+#held small{display:block;font-size:14px;color:var(--dim)}#held small b{color:var(--ink)}
+.card .pos{margin-top:8px;font-size:14px}
 #rungs{display:grid;grid-template-columns:max-content minmax(0,1fr) max-content;gap:6px 8px;align-items:center}
 .rung{--r:var(--vio);display:contents;color:var(--dim)}
 .rung b{font-size:14px;text-align:right}

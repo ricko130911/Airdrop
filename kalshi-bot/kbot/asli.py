@@ -1,9 +1,11 @@
-"""kbot asli [langsung|yakin|tengah|5]: uji uang asli kecil dengan batas rugi.
+"""kbot asli [langsung|yakin|tengah|5|martingale]: uang asli dengan batas rugi.
 
 langsung: tanpa menunggu simulasi. yakin: satu pasar per ronde, di akhir ronde,
 hanya arah yang hampir pasti, modal lebih besar. tengah: yang dijagokan pasar di
-tengah ronde. 5: pasar 5 menit, dengan cara mode yakin. Dua yang terakhir punya
-modal sendiri. kbot simulasi: kembali.
+tengah ronde. 5: pasar 5 menit, dengan cara mode yakin. Keduanya punya modal
+sendiri. martingale: BTC 15 menit, berbalik arah paling banyak sekali per ronde,
+dengan batas rugi sendiri.
+kbot simulasi: kembali.
 
 Uji ini hanya menyala lewat perintah ini, setelah pengguna mengetik SETUJU.
 """
@@ -17,6 +19,8 @@ import requests
 from . import config, strategy as st
 from .kalshi import Kalshi, KalshiError, fee
 from .kunci import can_buy, explain, insist, restart, settings
+from .martingale import FIRST, FLIP, MOST, TOP, Martingale
+from .martingale_asli import Real
 from .store import Store
 
 FUND = "kalshi.com/account/exchange-indexes"
@@ -86,6 +90,27 @@ total +$110, untung di 8 dari 11 bulan dan
 Modal $10 berarti 5 kalinya, untung dan
 ruginya. Belum terbukti dengan uang asli,
 jadi mulai dari $2.
+"""
+FLIPS = f"""UANG ASLI: MARTINGALE BTC 15 MENIT
+• pembelian pertama {FIRST} kontrak, kalau
+  harganya {100 * TOP:.0f} sen atau kurang
+• arahnya berbalik, sisi lain {100 * FLIP:.0f}-{100 * MOST:.0f} sen:
+  sisi itu dibeli lebih banyak, supaya
+  ronde itu tetap untung
+• hanya sekali per ronde. Kalau sesudah
+  itu berbalik lagi (gocek), ruginya
+  diterima, tidak dikejar
+• batas ruginya sendiri, tidak dicampur
+  dengan mode yang lain
+Di 1.407 ronde BTC asli (Agustus sampai
+November 2026) hasil akhirnya RUGI. Dengan
+untung minimal $1, dari 100 ronde:
+86 untung, jumlahnya +$86; 14 rugi,
+jumlahnya -$106.
+Kalau dibiarkan terus dengan batas rugi
+$20, 73 dari 100 percobaan berhenti karena
+rugi dalam sehari. Pakai hanya uang yang
+siap hilang.
 """
 LEVELS = """
 Seberapa sering membeli?
@@ -282,6 +307,9 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
             if getattr(cfg, x.key) > 0:
                 print(f"! {x.name.capitalize()} ikut memakai batas itu,\n"
                       f"  ${getattr(cfg, x.key):g} per pembelian.\n")
+    if cfg.flips:
+        print("! Martingale tetap memakai uang asli,\n"
+              "  dengan batas ruginya sendiri.\n")
     api, cash = enter(cfg)
     done = practice(cfg)
     n = len(done)
@@ -421,7 +449,8 @@ def side(cfg, env, way):
           + (", mulai sekarang.\n" if state == "aktif" else
              f".\n  Sekarang {why}\n  di simulasi, lalu mulai sendiri.\n")
           + ("  Pasar 15 menit " if way is PASAR5 else "  Yang lain ")
-          + ("tetap seperti biasa.\n" if also else "hanya simulasi.\n")
+          + ("tetap seperti biasa.\n" if also else "hanya simulasi"
+             + (",\n  kecuali martingale.\n" if cfg.flips else ".\n"))
           + ("  Menyalakannya lagi: kbot asli yakin\n"
              if cfg.trial_bet and on and not also else "")
           + "\nLihat hasilnya: kbot status\n"
@@ -437,11 +466,90 @@ def middle(cfg, env=config.BASE / ".env"):
     side(cfg, env, TENGAH)
 
 
+def flip_round(goal, price):
+    """Satu ronde yang berbalik di harga ini: (kontrak balikannya, rugi terburuk)."""
+    game = Martingale(Store(":memory:"), 1e12, goal, 0.07, 0)
+    game.back = price
+    return game.path()[1][1], game.least()
+
+
+def flips(cfg, env=config.BASE / ".env"):
+    """Martingale memakai uang asli, dengan batas rugi sendiri."""
+    print(FLIPS, flush=True)
+    only = {x.strip().upper() for x in cfg.only.split(",") if x.strip()}
+    if only and "BTC" not in only:
+        raise SystemExit("✗ BTC tidak diikuti bot (ONLY di .env).\n"
+                         "Tidak ada yang diubah.")
+    goal = cfg.martingale if cfg.martingale > 0 else config.Config.martingale
+    if cfg.full:
+        print("! Uang asli penuh (MODE=live) berhenti\n"
+              "  selama martingale menyala.\n")
+    api, cash = enter(cfg)
+    if cfg.flips:
+        won = Store(f"{cfg.data_dir}/kbot.db").flipped(cfg.martingale_from)
+        print(f"! Sudah menyala, hasilnya {'-' if won < 0 else '+'}"
+              f"${abs(won):.2f}.\n"
+              "  Kalau dimulai lagi, dihitung dari nol.")
+    # Paling sedikit cukup untuk satu ronde yang rugi, dan paling banyak sebesar
+    # batas rugi harian.
+    top = math.floor(min(cash, cfg.daily_loss_usd))
+    (few, _), (many, worst) = flip_round(goal, Real.back), flip_round(goal, MOST)
+    low = max(5, math.ceil(worst + 0.01))
+    if top < low:
+        raise SystemExit(f"✗ Butuh batas rugi ${low} atau lebih, tapi yang\n"
+                         f"  bisa dipakai hanya ${top}.\n"
+                         "Tidak ada yang diubah.")
+    try:
+        print(f"\nUntung minimal per ronde: ${goal:g}\n"
+              f"Kalau berbalik: {few}-{many} kontrak\n"
+              f"Rugi terburuk satu ronde: ${worst:.2f}\n"
+              f"Rugi maksimum ${cfg.daily_loss_usd:g} sehari tetap dihitung\n"
+              "bersama uang asli di mode lain.")
+        usd = ask("Batas rugi total", low, top, max(low, min(20, top)))
+        print("\nBerhenti sendiri sesudah untung berapa?\n"
+              "0 = jalan terus sampai sisa batas ruginya\n"
+              "tidak cukup untuk satu ronde.\n"
+              "Di data lama paling banyak 4 dari 10\n"
+              "percobaan sampai di untung setengah\n"
+              "batas ruginya; sisanya rugi dulu.", flush=True)
+        most = ask("Untung", 0, 10 * usd, round(usd / 2))
+    except (KeyboardInterrupt, EOFError):
+        print()
+        raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
+    agree(api, f"Rugi paling banyak ${usd:.2f}, lalu berhenti"
+          + (f".\nBerhenti juga sesudah untung ${most:.2f}" if most else ""))
+    settings(env, MODE="live", MARTINGALE=f"{goal:g}",
+             MARTINGALE_USD=f"{usd:g}", MARTINGALE_FROM=int(time.time()),
+             MARTINGALE_STOP=f"{most:g}")
+    restart()
+    print("✓ Martingale memakai uang asli sekarang,\n"
+          f"  batas rugi ${usd:.2f}.\n"
+          "  Yang lain tetap seperti sebelumnya.\n\n"
+          "Lihat hasilnya: kbot status\n"
+          "Berhenti di sini saja:\n"
+          "  kbot simulasi martingale\n"
+          "Berhenti semuanya: kbot simulasi")
+
+
+def stop_flips(cfg, env=config.BASE / ".env"):
+    """Hanya martingale yang kembali ke uang mainan."""
+    if cfg.martingale_usd > 0 and cfg.trial_usd <= 0:
+        return stop(cfg, env)  # tidak ada lagi yang memakai uang asli
+    settings(env, MARTINGALE_USD=0)
+    restart()
+    print("✓ Martingale kembali ke uang mainan.\n"
+          "  Yang sudah terbeli selesai sendiri saat\n"
+          "  pasarnya tutup.")
+
+
 def stop_side(cfg, env, way, other):
     """Hanya jalur ini yang kembali ke simulasi."""
+    rest = {}
     if not (cfg.trial_main or getattr(cfg, other.key)):
-        return stop(cfg, env)  # tidak ada lagi yang memakai uang asli
-    settings(env, **{way.key.upper(): 0})
+        if not cfg.flips:
+            return stop(cfg, env)  # tidak ada lagi yang memakai uang asli
+        rest = {"TRIAL_USD": 0, "TRIAL_MAIN": 1}  # tinggal martingale
+    settings(env, **{way.key.upper(): 0}, **rest)
     restart()
     print(f"✓ {way.name.capitalize()} kembali ke simulasi.\n"
           "  Yang sudah terbeli selesai sendiri saat\n"
@@ -459,7 +567,7 @@ def stop_middle(cfg, env=config.BASE / ".env"):
 def stop(cfg, env=config.BASE / ".env"):
     settings(env, MODE="paper", TRIAL_USD=0, TRIAL_NOW=0, TRIAL_BET=0,
              TRIAL_SURE=0, TRIAL_GROW=0, TRIAL_FIVE=0, TRIAL_MID=0,
-             TRIAL_MAIN=1)
+             TRIAL_MAIN=1, MARTINGALE_USD=0)
     restart()
     print("✓ Kembali ke simulasi. Bot tidak membeli\n"
           "  lagi. Yang sudah terbeli selesai sendiri\n"

@@ -279,7 +279,7 @@ function drawScore() {
     axis: (v, d) => signed(v, d < 1 ? 1 : 0), tip: p => [signed(p[1]), `setelah ${count(p[0])} pasar`]});
 }
 /* Grafik saldo: garisnya mulai dari saldo awal. */
-export const cash = (id, s, start, c) => chart(id, {own: track(s, start), base: start, baseT: "saldo awal", c,
+export const cash = (id, s, start, c, baseT = "saldo awal") => chart(id, {own: track(s, start), base: start, baseT, c,
   axis: (v, d) => "$" + v.toFixed(d < 1 ? d < .1 ? 2 : 1 : 0), tip: p => ["$" + p[1].toFixed(2), `setelah ${count(p[0])} transaksi`]});
 const drawPurse = () => { if (know) cash("purse", know.purse, know.purse.start, SKY); };
 export const touch = (id, draw) => {

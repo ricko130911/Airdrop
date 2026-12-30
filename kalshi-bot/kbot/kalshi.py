@@ -49,7 +49,9 @@ class KalshiError(Exception):
     @property
     def refused(self):
         """Pasti ditolak? 408 dan 5xx: order mungkin tetap diproses."""
-        return 400 <= self.status < 500 and self.status != 408
+        return (400 <= self.status < 500 and self.status != 408
+                and self.code not in ("order_in_progress",
+                                      "order_already_exists"))
 
     @property
     def reason(self):
@@ -60,6 +62,10 @@ class KalshiError(Exception):
             return "lokasi atau akun tidak diizinkan: " + (
                 self.code.replace("_", " ") or str(self))[:200]
         return self.code or str(self)[:120]
+
+
+# Gangguan jaringan, atau jawaban Kalshi yang tidak bisa dibaca.
+NET = (requests.RequestException, KalshiError, KeyError, ValueError, IndexError)
 
 
 def load_key(pem):
@@ -384,8 +390,9 @@ class Kalshi:
         """Nasib satu order menurut catatan transaksi Kalshi.
 
         -> (jumlah terisi, harga rata-rata sisi itu, total biaya), atau None
-        kalau order itu tidak tercatat. KalshiError kalau terisi tapi
-        rinciannya belum lengkap: catatannya menyusul beberapa saat.
+        kalau order itu tidak tercatat. KalshiError kalau rinciannya belum
+        lengkap, atau statusnya masih menunggu padahal order bot tidak pernah
+        menunggu: catatannya menyusul beberapa saat.
         """
         r = self._call("GET", "/portfolio/orders",
                        {"ticker": ticker, "limit": 200}, auth=True)
@@ -393,6 +400,8 @@ class Kalshi:
                   if o.get("client_order_id") == client_id), None)
         if not o:
             return None
+        if o.get("status") == "resting":
+            raise KalshiError(503, "status ordernya belum final")
         n, oid = float(o["fill_count_fp"]), o["order_id"]
         if n <= 0:
             return 0.0, 0.0, 0.0
