@@ -80,7 +80,7 @@ Buka `http://IP-VPS:8088` di browser. Tidak perlu kunci.
   tebakannya, kenapa ia membeli atau tidak, bukti untung, apa saja yang sudah
   dipelajari, dan rapor harian. Ketuk arah bot di kartu untuk langsung ke sini.
 - **Martingale**: simulasi martingale di BTC 15 menit dengan uang mainan: saldo,
-  pembelian yang sedang berjalan, dan besarnya tiap langkah
+  pembelian bolak-balik di ronde ini, dan jumlah berikutnya kalau berbalik lagi
   ([penjelasannya](#martingale-btc-15-menit-hanya-simulasi)).
 - **Grafik**: garis hijau/merah = harga live, putih = TWAP, kuning putus-putus =
   target, blok ungu = 60 detik penentu hasil.
@@ -213,42 +213,68 @@ Permainan terpisah dengan uang mainan $100. Uang asli dan simulasi di atas tidak
 tersentuh, dan bagian ini tidak punya jalur untuk mengirim order. Hasilnya tampil
 di tab Martingale di website dan di dasbor `kbot`.
 
-- Setiap ronde BTC 15 menit, begitu sisa waktunya 14:00, bot membeli arah yang
-  peluangnya lebih besar menurutnya, di harga order book saat itu ditambah biaya.
-- Pembelian pertama 1 kontrak. Sesudah salah, jumlah berikutnya dihitung supaya
-  satu kali benar menutup semua rugi sebelumnya dan masih untung $1. Sesudah
-  benar, kembali ke 1 kontrak.
-- Kalau saldonya tidak cukup untuk langkah berikutnya, ruginya diterima dan
-  hitungannya mulai lagi dari 1 kontrak. Kalau 1 kontrak pun tidak terbeli,
-  percobaan baru mulai dengan $100 lagi.
+Di dalam satu ronde, bot membeli bolak-balik mengikuti arahnya:
 
-Pada harga 51 sen urutannya 1, 4, 8, 17, 36, lalu 76 kontrak. Enam kali salah
-beruntun berarti rugi $75, dan langkah ketujuh butuh $85.
+1. **Pertama.** Antara sisa 14:00 dan 5:00, bot menunggu sampai arah yang
+   peluangnya lebih besar menurutnya dijual 52 sen atau kurang, lalu membeli.
+   Kalau tetap lebih mahal, ronde itu dilewati.
+2. **Berbalik.** Begitu sisi lain dijual 65 sampai 75 sen, sisi itu dibeli. Kalau
+   berbalik lagi, sisi pertama dibeli lagi, dan seterusnya, paling lambat di sisa
+   0:30.
+3. **Jumlahnya** dihitung dari harga order book saat itu: paling sedikit yang,
+   kalau sisi itu benar, menutup semua modal ronde itu dan masih untung $0,50
+   atau lebih sesudah biaya.
+4. **Dikunci.** Begitu sisi lain cukup murah, selisihnya dibeli. Sesudah itu
+   ronde itu untung $0,50 atau lebih ke arah mana pun.
 
-Aturan yang sama dicoba di 4.403 ronde BTC asli (14 November sampai 30 Desember
-2026), mulai di 276 waktu yang berbeda. Yang sampai di ujung data diteruskan dari
-awal datanya:
+Tiap ronde dihitung sendiri: rugi satu ronde diterima, tidak dikejar di ronde
+berikutnya. Kalau saldonya tidak cukup untuk berbalik lagi, ronde itu dibiarkan
+sampai selesai. Kalau pembelian pertama pun tidak terbayar, percobaan baru mulai
+dengan $100 lagi.
+
+Pada harga 52 lalu 65 sen urutannya 2, 5, 9, 18, 36, 72, lalu 144 kontrak. Sepasang
+UP dan DOWN langsung bernilai $1 di Kalshi, jadi saldo yang terpakai sama dengan
+rugi terburuk ronde itu: $1,07 sesudah pembelian pertama, $11 sesudah yang
+keempat, $95 sesudah yang ketujuh.
+
+Aturan yang sama dicoba di 1.307 ronde BTC asli, dipilih acak antara 13 Agustus dan
+23 November 2026, detik demi detik dengan harga yang waktu itu sungguh dibayar
+orang di Kalshi. Arah pertamanya yang dijagokan pasar. 73% ronde sempat cukup
+murah untuk pembelian pertama. Dengan saldo $100:
+
+| Satu ronde | |
+|---|---|
+| Berakhir untung | 96% |
+| Untungnya | $0,50 sampai $0,70, biasanya $0,51 |
+| Ruginya | rata-rata $21, terbesar $71 |
+| Pembelian | rata-rata 3, terbanyak 7 |
+| Rata-rata semua ronde | −$0,24 (ketelitian ±$0,17) |
+
+Saldo $100 sesudah beberapa hari, dengan ronde-ronde itu dalam urutan acak:
 
 | Sesudah | Masih untung | Saldo (nilai tengah) | Saldo di bawah $10 |
 |---|---|---|---|
-| 1 hari | 58% | $130 | 10% |
-| 3 hari | 42% | $63 | 41% |
-| 7 hari | 24% | $0,54 | 65% |
-| 14 hari | 9% | $0,42 | 85% |
-| 30 hari | 2% | $0,36 | 98% |
+| 1 hari | 44% | $89 | 13% |
+| 3 hari | 29% | $21 | 47% |
+| 7 hari | 15% | $0,68 | 80% |
+| 14 hari | 6% | $0,58 | 93% |
+| 30 hari | 2% | $0,55 | 98% |
 
-Separuh percobaan habis dalam 4,3 hari, dan tidak ada yang bertahan 46 hari.
-Target yang lebih kecil hanya memperlambatnya: dengan $0,50, 32% masih untung
-sesudah 7 hari dan 4% sesudah 30 hari. Jadi untung di hari-hari pertama belum
-berarti caranya berhasil.
+Jadi hampir tiap ronde untung sedikit, lalu satu ronde yang terus bolak-balik
+menghapus puluhan ronde untung. Untung di hari-hari pertama belum berarti caranya
+berhasil: separuh percobaan saldonya di bawah $10 dalam 4 hari. Dengan untung
+minimal yang lebih besar lebih cepat lagi: 2 hari dengan $1 atau $1,50.
 
-Penyebabnya harga, bukan ukuran pembeliannya: arah bot benar 60,5% di harga
-rata-rata 61,1 sen, belum termasuk biaya. Satu kontrak yang sama tiap ronde pun
-rugi 2,2 sen sekali beli, dan membesarkan pembelian tidak mengubah tandanya.
+Penyebabnya: harga di Kalshi sudah adil. Sesudah berbalik, sisi yang baru menang
+kira-kira sesering harganya, jadi pembelian tambahan tidak menambah peluang. Yang
+pasti keluar tiap kali adalah biaya dan selisih harga, kira-kira $0,35 per ronde.
+Berbalik di harga yang lebih murah malah lebih boros: di 51 sen satu ronde butuh
+rata-rata 11 pembelian, karena harganya terus naik-turun di sekitar tengah, dan
+ruginya rata-rata $3,36 per ronde.
 
-Targetnya diatur `MARTINGALE` di `.env` (misalnya `MARTINGALE=2`), dan saldo
-awalnya mengikuti `PAPER_BALANCE`. `MARTINGALE=0` mematikannya. Sesudah diganti,
-jalankan `kbot ulang`; hitungannya dibuat ulang dari 0 dengan angka baru.
+Untung minimalnya diatur `MARTINGALE` di `.env` (misalnya `MARTINGALE=1`), dan
+saldo awalnya mengikuti `PAPER_BALANCE`. `MARTINGALE=0` mematikannya. Sesudah
+diganti, jalankan `kbot ulang`; simulasinya mulai lagi dari awal dengan angka baru.
 
 ## Uang asli
 

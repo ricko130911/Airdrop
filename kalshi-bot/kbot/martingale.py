@@ -1,10 +1,15 @@
 """Simulasi martingale di BTC 15 menit, dengan uang mainan.
 
-Pembelian pertama 1 kontrak. Sesudah salah, yang berikutnya dihitung supaya satu
-kali benar menutup semua rugi rentetan itu dan masih untung `target`; sesudah
-benar kembali ke 1 kontrak. Kalau saldonya tidak cukup, ruginya diterima dan
-mulai lagi dari 1 kontrak. Kalau 1 kontrak pun tidak terbeli, percobaan baru
-dimulai dengan saldo baru.
+Di tiap ronde bot membeli arah yang dijagokannya, kalau harganya tidak mahal.
+Kalau arahnya berbalik, sisi lainnya dibeli, dan begitu seterusnya bolak-balik di
+ronde yang sama. Jumlahnya dihitung dari harga saat itu: sisi yang baru dibeli
+harus menutup semua modal ronde itu dan masih untung paling sedikit `target`,
+sesudah biaya. Begitu harganya memungkinkan, untung itu dikunci: sisi lain dibeli
+sebanyak selisihnya, jadi hasilnya untung ke arah mana pun.
+
+Tiap ronde dihitung sendiri. Kalau saldonya tidak cukup untuk membalik lagi,
+ronde itu dibiarkan sampai selesai. Kalau pembelian pertama pun tidak terbayar,
+percobaan baru dimulai dengan saldo baru.
 
 Bagian ini tidak mengenal API Kalshi, jadi tidak bisa mengirim order. Catatannya
 di tabel sendiri: tidak ikut dihitung di simulasi bot, bukti untung, maupun batas
@@ -15,13 +20,19 @@ import math
 from .learner import Score
 
 SERIES = "KXBTC15M"
-EARLY, LATE = 840, 600  # membeli begitu sisa 14:00, paling lambat sisa 10:00
-GUESS = 0.51  # harga untuk memperkirakan langkah yang belum dibeli
+TOP = 0.52  # pembelian pertama paling mahal segini,
+EARLY, LATE = 840, 300  # antara sisa 14:00 dan sisa 5:00
+# Berbalik: sisi lain dibeli di harga 65-75 sen, paling lambat di sisa 0:30. Di
+# bawah 65 sen harganya masih sering naik-turun sebentar, dan tiap kali tertipu
+# bayar biaya lagi.
+FLIP, MOST, LAST = 0.65, 0.75, 30
 VOID = 86400  # sehari tanpa hasil: pasarnya dianggap batal
+EPS = 1e-6
+SIDES = ("yes", "no")
 
 
-def take(levels, need, rate):
-    """Kontrak paling sedikit, minimal 1, yang kalau benar untungnya >= `need`.
+def take(levels, rate, more):
+    """Beli dari harga termurah. more(jumlah, modal, harga + biaya) -> sisanya.
 
     -> (jumlah, harga rata-rata, modal termasuk biaya); None kalau penjualnya
     kurang.
@@ -29,18 +40,24 @@ def take(levels, need, rate):
     n = paid = cost = 0
     for price, qty in levels:
         unit = price + rate * price * (1 - price)
-        want = math.ceil((need - (n - cost)) / (1 - unit) - 1e-9)
-        got = min(int(qty), max(want, 1))
+        want = more(n, cost, unit)
+        got = min(int(qty), want)
         n += got
         paid += got * price
         cost += got * unit
-        if n and n - cost > need - 1e-6:
+        if got == want:
             return n, paid / n, cost
     return None
 
 
+def gain(need):
+    """Kontrak paling sedikit yang kalau benar untungnya >= `need`."""
+    return lambda n, cost, unit: math.ceil(
+        (need - (n - cost)) / (1 - unit) - 1e-9)
+
+
 class Martingale:
-    """`view` = isi website, dihitung ulang tiap ada pembelian atau hasil."""
+    """`view` = isi website, dibuat ulang tiap ada pembelian atau hasil."""
 
     def __init__(self, db, start, target, rate, now):
         self.db, self.start, self.target, self.rate = db, start, target, rate
@@ -52,88 +69,61 @@ class Martingale:
         self.since = kept["since"]
         self.load()
 
+    # --- keadaan ---
     def load(self):
-        """Keadaan sekarang, dihitung ulang dari catatan pembeliannya."""
-        balance, score = self.start, Score()  # percobaan yang sekarang
-        runs = []       # tiap percobaan: [mulai, jumlah pembelian selesai]
-        chain = []      # [kontrak, modal] tiap langkah sejak terakhir benar
-        waiting = None  # pembelian yang menunggu hasil
-        n = win = streak = longest = broke = most = 0
-        last = []
-        for r in self.db.q("SELECT m.*, close_ts, result FROM martingale m "
-                           "JOIN markets USING(ticker) WHERE ts>=? ORDER BY ts",
-                           self.since):
-            if r["step"] == 1:
-                broke += bool(chain)  # rentetan sebelumnya tidak terbayar
-                chain = []
-            if r["run"] > len(runs):
-                runs.append([r["ts"], 0])
-                balance, score = self.start, Score()
-            chain.append([r["count"], r["cost"]])
-            most = max(most, r["cost"])
-            deal = {"ticker": r["ticker"], "ts": r["ts"], "step": r["step"],
-                    "side": r["side"], "count": r["count"],
-                    "price": round(r["price"], 4), "cost": round(r["cost"], 2),
-                    "pnl": None}
-            if r["result"]:
-                won = r["side"] == r["result"]
-                gain = won * r["count"] - r["cost"]
-                deal["pnl"] = round(gain, 2)
-                balance += gain
-                score.add(gain)
-                runs[-1][1] += 1
-                n += 1
-                win += won
-                streak = 0 if won else streak + 1
-                longest = max(longest, streak)
-                if won:
-                    chain = []
-            else:
-                waiting = {**deal, "close": r["close_ts"]}
-            last = [deal] + last[:11]
-        self.balance, self.chain, self.open = balance, chain, waiting
-        self.runs = len(runs)
-        self.view = {
-            "now": {"start": self.start, "target": self.target,
-                    "balance": round(balance, 2), "n": n, "win": win,
-                    "empty": max(0, len(runs) - 1), "steps": self.ladder(),
-                    "open": waiting},
-            "longest": longest, "most": round(most, 2), "broke": broke,
-            "runs": runs[-6:], "last": last, "score": score.state()}
+        """Hitung semuanya dari catatan pembelian."""
+        self.runs = []  # tiap percobaan: [mulai, jumlah ronde selesai]
+        self.last = []  # ronde terakhir, terbaru dulu
+        self.n = self.win = self.longest = 0
+        self.total = self.worst = 0.0
+        self.fresh()
+        self.clear()
+        for r in self.db.q("SELECT f.*, close_ts, result FROM flips f "
+                           "JOIN markets USING(ticker) WHERE ts>=? "
+                           "ORDER BY ts, n", self.since):
+            if self.deals and self.deals[0]["ticker"] != r["ticker"]:
+                self.settle(result)
+            self.add(dict(r))
+            result = r["result"]
+        if self.deals and result:
+            self.settle(result)
+        self.show()
 
-    def ladder(self):
-        """[[kontrak, modal, keadaan]] dari langkah pertama rentetan ini.
+    def fresh(self):
+        self.balance, self.score = self.start, Score()
 
-        Yang belum dibeli diperkirakan, sampai langkah yang tidak terbayar.
-        """
-        out = [[n, cost, "salah"] for n, cost in self.chain]
-        cash, lost = self.balance, sum(cost for _, cost in self.chain)
-        if self.open:
-            out[-1][2] = "jalan"
-            cash -= out[-1][1]
-        while not out or out[-1][2] != "kurang":
-            n, _, cost = take([(GUESS, 1e9)], lost + self.target if lost else 0,
-                              self.rate)
-            out.append([n, cost, "nanti" if cost <= cash else "kurang"])
-            lost, cash = lost + cost, cash - cost
-        return [[n, round(cost, 2), state] for n, cost, state in out]
+    def clear(self):
+        """Ronde ini belum punya pembelian."""
+        self.deals, self.have, self.cost = [], dict.fromkeys(SIDES, 0), 0.0
 
-    def buy(self, ticker, p, book, now):
-        """Satu pembelian di arah yang dijagokan bot. p: peluang UP."""
-        side, levels = (("yes", book.yes_asks) if p >= 0.5 else
-                        ("no", book.no_asks))
-        run, step = max(1, self.runs), len(self.chain) + 1
-        lost = sum(cost for _, cost in self.chain)
-        got = take(levels, lost + self.target if lost else 0, self.rate)
-        if got and got[2] > self.balance:  # tidak terbayar: ruginya diterima
-            step, got = 1, take(levels, 0, self.rate)
-            run += got[2] > self.balance  # 1 kontrak pun tidak: saldo baru
-        if got:
-            # REPLACE: ronde ini bisa sudah dibeli dengan target yang lama.
-            self.db.q("INSERT OR REPLACE INTO martingale "
-                      "VALUES(?,?,?,?,?,?,?,?)", ticker, now, run, step, side,
-                      *got)
-            self.load()
+    def add(self, r):
+        if r["run"] > len(self.runs):  # percobaan baru
+            self.runs.append([r["ts"], 0])
+            self.fresh()
+        self.deals.append(r)
+        self.have[r["side"]] += r["count"]
+        self.cost += r["cost"]
+        self.longest = max(self.longest, len(self.deals))
+
+    def settle(self, result):
+        """Ronde ini selesai: sisi yang benar dibayar $1 per kontrak."""
+        pnl = self.have[result] - self.cost
+        self.balance += pnl
+        self.score.add(pnl)
+        self.runs[-1][1] += 1
+        self.n += 1
+        self.win += pnl > 0
+        self.total += pnl
+        self.worst = min(self.worst, pnl)
+        self.last = [{"ts": self.deals[0]["ts"], "buys": len(self.deals),
+                      "result": result, "pnl": round(pnl, 2)}] + self.last[:11]
+        self.clear()
+
+    def finish(self):
+        """Hasil resmi ronde yang ditunggu sudah tercatat."""
+        self.settle(self.db.one("SELECT result FROM markets WHERE ticker=?",
+                                self.open["ticker"]))
+        self.show()
 
     def cancel(self, now):
         """Pasar yang tak kunjung diberi hasil: modalnya kembali.
@@ -141,6 +131,102 @@ class Martingale:
         Dihitung sejak bot menyala, karena hasil lama perlu diambil dulu.
         """
         if now - max(self.born, self.open["close"]) > VOID:
-            self.db.q("DELETE FROM martingale WHERE ticker=?",
-                      self.open["ticker"])
+            self.db.q("DELETE FROM flips WHERE ticker=?", self.open["ticker"])
             self.load()
+
+    # --- pembelian ---
+    def net(self, side):
+        """Untung ronde ini kalau `side` benar."""
+        return self.have[side] - self.cost
+
+    def short(self):
+        """Arah yang belum untung `target`; None: sudah untung dua-duanya."""
+        side = min(SIDES, key=self.net)
+        return side if self.net(side) < self.target - EPS else None
+
+    def plan(self, p, book, left):
+        """Pembelian yang perlu sekarang, atau None.
+
+        p: peluang UP menurut bot, None kalau belum jelas. Hanya untuk memilih
+        arah yang pertama. left: sisa detik ronde ini.
+        -> (percobaan, arah, jumlah, harga rata-rata, modal)
+        """
+        asks, run = dict(zip(SIDES, (book.yes_asks, book.no_asks))), len(self.runs)
+        clear = book.mid is not None and book.spread <= 0.10
+        if not self.deals:  # arah yang dijagokan, kalau tidak mahal
+            if not clear or p is None or not LATE <= left <= EARLY:
+                return None
+            side = "yes" if p >= 0.5 else "no"
+            got = take([x for x in asks[side] if x[0] <= TOP], self.rate,
+                       gain(self.target))
+            if not got or got[2] > max(self.balance, self.start):
+                return None
+            # Saldonya tidak cukup lagi: percobaan baru.
+            return max(1, run + (got[2] > self.balance)), side, *got
+        side = self.short()
+        if not side:
+            return None
+        other = SIDES[side == "yes"]
+        gap = self.have[other] - self.have[side]
+        got = take(asks[side], self.rate, lambda n, *_: gap - n)
+        if got and self.net(other) - got[2] >= self.target - EPS:
+            return run, side, *got  # untung ke arah mana pun
+        if not clear or left < LAST or asks[side][0][0] < FLIP:
+            return None
+        got = take([x for x in asks[side] if x[0] <= MOST], self.rate,
+                   gain(self.target - self.net(side)))
+        # Rugi terburuknya, kalau berbalik lagi, harus terbayar.
+        if got and got[2] - self.net(other) <= self.balance:
+            return run, side, *got
+        return None
+
+    def buy(self, m, now, deal):
+        """deal: dari plan()."""
+        n = len(self.deals) + 1
+        # REPLACE: ronde ini bisa sudah dibeli dengan target yang lama.
+        self.db.q("INSERT OR REPLACE INTO flips VALUES(?,?,?,?,?,?,?,?)",
+                  m.ticker, n, now, *deal)
+        self.add(dict(zip(("run", "side", "count", "price", "cost"), deal),
+                      ticker=m.ticker, n=n, ts=now, close_ts=m.close_ts))
+        self.show()
+
+    # --- tampilan ---
+    def path(self):
+        """Perkiraan pembelian berikutnya kalau arahnya terus berbalik.
+
+        -> [[arah, jumlah, modal, untung kalau benar, terbayar?]] sampai saldonya
+        tidak cukup. Arah None: ronde ini belum dibeli, belum tentu arahnya.
+        """
+        out, have, cost = [], dict(self.have), self.cost
+        side, cash = self.short(), True
+        while side and cash:
+            n, _, more = take([(FLIP if cost else TOP, 1e9)], self.rate,
+                              gain(self.target - have[side] + cost))
+            have[side] += n
+            cost += more
+            other = SIDES[side == "yes"]
+            cash = cost - have[other] <= self.balance
+            out.append([side if self.deals else None, n, round(more, 2),
+                        round(have[side] - cost, 2), cash])
+            side = other
+        return out
+
+    def show(self):
+        """Isi website dan dasbor; `open` juga dipakai mesin utama."""
+        self.open = {
+            "ticker": self.deals[0]["ticker"], "close": self.deals[0]["close_ts"],
+            "cost": round(self.cost, 2), "up": round(self.net("yes"), 2),
+            "down": round(self.net("no"), 2), "locked": not self.short(),
+            "deals": [{k: d[k] for k in ("ts", "side", "count", "price", "cost")}
+                      for d in self.deals]} if self.deals else None
+        self.view = {
+            "now": {"start": self.start, "target": self.target,
+                    "balance": round(self.balance, 2), "n": self.n,
+                    "win": self.win, "empty": max(0, len(self.runs) - 1),
+                    "open": self.open, "next": self.path(),
+                    "rule": {"top": TOP, "early": EARLY, "late": LATE,
+                             "flip": FLIP, "most": MOST, "last": LAST}},
+            "total": round(self.total, 2), "worst": round(self.worst, 2),
+            "longest": self.longest, "last": self.last,
+            "runs": [list(r) for r in self.runs[-6:]],
+            "score": self.score.state()}

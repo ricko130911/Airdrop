@@ -589,7 +589,7 @@ class Engine:
         return g == LIMA or bool(self.stake)
 
     def gamble(self, now, done):
-        """Simulasi martingale: satu pembelian mainan per ronde BTC 15 menit.
+        """Simulasi martingale di BTC 15 menit, dengan uang mainan.
 
         Dijalankan sesudah semua pasar ditimbang dan tanpa jaringan, jadi tidak
         pernah menunda pembelian lain. done: pasar yang hasilnya baru keluar.
@@ -603,19 +603,20 @@ class Engine:
             if g.open and g.open["ticker"] not in self.waiting:
                 self.waiting.append(g.open["ticker"])
         elif g.open and g.open["ticker"] in done:
-            g.load()
-        if g.open:
-            return g.cancel(now)
+            g.finish()
         m = next((m for m in self.open_markets(now) if m.series == btc), None)
-        if not m or not (martingale.LATE <= m.close_ts - now
-                         <= martingale.EARLY):
+        if g.open and (not m or m.ticker != g.open["ticker"]):
+            return g.cancel(now)  # ronde sebelumnya belum ada hasilnya
+        if not m:
             return
-        p = self.rows.get(m.ticker, {}).get("bot")
         at, book = self.book(m.ticker)
-        if p is None or now - at > 1 or book.mid is None or book.spread > 0.10:
-            return  # tebakan atau harganya belum jelas: coba lagi sebentar lagi
-        self.track(m)
-        g.buy(m.ticker, p, book, now)
+        if now - at > 1:
+            return  # harganya sudah lama: coba lagi sebentar lagi
+        deal = g.plan(self.rows.get(m.ticker, {}).get("bot"), book,
+                      m.close_ts - now)
+        if deal:
+            self.track(m)
+            g.buy(m, now, deal)
 
     def closed(self, m):
         """Mode yakin: satu pasar per ronde. -> alasan tidak boleh

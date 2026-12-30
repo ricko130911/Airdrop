@@ -83,7 +83,7 @@
         <p id="betT">Menunggu data dari bot…</p>
         <p class="note"><span id="betR"></span><span id="betP"></span><b id="betV"></b></p>
         <div id="rungs"></div>
-        <p class="note">Jumlah kontrak dan modal tiap langkah kalau salah terus. Yang belum dibeli dihitung di harga 51¢.</p>
+        <p class="note">Hijau dan merah: yang sudah dibeli di ronde ini. Ungu: perkiraan kalau arahnya terus berbalik, dengan untung bersih ronde itu kalau benar. Kanan: modalnya.</p>
       </div></article>
       <section class="panel"><h2>Saldo martingale</h2>
         <div class="plot"><canvas id="game" role="img" aria-label="Grafik saldo martingale"></canvas><i class="tip" hidden></i></div>
@@ -92,11 +92,15 @@
     <div>
       <section class="panel"><h2>Hasil sejauh ini</h2><div id="facts"></div></section>
       <section class="panel"><h2>Yang biasanya terjadi</h2>
-        <p class="note">Aturan yang sama dicoba di ronde BTC asli 14 November–30 Desember, mulai di 276 waktu yang berbeda, dengan saldo $100 dan target $1.</p>
+        <p class="note">Aturan yang sama dicoba di 1.307 ronde BTC asli, 13 Agustus–23 November, dengan harga yang waktu itu sungguh dibayar orang di Kalshi: pembelian pertama paling mahal 52¢, berbalik di 65¢–75¢, untung minimal $0.50, saldo $100.</p>
+        <div class="fact"><span class="dim">Ronde untung</span><b>96 dari 100</b></div>
+        <div class="fact"><span class="dim">Untung satu ronde, biasanya</span><b>+$0.51</b></div>
+        <div class="fact"><span class="dim">Rugi satu ronde, rata-rata</span><b>-$21</b></div>
+        <div class="fact"><span class="dim">Rata-rata semua ronde</span><b>-$0.24</b></div>
         <div class="scroll"><table><thead><tr><th>Sesudah<th>Masih untung<th>Sisa saldo</tr></thead><tbody>
-          <tr><td>1 hari<td>58 dari 100<td>$130</tr><tr><td>7 hari<td>24 dari 100<td>$0.54</tr><tr><td>30 hari<td>2 dari 100<td>$0.36</tr></tbody></table></div>
-        <p class="note">Sisa saldo = nilai tengah semua percobaan. Separuhnya habis dalam 4,3 hari. Untungnya kecil dan sering, lalu satu rentetan salah menghapus semuanya. Jadi untung di hari pertama belum berarti caranya berhasil.</p></section>
-      <section class="panel"><h2>Pembelian terakhir</h2><div id="rolls"></div></section>
+          <tr><td>1 hari<td>44 dari 100<td>$89</tr><tr><td>3 hari<td>29 dari 100<td>$21</tr><tr><td>7 hari<td>15 dari 100<td>$0.68</tr><tr><td>30 hari<td>2 dari 100<td>$0.55</tr></tbody></table></div>
+        <p class="note">Sisa saldo = nilai tengah semua percobaan. Hampir tiap ronde untung sedikit, lalu satu ronde yang terus bolak-balik menghapus puluhan ronde untung. Tiap pembelian juga membayar biaya. Jadi untung di hari pertama belum berarti caranya berhasil.</p></section>
+      <section class="panel"><h2>Ronde terakhir</h2><div id="rolls"></div></section>
     </div>
   </section>
   <section id="race" class="panel" hidden><h2>Lomba koin: siapa naik paling tinggi? <small class="sky num" id="raceT"></small></h2><div id="lanes"></div></section>

@@ -2,7 +2,6 @@
 import {$, el, set, clock, color, price, cent, count, usd, wib} from "./util.js";
 import {cash, touch} from "./brain.js";
 
-const WORD = {salah: "salah", jalan: "berjalan", nanti: "", kurang: "saldo kurang"};
 const money = v => "$" + v.toFixed(2), way = s => s === "yes" ? "UP" : "DOWN", tone = s => s === "yes" ? "up" : "down";
 let game = null, row = null, key = "", shown = false;
 
@@ -10,52 +9,67 @@ const draw = () => { if (game && shown) cash("game", game.score, game.now.start,
 touch("game", draw);
 new ResizeObserver(draw).observe($("game").parentNode);
 
-/* Apa yang sedang dan akan dibeli, dengan kalimat biasa. */
-function story({open: o, steps, balance, start}) {
-  const i = steps.findIndex(s => s[2] !== "salah"), [n, cost, state] = steps[i], lost = steps.slice(0, i).reduce((a, s) => a + s[1], 0);
-  if (o) {
-    const [more, need, next] = steps[i + 1];
-    return `Langkah ${i + 1}: ${count(n)} kontrak ${way(o.side)} di ${cent(o.price)}, modal ${money(cost)}. Kalau benar, untung ${money(n - cost - lost)}` +
-      (lost ? ` sesudah menutup rugi ${money(lost)}. ` : ". ") + (next === "nanti" ? `Kalau salah, berikutnya sekitar ${count(more)} kontrak (${money(need)}).` :
-      `Kalau salah, langkah berikutnya butuh sekitar ${money(need)}. Saldonya tidak cukup, jadi rugi ${money(lost + cost)} diterima.`);
-  }
-  if (state === "nanti") return `Berikutnya ${count(n)} kontrak (sekitar ${money(cost)}), begitu sisa waktu ronde 14:00.` + (lost ? ` Rugi yang harus ditutup ${money(lost)}.` : "");
-  return !lost || balance < .53 ? `Saldo habis. Ronde berikutnya percobaan baru dengan saldo ${money(start)}.` :
-    `Langkah berikutnya butuh sekitar ${money(cost)}, tapi saldonya tinggal ${money(balance)}. Rugi ${money(lost)} diterima, lalu mulai lagi dari 1 kontrak.`;
+const range = r => `${cent(r.flip)}–${cent(r.most)}`;
+
+/* Apa yang sudah dan akan dibeli, dengan kalimat biasa. */
+function story({open: o, next, balance, start, rule}) {
+  const [side, n, cost, , enough] = next[0] || [];
+  if (!o) return enough ? `Pembelian pertama sekitar ${count(n)} kontrak (${money(cost)}), kalau harganya ${cent(rule.top)} atau kurang. ` +
+      "Kalau arahnya berbalik, sisi lain dibeli sebanyak yang menutup semua modal ronde itu." :
+    `Saldonya tinggal ${money(balance)}. Ronde berikutnya percobaan baru dengan saldo ${money(start)}.`;
+  const made = `${count(o.deals.length)} pembelian di ronde ini, modal ${money(o.cost)}. `;
+  if (o.locked) return made + `Untungnya sudah dikunci: ${usd(Math.min(o.up, o.down))}, UP atau DOWN.`;
+  return made + `Kalau UP benar ${usd(o.up)}, kalau DOWN benar ${usd(o.down)}. ` + (enough ?
+    `Kalau berbalik dan ${way(side)} jadi ${range(rule)}, dibeli sekitar ${count(n)} kontrak ${way(side)} (${money(cost)}).` :
+    "Saldonya tidak cukup untuk membalik lagi.");
+}
+
+/* Satu baris pembelian: jumlah, batang modal, keterangan, modal. */
+function rung(kind, label, note, cost, top) {
+  const e = el("div", "rung " + kind), track = el("p"), bar = el("i");
+  bar.style.width = Math.max(2, cost / top * 100) + "%"; track.append(bar, el("span", "", note));
+  e.append(el("b", "", label), track, el("b", "", money(cost)));
+  return e;
 }
 
 function fill() {
-  const {now, runs, last} = game, gain = now.balance - now.start;
+  const {now, runs, last} = game, gain = now.balance - now.start, deals = now.open?.deals || [];
   $("bet").className = "card " + (gain < 0 ? "d" : "u"); $("betL").className = "live " + (gain < 0 ? "d" : "u");
   set($("betB"), money(now.balance)); set($("betG"), usd(gain)); set($("betT"), story(now));
-  const top = Math.max(...now.steps.map(s => s[1])), rungs = $("rungs");
-  rungs.replaceChildren(...now.steps.map(([n, cost, state]) => {
-    const e = el("div", "rung " + state), track = el("p"), bar = el("i");
-    bar.style.width = Math.max(2, cost / top * 100) + "%"; track.append(bar, el("span", "", WORD[state]));
-    e.append(el("b", "", count(n) + "×"), track, el("b", "", money(cost)));
-    return e;
-  }));
+  const top = Math.max(...deals.map(d => d.cost), ...now.next.map(s => s[2]));
+  $("rungs").replaceChildren(...deals.map((d, i) => rung(tone(d.side) + (i === deals.length - 1 ? " last" : ""), `${way(d.side)} ${count(d.count)}×`, cent(d.price), d.cost, top)),
+    ...now.next.map(([side, n, cost, win, enough]) => rung(enough ? "nanti" : "kurang", `${side ? way(side) + " " : ""}${count(n)}×`, enough ? usd(win) : "saldo kurang", cost, top)));
   $("facts").replaceChildren(...[
-    ["Benar", now.n ? `${count(now.win)} dari ${count(now.n)} (${Math.round(now.win / now.n * 100)}%)` : "belum ada"],
-    ["Salah beruntun terpanjang", count(game.longest)], ["Pembelian terbesar", money(game.most)],
-    ["Gagal menutup rugi", `${count(game.broke)} kali`], ["Saldo habis", `${count(now.empty)} kali`]].map(([a, b]) => {
+    ["Ronde untung", now.n ? `${count(now.win)} dari ${count(now.n)} (${Math.round(now.win / now.n * 100)}%)` : "belum ada"],
+    ["Rata-rata per ronde", now.n ? usd(game.total / now.n) : "belum ada"], ["Rugi terbesar satu ronde", game.worst < 0 ? usd(game.worst) : "belum ada"],
+    ["Pembelian terbanyak satu ronde", count(game.longest)], ["Saldo habis", `${count(now.empty)} kali`]].map(([a, b]) => {
     const e = el("div", "fact"); e.append(el("span", "dim", a), el("b", "", b)); return e;
   }));
   const day = t => new Date(t * 1000).toLocaleDateString("id-ID", {day: "numeric", month: "short", timeZone: "Asia/Jakarta"}) + " " + wib(t), run = runs.at(-1);
-  set($("runs"), run ? `Percobaan ke-${now.empty + 1}, mulai ${day(run[0])} WIB, ${count(run[1])} pembelian selesai.` +
-    (now.empty ? " Sebelumnya habis sesudah " + runs.slice(0, -1).map(r => count(r[1])).join(", ") + " pembelian." : "") : "Pembelian pertama begitu sisa waktu ronde 14:00.");
+  set($("runs"), run ? `Percobaan ke-${now.empty + 1}, mulai ${day(run[0])} WIB, ${count(run[1])} ronde selesai.` +
+    (now.empty ? " Sebelumnya habis sesudah " + runs.slice(0, -1).map(r => count(r[1])).join(", ") + " ronde." : "") : "Belum ada pembelian.");
   $("rolls").replaceChildren(...last.map(t => {
-    const e = el("div", "deal"), done = t.pnl != null;
-    e.append(el("span", "dim num", wib(t.ts)), el("span", "num " + tone(t.side), `${way(t.side)} ${count(t.count)}×${cent(t.price)}`),
-      el("span", "num " + (done ? t.pnl < 0 ? "down" : "up" : "gold"), done ? usd(t.pnl) : "berjalan"));
+    const e = el("div", "deal"), text = el("span", "", `${count(t.buys)}× beli, `);
+    text.append(el("b", tone(t.result), way(t.result)), " benar");
+    e.append(el("span", "dim num", wib(t.ts)), text, el("span", "num " + (t.pnl < 0 ? "down" : "up"), usd(t.pnl)));
     return e;
   }), ...last.length ? [] : [el("p", "dim", "Belum ada.")]);
   draw();
 }
 
+/* Selama belum membeli: harga arah yang dijagokan bot di ronde ini. */
+function wait(left, {top, early, late}) {
+  if (left <= 0) return "Menunggu ronde berikutnya.";
+  if (left > early) return `Sisa ${clock(left)}. Harganya mulai dilihat di sisa ${clock(early)}.`;
+  if (left < late) return `Sisa ${clock(left)}. Ronde ini dilewati, menunggu ronde berikutnya.`;
+  const up = row.bot >= .5, ask = row.bot == null ? null : up ? row.up : row.down;
+  return `Sisa ${clock(left)}. ` + (ask == null ? "Harganya belum jelas." : `${up ? "UP" : "DOWN"} sekarang ${cent(ask)}` +
+    (ask > top ? `, masih mahal. Ditunggu sampai sisa ${clock(late)}.` : "."));
+}
+
 export function update(data, rows) {
   game = data; if (!game) return;
-  row = rows.find(r => r.ticker === game.now.open?.ticker);
+  row = game.now.open ? rows.find(r => r.ticker === game.now.open.ticker) : rows.find(r => r.coin === "BTC");
   const k = JSON.stringify(game); if (shown && k !== key) { key = k; fill(); }
 }
 export function show(on) {
@@ -63,9 +77,11 @@ export function show(on) {
   if (on && game) fill();
 }
 export function frame(t) {
-  const o = game?.now.open, rest = o ? Math.max(0, o.close - t) : 0, at = row && (row.twap ?? row.spot);
-  const good = at != null && row.strike ? (at >= row.strike) === (o?.side === "yes") : null;
-  set($("betR"), !o ? "" : rest ? `Sisa ${clock(rest)}.` : "Ronde selesai, menunggu hasil resmi.");
-  set($("betP"), !rest || good == null ? "" : ` BTC ${price(at, row.digits)}, target ${price(row.strike, row.digits)}:`);
-  set($("betV"), !rest || good == null ? "" : good ? " sementara benar" : " sementara salah"); $("betV").className = good ? "up" : "down";
+  if (!game) return;
+  const {open: o, rule} = game.now, left = (o ? o.close : row ? row.close : 0) - t, at = row && (row.twap ?? row.spot);
+  const live = o && left > 0 && at != null && row.strike, up = live && at >= row.strike;
+  set($("betR"), !o ? wait(left, rule) : left <= 0 ? "Ronde selesai, menunggu hasil resmi." :
+    `Sisa ${clock(left)}. ` + (row ? `UP ${cent(row.up)}, DOWN ${cent(row.down)}.` : ""));
+  set($("betP"), live ? ` BTC ${price(at, row.digits)}, target ${price(row.strike, row.digits)}: sementara ` : "");
+  set($("betV"), live ? up ? "UP" : "DOWN" : ""); $("betV").className = up ? "up" : "down";
 }

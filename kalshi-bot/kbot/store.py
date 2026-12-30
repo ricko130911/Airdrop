@@ -17,9 +17,9 @@ CREATE TABLE IF NOT EXISTS trades(
   id TEXT PRIMARY KEY, ticker TEXT, ts REAL, mode TEXT, side TEXT,
   count REAL, price REAL, fees REAL, p REAL, status TEXT, pnl REAL,
   UNIQUE(ticker, mode));
-CREATE TABLE IF NOT EXISTS martingale(
-  ticker TEXT PRIMARY KEY, ts REAL, run INT, step INT, side TEXT,
-  count INT, price REAL, cost REAL);
+CREATE TABLE IF NOT EXISTS flips(
+  ticker TEXT, n INT, ts REAL, run INT, side TEXT, count INT, price REAL,
+  cost REAL, PRIMARY KEY(ticker, n));
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 """
 

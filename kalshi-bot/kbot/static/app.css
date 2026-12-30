@@ -115,11 +115,11 @@ footer{margin-top:18px;font-size:13px;color:var(--dim)}
 .rung p{position:relative;height:22px;border-radius:6px;background:#ffffff10;overflow:hidden}
 .rung i{display:block;height:100%;border-radius:6px;background:var(--r)}
 .rung span{position:absolute;right:4px;top:2px;padding:0 6px;border-radius:5px;background:#0c0a1c;color:var(--ink);font-size:13px;line-height:18px}.rung span:empty{display:none}
-.rung.salah{--r:var(--down);color:var(--down)}.rung.jalan{--r:var(--gold);color:var(--gold)}
-.rung.jalan i{box-shadow:0 0 14px var(--gold);animation:beat 1.2s infinite}
+.rung.up{--r:var(--up);color:var(--up)}.rung.down{--r:var(--down);color:var(--down)}
+.rung.last i{box-shadow:0 0 14px var(--r);animation:beat 1.2s infinite}
 .rung.kurang i{background:repeating-linear-gradient(115deg,var(--dim) 0 5px,transparent 5px 9px)}
 #rolls .deal{grid-template-columns:auto 1fr auto}
-.fact{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.fact{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}.fact b{flex:none}
 #chips{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 8px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .chip{flex:none;display:flex;align-items:center;gap:7px;min-height:44px;padding:0 13px;border:1px solid var(--line);border-radius:99px;background:#120f29;color:var(--ink)}
 .chip i{width:10px;height:10px;border-radius:50%;background:var(--k);box-shadow:0 0 10px var(--k)}
