@@ -99,6 +99,7 @@ class Engine:
         self.missed = {}        # ticker -> (sampai kapan, kenapa batal membeli)
         self.guesses = 0        # tebakan yang dihitung sejak bot menyala
         self.rows = {}          # ticker -> baris dasbor
+        self.held = set()       # ticker yang sedang dipegang dengan uang asli
         self.cash = {}          # shard -> saldo uang asli
         self.wallet = None      # saldo asli semua bursa: (kapan, total, isi)
         self.banks = set()      # shard tempat pasar kripto
@@ -1075,8 +1076,11 @@ class Engine:
             separators=(",", ":"))
 
     def report(self):
-        """Rapor harian (waktu setempat): pasar, skor, transaksi, laba."""
-        now = time.time()
+        """Rapor harian (waktu setempat): pasar, skor, transaksi, laba.
+
+        Selama uang asli menyala, transaksi dan labanya yang uang asli.
+        """
+        now, real = time.time(), self.cfg.real
         zone = dt.datetime.fromtimestamp(now, ZoneInfo(self.cfg.tz))
         shift = zone.utcoffset().total_seconds()
         days = {}
@@ -1085,15 +1089,17 @@ class Engine:
                 "SUM(ll_market-ll_bot) FROM markets WHERE ll_bot IS NOT NULL "
                 "AND close_ts>? GROUP BY 1", shift, now - 14 * 86400):
             days[d] = [n, round(100 * v, 1), 0, 0.0]
-        for d, n, v in self.db.q(
-                "SELECT CAST((ts+?)/86400 AS INT), COUNT(*), SUM(pnl) FROM "
-                "trades WHERE mode='paper' AND pnl IS NOT NULL AND ts>? "
-                "GROUP BY 1", shift, max(self.sim["since"], now - 14 * 86400)):
+        for d, n, v in self.db.daily(real, shift, max(
+                0 if real else self.sim["since"], now - 14 * 86400)):
             days.setdefault(d, [0, 0.0, 0, 0.0])[2:] = [n, round(v, 2)]
         return [[d * 86400, *days[d]] for d in sorted(days, reverse=True)]
 
     def publish(self, now):
         live = {m.ticker for m in self.open_markets(now)}
+        rows = {t: r for t, r in list(self.rows.items()) if t in live}
+        if self.cfg.real:  # tanda "sudah masuk" hanya untuk uang asli
+            for t, r in rows.items():
+                r["traded"] = t in self.held
         smart = {self.series[t]["coin"]: {
             "gate": self.gates[t][0], "sig": len(r)}
             for t, r in self.returns.items() if t in self.series}
@@ -1102,10 +1108,10 @@ class Engine:
         view = {"ts": now, "smart": smart, "series": len(self.series),
                 "learned": sum(x.n for x in self.brains.values()),
                 "steps": sum(x.steps for x in self.brains.values()),
-                "guesses": self.guesses,
-                "rows": [r for t, r in self.rows.items() if t in live],
+                "guesses": self.guesses, "rows": list(rows.values()),
                 "lag": max(ages) if ages else None,
                 "ws": self.stream.info() if self.stream else None,
+                "pnl": self.floating(books, now),
                 "trial": self.stats.get("trial")}
         if now - self.saved >= 1:  # untuk dasbor terminal; hemat tulis disk
             self.saved = now
@@ -1114,19 +1120,17 @@ class Engine:
                                  "martingale": game and game["now"]})
         if now - self.stats.get("at", 0) >= 2:
             self.stats = self.summary(now)
-        rows = []
-        for t, r in self.rows.items():
-            if t not in live:
-                continue
+        full = []
+        for t, r in rows.items():
             at, b = books[t]
             ok = b is not None and now - at < 5
-            rows.append({**r, "ticker": t,
+            full.append({**r, "ticker": t,
                          "asks": b.yes_asks[:6] if ok else [],
                          "nos": b.no_asks[:6] if ok else [],
                          "depth": [round(sum(q for _, q in b.yes_asks)),
                                    round(sum(q for _, q in b.no_asks))]
                          if ok else [0, 0]})
-        snap = {**view, "rows": rows, "stats": self.stats}
+        snap = {**view, "rows": full, "stats": self.stats}
         if self.cfg.web_saldo:  # website terbuka untuk umum
             snap["wallet"] = self.owned()
         self.snap = json.dumps(snap, separators=(",", ":"))
@@ -1140,6 +1144,27 @@ class Engine:
                       if self.group(m.series) != "lain"} or self.banks
         here = [each[i] for i in self.banks if i in each]
         return {"at": at, "total": total, "here": sum(here) if here else None}
+
+    def flips(self):
+        """Martingale yang ditampilkan: uang asli kalau menyala.
+
+        Yang uang mainan hanya kalau tidak ada uang asli sama sekali.
+        """
+        c = self.cfg
+        return (self.real if c.flips else not c.real and self.martingale) or None
+
+    def floating(self, books, now):
+        """PnL live martingale: ronde yang berjalan, di harga sekarang.
+
+        None: tidak ada posisi, atau harganya tidak terbaca.
+        """
+        g = self.flips()
+        if not g or not g.open:
+            return None
+        at, book = books.get(g.open["ticker"], (0, None))
+        if book is None or now - at >= 5 or book.lean is None:
+            return None
+        return round(g.worth(book), 2)
 
     def trial(self):
         """Keadaan uji uang asli untuk dasbor; None kalau tidak dinyalakan."""
@@ -1177,36 +1202,44 @@ class Engine:
                 # Modal tetap: saat untung, sisa batas ruginya tetap penuh.
                 "left": left if grow else min(left, c.trial_usd),
                 "total": self.db.total("live", c.trial_from), "n": n,
+                "today": self.db.total("live", max(
+                    c.trial_from, day_start(time.time(), c.tz))),
                 "win": win, **self.sent, "refused": self.refused}
 
     def summary(self, now):
         """Angka hasil & kecerdasan untuk website."""
-        q, game = self.db.q, self.real if self.cfg.flips else self.martingale
-        money = {}
-        for mode, since in (("live", 0), ("paper", self.sim["since"])):
-            n, win = self.db.tally(mode, since)
-            today = max(since, day_start(now, self.cfg.tz))
-            money[mode] = {"n": n, "win": win,
-                           "total": self.db.total(mode, since),
-                           "today": self.db.total(mode, today)}
-        diffs = self.db.diffs()
+        game, day = self.flips(), day_start(now, self.cfg.tz)
+        self.held = {r[0] for r in self.db.q(
+            "SELECT ticker FROM trades WHERE mode='live' AND pnl IS NULL")}
+        if game:
+            # Uang asli: semua ronde hari ini, juga sebelum dimulai ulang.
+            today = (self.db.flipped(day) if self.cfg.flips else
+                     self.db.flipped(max(game.since, day), "flips"))
+            game = {**game.view, "today": round(today, 2)}
+        diffs, money = self.db.diffs(), {}
         c = self.cfg
+
+        def result(mode, since):
+            if mode == "live" and c.full:  # martingale yang dulu ikut dihitung
+                return self.db.earned(since)
+            return *self.db.tally(mode, since), self.db.total(mode, since)
+        for mode, since in (("live", 0), ("paper", self.sim["since"])):
+            n, win, total = result(mode, since)
+            money[mode] = {"n": n, "win": win, "total": total,
+                           "today": result(mode, max(since, day))[2]}
 
         def rules(c):
             return {k: getattr(c, k) for k in (
                 "min_edge", "max_spread", "min_price", "max_price", "min_left",
                 "max_left", "min_sure", "gate_trades", "gate_t")}
-        return {"at": now, "full": c.full, "money": money,
-                "trial": self.trial(),
-                "martingale": game.view if game else None,
+        return {"at": now, "real": c.real, "full": c.full, "money": money,
+                "trial": self.trial(), "martingale": game,
                 "start": c.paper_balance, "brain": self.brain_at,
                 "rules": rules(c), "quick": rules(self.quick),
                 "middle": {**rules(self.mid), **self.middle()},
                 "tested": len(diffs), "t": st.strength(diffs),
-                "trades": [dict(r) for r in q(
-                    "SELECT ticker,ts,mode,side,count,price,pnl FROM trades "
-                    "WHERE count>0 AND (mode='live' OR ts>=?) "
-                    "ORDER BY ts DESC LIMIT 8", self.sim["since"])]}
+                "trades": [dict(r) for r in self.db.latest(
+                    8, math.inf if c.real else self.sim["since"])]}
 
     def middle(self):
         """Hasil simulasi mode tengah, untuk dasbor."""

@@ -1,5 +1,6 @@
 """Dasbor terminal: tabel semua pasar, muat di layar HP (44 kolom)."""
 import datetime as dt
+import math
 import re
 import shutil
 import sys
@@ -170,12 +171,17 @@ def refusal(why):
             textwrap.wrap(f"ditolak: {why}", W - 4)[:4]]
 
 
-def martingale(g):
-    """Martingale dengan uang mainan atau uang asli, beberapa baris."""
+def martingale(g, live=None, today=None):
+    """Martingale dengan uang mainan atau uang asli, beberapa baris.
+
+    live: PnL ronde yang berjalan. today: hasil uang asli hari ini.
+    """
     o, real, cash = g["open"], g.get("real"), f"${g['balance']:,.2f}"
     if real:
         out = [f" {paint('w', 'HASIL')} {usd(g['balance'] - g['start'])} "
                + paint("d", f"· batas rugi ${g['start']:,.0f}")]
+        if today is not None:
+            out.append(f" hari ini {usd(today)}")
         if real["state"] != "aktif":
             out.append(" " + paint("y", real["why"]))
     else:
@@ -191,6 +197,9 @@ def martingale(g):
                        f" saldo terlalu kecil: perlu ${g['rule']['least']:.2f}")
     elif "have" in o:  # tidak ada sesaat sesudah kbot perbarui
         have = o["have"]
+        if live is not None:
+            out.append(f" {paint('w', 'PNL LIVE')} {usd(live)} "
+                       + paint("d", "di harga sekarang"))
         out += [f" {paint('w', 'POSISI')} {sum(have.values()):g} kontrak · "
                 f"modal ${o['cost']:,.2f}",
                 f" {paint('g', 'UP')}   {have['yes']:g} kontrak: "
@@ -264,21 +273,27 @@ def render(cfg, db, now=None, cols=W):
             out.append(box(paint("d", " di bursa kripto, dipakai bot: "
                                       f"${mine['here']:,.2f}"), w))
     sim = (db.get("sim") or {}).get("since", 0)
+    day = day_start(now, cfg.tz)
     test = cfg.mode == "live" and cfg.trial_usd > 0
-    # Martingale punya bagian sendiri di bawah.
-    real = cfg.full or test or db.tally("live")[0]
-    modes = ("live", "paper") if real else ("paper",)
+    # Martingale punya bagian sendiri di bawah. Hasil uang mainan tidak
+    # ditampilkan selama ada uang asli yang menyala.
+    modes = (("live",) if cfg.full or test else () if cfg.real else
+             ("live", "paper") if db.earned()[0] else ("paper",))
     for mode in modes:
         since = sim if mode == "paper" else cfg.trial_from if test else 0
-        cnt, win = db.tally(mode, since)
-        total = db.total(mode, since)
+
+        def result(since):
+            if mode == "live" and not test:  # martingalenya ikut dihitung
+                return db.earned(since)
+            return *db.tally(mode, since), db.total(mode, since)
+        cnt, win, total = result(since)
         name = (f"SALDO SIMULASI ${cfg.paper_balance + total:,.2f}"
                 if mode == "paper" else "UJI UANG ASLI" if test else
                 "UANG ASLI")
         out.append(box(f" {paint('w', name)}", w))
         if mode == "live" and test and alive:
             out += [box(x, w) for x in trial(v.get("trial") or {})]
-        today = db.total(mode, max(since, day_start(now, cfg.tz)))
+        today = result(max(since, day))[2]
         out.append(box(f" hari ini {usd(today)} · total {usd(total)}", w))
         rate = f"{win / cnt:.0%}" if cnt else "—"
         out.append(box(paint("d", f" {cnt} transaksi selesai · menang {rate}"), w))
@@ -286,22 +301,31 @@ def render(cfg, db, now=None, cols=W):
         if mode == "paper" and cnt:
             out.append(box(paint("d", f" mode tengah: {win} dari {cnt} benar ")
                            + usd(db.total(mode, since, "tengah")), w))
-    last = db.q("SELECT * FROM trades WHERE count>0 AND (mode='live' OR "
-                "ts>=?) ORDER BY ts DESC LIMIT 4", sim)
+    last = db.latest(4, math.inf if cfg.real else sim)
+    if not modes and not last:
+        out.append(box(paint("d", " belum ada transaksi dengan uang asli"), w))
     for r in last:
         when = dt.datetime.fromtimestamp(r["ts"], zone).strftime("%H:%M")
         coin = label(coin_of(r["ticker"].split("-")[0]))
-        side = paint("g", "UP  ") if r["side"] == "yes" else paint("r", "DOWN")
         res = usd(r["pnl"]) if r["pnl"] is not None else paint("y", "berjalan")
-        out.append(box(f" {paint('d', when)} {coin:<5} {side} "
-                       f"{r['count']:.4g}×{cents(r['price'])} "
-                       f"{paint('o', 'ASLI ') if r['mode'] == 'live' else ''}{res}",
-                       w))
+        if r["up"] is None:
+            side = (paint("g", "UP  ") if r["side"] == "yes" else
+                    paint("r", "DOWN"))
+            what = (f"{side} {r['count']:.4g}×{cents(r['price'])}"
+                    + paint("o", " ASLI") * (r["mode"] == "live"))
+        elif cfg.real:  # satu ronde martingale uang asli
+            what = " ".join(
+                paint(k, f"{name} {n:.4g}") for k, name, n in
+                (("g", "UP", r["up"]), ("r", "DOWN", r["down"])) if n)
+        else:  # di antara transaksi simulasi
+            what = "martingale " + paint("o", "ASLI")
+        out.append(box(f" {paint('d', when)} {coin:<5} {what} {res}", w))
     game = v.get("martingale") if alive else None
     if game and "next" in game:  # tidak ada sesaat sesudah kbot perbarui
         out.append(rule(title="MARTINGALE BTC · UANG "
                         + ("ASLI" if game.get("real") else "MAINAN"), w=w))
-        out += [box(x, w) for x in martingale(game)]
+        out += [box(x, w) for x in
+                martingale(game, v.get("pnl"), db.flipped(day))]
     out.append(rule(title="OTAK BOT", w=w))
     smart = v.get("smart", {})
     diffs = db.diffs()

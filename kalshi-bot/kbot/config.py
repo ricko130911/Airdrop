@@ -69,6 +69,15 @@ class Config:
         return (self.mode == "live" and self.trial_usd <= 0
                 and self.martingale_usd <= 0)
 
+    @property
+    def real(self):
+        """Ada cara yang memakai uang asli?
+
+        Selama ada, website dan dasbor hanya menampilkan hasil uang asli.
+        """
+        return (self.flips or self.full
+                or self.mode == "live" and self.trial_usd > 0)
+
 
 def load(path=None):
     path = Path(path or BASE / ".env")

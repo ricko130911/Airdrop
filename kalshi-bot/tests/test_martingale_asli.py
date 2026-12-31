@@ -1085,6 +1085,9 @@ def test_other_lanes_buy_exactly_as_before(lima, monkeypatch):  # noqa: F811
         stats = e.summary(clock[0])
         for x in ("martingale", "at", "brain"):
             stats.pop(x)
+        # Di daftar transaksi, rondenya ditambahkan; sisanya dibandingkan utuh.
+        shown = stats.pop("trades")
+        assert any(x["up"] for x in shown) == bool(usd)
         seen.append(([x for x in e.api.orders if x not in mine], e.trial(),
                      stats, e.sent, [tuple(x)[1:] for x in e.db.q(
                          "SELECT * FROM trades ORDER BY ts, ticker, mode")]))
@@ -1197,6 +1200,10 @@ def test_every_state_fits_the_phone(flips):
     game = view["martingale"]
     big = {**game["open"], "have": {"yes": 1234.56, "no": 1234.56},
            "cost": 1234.56, "up": -1234.56, "down": -1234.56}
+    # Hasil hari ini yang besar juga harus muat.
+    e.db.q("INSERT INTO markets(ticker,close_ts,result) VALUES('X',1,'no')")
+    e.db.q("INSERT INTO flips_asli VALUES('x','X',?,'yes',9,1,1234.56,1,"
+           "12345.67,'cocok')", clock[0])
     texts = [*ma.HOLD.values(), "menunggu kepastian order dari Kalshi",
              "berhenti: ada kesalahan (kbot ulang)", "aktif",
              "berhenti: sisa batas rugi tidak cukup",
@@ -1208,14 +1215,17 @@ def test_every_state_fits_the_phone(flips):
                         "state": "aktif" if why == "aktif" else "x",
                         "sent": 12345, "filled": 12345, "checked": 12345,
                         "same": 12344}
-                e.db.put("view", {**view, "martingale": {
+                e.db.put("view", {**view, "pnl": o and -1234.56, "martingale": {
                     **game, "open": o, "start": 1000, "balance": 2000,
                     "n": 12345, "win": 12000, "real": real}})
                 for cols, w in ((44, 44), (120, 87)):
                     text = ui.render(e.cfg, e.db, clock[0], cols)
                     assert not [x for x in text.split("\n") if ui.width(x) != w]
+                    text = ui.ANSI.sub("", text)
+                    assert "hari ini -$12,346 " in text
+                    assert ("PNL LIVE -$1,235 " in text) == bool(o)
                     if why != "aktif":
-                        assert why in ui.ANSI.sub("", text)
+                        assert why in text
 
 
 def test_balance_command_counts_the_open_round(flips, monkeypatch, capsys):

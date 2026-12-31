@@ -1,10 +1,10 @@
 // Halaman "Martingale" di BTC 15 menit: uang mainan, atau uang asli kalau dinyalakan pemiliknya.
-import {$, el, set, clock, color, price, cent, count, usd, wib} from "./util.js";
+import {$, el, set, clock, color, price, cent, count, usd, sign, wib} from "./util.js";
 import {cash, touch} from "./brain.js";
 
 const money = v => "$" + v.toFixed(2), way = s => s === "yes" ? "UP" : "DOWN", tone = s => s === "yes" ? "up" : "down";
 const pcs = n => Number.isInteger(n) ? count(n) : n.toFixed(2); // order asli bisa terisi pecahan
-let game = null, row = null, key = "", shown = false;
+let game = null, row = null, pnl = null, key = "", shown = false;
 
 const draw = () => { if (game && shown) cash("game", game.score, game.now.start, color("BTC"), game.now.real ? "mulai" : undefined); };
 touch("game", draw);
@@ -56,8 +56,10 @@ function position(o, real) {
     (gap ? `yang tertulis hanya selisihnya: ${pcs(Math.abs(gap))} kontrak ${way(gap > 0 ? "yes" : "no")}.` : "posisinya sudah kosong.") : "");
 }
 
+/* PnL ronde yang berjalan, di harga sekarang: [tulisan, warna]. Kosong: belum membeli, rondenya sudah tutup, atau harganya tidak terbaca. */
+export const floating = (g, pnl, t) => pnl != null ? [usd(pnl), sign(pnl)] : !g.now.open ? ["belum beli", "dim"] : t < g.now.open.close ? ["–", "dim"] : ["menunggu hasil", "gold"];
 /* Untuk kartu BTC: posisi martingale di pasar itu, atau kosong. */
-export const brief = (g, ticker) => { const o = g?.now.open; return o?.ticker === ticker ? `Martingale${g.now.real ? " uang asli" : " uang mainan"}: UP ${pcs(o.have.yes)} · DOWN ${pcs(o.have.no)} kontrak` : ""; };
+export const brief = (g, ticker, pnl) => { const o = g?.now.open; return o?.ticker === ticker ? `Martingale${g.now.real ? " uang asli" : " uang mainan"}: UP ${pcs(o.have.yes)} · DOWN ${pcs(o.have.no)} kontrak${pnl == null ? "" : ", PnL live " + usd(pnl)}` : ""; };
 
 /* Satu baris pembelian: jumlah, batang modal, keterangan, modal. */
 function rung(kind, label, note, cost, top) {
@@ -68,10 +70,11 @@ function rung(kind, label, note, cost, top) {
 }
 
 function fill() {
-  const {now, runs, last} = game, {real} = now, gain = now.balance - now.start, deals = now.open?.deals || [], next = over(real) ? [] : now.next;
-  $("bet").className = "card " + (gain < 0 ? "d" : "u"); $("betL").className = "live " + (gain < 0 ? "d" : "u");
+  const {now, runs, last} = game, {real} = now, deals = now.open?.deals || [], next = over(real) ? [] : now.next;
   set($("betN"), real ? "Dengan uang asli. Batas ruginya sendiri, tidak dicampur dengan mode lain." : "Simulasi dengan uang mainan. Uang asli tidak dipakai di sini.");
-  set($("betB"), real ? usd(gain) : money(now.balance)); set($("betU"), real ? "hasil uang asli" : "saldo mainan"); set($("betG"), real ? `batas rugi ${money(now.start)}` : usd(gain));
+  set($("betG"), real ? `batas rugi ${money(now.start)}` : `saldo mainan ${money(now.balance)}`);
+  for (const [id, v] of [["betD", game.today], ["betA", now.balance - now.start]]) { set($(id), usd(v)); $(id).className = sign(v); }
+  set($("liveN"), now.open ? "PnL live: nilai posisi di harga sekarang dikurangi modalnya. Bot tidak menjual, jadi hasil pastinya keluar sesudah ronde selesai." : "");
   set($("betS"), !real ? "" : [real.state !== "aktif" && real.why[0].toUpperCase() + real.why.slice(1) + ".", real.refused && `Order terakhir ditolak Kalshi: ${real.refused}.`].filter(Boolean).join(" "));
   set($("gameH"), real ? "Sisa batas rugi" : "Saldo martingale"); set($("betT"), story(now)); position(now.open, real);
   const top = Math.max(...deals.map(d => d.cost), ...next.map(s => s[2]));
@@ -110,8 +113,8 @@ function wait(left, {top, early, late}) {
     (ask > top ? `, masih mahal. Ditunggu sampai sisa ${clock(late)}.` : "."));
 }
 
-export function update(data, rows) {
-  game = data; if (!game) return;
+export function update(data, rows, now) {
+  game = data; pnl = now; if (!game) return;
   row = game.now.open ? rows.find(r => r.ticker === game.now.open.ticker) : rows.find(r => r.coin === "BTC");
   const k = JSON.stringify(game); if (shown && k !== key) { key = k; fill(); }
 }
@@ -122,7 +125,8 @@ export function show(on) {
 export function frame(t) {
   if (!game) return;
   const {open: o, rule, real} = game.now, left = (o ? o.close : row ? row.close : 0) - t, at = row && (row.twap ?? row.spot);
-  const live = o && left > 0 && at != null && row.strike, up = live && at >= row.strike;
+  const live = o && left > 0 && at != null && row.strike, up = live && at >= row.strike, side = {up: "u", down: "d"}[sign(pnl ?? 0)] || "";
+  set($("betB"), pnl == null ? "–" : usd(pnl)); $("betL").className = "live " + side; $("bet").className = "card " + side;
   set($("betR"), !o ? over(real) ? "" : wait(left, rule) : left <= 0 ? "Ronde selesai, menunggu hasil resmi." :
     `Sisa ${clock(left)}. ` + (row ? `UP ${cent(row.up)}, DOWN ${cent(row.down)}.` : ""));
   set($("betP"), live ? ` BTC ${price(at, row.digits)}, target ${price(row.strike, row.digits)}: sementara ` : "");

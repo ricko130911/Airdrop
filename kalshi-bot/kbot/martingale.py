@@ -173,6 +173,23 @@ class Martingale:
         """Ronde ini sudah berbalik, atau sudah dikunci?"""
         return all(self.have.values())
 
+    def worth(self, book):
+        """PnL ronde ini di harga sekarang, seandainya posisinya dijual.
+
+        Sepasang UP dan DOWN bernilai $1. Sisanya dinilai di harga pembelinya:
+        menjual UP di 80 sen sama dengan membeli DOWN di 20 sen. Yang tidak ada
+        pembelinya bernilai nol. Tanpa biaya jual, karena bot tidak pernah
+        menjual: posisinya ditahan sampai rondenya selesai.
+        """
+        side = max(SIDES, key=self.have.get)
+        value = min(self.have.values())
+        left = self.have[side] - value
+        for price, qty in book.no_asks if side == "yes" else book.yes_asks:
+            n = min(left, qty)
+            value += n * (1 - price)
+            left -= n
+        return value - self.cost
+
     def pay(self, price, n):
         """Modal `n` kontrak, termasuk biayanya."""
         return n * (price + self.rate * price * (1 - price))

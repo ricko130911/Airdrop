@@ -1,4 +1,4 @@
-import {$, el, set, calm, rank, coinOf, color, name, short, clock, price, cent, qty, usd, wib, pct, count, lead, verdict, keep} from "./util.js";
+import {$, el, set, calm, rank, coinOf, color, name, short, clock, price, cent, qty, usd, sign, wib, pct, count, lead, verdict, keep} from "./util.js";
 import * as brain from "./brain.js";
 import * as game from "./martingale.js";
 
@@ -79,7 +79,7 @@ function fillCard(o, r) {
   set(o.pD, p == null ? "–" : "DOWN " + pct(1 - p, 1));
   o.duel.style.setProperty("--p", p ?? .5); o.duel.style.setProperty("--m", (r.market ?? .5) * 100 + "%");
   set(o.mk, "Pasar " + pct(r.market));
-  set(o.md, r.traded ? "Bot sudah masuk" : "Model " + pct(r.model)); set(o.pos, game.brief(data.stats.martingale, r.ticker));
+  set(o.md, r.traded ? "Bot sudah masuk" : "Model " + pct(r.model)); set(o.pos, game.brief(data.stats.martingale, r.ticker, data.pnl));
 }
 
 /* ---------- grafik ---------- */
@@ -139,31 +139,43 @@ function fillRow(r) {
 
 /* ---------- bagian lain ---------- */
 const TRIAL = {tunggu: ["Menunggu", "gold"], jeda: ["Jeda", "gold"], habis: ["Berhenti", "down"]};
+/* Selama ada uang asli yang menyala, hanya uang asli yang ditampilkan. Hasil simulasi muncul lagi sesudah semuanya dimatikan. */
 function stats(d) {
-  const s = d.stats, trial = s.trial, on = trial && ([trial.mid, trial.five].some(x => x?.state === "aktif") ? "aktif" : trial.state), live = s.full, flip = s.martingale?.now || {}, m = s.money[live ? "live" : "paper"];
-  const open = Object.values(d.smart).filter(x => x.gate).length, brain = verdict(s.tested, s.t, s.rules.gate_t), sign = v => v < 0 ? "down" : v > 0 ? "up" : "";
-  const list = [live ? ["Uang asli total", usd(m.total), sign(m.total)] : ["Saldo simulasi", "$" + (s.start + m.total).toFixed(2), "sky"],
-    [live ? "Uang asli hari ini" : "Laba hari ini", usd(m.today), sign(m.today)],
-    ["Transaksi / menang", m.n + (m.n ? " / " + Math.round(m.win / m.n * 100) + "%" : ""), ""],
-    ["Kecerdasan bot", brain[0], brain[1]], ["Pasar dipelajari", count(d.learned), ""],
-    ...trial ? [["Uji uang asli", ...trial.refused ? ["Ditolak", "down"] : TRIAL[on] || [usd(trial.total), sign(trial.total) || "up"]]] :
-      flip.real ? [] : [["Izin uang asli", open ? open + " pasar terbuka" : "Terkunci", open ? "up" : "gold"]],
-    ...flip.real ? [["Martingale uang asli", usd(flip.balance - flip.start), sign(flip.balance - flip.start) || "up"]] : []];
-  if ("wallet" in d) list.unshift(["Saldo asli", d.wallet && d.ts - d.wallet.at < 120 ? usd(d.wallet.total).slice(1) : "–", "gold"]);
+  const s = d.stats, {trial, martingale: g} = s, m = s.money[s.real ? "live" : "paper"], list = [];
+  const add = (name, text, cls = "") => list.push([name, text, cls]), gain = (name, v) => add(name, usd(v), sign(v));
+  const rate = (name, n, win) => add(name, n + (n ? " / " + Math.round(win / n * 100) + "%" : ""));
+  if ("wallet" in d) add("Saldo asli", d.wallet && d.ts - d.wallet.at < 120 ? usd(d.wallet.total).slice(1) : "–", "gold");
+  if (g?.now.real) {
+    add("PnL live", ...game.floating(g, d.pnl, d.ts)); gain("Martingale hari ini", g.today);
+    gain("Martingale sejak mulai", g.now.balance - g.now.start); rate("Ronde / untung", g.now.n, g.now.win);
+  }
+  if (trial) {
+    const on = [trial.mid, trial.five].some(x => x?.state === "aktif") ? "aktif" : trial.state;
+    if (trial.refused) add("Uji uang asli", "Ditolak", "down"); else if (TRIAL[on]) add("Uji uang asli", ...TRIAL[on]); else gain("Uji uang asli", trial.total);
+    gain("Uji hari ini", trial.today); rate("Transaksi / menang", trial.n, trial.win);
+  }
+  if (s.full || !s.real) {
+    if (s.full) gain("Uang asli total", m.total); else add("Saldo simulasi", "$" + (s.start + m.total).toFixed(2), "sky");
+    gain(s.full ? "Uang asli hari ini" : "Laba hari ini", m.today); rate("Transaksi / menang", m.n, m.win);
+  }
+  add("Kecerdasan bot", ...verdict(s.tested, s.t, s.rules.gate_t)); add("Pasar dipelajari", count(d.learned));
+  if (s.full || !s.real) { const open = Object.values(d.smart).filter(x => x.gate).length; add("Izin uang asli", open ? open + " pasar terbuka" : "Terkunci", open ? "up" : "gold"); }
   const box = $("stats");
   while (box.children.length < list.length) { const e = el("div"); e.append(el("span"), el("b")); box.append(e); }
   while (box.children.length > list.length) box.lastChild.remove();
   list.forEach(([a, b, c], i) => { const e = box.children[i]; set(e.children[0], a); set(e.children[1], b); e.children[1].className = c; });
 }
 function trades(d) {
-  const key = JSON.stringify(d.stats.trades); if (trades.key === key) return; trades.key = key;
-  const box = $("trades"); box.replaceChildren();
-  if (!d.stats.trades.length) box.append(el("p", "dim", "Belum ada transaksi. Bot hanya masuk kalau peluangnya cukup menutup biaya."));
-  for (const t of d.stats.trades) {
-    const e = el("div", "deal"), up = t.side === "yes", c = coinOf(t.ticker), who = el("span");
-    who.append(el("b", "", short(c)), " ", el("small", t.mode === "live" ? "gold" : "dim", t.mode === "live" ? "uang asli" : "simulasi")); who.firstChild.style.color = color(c);
-    e.append(el("span", "dim num", wib(t.ts)), who,
-      el("span", "num " + (up ? "up" : "down"), `${up ? "UP" : "DOWN"} ${+t.count.toFixed(2)}×${cent(t.price)}`),
+  const {trades: list, real} = d.stats, key = JSON.stringify([list, real]); if (trades.key === key) return; trades.key = key;
+  const box = $("trades"), n = v => +v.toFixed(2); box.replaceChildren(); set($("dealsT"), real ? "Transaksi uang asli terakhir" : "Transaksi terakhir");
+  if (!list.length) box.append(el("p", "dim", real ? "Belum ada transaksi dengan uang asli." : "Belum ada transaksi. Bot hanya masuk kalau peluangnya cukup menutup biaya."));
+  for (const t of list) {
+    const e = el("div", "deal"), c = coinOf(t.ticker), who = el("span"), what = el("span", "num"), round = t.up != null; // satu ronde martingale uang asli
+    const part = (up, text) => what.append(el("span", up ? "up" : "down", `${up ? "UP" : "DOWN"} ${text}`), " ");
+    who.append(el("b", "", short(c)), " ", el("small", t.mode === "live" ? "gold" : "dim", round ? real ? "martingale" : "martingale asli" : t.mode === "live" ? "uang asli" : "simulasi")); who.firstChild.style.color = color(c);
+    if (!round) part(t.side === "yes", `${n(t.count)}×${cent(t.price)}`);
+    else { if (t.up) part(true, n(t.up)); if (t.down) part(false, n(t.down)); }
+    e.append(el("span", "dim num", wib(t.ts)), who, what,
       el("span", "num " + (t.pnl == null ? "gold" : t.pnl < 0 ? "down" : "up"), t.pnl == null ? "berjalan" : usd(t.pnl)));
     box.append(e);
   }
@@ -238,7 +250,7 @@ function onData(d) {
     for (const r of main) { $("cards").append(cards.get(r.ticker).box); $("tbody").append(rowsT.get(r.ticker).tr); }
   } else for (const r of main) if (!cards.get(r.ticker).box.isConnected) { $("cards").append(cards.get(r.ticker).box); $("tbody").append(rowsT.get(r.ticker).tr); }
   tape(main); race(d.rows.filter(r => r.coin.startsWith("CRYPTO"))); stats(d); trades(d); brain.update(live, d);
-  const play = d.stats.martingale; $("tabM").hidden = !play; game.update(play, main);
+  const play = d.stats.martingale; $("tabM").hidden = !play; game.update(play, main, d.pnl);
   if (!play && view === "martingale") go("cards");
 }
 onData.at = 0;

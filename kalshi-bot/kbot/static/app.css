@@ -101,7 +101,10 @@ th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:
 .lane p{height:16px;border-radius:8px;background:#ffffff10;overflow:hidden}
 .lane i{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,var(--vio),var(--k));transform-origin:0 0;transition:transform .6s}
 .lane span:last-child{text-align:right;font:500 13px Mono,monospace}
-.deal{display:grid;grid-template-columns:auto 1fr auto auto;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.deal{display:grid;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+#trades .deal{grid-template-columns:max-content minmax(min-content,1fr) auto max-content;gap:8px}
+#trades :is(b,small,span span){white-space:nowrap}#trades .deal>:nth-child(3){text-align:right}
+@media(max-width:400px){#trades .deal{grid-template-columns:max-content 1fr max-content;gap:0 8px}#trades .deal>:nth-child(3){grid-area:2/2/3/4;text-align:left}}
 footer{margin-top:18px;font-size:13px;color:var(--dim)}
 #brain{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
 #brain .panel{margin:0}
@@ -110,7 +113,7 @@ footer{margin-top:18px;font-size:13px;color:var(--dim)}
 .split .panel{margin:0}
 #betT{margin-top:10px;font-size:16px}
 #heldT{margin-top:10px;font-size:17px}
-#held{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}#held:empty,#heldN:empty{display:none}
+#held{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}#held:empty,#liveN:empty,#heldN:empty{display:none}
 #held div{padding:8px 10px;border-radius:12px;border:1px solid var(--a);background:color-mix(in srgb,var(--a) 11%,transparent)}
 #held p{color:var(--a)}#held p b{font-size:26px;line-height:1.2}
 #held small{display:block;font-size:14px;color:var(--dim)}#held small b{color:var(--ink)}

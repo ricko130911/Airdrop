@@ -1,5 +1,6 @@
 """Penyimpanan SQLite: pasar, catatan belajar, sinyal, transaksi, keadaan."""
 import json
+import math
 import sqlite3
 from pathlib import Path
 
@@ -35,6 +36,19 @@ ONLY = {None: "",
         "lima": " AND ticker LIKE '%5M-%' AND ticker NOT LIKE '%15M-%'",
         "tengah": " AND ticker IN (SELECT ticker FROM lanes "
                   "WHERE lane='tengah')"}
+# Martingale uang asli, satu baris per ronde yang ada isinya: jumlah kontrak UP
+# dan DOWN, dan hasilnya. SQLite mengambil side, count, dan price dari baris yang
+# ts-nya paling kecil, yaitu pembelian pertama. ?: berapa order terakhir yang
+# dilihat, supaya tetap ringan sesudah berbulan-bulan.
+ROUNDS = ("SELECT ticker, MIN(CASE WHEN count>0 THEN ts END) AS ts, "
+          "side, count, price, SUM((side=result)*count-cost) AS pnl, "
+          "SUM(count*(side='yes')) AS up, SUM(count*(side='no')) AS down "
+          "FROM flips_asli JOIN markets USING(ticker) WHERE flips_asli.rowid>"
+          "(SELECT MAX(rowid) FROM flips_asli)-? "
+          "GROUP BY ticker HAVING SUM(count)>0")
+# Transaksi yang selesai. ?: mode, berapa order martingale yang dilihat, sejak.
+DONE = ("(SELECT ts, pnl FROM trades WHERE count>0 AND mode=? UNION ALL "
+        f"SELECT ts, pnl FROM ({ROUNDS})) WHERE pnl IS NOT NULL AND ts>=?")
 
 
 class Store:
@@ -95,10 +109,10 @@ class Store:
         return self.one("SELECT COALESCE(SUM(count*price+fees),0) FROM trades "
                         "WHERE mode=? AND pnl IS NULL AND ts>=?", mode, since)
 
-    def flipped(self, since=0):
-        """Laba martingale uang asli yang sudah pasti."""
+    def flipped(self, since=0, table="flips_asli"):
+        """Laba martingale yang sudah pasti; table="flips": uang mainan."""
         return self.one("SELECT COALESCE(SUM((side=result)*count-cost),0) "
-                        "FROM flips_asli JOIN markets USING(ticker) "
+                        f"FROM {table} JOIN markets USING(ticker) "
                         "WHERE result IS NOT NULL AND ts>=?", since)
 
     def flip_risk(self):
@@ -119,3 +133,33 @@ class Store:
             "SELECT COUNT(*), COALESCE(SUM(pnl>0),0) FROM trades WHERE mode=? "
             "AND count>0 AND pnl IS NOT NULL AND ts>=?" + ONLY[lane],
             mode, since)[0])
+
+    def latest(self, n, sim=math.inf):
+        """`n` transaksi terakhir, terbaru dulu. sim: simulasi sejak kapan.
+
+        Martingale uang asli satu baris per ronde (lihat ROUNDS); di baris lain
+        `up` dan `down` kosong. `pnl` kosong: rondenya masih berjalan.
+        """
+        return self.q(
+            "SELECT ticker, ts, mode, side, count, price, pnl, NULL AS up, "
+            "NULL AS down FROM trades WHERE count>0 AND (mode='live' OR ts>=?) "
+            "UNION ALL SELECT ticker, ts, 'live', side, count, price, pnl, up, "
+            f"down FROM ({ROUNDS}) ORDER BY ts DESC LIMIT ?", sim, 1000, n)
+
+    def daily(self, real, shift, since):
+        """[(hari setempat, transaksi selesai, laba)] uang asli atau simulasi.
+
+        shift: selisih jam setempat dengan UTC, dalam detik. Dua minggu
+        martingale paling banyak sekitar 4.000 order.
+        """
+        return self.q(
+            "SELECT CAST((ts+?)/86400 AS INT), COUNT(*), SUM(pnl) "
+            f"FROM {DONE} GROUP BY 1", shift, "live" if real else "paper",
+            10000 if real else 0, since)
+
+    def earned(self, since=0):
+        """(transaksi selesai, menang, laba) semua uang asli, untuk ditampilkan:
+        satu ronde martingale dihitung satu transaksi."""
+        return tuple(self.q(
+            "SELECT COUNT(*), COALESCE(SUM(pnl>0),0), COALESCE(SUM(pnl),0) "
+            f"FROM {DONE}", "live", 1e9, since)[0])

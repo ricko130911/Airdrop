@@ -53,7 +53,7 @@
           <dt>Angka poin<dd>Seberapa jauh pikiran itu menggeser tebakan dari harga pasar. Kalau dijumlahkan, hasilnya tebakan akhir bot.
         </dl></details>
       </div></article>
-      <section class="panel"><h2>Saldo simulasi</h2>
+      <section class="panel" id="purseP"><h2>Saldo simulasi</h2>
         <div class="plot"><canvas id="purse" role="img" aria-label="Grafik saldo simulasi"></canvas><i class="tip" hidden></i></div>
         <p id="purseT"></p></section>
       <section class="panel"><h2>Skor lawan harga pasar</h2>
@@ -68,13 +68,13 @@
       <section class="panel" id="mid" hidden><h2>Mode tengah</h2><p><b id="midV"></b> <span id="midW"></span></p>
         <p class="note">Cara kedua membeli, hanya di BTC, ETH, SOL, XRP, dan DOGE 15 menit: arah yang dijagokan pasar, saat harganya <span id="midR"></span>, di sisa 11:00, 10:00, 9:00, atau 8:00. Paling banyak <span id="midN"></span> koin per ronde.</p>
         <p class="note" id="midT"></p></section>
-      <section class="panel"><h2>Bukti untung</h2><p class="note">Simulasi membeli di harga order book terbaru, seperti order sungguhan. Uang asli dengan ukuran penuh terkunci sampai hasilnya terbukti untung.</p><div id="proof"></div><p class="note" id="proofT"></p><p class="note" id="tries"></p></section>
+      <section class="panel" id="proofP"><h2>Bukti untung</h2><p class="note">Simulasi membeli di harga order book terbaru, seperti order sungguhan. Uang asli dengan ukuran penuh terkunci sampai hasilnya terbukti untung.</p><div id="proof"></div><p class="note" id="proofT"></p><p class="note" id="tries"></p></section>
       <section class="panel" id="trial" hidden><h2>Uji uang asli</h2><p id="trialT"></p><p class="down" id="trialE"></p><p class="note" id="trialS">Saldo asli belum ditampilkan di sini, karena siapa pun yang tahu alamat website ini bisa melihatnya. Pemilik bot bisa menampilkannya dengan perintah kbot saldo web.</p></section>
       <section class="panel"><h2>Belajar tanpa henti</h2><div id="pace"></div></section>
       <section class="panel"><h2>Yang sudah dipelajari</h2><p class="note" id="shared"></p><div id="beliefs"></div><p class="note" id="scale"></p>
         <p class="note">Garis tengah = keadaan awal, yaitu ikut harga pasar sepenuhnya. Titik = sekarang. Pita = rentang keraguan: selama masih menyentuh garis tengah, buktinya belum kuat.</p></section>
       <section class="panel"><h2>Rapor harian</h2><p class="note" id="daysE">Belum ada. Rapor pertama muncul setelah satu ronde selesai.</p>
-        <div class="scroll"><table hidden><thead><tr><th>Hari<th>Pasar<th>Skor<th>Transaksi<th>Laba</tr></thead><tbody id="days"></tbody></table></div></section>
+        <div class="scroll"><table hidden><thead><tr><th>Hari<th>Pasar<th>Skor<th>Transaksi<th id="daysL">Laba</tr></thead><tbody id="days"></tbody></table></div></section>
     </div>
   </section>
   <section id="martingale" class="split" hidden>
@@ -82,10 +82,12 @@
       <article class="card" id="bet"><div class="in">
         <h2>Martingale BTC 15 menit</h2>
         <p class="note" id="betN"></p>
-        <div class="live" id="betL"><b id="betB">–</b><div><small class="dim" id="betU"></small><span class="num" id="betG"></span></div></div>
+        <div class="live" id="betL"><b id="betB">–</b><div><small class="dim">PnL live ronde ini</small><span class="num" id="betG"></span></div></div>
+        <div class="two"><div><span>Hari ini</span><b id="betD">–</b></div><div><span>Sejak mulai</span><b id="betA">–</b></div></div>
         <p class="gold" id="betS"></p>
         <p id="heldT"></p>
         <div id="held"></div>
+        <p class="note" id="liveN"></p>
         <p class="note" id="heldN"></p>
         <p id="betT">Menunggu data dari bot…</p>
         <p class="note"><span id="betR"></span><span id="betP"></span><b id="betV"></b></p>
@@ -106,7 +108,7 @@
     </div>
   </section>
   <section id="race" class="panel" hidden><h2>Lomba koin: siapa naik paling tinggi? <small class="sky num" id="raceT"></small></h2><div id="lanes"></div></section>
-  <section class="panel" id="deals"><h2>Transaksi terakhir</h2><div id="trades"></div></section>
+  <section class="panel" id="deals"><h2 id="dealsT">Transaksi terakhir</h2><div id="trades"></div></section>
   <footer>Peluang bot adalah perkiraan, bukan jaminan. Situs ini hanya untuk melihat; tidak ada tombol order.</footer>
 </main>
 <script type="module" src="app.js"></script>

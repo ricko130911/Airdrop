@@ -74,7 +74,7 @@ const REASON = {
   siap: r => ["Menunggu waktunya", `Untung harapannya cukup. Bot membeli kalau itu masih berlaku di ${turn(r)}.`],
   lolos: r => ["Harga keburu berubah", `Untung harapannya cukup, tapi harga di Kalshi sudah naik sebelum order sampai. Dicoba lagi di ${turn(r)}.`],
   naik: r => ["Dilewati", `Harganya baru saja naik 1 sen atau lebih. Di uji 25.000 ronde, pembelian sesudah lonjakan seperti itu rugi: salah 1 dari 17. Dinilai lagi di ${turn(r)}.`],
-  masuk: () => ["Sudah ambil sinyal", "Bot tidak masuk dua kali di pasar yang sama."],
+  masuk: (r, toy) => ["Sudah ambil sinyal", toy ? "Hanya untuk belajar, tanpa uang asli." : "Bot tidak masuk dua kali di pasar yang sama."],
   awal: r => ["Belum masuk", `Bot baru membeli mulai sisa waktu ${clock(r.max_left)}.`],
   akhir: r => ["Tidak masuk", `Bot tidak membeli lagi di ${r.min_left} detik terakhir.`],
   tipis: () => ["Tidak masuk", "Salah satu sisi order book kosong, jadi harganya tidak bisa dipercaya."],
@@ -101,6 +101,8 @@ const level = p => pct(p, Math.round(p * 1000) % 10 ? 1 : 0);
 
 export function update(rows, view) {
   const stats = view.stats; chipRow(rows); rules = stats.rules; trial(stats.trial, "wallet" in view); rhythm(view);
+  // Selama ada uang asli yang menyala, hasil simulasi tidak ditampilkan.
+  $("purseP").hidden = stats.real; $("proofP").hidden = stats.real && !stats.full; set($("daysL"), stats.real ? "Laba asli" : "Laba");
   if (!chips.has(coin) && rows.length) pick(rows[0].coin);
   if (version !== stats.brain) { version = stats.brain; load(); }
   const r = rows.find(x => x.coin === coin);
@@ -130,21 +132,22 @@ export function update(rows, view) {
     set($("say"), `Harga pasar memberi UP ${pct(r.market, 1)}. ` + (small ? "Bot setuju dengan pasar." :
       `Bot menggesernya ${signed(move)} poin menjadi ${pct(p, 1)}, terutama karena ${[`harga pasar biasanya ${(r.push[0] > 0) === (r.market > .5) ? "kurang" : "terlalu"} tegas`, "hitungan modelnya sendiri", "momentum", "kebiasaan yang dipelajari", "arus beli/jual di Binance"][top]}.`));
   } else set($("say"), "Bot belum menebak.");
-  decide(r); middle(r, stats.middle);
+  const toy = stats.real && !r.traded; // sinyalnya tidak dibeli dengan uang asli
+  decide(r, toy); middle(r, stats, toy);
 }
 
-function middle(r, m) {
-  $("mid").hidden = !r.mid; if (!r.mid) return;
-  const [head, text] = (MID[r.mid] || REASON[r.mid])(m);
+function middle(r, {middle: m, real, trial}, toy) {
+  $("mid").hidden = !r.mid || real && !trial?.mid; $("midT").hidden = real; if (!r.mid) return;
+  const [head, text] = (MID[r.mid] || REASON[r.mid])(m, toy);
   set($("midV"), head + "."); set($("midW"), text); $("midV").className = r.mid === "masuk" ? "up" : "gold";
   set($("midR"), `${cent(m.min_price)} sampai ${cent(m.max_price)}`); set($("midN"), String(m.most));
   set($("midT"), `Simulasi dengan modal sekitar $${m.bet.toFixed(2)} per pembelian: ` + (m.n ? `${count(m.win)} dari ${count(m.n)} benar, hasil ${usd(m.total)}.` : "belum ada yang selesai."));
 }
 
-function decide(r) {
+function decide(r, toy) {
   const edge = (r.bets || []).map(b => b && b[0] - b[1]), best = edge[1] == null || edge[0] >= edge[1] ? 0 : 1;
   const [head, text] = r.why === "kurang" ? ["Belum masuk",
-    `Pilihan terbaik ${best ? "DOWN" : "UP"}, tapi untung harapannya ${signed(edge[best] * 100, 2)}¢ per kontrak. Syaratnya minimal +${(own.min_edge * 100).toFixed(2)}¢.`] : REASON[r.why](own);
+    `Pilihan terbaik ${best ? "DOWN" : "UP"}, tapi untung harapannya ${signed(edge[best] * 100, 2)}¢ per kontrak. Syaratnya minimal +${(own.min_edge * 100).toFixed(2)}¢.`] : REASON[r.why](own, toy);
   set($("verdict"), head + "."); set($("why"), text); $("verdict").className = r.why === "masuk" ? "up" : "gold";
   bets.forEach((o, i) => {
     const e = edge[i], x = e == null ? 0 : Math.max(-10, Math.min(10, e * 100)) * 5, ok = e >= own.min_edge;
@@ -261,7 +264,9 @@ function chart(id, {own, rest = [], base = 0, baseT, c, axis, tip, mark}) {
     g.fillStyle = "#9298bd"; g.textAlign = "right"; g.fillText("mulai langsung", Math.max(x - 5, L + 110), T - 9);
   }
   g.setLineDash([6, 4]); g.strokeStyle = "#c9cdea"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(L, Y(base)); g.lineTo(W - R, Y(base)); g.stroke(); g.setLineDash([]);
-  g.textAlign = "left"; g.fillStyle = "#c9cdea"; g.fillText(baseT, L + 6, Y(base) + ((own[3] || own.at(-1))[1] > base ? 16 : -7));
+  // Namanya di sisi yang tidak dilewati garis utama.
+  const end = L + 12 + g.measureText(baseT).width, above = own.reduce((a, p, i) => i && X(own[i - 1][0]) < end ? a + p[1] - base : a, 0) > 0;
+  g.textAlign = "left"; g.fillStyle = "#c9cdea"; g.fillText(baseT, L + 6, Y(base) + (above ? 16 : -7));
   path(own, c + "44", 8); path(own, c, 2);
   if (at[id] != null) {
     const p = own.reduce((a, b) => Math.abs(X(b[0]) - at[id]) < Math.abs(X(a[0]) - at[id]) ? b : a), x = X(p[0]);

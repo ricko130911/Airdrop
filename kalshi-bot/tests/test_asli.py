@@ -245,7 +245,7 @@ def test_dashboards_show_the_trial(make, state):  # noqa: F811
     for cols, w in ((44, 44), (120, 87)):
         text = ui.render(e.cfg, e.db, clock[0] + 10, cols)
         assert {ui.width(x) for x in text.split("\n")} == {w}
-        assert "UJI UANG ASLI" in text and "SALDO SIMULASI" in text
+        assert "UJI UANG ASLI" in text and "SIMULASI" not in text
         assert ("aktif" if state == "aktif" else shown["why"]) in text
 
 

@@ -88,8 +88,13 @@ Buka `http://IP-VPS:8088` di browser. Tidak perlu kunci.
   dipelajari, dan rapor harian. Ketuk arah bot di kartu untuk langsung ke sini.
 - **Martingale**: pembelian yang ikut berbalik di BTC 15 menit, dengan uang
   mainan atau [uang asli](#martingale-dengan-uang-asli-kbot-asli-martingale):
-  posisi aktif (total kontrak UP dan DOWN, modalnya, dan hasilnya nanti), saldo,
-  dan jumlah berikutnya kalau berbalik ([penjelasannya](#martingale-btc-15-menit)).
+  PnL live, hasil hari ini dan sejak mulai, posisi aktif (total kontrak UP dan
+  DOWN, modalnya, dan hasilnya nanti), dan jumlah berikutnya kalau berbalik
+  ([penjelasannya](#martingale-btc-15-menit)).
+- **Selama ada uang asli yang menyala, saldo dan hasil yang tampil hanya uang
+  asli.** Yang simulasi disembunyikan, juga di dasbor terminal dan termasuk
+  martingale uang mainan. Simulasinya tetap berjalan untuk belajar, dan tampil
+  lagi sesudah semua uang asli dimatikan dengan `kbot simulasi`.
 - **Grafik**: garis hijau/merah = harga live, putih = TWAP, kuning putus-putus =
   target, blok ungu = 60 detik penentu hasil.
 - Hanya untuk melihat; tidak ada tombol order dan tidak ada data rahasia. Tapi
@@ -107,7 +112,7 @@ Buka `http://IP-VPS:8088` di browser. Tidak perlu kunci.
 | TARGET | target resmi Kalshi, presisi penuh |
 | TWAP60s | rata-rata 60 detik terakhir; penentu hasil pasar kripto |
 | UP / DOWN | harga beli (ask) sekarang |
-| BOT | peluang UP menurut bot (%); oranye = bot sudah masuk |
+| BOT | peluang UP menurut bot (%); oranye = bot sudah masuk, dengan uang asli kalau itu menyala |
 
 ▲ hijau: TWAP di atas target. ▼ merah: di bawah. Untuk komoditas, indeks, dan
 forex, kolom TWAP60s berisi harga terakhir, karena pasar itu selesai di harga
@@ -251,7 +256,8 @@ kecil, modal mode yakin, modal mode tengah, atau modal pasar 5 menit.
 Permainan terpisah dengan uang mainan $100. Simulasi di atas tidak tersentuh, dan
 uang asli baru dipakai kalau dinyalakan sendiri dengan
 [`kbot asli martingale`](#martingale-dengan-uang-asli-kbot-asli-martingale).
-Hasilnya tampil di tab Martingale di website dan di dasbor `kbot`.
+Hasilnya tampil di tab Martingale di website dan di dasbor `kbot`, selama tidak
+ada uang asli yang menyala.
 
 Yang dibeli di dalam satu ronde:
 
@@ -653,7 +659,7 @@ yang dibeli dengan cara ini rata-rata berharga 96,4 sen dan menang 97,4 kali dar
 taruhan: orang lebih suka membeli kejutan, sehingga unggulan kurang laku.
 
 - **Simulasi** berjalan sendiri di semua mode, $2 per pembelian. Hasilnya ada di
-  tab Otak bot.
+  tab Otak bot, selama tidak ada uang asli yang menyala.
 - **Uang asli** hanya menyala lewat `kbot asli tengah`: pilih modal per pembelian,
   lalu ketik SETUJU. Kalau uji uang asli sudah menyala, yang lain tetap jalan dan
   batas ruginya dipakai bersama; kalau belum, batasnya ditanyakan juga.
@@ -833,6 +839,9 @@ Yang perlu diketahui:
   kontrak UP dan DOWN, modalnya, dan hasilnya kalau selesai UP atau DOWN. Di
   aplikasi Kalshi tiap pasang UP dan DOWN langsung dibayar $1, jadi di sana hanya
   terlihat selisihnya.
+- **PnL live** adalah nilai posisi itu di harga sekarang, dikurangi modalnya. Naik
+  turun tiap detik, dan bot tidak menjual, jadi hasil pastinya baru keluar sesudah
+  rondenya selesai. Baru setelah itu masuk ke hasil hari ini dan sejak mulai.
 - Selama menyala, simulasi martingale berhenti dulu. Cara lain tetap seperti
   sebelumnya, kecuali uang asli penuh di bawah, yang ikut berhenti.
 - **Berhenti:** `kbot simulasi martingale` hanya untuk cara ini, `kbot simulasi`

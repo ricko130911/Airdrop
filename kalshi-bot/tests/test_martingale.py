@@ -744,6 +744,7 @@ def everything(e):
     kv = {r["k"]: json.loads(r["v"]) for r in e.db.q("SELECT * FROM kv")}
     kv.pop("martingale", None)
     kv["view"].pop("martingale")
+    kv["view"].pop("pnl")
     stats = {**e.summary(clock[0])}
     stats.pop("martingale")
     # Nomor order acak; jam menyala tidak ikut dibandingkan.
@@ -821,7 +822,7 @@ def test_website_gets_it_and_the_terminal_a_short_version(game):
         e.publish(clock[0])
         clock[0] += 2
     v = json.loads(e.snap)["stats"]["martingale"]
-    assert v == json.loads(json.dumps(e.martingale.view))
+    assert v == json.loads(json.dumps({**e.martingale.view, "today": -.11}))
     assert [(d["buys"], d["result"], d["pnl"]) for d in v["last"]] == [
         (1, "yes", .95), (1, "no", -1.05)]
     o = v["now"]["open"]
@@ -839,6 +840,11 @@ def test_website_gets_it_and_the_terminal_a_short_version(game):
     text = ui.render(e.cfg, e.db, clock[0])
     assert "MARTINGALE BTC · UANG MAINAN" in text and "SALDO $99.89" in text
     assert f"{n + 2} kontrak · modal ${o['cost']:.2f}" in text
+    # Dua pasang bernilai $1; sisanya dibeli orang di 1 - harga UP.
+    live = 2 + (n - 2) * (1 - BACK) - o["cost"]
+    assert json.loads(e.snap)["pnl"] == pytest.approx(live, abs=.0051)
+    assert f"PNL LIVE\x1b[0m {ui.usd(live)} " in text and "hari ini" not in (
+        text[text.index("MARTINGALE"):])
     view = e.db.get("view")
     e.db.put("view", {**view, "ts": clock[0] - 60})
     assert "MARTINGALE" not in ui.render(e.cfg, e.db, clock[0])  # bot mati
@@ -941,12 +947,13 @@ def test_terminal_lines_fit(game, cols):
     view = e.db.get("view")
     big = {"cost": 6424.57, "up": 1234.56, "down": -4321.09, "locked": False,
            "have": {"yes": 12345, "no": 54321}, "deals": [0] * 14}
-    for o, rows, ahead in (
-            (None, 3, [None, 12345, 6424.57, 1.5, True]),
-            (None, 3, [None, 12345, 6424.57, 1.5, False]),
-            (big, 5, ["yes", 1, 1., 1., True]),
-            ({**big, "down": 1234.56, "locked": True}, 5, None)):
-        e.db.put("view", {**view, "martingale": {
+    for o, live, rows, ahead in (
+            (None, None, 3, [None, 12345, 6424.57, 1.5, True]),
+            (None, None, 3, [None, 12345, 6424.57, 1.5, False]),
+            (big, None, 5, ["yes", 1, 1., 1., True]),
+            (big, -12345.67, 6, ["yes", 1, 1., 1., True]),
+            ({**big, "down": 1234.56, "locked": True}, 1234.56, 6, None)):
+        e.db.put("view", {**view, "pnl": live, "martingale": {
             "start": 10000., "target": 1., "balance": 123456.78, "empty": 88,
             "n": 35040, "win": 21000, "open": o, "next": [ahead],
             "rule": {"top": TOP}}})
