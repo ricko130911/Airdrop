@@ -37,19 +37,21 @@ def held(d):
 
 
 # --- kapan uang asli menyala ---
-@pytest.mark.parametrize("kw,real", [
-    ({}, False),
-    ({"mode": "live"}, True),  # penuh
-    ({"mode": "live", "trial_usd": 5}, True),
-    ({"mode": "live", "trial_usd": 5, "martingale": 0}, True),
-    ({"mode": "live", "martingale_usd": 20}, True),
-    ({"mode": "live", "martingale_usd": 20, "trial_usd": 5}, True),
+@pytest.mark.parametrize("kw,real,alone", [
+    ({}, False, False),
+    ({"mode": "live"}, True, False),  # penuh
+    ({"mode": "live", "trial_usd": 5}, True, False),
+    ({"mode": "live", "trial_usd": 5, "martingale": 0}, True, False),
+    ({"mode": "live", "martingale_usd": 20}, True, True),
+    ({"mode": "live", "martingale_usd": 20, "trial_usd": 5}, True, False),
     # Martingalenya sendiri dimatikan: tidak ada yang memakai uang asli.
-    ({"mode": "live", "martingale_usd": 20, "martingale": 0}, False),
+    ({"mode": "live", "martingale_usd": 20, "martingale": 0}, False, False),
     # Sisa pengaturan sesudah `kbot simulasi`.
-    ({"trial_usd": 5, "martingale_usd": 20}, False)])
-def test_real_money_is_on(kw, real):
-    assert Config(**kw).real is real
+    ({"trial_usd": 5, "martingale_usd": 20}, False, False)])
+def test_real_money_is_on(kw, real, alone):
+    """alone: hanya martingale yang memakainya."""
+    c = Config(**kw)
+    assert (c.real, c.alone) == (real, alone)
 
 
 # --- PnL di harga sekarang ---
@@ -214,6 +216,14 @@ def test_one_line_per_round():
     # Dengan simulasinya, sejak kapan simulasi itu dihitung.
     assert [r["ts"] for r in s.db.latest(9, 16)] == [30, 16, 15, 10]
     assert [r["ts"] for r in s.db.latest(9, 16.1)] == [30, 15, 10]
+    # Hanya martingale: dari cara lain tinggal yang masih berjalan.
+    assert [r["ts"] for r in s.db.latest(9, alone=True)] == [30, 10]
+    s.trade(18, None)
+    s.trade(19, None, "paper")
+    s.trade(21, None, n=0)
+    assert [r["ts"] for r in s.db.latest(9, alone=True)] == [30, 18, 10]
+    assert [r["ts"] for r in s.db.latest(9)] == [30, 18, 15, 10]
+    assert [r["ts"] for r in s.db.latest(2, alone=True)] == [30, 18]
     # Website versi lama yang masih terbuka membaca tiga ini di setiap baris.
     assert all(r[k] is not None for r in s.db.latest(9, 0)
                for k in ("side", "count", "price"))
@@ -266,7 +276,7 @@ def test_only_the_martingale_is_real(flips):
     assert "belum ada transaksi dengan uang asli" in text
     assert "hari ini +$0.00" in text and "PNL LIVE" not in text
     assert "SIMULASI" not in text
-    past(e, -9.5, T0 - 9)  # mode lain yang sudah dimatikan: tetap uang asli
+    past(e, -9.5, T0 - 9)  # cara lain yang sudah dimatikan
     play(e, T0 + 57, 8)
     e.db.q("INSERT INTO trades VALUES('s','KXSOL15M-x',?,'paper','yes',1,.5,0,"
            ".6,'filled',.5)", T0 + 20)
@@ -275,23 +285,41 @@ def test_only_the_martingale_is_real(flips):
     n = int(e.real.have["no"])
     text = shown(e)
     assert "SIMULASI" not in text and "SOL" not in text
-    assert f"BTC   UP 2 DOWN {n} berjalan" in text and "ASLI -$9.50" in text
+    assert f"BTC   UP 2 DOWN {n} berjalan" in text and "-$9.50" not in text
     assert "belum ada transaksi" not in text
     live = ui.ANSI.sub("", ui.usd(look(e)["pnl"]))
     assert f"PNL LIVE {live} di harga sekarang" in text
     s = look(e)["stats"]
     assert s["real"] is True and s["full"] is False and s["trial"] is None
     assert [(t["mode"], t["up"], t["down"]) for t in s["trades"]] == [
-        ("live", 2, n), ("live", None, None)]
+        ("live", 2, n)]
     e.api.win = "no"
     play(e, T0 + 900, 8)
     won = ui.ANSI.sub("", ui.usd(e.real.balance - 20))
     text = shown(e)
     assert f"UP 2 DOWN {n} {won} " in text and f"hari ini {won} " in text
     assert f"HASIL {won} " in text and "PNL LIVE" not in text
+    # Hasil per hari di tab Otak bot tetap semua uang asli hari itu.
     e.think()
     assert [d[3:] for d in json.loads(e.brain)["days"]] == [
         [2, round(e.real.balance - 20 - 9.5, 2)]]
+
+
+def test_running_purchase_of_another_way_stays_in_sight(flips):
+    """Cara lain dimatikan saat pembeliannya masih berjalan: tampil sampai
+    hasilnya keluar. Selama cara itu menyala, semua hasilnya tampil."""
+    e = flips(only="BTC,ETH")
+    e.db.q("INSERT INTO trades VALUES('t','KXETH15M-x',?,'live','no',7,.96,0,"
+           ".97,'filled',NULL)", T0 - 60)
+    assert "ETH   DOWN 7×96¢ ASLI berjalan" in shown(e)
+    assert [(t["ticker"], t["pnl"]) for t in look(e)["stats"]["trades"]] == [
+        ("KXETH15M-x", None)]
+    e.db.q("UPDATE trades SET pnl=-6.72")
+    assert "ETH   DOWN" not in shown(e) and "-$6.72" not in shown(e)
+    assert look(e)["stats"]["trades"] == []
+    e.cfg.trial_usd = 14
+    assert "ETH   DOWN 7×96¢ ASLI -$6.72" in shown(e)
+    assert [t["pnl"] for t in look(e)["stats"]["trades"]] == [-6.72]
 
 
 def test_terminal_reads_a_view_from_the_old_version(flips):

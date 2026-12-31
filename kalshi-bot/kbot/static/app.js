@@ -139,7 +139,7 @@ function fillRow(r) {
 
 /* ---------- bagian lain ---------- */
 const TRIAL = {tunggu: ["Menunggu", "gold"], jeda: ["Jeda", "gold"], habis: ["Berhenti", "down"]};
-/* Selama ada uang asli yang menyala, hanya uang asli yang ditampilkan. Hasil simulasi muncul lagi sesudah semuanya dimatikan. */
+/* Martingale dengan uang asli: hanya martingale. Hasil cara lain tetap ada di tab Otak bot dan di daftar transaksi. Hasil simulasi baru tampil kalau tidak ada uang asli yang menyala. */
 function stats(d) {
   const s = d.stats, {trial, martingale: g} = s, m = s.money[s.real ? "live" : "paper"], list = [];
   const add = (name, text, cls = "") => list.push([name, text, cls]), gain = (name, v) => add(name, usd(v), sign(v));
@@ -149,7 +149,7 @@ function stats(d) {
     add("PnL live", ...game.floating(g, d.pnl, d.ts)); gain("Martingale hari ini", g.today);
     gain("Martingale sejak mulai", g.now.balance - g.now.start); rate("Ronde / untung", g.now.n, g.now.win);
   }
-  if (trial) {
+  if (trial && !g?.now.real) {
     const on = [trial.mid, trial.five].some(x => x?.state === "aktif") ? "aktif" : trial.state;
     if (trial.refused) add("Uji uang asli", "Ditolak", "down"); else if (TRIAL[on]) add("Uji uang asli", ...TRIAL[on]); else gain("Uji uang asli", trial.total);
     gain("Uji hari ini", trial.today); rate("Transaksi / menang", trial.n, trial.win);

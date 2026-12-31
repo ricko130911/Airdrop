@@ -1,9 +1,11 @@
 """Pasar 5 menit: jalurnya sendiri di samping pasar 15 menit."""
+import datetime as dt
 import json
 from dataclasses import replace
 
 import pytest
 import requests
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from kbot import __main__ as cli, asli, config, engine, strategy as st, ui
 from kbot.config import Config
@@ -290,13 +292,15 @@ def test_new_rounds_are_found_every_five_minutes(lima):
     assert seen == [f"{FIVE}-{i}" for i in (1, 2, 3)]
 
 
-def test_closed_five_minute_market_is_checked_at_the_next_round(lima):
-    """Pasar yang tidak punya ronde: dicek tiap 5 menit, tepat waktu."""
+def test_missing_five_minute_market_is_looked_for_all_the_time(lima):
+    """Tiap 2 detik di menit pertama, sesudah itu tiap 20 detik."""
     e, asked = lima(only="BTC5M"), []
     e.api.closed, scan = {FIVE}, e.api.markets
     e.api.markets = lambda s, *a: asked.append(clock[0] - T0) or scan(s, *a)
     play(e, T0 + 10, 600)
-    assert asked == [10, 305, 605]
+    assert asked == [*range(10, 60, 2), *range(60, 300, 20),
+                     *range(300, 360, 2), *range(360, 600, 20),
+                     *range(600, 610, 2)]
 
 
 # --- otak sendiri ---
@@ -695,8 +699,116 @@ def test_closed_markets_wait_for_the_quiet_part_of_a_round(lima, monkeypatch):
     asked = scans(e, monkeypatch, T0 + 10, 1800)
     for x in rest:
         at = [t for t, y in asked if y == x][1:]
-        assert len(at) == 6 and all(
+        assert len(at) == 8 and all(
             90 <= t % 300 < 100 or 5 <= t % 900 < 12 for t in at), at
+
+
+@pytest.mark.parametrize("start,late", [
+    (0, 1), (0, 3), (2, 6), (5, 8), (300, 1), (301, 9), (400, 0),
+    (-1, 2), (-15, 4), (-40, 1)])
+def test_restart_at_the_change_of_a_round_finds_every_market(
+        lima, monkeypatch, start, late):
+    """Bot dinyalakan sebelum Kalshi menampilkan ronde barunya: pasar kripto
+    muncul paling lambat 2 detik sesudahnya, bukan 6 menit kemudian."""
+    e, found = lima(only=""), {}
+    scans(e, monkeypatch, T0 + 900 + start, 0, late)
+    for t in range(start, start + 120):
+        clock[0] = T0 + 900 + t
+        e.do_markets()
+        for m in e.open_markets(clock[0]):
+            if m.open_ts >= T0 + 900:  # bukan ronde yang lama
+                found.setdefault(m.series, t)
+    slow, half = max(start, late) + 2, max(start, 0) // 300 * 300
+    crypto = {s for s in e.series if e.series[s]["avg60"]}
+    assert crypto > {BTC, ETH, FIVE} and set(found) == set(e.series)
+    # 5 menit: tiap ronde baru muncul `late` detik sesudah dibuka.
+    assert all(found[s] <= slow for s in crypto if s != FIVE), found
+    assert found[FIVE] <= max(start, half + late) + 2
+    # Emas dan lainnya: paling lambat di detik ke-90.
+    assert all(found[s] <= max(slow, 95) for s in e.series if s != FIVE), found
+
+
+def test_market_lists_are_asked_at_a_new_address(monkeypatch):
+    """Alamat yang sama dijawab Kalshi dengan jawaban yang lama."""
+    k, asked = Kalshi(), []
+    monkeypatch.setattr(engine.time, "time", lambda: clock[0])
+    monkeypatch.setattr(k, "_call", lambda method, path, q, **kw: asked.append(
+        (path, q.pop("limit"), str(q))) or {"markets": []})
+    for t in range(1800):
+        clock[0] = T0 + t
+        k.markets(BTC, "open", 20)
+        k.by_tickers(["a", "b"])
+    for least, got in (20, asked[::2]), (2, asked[1::2]):
+        n = [x for _, x, _ in got]
+        assert min(n) == least and max(n) <= 1000  # batas dari Kalshi
+        assert len({(path, q) for path, _, q in got}) == 1
+        assert all(len(set(n[i:i + 60])) == 60 for i in range(0, 1800, 60))
+
+
+@pytest.mark.parametrize("start", [-600, 0, 1, 3])
+@pytest.mark.parametrize("late", [2, 4])
+def test_new_round_is_found_although_kalshi_keeps_old_answers(
+        lima, monkeypatch, start, late):
+    """Jawaban /markets disimpan 15 detik per alamat, seperti aslinya: bot
+    yang terus menyala dan yang baru dinyalakan sama cepatnya."""
+    e, k, kept, found = lima(only="BTC,ETH,BTC5M"), Kalshi(), {}, {}
+
+    def call(method, path, q, **kw):
+        at, answer = kept.get(str(q), (0, None))
+        if clock[0] - at >= 15:
+            n = span(q["series_ticker"])
+            start = (clock[0] - late) // n * n
+            answer = {"markets": [{
+                "ticker": f"{q['series_ticker']}-{start:.0f}",
+                "event_ticker": "x", "floor_strike": 100, "status": "active",
+                "strike_type": "greater_or_equal",
+                **{x: dt.datetime.fromtimestamp(t, dt.UTC).isoformat()
+                   for x, t in (("open_time", start),
+                                ("close_time", start + n))}}]}
+            kept[str(q)] = clock[0], answer
+        return answer
+    monkeypatch.setattr(k, "_call", call)
+    monkeypatch.setattr(e.api, "markets", k.markets)
+    for t in range(start, 40):
+        clock[0] = T0 + 900 + t
+        e.do_markets()
+        for m in e.open_markets(clock[0]):
+            if m.open_ts == T0 + 900:
+                found.setdefault(m.series, t)
+    assert set(found) == {BTC, ETH, FIVE}
+    assert max(found.values()) <= max(start, late) + 2, found
+
+
+def test_refused_search_is_not_waited_for(lima, monkeypatch):
+    """Terlalu banyak permintaan: pasar lain tidak ikut menunggu. Yang ditolak
+    dicari lagi 2 detik kemudian, atau langsung dengan kuota akun sendiri."""
+    e, k, sent = lima(), Kalshi(), []
+
+    def request(method, url, headers=None, **kw):
+        sent.append(bool(headers))
+        assert kw["params"]["limit"] >= 20  # satu seri bisa berisi 10 pasar
+        r = requests.Response()
+        r.status_code, r._content = (200, b'{"markets":[]}') if headers else (
+            429, b"too_many_requests")
+        return r
+    monkeypatch.setattr(engine.time, "sleep", lambda s: pytest.fail("menunggu"))
+    monkeypatch.setattr(k.http, "request", request)
+    monkeypatch.setattr(e.api, "markets", k.markets)
+    assert e._scan(BTC) is None and sent == [False]
+    k.key_id, k.key = "k", Ed25519PrivateKey.generate()
+    assert e._scan(BTC) == [] and sent == [False, False, True]
+
+
+def test_dead_crypto_market_does_not_block_the_others(lima, monkeypatch):
+    """Seri kripto yang tidak pernah punya pasar tidak memakan semua giliran."""
+    rest = [f"KXMATI{i}15M" for i in range(10)]
+    for t in rest:
+        monkeypatch.setitem(SER, t, (t, True))
+    e = lima(only="")
+    e.api.closed = set(rest)
+    asked = scans(e, monkeypatch, T0 + 900, 10)
+    assert {m.series for m in e.open_markets(clock[0])} == set(e.series) - set(
+        rest) and {BTC, ETH, FIVE, "KXGOLD15M"} <= {x for t, x in asked}
 
 
 def test_failing_market_does_not_block_the_others(lima, monkeypatch):

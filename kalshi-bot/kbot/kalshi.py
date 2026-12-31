@@ -24,6 +24,15 @@ MINS = {"fifteen_min": 15, "five_min": 5}  # panjang ronde yang diikuti bot
 CENT = ((0.0, 1.0, 0.01),)  # harga per 1 sen: sah di semua pasar Kalshi
 
 
+def unseen(least):
+    """`limit` untuk daftar pasar: paling sedikit `least`, berganti tiap detik.
+
+    Kalshi menjawab alamat yang sama dengan jawaban yang sama selama 15 detik
+    atau lebih. Di pergantian ronde, itu daftar yang belum memuat ronde barunya.
+    """
+    return least + int(time.time()) % 900
+
+
 REFUSED = {
     "insufficient_balance": "saldo di bursa kripto kurang",
     "insufficient_shard_balance": "bursa kripto belum pernah diisi saldo",
@@ -294,10 +303,10 @@ class Kalshi:
             time.sleep(1.5 * i)
 
     # --- publik ---
-    def markets(self, series, status="open", limit=5, cursor=""):
+    def markets(self, series, status="open", limit=5, cursor="", tries=3):
         r = self._call("GET", "/markets", {
-            "series_ticker": series, "status": status, "limit": limit,
-            "cursor": cursor})
+            "series_ticker": series, "status": status, "limit": unseen(limit),
+            "cursor": cursor}, tries=tries)
         return [Market.parse(m) for m in r["markets"]], r.get("cursor", "")
 
     def market(self, ticker):
@@ -305,7 +314,7 @@ class Kalshi:
 
     def by_tickers(self, tickers):
         r = self._call("GET", "/markets", {"tickers": ",".join(tickers),
-                                           "limit": len(tickers)})
+                                           "limit": unseen(len(tickers))})
         return [Market.parse(m) for m in r["markets"]]
 
     def books(self, tickers):

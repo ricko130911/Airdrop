@@ -462,12 +462,15 @@ class Engine:
                 self.markets[m.ticker] = m
             # Baru saja aktif -> cek cepat; tutup (akhir pekan) -> jarang: tepat
             # setelah pergantian ronde, dan di tengah ronde 5 menit supaya tak
-            # berebut dengan awal dan akhirnya.
+            # berebut dengan awal dan akhirnya. Kripto tidak pernah libur: kalau
+            # kosong, ronde barunya hanya belum tampil di daftar Kalshi. Itu
+            # biasa saat bot dinyalakan tepat di pergantian ronde.
+            quick = fresh or t in seen or self.series[t]["avg60"]
             span = 60 * self.series[t]["mins"]
-            edge = (now // span + 1) * span + 5
+            edge = (now // span + 1) * span  # ronde berikutnya dibuka
             wait = 2 if now % span < 60 else 20
-            self.scan_at[t] = (now + wait if fresh or t in seen else
-                               min((now // 300 + 1) * 300 + 90, edge))
+            self.scan_at[t] = (min(now + wait, edge) if quick else min(
+                ((now - 90) // 300 + 1) * 300 + 90, edge + 5))
         blank = [m.ticker for m in self.open_markets(now)
                  if m.strike is None and "CRYPTO" not in m.series]
         if blank:
@@ -499,8 +502,8 @@ class Engine:
                      } - set(self.series)
 
     def _scan(self, series):
-        try:
-            return self.api.markets(series, "open", 20)[0]
+        try:  # sekali saja, supaya tak menahan yang lain; diulang 2 detik lagi
+            return self.api.markets(series, "open", 20, "", 1)[0]
         except NET as e:
             log.debug("Cari %s gagal: %s", series, e)
             return None
@@ -1239,7 +1242,7 @@ class Engine:
                 "middle": {**rules(self.mid), **self.middle()},
                 "tested": len(diffs), "t": st.strength(diffs),
                 "trades": [dict(r) for r in self.db.latest(
-                    8, math.inf if c.real else self.sim["since"])]}
+                    8, math.inf if c.real else self.sim["since"], c.alone)]}
 
     def middle(self):
         """Hasil simulasi mode tengah, untuk dasbor."""

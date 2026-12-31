@@ -209,7 +209,7 @@ function learned() {
 function trial(t, shown) {
   $("trial").hidden = !t; if (!t) return;
   $("trialS").hidden = shown;
-  const sent = t.sent ? ` Order terkirim ${count(t.sent)}, terisi ${count(t.filled)}, cocok dengan catatan Kalshi ${count(t.same)} dari ${count(t.checked)}. Hasil ${usd(t.total)} dari ${count(t.n)} yang selesai.` : "";
+  const sent = t.sent ? ` Order terkirim ${count(t.sent)}, terisi ${count(t.filled)}, cocok dengan catatan Kalshi ${count(t.same)} dari ${count(t.checked)}. Hasil ${usd(t.total)} dari ${count(t.n)} yang selesai${t.today == null ? "" : `, hari ini ${usd(t.today)}`}.` : "";
   const grow = t.grow ? ` (${level(t.grow)} dari sisa batas rugi, jadi naik sesudah untung dan turun sesudah rugi)` : "";
   const side = (x, name) => x ? ` ${name}: modal $${x.bet.toFixed(2)} per pembelian${x.why === t.why ? "" : ", " + x.why}.${x.n ? ` Di sana ${count(x.win)} dari ${count(x.n)} benar, hasil ${usd(x.total)}.` : t.n ? " Di sana belum ada yang selesai." : ""}` : "";
   const more = side(t.mid, "Mode tengah") + side(t.five, "Pasar 5 menit"), only = [t.mid && "mode tengah", t.five && "pasar 5 menit"].filter(Boolean).join(" dan ");

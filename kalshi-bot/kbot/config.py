@@ -78,6 +78,11 @@ class Config:
         return (self.flips or self.full
                 or self.mode == "live" and self.trial_usd > 0)
 
+    @property
+    def alone(self):
+        """Hanya martingale yang memakai uang asli?"""
+        return self.flips and self.trial_usd <= 0
+
 
 def load(path=None):
     path = Path(path or BASE / ".env")

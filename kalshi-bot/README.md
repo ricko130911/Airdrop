@@ -95,6 +95,11 @@ Buka `http://IP-VPS:8088` di browser. Tidak perlu kunci.
   asli.** Yang simulasi disembunyikan, juga di dasbor terminal dan termasuk
   martingale uang mainan. Simulasinya tetap berjalan untuk belajar, dan tampil
   lagi sesudah semua uang asli dimatikan dengan `kbot simulasi`.
+- **Selama martingale memakai uang asli, hasil di bagian atas halaman hanya
+  martingale.** Cara lain yang masih menyala tetap membeli: hasilnya ada di tab
+  Otak bot (*Uji uang asli*) dan di `kbot`, pembeliannya di daftar transaksi.
+  Menghentikannya: `kbot simulasi yakin`, `kbot simulasi 5`, atau
+  `kbot simulasi tengah`. Sesudah itu daftar transaksinya juga hanya martingale.
 - **Grafik**: garis hijau/merah = harga live, putih = TWAP, kuning putus-putus =
   target, blok ungu = 60 detik penentu hasil.
 - Hanya untuk melihat; tidak ada tombol order dan tidak ada data rahasia. Tapi

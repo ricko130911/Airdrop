@@ -134,17 +134,20 @@ class Store:
             "AND count>0 AND pnl IS NOT NULL AND ts>=?" + ONLY[lane],
             mode, since)[0])
 
-    def latest(self, n, sim=math.inf):
+    def latest(self, n, sim=math.inf, alone=False):
         """`n` transaksi terakhir, terbaru dulu. sim: simulasi sejak kapan.
+        alone: dari cara lain hanya yang masih berjalan.
 
         Martingale uang asli satu baris per ronde (lihat ROUNDS); di baris lain
         `up` dan `down` kosong. `pnl` kosong: rondenya masih berjalan.
         """
         return self.q(
             "SELECT ticker, ts, mode, side, count, price, pnl, NULL AS up, "
-            "NULL AS down FROM trades WHERE count>0 AND (mode='live' OR ts>=?) "
+            "NULL AS down FROM trades WHERE count>0 AND (mode='live' AND "
+            "(pnl IS NULL OR NOT ?) OR ts>=?) "
             "UNION ALL SELECT ticker, ts, 'live', side, count, price, pnl, up, "
-            f"down FROM ({ROUNDS}) ORDER BY ts DESC LIMIT ?", sim, 1000, n)
+            f"down FROM ({ROUNDS}) ORDER BY ts DESC LIMIT ?",
+            alone, sim, 1000, n)
 
     def daily(self, real, shift, since):
         """[(hari setempat, transaksi selesai, laba)] uang asli atau simulasi.

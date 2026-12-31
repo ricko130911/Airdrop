@@ -301,7 +301,7 @@ def render(cfg, db, now=None, cols=W):
         if mode == "paper" and cnt:
             out.append(box(paint("d", f" mode tengah: {win} dari {cnt} benar ")
                            + usd(db.total(mode, since, "tengah")), w))
-    last = db.latest(4, math.inf if cfg.real else sim)
+    last = db.latest(4, math.inf if cfg.real else sim, cfg.alone)
     if not modes and not last:
         out.append(box(paint("d", " belum ada transaksi dengan uang asli"), w))
     for r in last:
