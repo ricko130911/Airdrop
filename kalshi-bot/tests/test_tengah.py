@@ -1,4 +1,5 @@
 """Mode tengah: unggulan di tengah ronde 15 menit, jalurnya sendiri."""
+import itertools
 import json
 import re
 import sqlite3
@@ -558,6 +559,86 @@ def test_everything_stops_together(cmd):  # noqa: F811
         "paper", 0, 0, 0)
 
 
+# Cara memakai uang asli: pengaturannya -> perintah, penghentinya, isi, nama.
+WAYS = {"trial_main": ("yakin", asli.stop_sure, 1, "Mode yakin"),
+        "trial_mid": ("tengah", asli.stop_middle, 2.5, "Mode tengah"),
+        "trial_five": ("5", asli.stop_five, 10, "Pasar 5 menit"),
+        "martingale_usd": ("martingale", asli.stop_flips, 20, "Martingale")}
+
+
+@pytest.mark.parametrize("on", [
+    x for n in range(5) for x in itertools.combinations(WAYS, n)])
+@pytest.mark.parametrize("key", WAYS)
+def test_stops_one_way_and_names_the_rest(cmd, capsys, key, on):  # noqa: F811
+    """Semua gabungan cara yang menyala, lalu satu dihentikan."""
+    _, stop, _, name = WAYS[key]
+    trial = any(k.startswith("trial") for k in on)
+    running(cmd.env, mode="live" if on else "paper", trial_usd=14 * trial,
+            **{k: v[2] * (k in on) for k, v in WAYS.items()})
+    old = config.load(cmd.env)
+    assert list(asli.active(old)) == list(on)
+    c, text = cmd.five(call=stop), narrow(capsys)
+    rest = [k for k in on if k != key]
+    assert list(asli.active(c)) == rest and len(cmd.restarts) == 1
+    assert "Yang sudah terbeli selesai sendiri" in text
+    if not rest:
+        assert c.mode == "paper" and not c.trial_usd and not c.trial_bet
+        assert "Bot tidak membeli" in text and "Masih memakai" not in text
+        return
+    new = {key: 0}
+    if rest == ["martingale_usd"]:
+        new.update(trial_usd=0, trial_main=1)
+    assert c == replace(old, **new)
+    assert f"✓ {name} kembali ke simulasi.\n" in text
+    said = re.findall(r"^  kbot simulasi ?(\w*)$", text, re.M)
+    assert said == [WAYS[k][0] for k in rest] + [""] * (len(rest) > 1)
+    assert {*said} <= {"", *cli.WORDS["simulasi"]}
+
+
+@pytest.mark.parametrize("kw,on", [
+    ({"mode": "paper"}, []), ({"mode": "paper", "martingale_usd": 20}, []),
+    ({"trial_usd": 0, "martingale_usd": 20}, ["martingale_usd"]),
+    ({"trial_usd": 0, "martingale_usd": 20, "martingale": 0}, [])])
+def test_leftover_settings_are_not_named(cmd, capsys, kw, on):  # noqa: F811
+    """Modal yang masih tertulis, tapi batas rugi atau MODE-nya mati."""
+    running(cmd.env, trial_five=10, trial_mid=2, **kw)
+    assert list(asli.active(config.load(cmd.env))) == on
+    c = cmd.five(call=asli.stop_sure)
+    assert list(asli.active(c)) == on and not c.full
+    assert ("Masih memakai" in narrow(capsys)) == bool(on)
+
+
+@pytest.mark.parametrize("kw,said", [
+    ({}, "• mode yakin, $10 per ronde:\n  kbot simulasi yakin\n"),
+    ({"trial_grow": 1}, "• mode yakin, modal tumbuh:\n  kbot simulasi yakin\n"),
+    ({"trial_bet": 0},
+     "• 1 kontrak per pasar 15 menit:\n  kbot simulasi yakin\n")])
+def test_names_how_the_main_lane_buys(cmd, capsys, kw, said):  # noqa: F811
+    running(cmd.env, trial_five=2, trial_mid=2, **kw)
+    cmd.five(call=asli.stop_middle)
+    text = narrow(capsys)
+    assert said in text and ("• pasar 5 menit, $2 per pembelian,\n  dengan cara "
+                             "mode yakin:\n  kbot simulasi 5\n") in text
+    cmd.five(call=asli.stop_sure)
+    text = narrow(capsys)
+    small = "trial_bet" in kw
+    assert ("✓ Uji 1 kontrak kembali" in text) == small
+    assert ("✓ Mode yakin kembali" in text) == (not small)
+    assert text.count("kbot simulasi") == 1  # tinggal satu: tanpa "semuanya"
+
+
+@pytest.mark.parametrize("stop", [v[1] for v in WAYS.values()])
+def test_stopping_one_way_says_the_full_mode_is_still_on(  # noqa: F811
+        cmd, capsys, stop):
+    """MODE=live yang diisi sendiri tidak ikut mati, tapi disebutkan."""
+    write(cmd.env, mode="live")
+    old = config.load(cmd.env)
+    assert old.full
+    assert cmd.five(call=stop) == old
+    assert narrow(capsys).endswith(
+        "menghentikannya:\n• semua pasar (MODE=live):\n  kbot simulasi\n")
+
+
 def test_tells_how_the_simulation_went(cmd, capsys):  # noqa: F811
     cmd.db.put("series", [{"ticker": BTC, "avg60": True, "mins": 15}])
     for i, (lane, v) in enumerate((("tengah", WIN), ("tengah", LOSS),
@@ -579,12 +660,16 @@ def test_tells_how_the_simulation_went(cmd, capsys):  # noqa: F811
 
 @pytest.mark.parametrize("typed,want", [
     ("asli tengah", "middle"), ("simulasi tengah", "stop_middle"),
+    ("asli yakin", "main"), ("simulasi yakin", "stop_sure"),
+    ("simulasi", "stop"), ("simulasi langsung", None),
+    ("simulasi yakin 5", None), ("simulasi yakni", None),
     ("asli tengah 5", None), ("simulasi tengah yakin", None),
     ("saldo tengah", None), ("asli tenga", None)])
 def test_words(monkeypatch, typed, want):
     seen = []
     monkeypatch.setattr("sys.argv", ["kbot", *typed.split()])
-    for name in ("five", "stop_five", "middle", "stop_middle", "main", "stop"):
+    for name in ("five", "stop_five", "middle", "stop_middle", "main", "stop",
+                 "stop_sure"):
         monkeypatch.setattr(asli, name, lambda *a, _n=name, **kw:
                             seen.append(_n))
     if want:

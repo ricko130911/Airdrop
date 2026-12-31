@@ -11,6 +11,7 @@ from .model import logit, sigmoid
 # menang sekitar $0,50 dan kalah sekitar $9,50.
 SURE = {"min_sure": 0.95, "min_edge": 0.0, "min_price": 0.90, "max_left": 120}
 OFTEN = 0.945  # pilihan "lebih sering": belinya 1,4 kali, salahnya 2,3 kali
+RARE = 0.955  # pilihan "paling jarang salah": belinya 0,45 kali, salahnya 0,2
 # Harga belinya naik 1 sen atau lebih dalam 3 detik terakhir = dilewati. Di
 # 25.000 ronde, yang seperti itu salah 1 dari 17; yang dibeli 1 dari 61.
 CALM, JUMP = 3, 0.01

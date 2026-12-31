@@ -5,7 +5,7 @@ hanya arah yang hampir pasti, modal lebih besar. tengah: yang dijagokan pasar di
 tengah ronde. 5: pasar 5 menit, dengan cara mode yakin. Keduanya punya modal
 sendiri. martingale: BTC 15 menit, berbalik arah paling banyak sekali per ronde,
 dengan batas rugi sendiri.
-kbot simulasi: kembali.
+kbot simulasi [yakin|tengah|5|martingale]: kembali, semuanya atau satu cara.
 
 Uji ini hanya menyala lewat perintah ini, setelah pengguna mengetik SETUJU.
 """
@@ -58,7 +58,7 @@ FIVE = f"""UANG ASLI DI PASAR 5 MENIT
 • hanya di {st.SURE["max_left"] // 60} menit terakhir ronde, kalau
   bot yakin {100 * st.SURE["min_sure"]:.0f}% ke atas dan harganya
   {100 * st.SURE["min_price"]:.0f}-95 sen
-• perkiraan 5 pembelian sehari
+• perkiraan 2-5 pembelian sehari
 • benar: untung sekitar 5% dari modal
 • salah: hampir seluruh modal hilang
 • jeda sendiri selama hasil terakhirnya
@@ -66,8 +66,8 @@ FIVE = f"""UANG ASLI DI PASAR 5 MENIT
   asli lanjut lagi sesudah hasilnya pulih
 • berhenti sendiri di batas rugi
 Impasnya salah 1 dari 20. Pasar ini baru
-dibuka 29 Desember: di 20 jam pertamanya
-cara ini membeli 4 kali, semuanya benar.
+dibuka 29 Desember: sampai 31 Desember
+cara ini membeli 6 kali, semuanya benar.
 Itu terlalu sedikit untuk jadi bukti. Di
 BTC 15 menit cara yang sama salah 1 dari
 18, jadi tidak untung. Pakai hanya uang
@@ -114,21 +114,24 @@ siap hilang.
 """
 LEVELS = """
 Seberapa sering membeli?
-1 = biasa: kalau bot yakin 95% ke atas.
-    3 kali sehari, salah 1 dari 61.
-2 = lebih sering: yakin 94,5% ke atas.
-    5 kali sehari, salah 1 dari 38.
-Impasnya salah 1 dari 20. Dengan modal
-$10 untungnya $0,50-1,10 sehari (1) atau
-$0,60-1,20 sehari (2). Tapi di hari
-pertama sesudah uji itu (28 Desember)
-salahnya 2 dari 4 (1) dan 3 dari 9 (2).
+Angkanya menang : kalah di data lama.
+1 = biasa, kalau bot yakin 95% ke atas:
+    3 kali sehari, 100 : 2
+2 = lebih sering, yakin 94,5% ke atas:
+    5 kali sehari, 100 : 3
+3 = paling jarang salah, 95,5% ke atas:
+    1-2 kali sehari, 100 : 1
+Impasnya 100 : 5. Dengan modal $10
+untungnya $0,50-1,10 sehari (1),
+$0,60-1,20 (2), atau $0,25-0,60 (3).
+Tapi 27-31 Desember jauh lebih buruk:
+17 : 3 (1), 29 : 4 (2), dan 7 : 1 (3).
 (Enter = 1): """
 START = f"""
 Kapan mulai memakai uang asli?
 1 = otomatis: selama {st.RECENT} pembelian simulasi
     terakhir tidak rugi. Menunggu sekitar
-    1-2 minggu, dan jeda sendiri kalau
+    {{}} minggu, dan jeda sendiri kalau
     simulasinya rugi lagi.
 2 = sekarang juga. Satu-satunya rem
     adalah batas rugi.
@@ -233,14 +236,20 @@ def ask(what, low, top, usual):
     raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
 
 
+def pick(text, most=2):
+    """Pertanyaan berpilihan 1 sampai `most` (Enter = 1)."""
+    words = [str(i + 1) for i in range(most)]
+    for _ in range(3):
+        word = input(text).strip() or "1"
+        if word in words:
+            return int(word)
+        text = f"✗ Isi {', '.join(words[:-1])} atau {words[-1]}: "
+    raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
+
+
 def second(text):
     """Pertanyaan berpilihan 1 atau 2 (Enter = 1). -> True kalau 2"""
-    for _ in range(3):
-        word = input(text).strip()
-        if word in ("", "1", "2"):
-            return word == "2"
-        text = "✗ Isi 1 atau 2: "
-    raise SystemExit("Dibatalkan. Tidak ada yang diubah.")
+    return pick(text) == 2
 
 
 def wrongs(usd, bet, price):
@@ -327,8 +336,9 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
     low, usual = 1, 5
     try:
         if sure:
-            level = st.OFTEN if second(LEVELS) else st.SURE["min_sure"]
-            now = second(START)
+            level = {1: st.SURE["min_sure"], 2: st.OFTEN,
+                     3: st.RARE}[pick(LEVELS, 3)]
+            now = second(START.format("3" if level == st.RARE else "1-2"))
             # Modal awalnya minimal $1, kira-kira harga satu kontrak.
             grow = top * st.GROW >= 1 and not second(GROWTH)
             if grow:
@@ -370,7 +380,9 @@ def main(cfg, env=config.BASE / ".env", now=False, sure=False):
     print(f"✓ Uji uang asli {'siap' if sure and not now else 'menyala'}, "
           f"batas rugi ${usd:.2f}\n  {note}\n\n"
           "Lihat hasilnya: kbot status\n"
-          "Berhenti kapan saja: kbot simulasi")
+          + ("Berhenti di sini saja: kbot simulasi yakin\n"
+             "Berhenti semuanya: kbot simulasi" if sure else
+             "Berhenti kapan saja: kbot simulasi"))
 
 
 def remaining(cfg):
@@ -531,37 +543,61 @@ def flips(cfg, env=config.BASE / ".env"):
           "Berhenti semuanya: kbot simulasi")
 
 
-def stop_flips(cfg, env=config.BASE / ".env"):
-    """Hanya martingale yang kembali ke uang mainan."""
-    if cfg.martingale_usd > 0 and cfg.trial_usd <= 0:
-        return stop(cfg, env)  # tidak ada lagi yang memakai uang asli
-    settings(env, MARTINGALE_USD=0)
-    restart()
-    print("✓ Martingale kembali ke uang mainan.\n"
-          "  Yang sudah terbeli selesai sendiri saat\n"
-          "  pasarnya tutup.")
+def active(cfg):
+    """Yang memakai uang asli sekarang: {pengaturannya: (sebutan, perintah)}"""
+    out, on = {}, cfg.mode == "live" and cfg.trial_usd > 0
+    if on and cfg.trial_main:
+        out["trial_main"] = (
+            "1 kontrak per pasar 15 menit" if not cfg.trial_bet else
+            "mode yakin, modal tumbuh" if cfg.trial_grow else
+            f"mode yakin, ${cfg.trial_bet:g} per ronde", "yakin")
+    for way, how in ((TENGAH, ""), (PASAR5, ",\n  dengan cara mode yakin")):
+        usd = getattr(cfg, way.key)
+        if on and usd > 0:
+            out[way.key] = f"{way.name}, ${usd:g} per pembelian{how}", way.word
+    if cfg.flips:
+        out["martingale_usd"] = "martingale BTC 15 menit", "martingale"
+    if cfg.full:
+        out["mode"] = "semua pasar (MODE=live)", ""
+    return out
 
 
-def stop_side(cfg, env, way, other):
-    """Hanya jalur ini yang kembali ke simulasi."""
-    rest = {}
-    if not (cfg.trial_main or getattr(cfg, other.key)):
-        if not cfg.flips:
-            return stop(cfg, env)  # tidak ada lagi yang memakai uang asli
-        rest = {"TRIAL_USD": 0, "TRIAL_MAIN": 1}  # tinggal martingale
-    settings(env, **{way.key.upper(): 0}, **rest)
+def stop_only(cfg, env, key, name):
+    """Hanya cara ini yang kembali ke simulasi. Sesudahnya disebutkan apa saja
+    yang masih memakai uang asli."""
+    rest = {k: v for k, v in active(cfg).items() if k != key}
+    if not rest:
+        return stop(cfg, env)
+    new = {key.upper(): 0}
+    if not any(k.startswith("trial") for k in rest):
+        new.update(TRIAL_USD=0, TRIAL_MAIN=1)  # batas ruginya tidak dipakai lagi
+    settings(env, **new)
     restart()
-    print(f"✓ {way.name.capitalize()} kembali ke simulasi.\n"
+    print(f"✓ {name.capitalize()} kembali ke simulasi.\n"
           "  Yang sudah terbeli selesai sendiri saat\n"
-          "  pasarnya tutup.")
+          "  pasarnya tutup.\n\n"
+          "Masih memakai uang asli, dan cara\nmenghentikannya:")
+    for what, word in rest.values():
+        print(f"• {what}:\n  {f'kbot simulasi {word}'.strip()}")
+    if len(rest) > 1:
+        print("• semuanya:\n  kbot simulasi")
+
+
+def stop_sure(cfg, env=config.BASE / ".env"):
+    small = "trial_main" in active(cfg) and not cfg.trial_bet
+    stop_only(cfg, env, "trial_main", "uji 1 kontrak" if small else "mode yakin")
 
 
 def stop_five(cfg, env=config.BASE / ".env"):
-    stop_side(cfg, env, PASAR5, TENGAH)
+    stop_only(cfg, env, PASAR5.key, PASAR5.name)
 
 
 def stop_middle(cfg, env=config.BASE / ".env"):
-    stop_side(cfg, env, TENGAH, PASAR5)
+    stop_only(cfg, env, TENGAH.key, TENGAH.name)
+
+
+def stop_flips(cfg, env=config.BASE / ".env"):
+    stop_only(cfg, env, "martingale_usd", "martingale")
 
 
 def stop(cfg, env=config.BASE / ".env"):

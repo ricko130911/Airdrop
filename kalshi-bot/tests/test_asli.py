@@ -624,20 +624,37 @@ def test_proof_restarts_when_the_mode_changes(sure, make):  # noqa: F811
     assert make().sim["proof"] == T0 + 70
 
 
-def test_sure_mode_can_buy_more_often(sure):
-    """Pilihan "lebih sering" menurunkan batas yakin, yang lain tetap."""
-    e = sure(trial_sure=st.OFTEN)
+@pytest.mark.parametrize("level,least,shown", [
+    (st.OFTEN, .945, "94.5%+"), (st.RARE, .955, "95.5%+")])
+def test_sure_mode_can_be_looser_or_stricter(sure, level, least, shown):
+    """Pilihan 2 dan 3 hanya mengubah batas yakin, yang lain tetap."""
+    e = sure(trial_sure=level)
     c = e.cfg
-    assert {k: getattr(c, k) for k in st.SURE} == {**st.SURE, "min_sure": .945}
+    assert {k: getattr(c, k) for k in st.SURE} == {**st.SURE, "min_sure": least}
     late(e)
+    assert len(e.api.orders) == 1
     e.publish(clock[0] + 9)
     d = json.loads(e.snap)["stats"]
-    assert d["trial"]["sure"] == d["rules"]["min_sure"] == .945
+    assert d["trial"]["sure"] == d["rules"]["min_sure"] == least
     e.publish(clock[0] + 10)
     for cols, w in ((44, 44), (120, 87)):
         text = ui.render(e.cfg, e.db, clock[0] + 10, cols)
         assert {ui.width(x) for x in text.split("\n")} == {w}
-        assert "mode yakin 94.5%+: $10, 2 mnt akhir" in text
+        assert f"mode yakin {shown}: $10, 2 mnt akhir" in text
+
+
+@pytest.mark.parametrize("p,bought", [
+    (.9449, ()), (.9451, (st.OFTEN,)), (.9499, (st.OFTEN,)),
+    (.9501, (st.OFTEN, 0)), (.9549, (st.OFTEN, 0)),
+    (.9551, (st.OFTEN, 0, st.RARE)), (.98, (st.OFTEN, 0, st.RARE))])
+def test_each_level_buys_from_its_own_line(p, bought):
+    """Harganya 93 sen, jadi yang menentukan hanya keyakinan bot."""
+    book = Book([(.93, 1000)], [(.08, 1000)])
+    for level in (st.OFTEN, 0, st.RARE):
+        c = st.sure(Config(trial_bet=10., trial_sure=level))
+        s = st.decide(book, p, 0, c, .07, 100, 10.)
+        assert bool(s) == (level in bought)
+        assert not s or (s.side, s.count) == ("yes", 10)
 
 
 # --- mode yakin: uang asli menunggu simulasinya ---
@@ -913,18 +930,18 @@ def test_command_starts_the_sure_mode(hp, capsys):
     assert "Batas rugi total dalam dolar, 10-30\n(Enter = 10)" in text
     assert "3 kali salah, lalu berhenti" in text
     assert "Simulasi kripto" not in text and "Mulai LANGSUNG" not in text
-    assert "salah 1 dari 61" in text and "salahnya 2 dari 4" in text
+    assert "3 kali sehari, 100 : 2\n" in text and "17 : 3 (1)" in text
     assert "hanya di 2 menit terakhir ronde" in text
     assert "per ronde, selain BTC" in text
     assert max(map(len, text.split("\n"))) <= 44
     hp.api.rounds = 0
     # Pilihan yang tidak ada, dan batas rugi di bawah modal, ditanya lagi.
-    hp.run("3", "2", "", "2", "2,5", "2", "5", "SETUJU", sure=True)
+    hp.run("4", "2", "", "2", "2,5", "2", "5", "SETUJU", sure=True)
     c = config.load(hp.env)
     assert (c.trial_usd, c.trial_bet, c.trial_sure) == (5, 2.5, st.OFTEN)
     assert c.trial_now == 0
     text = capsys.readouterr().out
-    assert "Isi 1 atau 2" in text
+    assert "Isi 1, 2 atau 3: " in text and "1 atau 2: " not in text
     assert "Isi angka 2.5 sampai 30" in text and "3 kali salah" in text
     for back in ({"now": True}, {}):  # kembali ke 1 kontrak
         hp.api.rounds = 0
@@ -962,8 +979,20 @@ def test_promised_number_of_losses_is_real(sure, usd, bet, times):
 def test_sure_mode_gives_up_after_three_wrong_choices(hp, capsys):
     before = hp.env.read_text()
     with pytest.raises(SystemExit, match="Dibatalkan"):
-        hp.run("3", "ya", "0", sure=True)
+        hp.run("4", "ya", "0", sure=True)
     assert hp.env.read_text() == before and hp.api.orders == []
+
+
+@pytest.mark.parametrize("typed,level", [("1", .95), ("2", .945), ("3", .955)])
+def test_command_sets_the_chosen_level(hp, capsys, typed, level):
+    hp.run(typed, "2", "2", "", "29", "SETUJU", sure=True)
+    c = config.load(hp.env)
+    assert (c.trial_sure, c.trial_bet, c.trial_now) == (level, 10, 1)
+    assert st.sure(c).min_sure == level
+    text = capsys.readouterr().out
+    assert max(map(len, text.split("\n"))) <= 44 and "{" not in text
+    # 30 simulasi terkumpul jauh lebih lama kalau belinya jarang.
+    assert f"\n    {'3' if typed == '3' else '1-2'} minggu, dan jeda" in text
 
 
 def test_sure_mode_simulates_first_by_default(hp, capsys):

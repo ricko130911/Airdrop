@@ -35,6 +35,7 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | `kbot asli 5` | uang asli di pasar 5 menit, dengan modal sendiri |
 | `kbot asli martingale` | martingale BTC 15 menit dengan uang asli, dengan batas rugi sendiri |
 | `kbot simulasi` | berhenti memakai uang asli |
+| `kbot simulasi yakin` | berhenti memakai uang asli di mode yakin saja |
 | `kbot simulasi tengah` | berhenti memakai uang asli di mode tengah saja |
 | `kbot simulasi 5` | berhenti memakai uang asli di pasar 5 menit saja |
 | `kbot simulasi martingale` | berhenti memakai uang asli di martingale saja |
@@ -390,7 +391,8 @@ Satu pasar kripto saja per ronde 15 menit, selain BTC, hanya di **2 menit
 terakhir**. Bot menimbang tiga kali, saat sisa waktunya 2:00, 1:30, dan 1:00,
 lalu membeli koin pertama yang memenuhi semuanya:
 
-- bot yakin **95% ke atas** (pilihan "lebih sering": 94,5% ke atas),
+- bot yakin **95% ke atas** (pilihan "lebih sering": 94,5% ke atas, "paling
+  jarang salah": 95,5% ke atas),
 - harganya **90 sampai 95 sen**,
 - setelah biaya, harganya tidak lebih mahal daripada peluang menurut bot, dan
 - harganya **tidak baru melonjak**: belum naik 1 sen atau lebih dibanding yang
@@ -400,13 +402,14 @@ Order butuh waktu sampai ke Kalshi, dan harganya bisa bergeser sedikit di jalan.
 Karena itu batas harga di ordernya adalah harga tertinggi yang masih memenuhi
 syarat di atas. Kalau harganya tidak bergeser, yang dibayar tetap harga semula.
 
-Syarat itu terpenuhi sekitar 3 kali sehari (pilihan "lebih sering": 5 kali), dan
-ada hari tanpa pembelian sama sekali.
+Syarat itu terpenuhi sekitar 3 kali sehari (pilihan "lebih sering": 5 kali,
+"paling jarang salah": 1 sampai 2 kali), dan ada hari tanpa pembelian sama
+sekali.
 
 Perintahnya menanyakan empat hal, lalu menunggu kata SETUJU. Menekan Enter
 berarti memilih jawaban pertama:
 
-1. **Seberapa sering membeli:** biasa atau lebih sering.
+1. **Seberapa sering membeli:** biasa, lebih sering, atau paling jarang salah.
 2. **Kapan mulai:** *otomatis* berarti bot menyimulasikan mode ini dulu. Uang
    asli baru dipakai selama 30 pembelian simulasi terakhir tidak rugi, dan
    berhenti sendiri begitu merugi lagi (2 dari 30 salah sudah rugi). *Sekarang
@@ -416,7 +419,9 @@ berarti memilih jawaban pertama:
    bisa melewati batas itu.
 
 Untuk mengganti pilihan, jalankan lagi (batas ruginya dihitung dari awal lagi).
-Kembali ke 1 kontrak dengan `kbot asli langsung`, atau berhenti dengan
+Kembali ke 1 kontrak dengan `kbot asli langsung`. Berhenti hanya di mode ini
+dengan `kbot simulasi yakin`: pasar 5 menit, mode tengah, dan martingale tetap
+seperti sebelumnya, dan batas ruginya tidak berubah. Berhenti semuanya dengan
 `kbot simulasi`. Hitungan 30 simulasinya mulai dari nol setiap pindah cara.
 
 #### Modal tumbuh
@@ -454,6 +459,12 @@ impasnya 1 salah dari 20:
 |---|---|---|---|---|---|
 | **1 = biasa**, yakin 95% | 855 kali (3,3 per hari) | 14 (1 dari 61) | +$285 | +$1,09 | 111 kali, 1 salah |
 | **2 = lebih sering**, yakin 94,5% | 1.221 kali (4,7 per hari) | 32 (1 dari 38) | +$311 | +$1,19 | 165 kali, 5 salah |
+| **3 = paling jarang salah**, yakin 95,5% | 384 kali (1,5 per hari) | 3 (1 dari 128) | +$155 | +$0,59 | 32 kali, 0 salah |
+
+Dihitung sebagai menang : kalah, itu 100 : 1,7 (biasa), 100 : 2,7 (lebih sering),
+dan 100 : 0,8 (paling jarang salah); impasnya 100 : 5. Yang salah hanya sedikit,
+jadi angka sebenarnya bisa cukup jauh dari itu: cara ketiga antara 100 : 0,2 dan
+100 : 2,3 kalau ronde berikutnya seperti data lama.
 
 Hasil cara biasa kalau satu aturannya diubah:
 
@@ -467,7 +478,8 @@ Hasil cara biasa kalau satu aturannya diubah:
 Dengan cara biasa, sepuluh bulan itu semuanya untung (Mei paling kecil, +$8).
 Dari 283 hari kalender, 245 untung, 14 rugi (terburuk -$9), dan 24 tanpa
 pembelian. Dengan cara lebih sering, 30 hari rugi (terburuk -$18), dan November
-hanya impas.
+hanya impas. Dengan cara paling jarang salah, 173 hari untung, 3 rugi, dan 107
+tanpa pembelian.
 
 **Kenapa BTC dilewati?** Pembelian di BTC saja: 229 kali, 13 salah (1 dari 18),
 -$13. Pasarnya paling ramai, jadi harganya sudah memuat semua yang diketahui bot.
@@ -494,27 +506,33 @@ lebih tepat daripada otak bawaan sebelumnya (t = 1,8 dan 4,6 di dua masa yang
 diuji terpisah). Saat bot diperbarui, otak lamanya diganti sekali, lalu yang ia
 pelajari sendiri sesudahnya diulang dari catatannya.
 
-#### Hari pertama sesudah uji: jauh lebih buruk
+#### Sesudah uji: jauh lebih buruk
 
 Aturan yang sama diputar ulang di ronde yang belum ada di data itu, 27 Desember
-17:45 sampai 28 Desember 12:45 WIB:
+17:45 sampai 31 Desember 12:15 WIB:
 
-| Mode yakin | Terisi | Salah | Hasil |
-|---|---|---|---|
-| biasa | 4 kali | 2 | -$18 |
-| lebih sering | 9 kali | 3 | -$25 |
+| Mode yakin | Terisi | Salah | Hasil | Menang : kalah | Di data lama |
+|---|---|---|---|---|---|
+| biasa | 20 kali | 3 | -$20 | 100 : 18 | 100 : 1,7 |
+| lebih sering | 33 kali | 4 | -$23 | 100 : 14 | 100 : 2,7 |
+| paling jarang salah | 8 kali | 1 | -$6 | 100 : 14 | 100 : 0,8 |
 
-Sembilan bulan sebelumnya, 2 salah dari 4 atau 3 salah dari 9 berturut-turut
-tidak pernah terjadi. Sebabnya: semua koin melonjak serentak di 2 menit terakhir
-ronde. Pada 28 Desember itu terjadi di 7 dari 51 ronde, padahal biasanya sekitar
-3 dari 100. Hari seperti itu tidak bisa dikenali sebelumnya: di data lama,
-seringnya lonjakan dalam 1 sampai 24 jam terakhir tidak ada hubungannya dengan
-salah atau benarnya pembelian berikutnya.
+Kalau peluang salahnya memang seperti di data lama, hasil seburuk itu hanya terjadi
+di 4 dari 1.000 masa seperti ini (biasa), 11 dari 1.000 (lebih sering), dan 61 dari
+1.000 (paling jarang salah). Jadi data lama kemungkinan besar terlalu bagus, atau
+pasarnya berubah.
 
-Satu hari bisa kebetulan, bisa juga berarti pasarnya berubah. Karena itu bawaannya
-sekarang **menunggu simulasi**. Di data lama, syarat 30 pembelian itu terpenuhi
-92% dari waktu dan menyisakan $249 dari untung $270. Kalau sebenarnya salah 1
-dari 10, rugi per 100 pembelian turun dari $51 menjadi $9.
+Yang paling buruk 19 jam pertamanya: 2 salah dari 4 (biasa) dan 3 dari 9 (lebih
+sering), yang di sembilan bulan sebelumnya tidak pernah terjadi berturut-turut.
+Sebabnya: semua koin melonjak serentak di 2 menit terakhir ronde. Pada 28 Desember
+itu terjadi di 7 dari 51 ronde, padahal biasanya sekitar 3 dari 100. Hari seperti
+itu tidak bisa dikenali sebelumnya: di data lama, seringnya lonjakan dalam 1 sampai
+24 jam terakhir tidak ada hubungannya dengan salah atau benarnya pembelian
+berikutnya.
+
+Karena itu bawaannya **menunggu simulasi**. Di data lama, syarat 30 pembelian itu
+terpenuhi 92% dari waktu dan menyisakan $249 dari untung $270. Kalau sebenarnya
+salah 1 dari 10, rugi per 100 pembelian turun dari $51 menjadi $9.
 
 **Kenapa backtest ini belum bukti:**
 
@@ -570,10 +588,27 @@ Di 10.000 ronde terakhir, dengan modal $10:
 
 - Lebih mepet lagi: di 45 detik terakhir (transaksi asli dari 1.888 ronde acak)
   salahnya 1 dari 11, dan untungnya hilang begitu informasinya telat satu detik.
-- Lebih pasti lagi: harga di atas 95 sen sudah memuat kepastian itu. Di 97-98 sen
-  untungnya $0,24 dari $10 dan salahnya 1 dari 49.
+- Lebih pasti lagi: harga di atas 95 sen sudah memuat kepastian itu, jadi yang
+  mahal lebih jarang salah, tapi untungnya menyusut sama banyak (tabel berikut).
 - Menimbang tiap detik di 2 menit terakhir (548 pasar): bot jadi membeli justru
   saat harganya sedang jatuh.
+- Melewati harga yang sedang jatuh (2 sen lebih murah daripada 30-60 detik
+  sebelumnya): di cara lebih sering yang dilewati 158 kali, 6 salah, dan masih
+  untung $24. Salahnya nyaris tidak berkurang, dari 100 : 2,7 menjadi 100 : 2,5.
+
+Membeli yang lebih mahal di sisa 2:00 atau 1:00, satu pasar per ronde, modal $10.
+Data lamanya ronde acak senilai 215 hari (Maret sampai November 2026); kolom
+terakhir tanpa BTC:
+
+| Yang dibeli | Terisi | Menang : kalah | Impasnya | Hasil | 27-31 Desember |
+|---|---|---|---|---|---|
+| semua yang 95-97 sen | 7.717 kali | 100 : 4,6 | 100 : 3,8 | -$575 | 203 kali, 9 salah, -$19 |
+| 95-97 sen, bot yakin 95% ke atas | 2.768 kali | 100 : 3,1 | 100 : 3,8 | +$165 | 133 kali, 5 salah, -$2 |
+| semua yang 97-98 sen | 6.496 kali | 100 : 2,8 | 100 : 2,3 | -$355 | 162 kali, 4 salah, -$3 |
+| 97-98 sen, bot yakin 97% ke atas | 2.762 kali | 100 : 1,8 | 100 : 2,3 | +$124 | 99 kali, 3 salah, -$7 |
+
+Sekali benar di 96 sen untung $0,37, sekali salah rugi $9,63: satu yang salah
+menghapus 26 kemenangan.
 
 Supaya mode yakin lebih sering membeli, ini juga dicoba. Yang dihitung hanya
 pembelian yang ditambahkannya:
@@ -721,8 +756,8 @@ bawah.
 
 #### Seberapa terbukti?
 
-**Belum.** Pasarnya baru sehari. Aturan yang persis sama diputar ulang di 242 ronde
-pertamanya (20 jam, harga resmi per detik):
+**Belum.** Pasarnya baru dibuka 29 Desember. Aturan yang persis sama diputar ulang
+di 242 ronde pertamanya (20 jam, harga resmi per detik):
 
 | Cara | Pembelian | Salah |
 |---|---|---|
@@ -730,8 +765,10 @@ pertamanya (20 jam, harga resmi per detik):
 | yakin 94,5% | 5 | 0 |
 | asal beli unggulan 90-95 sen, dilihat tiap menit | 89 | 6 (1 dari 15), kira-kira impas |
 
-Empat pembelian terlalu sedikit untuk membuktikan apa pun. Dua petunjuk lain saling
-bertentangan:
+Sampai 31 Desember 12:30 WIB (710 ronde, dengan saringan lonjakan) cara bot membeli
+6 kali, semuanya benar. Itu terlalu sedikit untuk membuktikan apa pun: kalau
+sebenarnya salah 1 dari 18, enam kali benar berturut-turut tetap terjadi 71 dari
+100 kali. Dua petunjuk lain saling bertentangan:
 
 - **Mendukung:** di 71.499 ronde 5 menit tiruan dari harga BTC di Binance (Januari
   sampai September 2026), arah yang peluangnya 95-99% menurut model di sisa 2 menit
@@ -739,9 +776,9 @@ bertentangan:
 - **Menentang:** di pasar BTC 15 menit cara yang sama salah 1 dari 18, jadi rugi
   tipis. Pasar yang ramai sudah memuat semua yang diketahui bot.
 
-Perkiraannya sekitar 5 pembelian sehari. Kalau pasarnya sepintar BTC 15 menit,
-hasilnya sekitar nol. Kalau seperti koin lain di mode yakin, sekitar +$0,33 sehari
-dengan modal $2, atau +$1,70 dengan modal $10.
+Perkiraannya 2 sampai 5 pembelian sehari. Kalau pasarnya sepintar BTC 15 menit,
+hasilnya sekitar nol. Kalau seperti koin lain di mode yakin, paling banyak sekitar
++$0,33 sehari dengan modal $2, atau +$1,70 dengan modal $10.
 
 Yang juga diuji di sana dan tidak dipakai:
 

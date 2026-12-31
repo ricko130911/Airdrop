@@ -26,6 +26,7 @@ HELP = """Perintah:
   python -m kbot asli 5          uang asli di pasar 5 menit
   python -m kbot asli martingale ikut berbalik di BTC 15 menit
   python -m kbot simulasi berhenti memakai uang asli
+  python -m kbot simulasi yakin  berhenti hanya di mode yakin
   python -m kbot simulasi tengah berhenti hanya di mode tengah
   python -m kbot simulasi 5      berhenti hanya di pasar 5 menit
   python -m kbot simulasi martingale  berhenti hanya di martingale
@@ -35,8 +36,8 @@ HELP = """Perintah:
   python -m kbot latih    uji otak bot di riwayat terbaru"""
 
 WORDS = {"asli": ("langsung", "yakin", "tengah", "5", "martingale"),
-         "simulasi": ("tengah", "5", "martingale"), "saldo": ("web", "tutup"),
-         "telegram": ("mati",)}
+         "simulasi": ("yakin", "tengah", "5", "martingale"),
+         "saldo": ("web", "tutup"), "telegram": ("mati",)}
 
 
 class Masked(logging.Formatter):
@@ -146,7 +147,7 @@ def main():
         elif cmd == "asli":
             asli.main(cfg, now=more == ["langsung"], sure=more == ["yakin"])
         elif cmd == "simulasi":
-            asli.stop(cfg)
+            (asli.stop_sure if more == ["yakin"] else asli.stop)(cfg)
         else:
             {"saldo": saldo, "telegram": telegram}[cmd].main(cfg, *more)
     elif cmd == "web":

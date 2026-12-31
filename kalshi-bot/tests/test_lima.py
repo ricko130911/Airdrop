@@ -551,6 +551,36 @@ def test_sure_mode_is_still_simulated_without_real_money(lima, grow, count):
     assert "mode yakin" not in "".join(ui.trial(t))
 
 
+def test_stopping_sure_mode_from_the_command(lima, cmd):
+    """`kbot simulasi yakin`: dari .env sampai ke order sungguhan."""
+    def engine():
+        c = config.load(cmd.env)
+        return lima(**{k: getattr(c, k) for k in vars(c)
+                       if k.startswith(("trial", "martingale")) or k == "mode"})
+    running(cmd.env, trial_five=2)
+    e = engine()
+    e.api.win = "no"
+    play(e, T0 + 750, 60)
+    assert set(tickers(e)) == {f"{ETH}-1", f"{FIVE}-3"}
+    cmd.five(call=asli.stop_sure)
+    clock[0] = T0 + 820
+    e = engine()  # posisi yang sudah terbeli tetap diselesaikan
+    e.api.win = "no"
+    play(e, T0 + 830, 80)
+    assert e.api.orders == []
+    lost = {r["ticker"]: r["pnl"] for r in e.db.q(
+        "SELECT * FROM trades WHERE mode='live'")}
+    assert set(lost) == {f"{ETH}-1", f"{FIVE}-3"} and max(lost.values()) < -1
+    e.returns = {t: [] for t in e.returns}  # rem simulasi di 5 menit dilepas
+    e.judge()
+    e.api.win = "yes"
+    play(e, T0 + 910, 900)
+    assert tickers(e) and all(is_five(t) for t in tickers(e))
+    sims = {r["ticker"]: r["count"] for r in e.db.q(
+        "SELECT * FROM trades WHERE mode='paper'")}
+    assert sims[f"{ETH}-1"] == sims[f"{ETH}-2"] == 10  # uang mainannya tetap
+
+
 @pytest.mark.parametrize("main,old,five,line", [
     (0, 0, 0, None), (0, 0, 2, None), (1, 0, 0, "5 menit: belum ada yang selesai"),
     (0, 4, 0, "5 menit: belum ada yang selesai"),
