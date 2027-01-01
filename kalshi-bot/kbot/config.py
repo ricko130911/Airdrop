@@ -19,7 +19,7 @@ class Config:
     live_every: float = 15.0       # detik antar ambil TWAP per pasar
     data_dir: str = str(BASE / "data")
     paper_balance: float = 100.0   # saldo simulasi
-    martingale: float = 0.5        # martingale: untung minimal per ronde; 0 = mati
+    martingale: float = 0.5        # martingale: untung per ronde; 0 = mati
     # Ukuran posisi
     kelly: float = 0.25            # pecahan Kelly
     max_trade_usd: float = 10.0    # modal maksimum per pasar

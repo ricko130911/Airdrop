@@ -222,6 +222,19 @@ class Book:
                 - (1.0 if down is None else down)) / 2
 
     @property
+    def asks(self):
+        """Harga UP dan DOWN sekarang; None kalau tidak ada yang menjual.
+
+        Arah yang tidak dijual siapa pun dinilai di harga pembelinya: menawar UP
+        di 97 sen sama dengan menjual DOWN di 3 sen.
+        """
+        up, down = price_for(self.yes_asks), price_for(self.no_asks)
+        if up is None and down is None:
+            return None
+        return (round(1 - down, 4) if up is None else up,
+                round(1 - up, 4) if down is None else down)
+
+    @property
     def spread(self):
         # Dibulatkan: 0.97 + 0.05 - 1 di komputer sedikit lebih dari 0.02.
         return round(price_for(self.yes_asks) + price_for(self.no_asks) - 1, 4)

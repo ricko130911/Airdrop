@@ -231,15 +231,15 @@ class News:
                 if result or early or age > PURCHASE or self.told(key):
                     continue
                 up, down = have["yes"] - cost, have["no"] - cost
-                safe = min(up, down) > 0
-                icon, verb = (("🔒", "Untung dikunci: beli") if safe else
-                              ("🛒", "Beli") if r["side"] == first else
-                              ("🔄", "Berbalik: beli"))
+                icon, verb = (("🛒", "Beli") if r["side"] == first else
+                              ("🔄", "Flip pengaman: beli"))
                 yield r["ts"], key, (
                     f"{icon} {name}\n{bought(r, verb)}\n"
                     f"Posisi: UP {have['yes']:g}, DOWN {have['no']:g} kontrak, "
                     f"modal ${cost:.2f}\n"
-                    f"Kalau UP benar {money(up)}, DOWN benar {money(down)}")
+                    + (f"Hasil ronde ini pasti {money(min(up, down))}"
+                       if abs(up - down) < 0.5 else
+                       f"Kalau UP benar {money(up)}, DOWN benar {money(down)}"))
             key = f"ronde:{ticker}"
             if (not result or not first or self.told(key)
                     or any(r["status"] in ("kirim", "jawab") for r in deals)):
@@ -247,7 +247,7 @@ class News:
             pnl, both = have[result] - cost, min(have.values()) > 0
             text = (f"{'✅' if pnl > 0 else '❌'} {name}: {money(pnl)}\n"
                     f"{way(result)} benar"
-                    + ", kena gocek" * (both and pnl < 0)
+                    + ", sesudah flip pengaman" * both
                     + f". Punya UP {have['yes']:g}, DOWN {have['no']:g} "
                       f"kontrak, modal ${cost:.2f}")
             c = self.cfg

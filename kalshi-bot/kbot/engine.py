@@ -86,7 +86,8 @@ class Engine:
         self.results = {}       # ticker -> Market yang sudah selesai
         self.waiting = []       # ticker yang ditunggu hasilnya
         self.martingale = None  # simulasi martingale; False = tidak dipakai
-        self.real = None        # martingale dengan uang asli
+        self.real = None        # martingale dengan uang asli,
+        self.purse_at = 0       # kapan modalnya dicek lagi
         self.live_at = {}       # ticker -> kapan TWAP terakhir diambil
         self.scan_at = {}       # seri -> kapan pasar dicari lagi
         self.more = set()       # seri yang dibuka Kalshi sesudah bot menyala
@@ -645,8 +646,11 @@ class Engine:
         """
         g, btc = self.martingale, martingale.SERIES
         m = next((m for m in self.open_markets(now) if m.series == btc), None)
+        at, book = self.book(m.ticker) if m else (0, None)
+        if now - at > 1:
+            book = None  # harganya sudah lama: coba lagi sebentar lagi
         if self.real:
-            self.wager(m, now, done)
+            self.wager(m, book, now, done)
             if self.real.on:
                 return  # uang mainannya menunggu
         if g is False:
@@ -660,45 +664,44 @@ class Engine:
                 self.waiting.append(g.open["ticker"])
         elif g.open and g.open["ticker"] in done:
             g.finish()
+        if book:
+            g.look(m.ticker, book, now)
         if g.open and (not m or m.ticker != g.open["ticker"]):
             return g.cancel(now)  # ronde sebelumnya belum ada hasilnya
-        if not m:
-            return
-        at, book = self.book(m.ticker)
-        if now - at > 1:
-            return  # harganya sudah lama: coba lagi sebentar lagi
-        deal = g.plan(self.rows.get(m.ticker, {}).get("bot"), book,
-                      m.close_ts - now)
+        deal = book and g.plan(book, m.close_ts - now)
         if deal:
             self.track(m)
             g.buy(m, now, deal)
 
-    def wager(self, m, now, done):
+    def wager(self, m, book, now, done):
         """Martingale dengan uang asli: batas rugi hari ini dan saldonya di sini,
         aturan membelinya di martingale_asli.py."""
         g = self.real
-        if g.broken or not g.follow(now, done) or not m or m.ticker in g.skip:
+        if g.broken:
+            return
+        if book:  # dilihat terus, juga selama menunggu nasib order
+            g.look(m.ticker, book, now)
+        if not g.follow(now, done) or not book or m.ticker in g.skip:
             return
         if g.deals and g.deals[0]["ticker"] != m.ticker:
             return  # ronde sebelumnya belum ada hasilnya
-        (at, book), cash = self.book(m.ticker), self.cash.get(m.exchange_index)
-        if now - at > 1 or cash is None:
-            return
-        deal = g.next_order(self.rows.get(m.ticker, {}).get("bot"), book,
-                            m.close_ts - now, m.snap)
-        if not deal:
-            return
-        # Ronde baru hanya dimulai kalau terbayar sampai berbalik. Order yang
-        # mengurangi risiko boleh walau batas hari ini sudah tercapai.
-        risk, pay = ((g.extra(deal), g.cash(deal)) if g.deals
-                     else (g.least(), g.least()))
-        if risk and risk > self.day_left("live", now):
-            return g.block("hari", now)
-        if pay > cash:
-            return g.block("saldo", now)
-        self.track(m)
-        self.cash[m.exchange_index] = cash - max(0.0, g.cash(deal))
-        g.buy(m, now, deal)
+        cash = self.cash.get(m.exchange_index)
+        if not g.deals:
+            if cash is None:
+                return
+            if now >= self.purse_at:  # tiap 10 detik: masih terbayar?
+                self.purse_at, need = now + 10, g.least()
+                g.halt("hari" if need > self.day_left("live", now) else
+                       "saldo" if need > cash else None)
+        # Flip pengaman hanya mengurangi rugi: boleh walau batas hari ini sudah
+        # tercapai, atau saldonya sedang tidak terbaca.
+        deal = g.next_order(book, m.close_ts - now, m.snap,
+                            lambda: min(cash or 0, self.day_left("live", now)))
+        if deal:
+            self.track(m)
+            if cash is not None:
+                self.cash[m.exchange_index] = cash - max(0.0, g.cash(deal))
+            g.buy(m, now, deal)
 
     def closed(self, m, g):
         """Mode yakin: satu pasar per ronde. -> alasan tidak boleh
@@ -1218,7 +1221,8 @@ class Engine:
             # Uang asli: semua ronde hari ini, juga sebelum dimulai ulang.
             today = (self.db.flipped(day) if self.cfg.flips else
                      self.db.flipped(max(game.since, day), "flips"))
-            game = {**game.view, "today": round(today, 2)}
+            game = {**game.view, "today": round(today, 2),
+                    "firm": game.watch.firm(now)}
         diffs, money = self.db.diffs(), {}
         c = self.cfg
 

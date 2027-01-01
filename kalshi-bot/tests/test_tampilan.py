@@ -11,13 +11,14 @@ from kbot import ui, web
 from kbot.config import Config
 from kbot.engine import day_start
 from kbot.kalshi import Book
-from kbot.martingale import FLIP, SIDES, Martingale
+from kbot.martingale import SIDES, Martingale
 from kbot.store import Store
 from test_asli import past
 from test_bot import T0, clock, make, play  # noqa: F401
-from test_lima import BTC, ETH, FIVE, lima  # noqa: F401
-from test_martingale import BACK, YAKIN, game, loose, steady  # noqa: F401
-from test_martingale_asli import FLIPPED, Meja, flips, shown  # noqa: F401
+from test_lima import ETH, FIVE, lima  # noqa: F401
+from test_martingale import (BROKEN, YAKIN, game, loose, steady,  # noqa: F401
+                             turn)
+from test_martingale_asli import N, Meja, flips, shown  # noqa: F401
 
 MIDNIGHT = T0 + 3 * 3600  # T0 = 21.00 WIB
 STATIC = Path(web.__file__).parent / "static"
@@ -83,28 +84,25 @@ def test_pnl_follows_the_price_until_the_round_ends(flips):
     e = flips()
     play(e, T0 + 1, 5)
     assert look(e)["pnl"] is None  # belum membeli
-    play(e, T0 + 57, 8)
+    play(e, T0 + 176, 70)
     cost = e.real.cost
-    assert look(e)["pnl"] == round(2 * (1 - .50) - cost, 2) == -.05
-    e.api.book = Book([(.71, 1), (.72, 99)], [(.30, 1.5), (.32, 99)])
-    play(e, T0 + 70, 2)
-    d = look(e)  # yang membeli di 70¢ hanya mau 1,5 kontrak
-    assert d["pnl"] == round(1.5 * .70 + .5 * .68 - cost, 2)
+    assert look(e)["pnl"] == round(N * (1 - .06) - cost, 2) == -.16
+    turn(e, 250, Book([(.71, 1), (.72, 99)], [(.30, 8), (.32, 99)]), 2)
+    d = look(e)  # yang membeli di 70¢ hanya mau 8 kontrak
+    assert d["pnl"] == round(8 * .70 + 4 * .68 - cost, 2)
     assert d["stats"]["martingale"]["now"]["balance"] == 20  # belum pasti
-    e.api.book = Book([], [(.01, 50)])  # UP tidak dijual lagi: hampir menang
-    play(e, T0 + 74, 2)
-    assert look(e)["pnl"] == round(2 * .99 - cost, 2)
-    e.api.book = Book([(.01, 50)], [])  # tidak ada yang mau membeli UP
-    play(e, T0 + 77, 2)
+    turn(e, 254, Book([], [(.01, 50)]), 2)  # UP tidak dijual: hampir menang
+    assert look(e)["pnl"] == round(N * .99 - cost, 2)
+    turn(e, 257, Book([(.01, 50)], []), 2)  # tidak ada yang mau membeli UP
     assert look(e)["pnl"] == round(-cost, 2)
-    e.api.book = Book([], [])  # tidak ada harga sama sekali
-    play(e, T0 + 80, 2)
+    turn(e, 260, Book([], []), 2)  # tidak ada harga sama sekali
     assert look(e)["pnl"] is None
-    e.api.book = FLIPPED
-    play(e, T0 + 100, 5)
-    n, cost = e.real.have["no"], e.real.cost
-    assert n > 2 and look(e)["pnl"] == pytest.approx(
-        2 + (n - 2) * (1 - BACK) - cost, abs=.0051)
+    turn(e, 280, BROKEN)
+    cost = e.real.cost
+    # Sesudah flip pengaman: pasti, berapa pun harganya sekarang.
+    assert e.real.have["no"] == N and look(e)["pnl"] == round(N - cost, 2)
+    turn(e, 290, Book([(.95, 99)], [(.06, 99)]), 2)
+    assert look(e)["pnl"] == round(N - cost, 2) == -6.25
     assert look(e, 4.9)["pnl"] is not None is look(e, 5)["pnl"]  # harga lama
     e.api.win = ""  # rondenya tutup, hasilnya belum diumumkan
     play(e, T0 + 900, 5)
@@ -115,34 +113,35 @@ def test_pnl_follows_the_price_until_the_round_ends(flips):
     d = look(e)
     g = d["stats"]["martingale"]
     assert d["pnl"] is None is g["now"]["open"]
-    assert g["today"] == round(n - cost, 2) == round(g["now"]["balance"] - 20, 2)
+    assert g["today"] == round(N - cost, 2) == round(g["now"]["balance"] - 20, 2)
 
 
 def test_toy_money_gets_a_live_pnl_too(game):
     e = game()
-    play(e, T0 + 57, 8)
-    assert look(e)["pnl"] == round(2 * .5 - e.martingale.cost, 2)
+    play(e, T0 + 176, 70)
+    assert look(e)["pnl"] == round(11 * (1 - .06) - e.martingale.cost, 2)
 
 
 # --- hari ini dan sejak mulai ---
 def test_today_starts_at_local_midnight(flips):
-    t = Meja(flips)
+    t = Meja(flips, martingale=.5, martingale_usd=90.)
     t.k, won = 8, []  # tiga ronde sebelum tengah malam, dua sesudahnya
     for result in ("yes", "no", "yes", "no", "yes"):
         t.next()
-        assert len(t.see(700, .51)) == 1
+        t.bought()
         before = t.e.real.balance
         t.end(result)
         won.append(t.e.real.balance - before)
     assert t.m.close_ts == MIDNIGHT + 1800 and clock[0] > MIDNIGHT
     now = t.e.summary(clock[0])["martingale"]
     assert now["today"] == round(won[3] + won[4], 2)
-    assert now["now"]["balance"] - 20 == pytest.approx(sum(won), abs=.01)
+    assert now["now"]["balance"] - 90 == pytest.approx(sum(won), abs=.01)
     # Dimulai lagi: "sejak mulai" dari nol, "hari ini" tetap semuanya.
     t.kw = {"martingale_from": clock[0] + 1}
     t.on()
     again = t.e.summary(clock[0])["martingale"]
     assert again["now"]["balance"] == 20 and again["now"]["n"] == 0
+    assert now["today"] < -10
     assert again["today"] == now["today"]
     text = shown(t.e)
     assert f"hari ini {ui.ANSI.sub('', ui.usd(now['today']))} " in text
@@ -152,7 +151,7 @@ def test_today_starts_at_local_midnight(flips):
 def test_toy_today_forgets_the_old_attempt(game):
     """Uang mainan yang mulai dari awal: hari ini juga dari nol."""
     e = game()
-    play(e, T0 + 57, 8)
+    play(e, T0 + 176, 70)
     e.api.win = "no"
     play(e, T0 + 900, 8)
     assert e.summary(clock[0])["martingale"]["today"] == round(
@@ -277,27 +276,26 @@ def test_only_the_martingale_is_real(flips):
     assert "hari ini +$0.00" in text and "PNL LIVE" not in text
     assert "SIMULASI" not in text
     past(e, -9.5, T0 - 9)  # cara lain yang sudah dimatikan
-    play(e, T0 + 57, 8)
+    play(e, T0 + 176, 70)
     e.db.q("INSERT INTO trades VALUES('s','KXSOL15M-x',?,'paper','yes',1,.5,0,"
            ".6,'filled',.5)", T0 + 20)
-    e.api.book = FLIPPED
-    play(e, T0 + 100, 5)
+    turn(e, 300, BROKEN)
     n = int(e.real.have["no"])
     text = shown(e)
     assert "SIMULASI" not in text and "SOL" not in text
-    assert f"BTC   UP 2 DOWN {n} berjalan" in text and "-$9.50" not in text
+    assert f"BTC   UP 12 DOWN {n} berjalan" in text and "-$9.50" not in text
     assert "belum ada transaksi" not in text
     live = ui.ANSI.sub("", ui.usd(look(e)["pnl"]))
     assert f"PNL LIVE {live} di harga sekarang" in text
     s = look(e)["stats"]
     assert s["real"] is True and s["full"] is False and s["trial"] is None
     assert [(t["mode"], t["up"], t["down"]) for t in s["trades"]] == [
-        ("live", 2, n)]
+        ("live", 12, n)]
     e.api.win = "no"
     play(e, T0 + 900, 8)
     won = ui.ANSI.sub("", ui.usd(e.real.balance - 20))
     text = shown(e)
-    assert f"UP 2 DOWN {n} {won} " in text and f"hari ini {won} " in text
+    assert f"UP 12 DOWN {n} {won} " in text and f"hari ini {won} " in text
     assert f"HASIL {won} " in text and "PNL LIVE" not in text
     # Hasil per hari di tab Otak bot tetap semua uang asli hari itu.
     e.think()
@@ -324,7 +322,7 @@ def test_running_purchase_of_another_way_stays_in_sight(flips):
 
 def test_terminal_reads_a_view_from_the_old_version(flips):
     e = flips()
-    play(e, T0 + 57, 8)
+    play(e, T0 + 176, 70)
     assert "PNL LIVE" in shown(e)
     view = e.db.get("view")
     e.db.put("view", {**view, "pnl": 0.0})  # impas juga ditulis
@@ -333,13 +331,18 @@ def test_terminal_reads_a_view_from_the_old_version(flips):
     del view["pnl"]
     e.db.put("view", view)
     text = ui.ANSI.sub("", ui.render(e.cfg, e.db, clock[0]))
-    assert "PNL LIVE" not in text and "POSISI 2 kontrak" in text
+    assert "PNL LIVE" not in text and "POSISI 12 kontrak" in text
+    # Aturan yang lama: bagian martingalenya menunggu sampai botnya baru.
+    del view["martingale"]["rule"]["low"]
+    e.db.put("view", view)
+    text = ui.ANSI.sub("", ui.render(e.cfg, e.db, clock[0]))
+    assert "MARTINGALE" not in text and "OTAK BOT" in text
 
 
 def test_trial_and_martingale_keep_their_own_results(flips):
     """Di bagian uji hanya hasil uji, karena batas ruginya sendiri-sendiri."""
     e = flips(trial_usd=14, trial_from=T0, trial_now=1)
-    play(e, T0 + 57, 8)
+    play(e, T0 + 176, 70)
     e.api.win = "no"
     play(e, T0 + 900, 8)
     e.db.q("DELETE FROM trades")
@@ -347,13 +350,14 @@ def test_trial_and_martingale_keep_their_own_results(flips):
     text, s = shown(e), look(e)["stats"]
     assert "UJI UANG ASLI" in text and "SIMULASI" not in text
     assert "hari ini +$0.35 · total +$0.35" in text and "1 transaksi" in text
-    assert "HASIL -$1.05 · batas rugi $20" in text and "hari ini -$1.05" in text
-    assert (s["trial"]["today"], s["martingale"]["today"]) == (.35, -1.05)
+    assert "HASIL -$11.44 · batas rugi $20" in text
+    assert "hari ini -$11.44" in text
+    assert (s["trial"]["today"], s["martingale"]["today"]) == (.35, -11.44)
 
 
 def test_toy_martingale_only_without_any_real_money(lima, loose):  # noqa: F811
     e = steady(lima(**YAKIN), .96)
-    play(e, T0 + 57, 8)
+    play(e, T0 + 176, 70)
     assert e.martingale.open  # tetap berjalan, hanya tidak ditampilkan
     d, text = look(e), shown(e)
     assert d["stats"]["martingale"] is None is d["pnl"]
@@ -361,7 +365,7 @@ def test_toy_martingale_only_without_any_real_money(lima, loose):  # noqa: F811
     assert "MARTINGALE" not in text and "SIMULASI" not in text
     e = steady(lima(mode="paper", trial_usd=0, trial_five=0), .96)
     assert "belum ada transaksi" not in shown(e)  # tulisan untuk uang asli
-    play(e, T0 + 66, 2)
+    play(e, T0 + 250, 2)
     d, text = look(e), shown(e)
     assert d["stats"]["martingale"]["now"]["open"] and d["pnl"] is not None
     assert d["stats"]["real"] is False
@@ -393,7 +397,7 @@ def test_full_real_money_hides_the_simulation_too(make):  # noqa: F811
 
 def test_everything_returns_with_the_simulation(flips):
     e = flips()
-    play(e, T0 + 57, 8)
+    play(e, T0 + 176, 70)
     e.api.win = "yes"
     play(e, T0 + 900, 8)
     e = flips(martingale_usd=0, mode="paper")
@@ -403,11 +407,11 @@ def test_everything_returns_with_the_simulation(flips):
     assert toy["n"] == 1 and f"SALDO SIMULASI ${100 + toy['total']:.2f}" in text
     assert "MARTINGALE BTC · UANG MAINAN" in text and s["real"] is False
     # Hasil uang asli tetap terlihat, termasuk martingalenya.
-    assert "UANG ASLI " in text and "hari ini +$0.95 · total +$0.95" in text
-    assert "BTC   martingale ASLI +$0.95 " in text
+    assert "UANG ASLI " in text and "hari ini +$0.56 · total +$0.56" in text
+    assert "BTC   martingale ASLI +$0.56 " in text
     past(e, -9.5)
     past(e, .25, T0 - 86400)
-    assert "hari ini -$8.55 · total -$8.30" in shown(e)
+    assert "hari ini -$8.94 · total -$8.69" in shown(e)
 
 
 def test_entered_means_real_money_while_it_is_on(lima, loose):  # noqa: F811
@@ -449,4 +453,3 @@ def test_every_id_used_by_the_scripts_exists_once():
 
 def test_midnight_is_where_the_tests_think_it_is():
     assert day_start(MIDNIGHT + 1, "Asia/Jakarta") == MIDNIGHT
-    assert BTC and FLIP > .5

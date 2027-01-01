@@ -18,15 +18,15 @@ import requests
 from kbot import __main__ as cli, config, telegram, ui
 from kbot.config import Config
 from kbot.engine import day_start
-from kbot.kalshi import Book, fee
-from kbot.martingale import FLIP, MOST
+from kbot.kalshi import Book
 from kbot.store import Store
 from kbot.telegram import CHECK, LONG, News, Telegram, TelegramError
 from test_asli import hp, past, trial  # noqa: F401
 from test_bot import T0, clock, make, play  # noqa: F401
-from test_lima import cmd, fresh, lima, tickers, write  # noqa: F401
-from test_martingale import BACK, EVEN, steady
-from test_martingale_asli import FATES, FLIPPED, Meja, bought, flips  # noqa: F401
+from test_lima import cmd, fresh, lima, write  # noqa: F401
+from test_martingale import STRONG, steady
+from test_martingale_asli import (FATES, N, PAID, Meja, bought,  # noqa: F401
+                                  flips)
 
 # Disusun di sini, supaya tidak dikira token sungguhan yang ikut tersimpan.
 TOKEN = "123456789:" + "tes_" * 8 + "-xyz"
@@ -340,39 +340,33 @@ def test_old_news_is_dropped_after_a_long_break(make, tg):  # noqa: F811
 
 
 # --- martingale ---
-def parts(text):
-    return dict(zip(("title", "deal", "have", "if"), text.split("\n")))
-
-
 def test_martingale_round_with_a_flip(flips, tg):  # noqa: F811
     t = Meja(flips)
     n = reporter(t.e)
     t.next()
-    t.see(700, .51)
+    t.rise()
+    t.see(650, .95)
     assert tell(n, tg) == []  # belum dicocokkan
-    t.see(698, .51)
-    one = 2 * .51 + fee(.51, 2)
+    t.see(648, .95)
     [text] = tell(n, tg)
     title = f"MARTINGALE BTC, {hours(T0)}"
     assert text == (
-        f"🛒 {title}\nBeli 2 UP di 51¢, sisa 11:40\n"
-        f"Posisi: UP 2, DOWN 0 kontrak, modal ${one:.2f}\n"
-        f"Kalau UP benar +${2 - one:.2f}, DOWN benar -${one:.2f}")
-    [(_, side, k, _)] = t.see(300, BACK, FLIP)
-    t.see(290, BACK, FLIP)
-    two = one + k * FLIP + fee(FLIP, k)
+        f"🛒 {title}\nBeli 12 UP di 95¢, sisa 10:50\n"
+        "Posisi: UP 12, DOWN 0 kontrak, modal $11.44\n"
+        "Kalau UP benar +$0.56, DOWN benar -$11.44")
+    assert t.fall(305)
+    t.see(298, .46, .55)
     [text] = tell(n, tg)
-    assert side == "no" and text == (
-        f"🔄 {title}\nBerbalik: beli {k} DOWN di 80¢, sisa 5:00\n"
-        f"Posisi: UP 2, DOWN {k} kontrak, modal ${two:.2f}\n"
-        f"Kalau UP benar -${two - 2:.2f}, DOWN benar +${k - two:.2f}")
-    assert k - two >= 1
+    assert text == (
+        f"🔄 {title}\nFlip pengaman: beli 12 DOWN di 55¢, sisa 5:00\n"
+        "Posisi: UP 12, DOWN 12 kontrak, modal $18.25\n"
+        "Hasil ronde ini pasti -$6.25")
     t.end("no")
     [text] = tell(n, tg)
     assert text == (
-        f"✅ {title}: +${k - two:.2f}\n"
-        f"DOWN benar. Punya UP 2, DOWN {k} kontrak, modal ${two:.2f}\n"
-        f"Sejak mulai +${k - two:.2f}, sisa batas rugi ${20 + k - two:.2f}")
+        f"❌ {title}: -$6.25\n"
+        "DOWN benar, sesudah flip pengaman. Punya UP 12, DOWN 12 kontrak, "
+        "modal $18.25\nSejak mulai -$6.25, sisa batas rugi $13.75")
     assert tell(n, tg, 60) == []
 
 
@@ -380,57 +374,73 @@ def test_the_example_in_the_readme(flips, tg):  # noqa: F811
     t = Meja(flips)
     n = reporter(t.e)
     t.next()
-    t.see(700, .51)
-    t.see(477, BACK, FLIP)
-    t.see(470, BACK, FLIP)
+    t.bought()
+    t.fall(482)
+    t.see(470, .46, .55)
     text = news(n, tg)[-1].split("\n\n")[-1]
     assert f"```\n{text}\n```" in (config.BASE / "README.md").read_text()
 
 
-def test_martingale_that_is_fooled(flips, tg):  # noqa: F811
+def test_a_flip_that_was_not_needed(flips, tg):  # noqa: F811
+    """Sesudah flip, arah yang pertama ternyata tetap menang: ruginya sama."""
     t = Meja(flips)
     n = reporter(t.e)
     t.next()
-    t.see(700, .51)
-    t.see(300, BACK, FLIP)
-    t.see(290, .80, .21)  # gocek: dibiarkan
+    t.bought()
+    t.fall(305)
+    t.see(298, .80)
     t.end("yes")
-    lost = t.api.money - 1000
-    assert lost < -7
     [text] = tell(n, tg)
     # Selama Telegram tidak ditanya rondenya sudah selesai: cukup hasilnya.
-    assert text.startswith(f"❌ MARTINGALE BTC, {hours(T0)}: -${-lost:.2f}\n"
-                           "UP benar, kena gocek. Punya UP 2, DOWN ")
-    assert text.endswith(f"\nSejak mulai -${-lost:.2f}, sisa batas rugi "
-                         f"${20 + lost:.2f}")
+    assert text == (
+        f"❌ MARTINGALE BTC, {hours(T0)}: -$6.25\n"
+        "UP benar, sesudah flip pengaman. Punya UP 12, DOWN 12 kontrak, "
+        "modal $18.25\nSejak mulai -$6.25, sisa batas rugi $13.75")
 
 
-def test_a_loss_without_a_flip_is_not_called_a_fake_out(flips, tg):  # noqa: F811
+def test_a_flip_that_is_only_half_way(flips, tg):  # noqa: F811
+    """Selama belum sama banyak, hasilnya masih tergantung arahnya."""
     t = Meja(flips)
     n = reporter(t.e)
     t.next()
-    t.see(700, .51)
-    t.see(690, .51)
-    t.end("no")
+    t.bought()
+    assert len(tell(n, tg)) == 1
+    t.api.fates = ["sebagian"]
+    t.fall(305)
+    t.see(298, .60)  # pulih: sisanya tidak jadi dibeli
     [text] = tell(n, tg)
-    assert text.startswith("❌ ") and "gocek" not in text
-    assert "DOWN benar. Punya UP 2, DOWN 0 kontrak" in text
+    assert "\nFlip pengaman: beli 4.44 DOWN di 55¢, sisa 5:00\n" in text
+    assert "Posisi: UP 12, DOWN 4.44 kontrak" in text
+    assert "\nKalau UP benar -$" in text and "pasti" not in text
+
+
+@pytest.mark.parametrize("result,icon", [("yes", "✅"), ("no", "❌")])
+def test_a_round_without_a_flip(flips, tg, result, icon):  # noqa: F811
+    t = Meja(flips)
+    n = reporter(t.e)
+    t.next()
+    t.bought()
+    t.end(result)
+    [text] = tell(n, tg)
+    assert text.startswith(icon + " ") and "flip" not in text
+    way = "UP" if result == "yes" else "DOWN"
+    assert f"\n{way} benar. Punya UP 12, DOWN 0 kontrak" in text
 
 
 def test_result_counts_only_this_attempt(flips, tg):  # noqa: F811
-    t = Meja(flips)
+    t = Meja(flips, martingale=.5, martingale_usd=60.)
     t.next()
     for result in ("no", "yes"):  # percobaan yang lama: rugi, lalu untung
-        t.see(700, .45, p=.6)
-        t.see(690, .45, p=.6)
+        t.bought()
         t.end(result)
         t.next()
-    t.see(700, .45, p=.6)
-    t.see(690, .45, p=.6)
+    t.rise()
+    t.see(650, .95)
+    t.see(640, .95)
     running, at = t.m, clock[0]
     n = reporter(t.e)
     t.end("yes")
-    won = 2 - 2 * .45 - fee(.45, 2)
+    won = N - PAID
     ends = []
     for kw in ({"martingale_from": at - 11}, {"martingale_from": at - 9},
                {"martingale_usd": 0}, {"mode": "paper"}):
@@ -443,15 +453,14 @@ def test_result_counts_only_this_attempt(flips, tg):  # noqa: F811
         assert f": +${won:.2f}\n" in text
         ends.append(text.split("\n", 2)[2:])
     assert ends == [[f"Sejak mulai +${won:.2f}, sisa batas rugi "
-                     f"${20 + won:.2f}"], [], [], []]
+                     f"${60 + won:.2f}"], [], [], []]
 
 
 def test_the_rest_of_the_limit_is_never_negative(flips, tg):  # noqa: F811
     t = Meja(flips)
     n = reporter(t.e, martingale_usd=1.)
     t.next()
-    t.see(700, .51)
-    t.see(690, .51)
+    t.bought()
     t.end("no")
     [text] = tell(n, tg)
     assert text.endswith("sisa batas rugi $0.00")
@@ -464,9 +473,8 @@ def test_a_result_that_is_very_late(flips, tg):  # noqa: F811
     t = Meja(flips)
     n = reporter(t.e)
     t.next()
-    t.see(700, .51)
-    t.see(690, .51)
-    bought_at = t.m.close_ts - 700
+    t.bought()
+    bought_at = t.m.close_ts - 650
     clock[0] = bought_at + 3601
     assert tell(n, tg) == []
     clock[0] = bought_at + 3599
@@ -480,42 +488,26 @@ def test_a_result_that_is_very_late(flips, tg):  # noqa: F811
         "🛒 ETH 15 menit", "✅ MARTINGALE BTC"]
 
 
-def test_locked_profit(flips, tg):  # noqa: F811
-    t = Meja(flips, martingale=.5)
-    n = reporter(t.e)
-    t.next()
-    t.see(700, .51)
-    t.see(690, .51)
-    assert len(tell(n, tg)) == 1
-    assert t.see(580, .80, .19)[0][1:3] == ("no", 2)
-    t.see(570, .80, .19)
-    [text] = tell(n, tg)
-    p = parts(text)
-    assert p["title"].startswith("🔒 ")
-    assert p["deal"] == "Untung dikunci: beli 2 DOWN di 19¢, sisa 9:40"
-    a, b = re.findall(r"[+-]\$[\d.]+", p["if"])
-    assert a == b and a.startswith("+$0.5")
-
-
 @pytest.mark.parametrize("fate", sorted(FATES))
 def test_order_fates(flips, tg, fate):  # noqa: F811
     """Yang dikabarkan hanya yang sudah pasti terbeli, dengan jumlah aslinya."""
     t = Meja(flips)
     n = reporter(t.e)
     t.next()
+    t.rise()
     t.api.fates = [fate]
     t.api.late = 7
-    t.see(700, .51)
-    t.see(695, .51)
+    t.see(650, .95)
+    t.see(645, .95)
     early = tell(n, tg)
     assert early == []
     t.api.fates = ["tolak"] * 9
-    for left in range(690, 660, -2):
-        t.see(left, .51)
+    for left in range(643, 610, -2):
+        t.see(left, .95)
     got = "\n".join(news(n, tg))
     count = t.api.sent[0][5] if t.api.sent else 0
     if count:
-        assert f"Beli {count:g} UP di 51¢, sisa 11:40\n" in got
+        assert f"Beli {count:g} UP di 95¢, sisa 10:50\n" in got
     else:
         assert "Beli" not in got
     t.end("yes")
@@ -528,13 +520,14 @@ def test_answer_known_but_record_missing(flips, tg):  # noqa: F811
     t = Meja(flips)
     n = reporter(t.e)
     t.next()
+    t.rise()
     t.api.deaf = True
-    t.see(700, .51)
-    t.see(700 - CHECK + 1, .51)
+    t.see(650, .95)
+    t.see(650 - CHECK + 1, .95)
     assert tell(n, tg) == []
-    t.see(700 - CHECK, .51)
+    t.see(650 - CHECK, .95)
     [text] = tell(n, tg)
-    assert "Beli 2 UP" in text
+    assert "Beli 12 UP" in text
     # Rondenya selesai, tapi nasib ordernya belum pasti: hasilnya menunggu.
     t.end("yes")
     assert tell(n, tg) == []
@@ -550,9 +543,9 @@ def test_waiting_for_certainty_is_not_news(flips, tg):  # noqa: F811
     t = Meja(flips)
     n = reporter(t.e)
     t.next()
+    t.rise()
     t.api.fates = ["hampa"]
-    for left in range(700, 680, -1):
-        t.see(left, .51)
+    assert len(t.stay(650, 630, .95)) == 1
     assert look(t.e, n, tg) == []
     assert t.e.db.get("view")["martingale"]["real"]["state"] == "cek"
 
@@ -580,7 +573,7 @@ def test_messages_add_up_to_the_account(flips, tg, seed):  # noqa: F811
         t.end(result)
         tell(n, tg)
     clock[0] += 700  # order yang tak pernah tercatat akhirnya dipastikan
-    t.e.wager(None, clock[0], [])
+    t.e.wager(None, None, clock[0], [])
     news(n, tg)
     said = [x for text in tg.got for x in text.split("\n\n")]
     ends = [x for x in said if x[0] in "✅❌"]
@@ -590,25 +583,25 @@ def test_messages_add_up_to_the_account(flips, tg, seed):  # noqa: F811
     paid = [float(re.search(r": ([+-])\$([\d.,]+)\n", x).expand(r"\1\2")
                   .replace(",", "")) for x in ends]
     assert sum(paid) == pytest.approx(t.api.money - 1000, abs=.006 * len(ends))
-    buys = [x for x in said if x[0] in "🛒🔄🔒"]
+    buys = [x for x in said if x[0] in "🛒🔄"]
     filled = [b for b in bought(t.e) if b[1]]
     assert .6 * len(filled) < len(buys) <= len(filled)
     assert len(set(buys)) == len(buys)
     for x in buys:  # "Posisi" dan "Kalau ... benar" cocok satu sama lain
         up, down, cost = map(float, re.search(
             r"UP ([\d.]+), DOWN ([\d.]+) kontrak, modal \$([\d.]+)", x).groups())
-        a, b = (float(v.replace("$", "").replace(",", "")) for v in re.findall(
-            r"[+-]\$[\d.,]*\d", x.split("\n")[3]))
-        assert (a, b) == (pytest.approx(up - cost, abs=.011),
-                          pytest.approx(down - cost, abs=.011))
+        then = [float(v.replace("$", "").replace(",", "")) for v in re.findall(
+            r"[+-]\$[\d.,]*\d", x.split("\n")[3])]
+        same = abs(up - down) < .5  # sepasang semua: hasilnya satu angka
+        assert then == pytest.approx([min(up, down) - cost] if same else [
+            up - cost, down - cost], abs=.011)
 
 
 def test_restart_does_not_repeat(flips, tg):  # noqa: F811
     t = Meja(flips)
     n = reporter(t.e)
     t.next()
-    t.see(700, .51)
-    t.see(690, .51)
+    t.bought()
     assert len(tell(n, tg)) == 1
     t.on()
     n = reporter(t.e)
@@ -618,11 +611,11 @@ def test_restart_does_not_repeat(flips, tg):  # noqa: F811
 
 
 def test_play_money_is_silent(lima, tg):  # noqa: F811
-    e = steady(lima(EVEN, only="BTC", mode="paper", trial_usd=0, trial_five=0,
-                    martingale=1.), .6)
+    e = steady(lima(STRONG, only="BTC", mode="paper", trial_usd=0,
+                    trial_five=0, martingale=1.), .6)
     n = reporter(e)
     for k in range(2):
-        play(e, T0 + 900 * k + 57, 25)
+        play(e, T0 + 900 * k + 176, 70)
         tell(n, tg)
     play(e, T0 + 1800, 20)
     e.publish(clock[0])
@@ -642,8 +635,7 @@ def test_says_once_that_the_goal_is_reached(flips, tg):  # noqa: F811
     t = Meja(flips, martingale_stop=.5)
     n = reporter(t.e, martingale_stop=.5)
     t.next()
-    t.see(700, .51)
-    t.see(690, .51)
+    t.bought()
     t.end("yes")
     [text] = look(t.e, n, tg)
     result, stop = text.split("\n\n")
@@ -656,18 +648,17 @@ def test_says_once_that_the_goal_is_reached(flips, tg):  # noqa: F811
 
 
 def test_says_once_that_the_limit_is_used_up(flips, tg):  # noqa: F811
-    t = Meja(flips, martingale_usd=9.)
-    n = reporter(t.e, martingale_usd=9.)
+    t = Meja(flips, martingale_usd=12.)
+    n = reporter(t.e, martingale_usd=12.)
     t.next()
-    t.see(700, .51)
-    t.see(690, .51)
+    t.bought()
     t.end("no")
     [text] = look(t.e, n, tg)
     assert text.split("\n\n")[1].startswith(
-        "🛑 MARTINGALE BTC berhenti: sisa batas rugi tidak cukup.\nHasilnya -$1")
+        "🛑 MARTINGALE BTC berhenti: sisa batas rugi tidak cukup.\nHasilnya -$11.44. ")
     # Menyalakannya lagi (batas dan waktu mulai baru): kalau habis, kabar baru.
-    e = flips(martingale_usd=9., martingale_from=clock[0])
-    m = reporter(e, martingale_usd=9., martingale_from=clock[0])
+    e = flips(martingale_usd=12., martingale_from=clock[0])
+    m = reporter(e, martingale_usd=12., martingale_from=clock[0])
     assert look(e, m, tg) == []
     e.real.balance = 1.
     e.real.show()
@@ -678,8 +669,7 @@ def test_a_view_from_before_the_restart_is_ignored(flips, tg):  # noqa: F811
     """Isinya dari pengaturan yang lama: berhentinya bukan yang sekarang."""
     t = Meja(flips, martingale_stop=.01)
     t.next()
-    t.see(700, .51)
-    t.see(690, .51)
+    t.bought()
     t.end("yes")
     for _ in range(3):
         clock[0] += 2.5
@@ -702,19 +692,20 @@ def test_pause_and_refusal_once_a_day(flips, tg):  # noqa: F811
     n = reporter(t.e)
     past(t.e, -29.5)
     t.next()
-    t.see(700, .51)
+    t.see(650, .95)
     assert look(t.e, n, tg) == [
-        "⏸ MARTINGALE BTC jeda: sisa batas rugi hari ini kurang"]
+        "⏸ MARTINGALE BTC jeda: batas rugi hari ini, sampai 00.00"]
     assert look(t.e, n, tg) == []
     # Alasan yang lain di hari yang sama: kabar sendiri.
     t.e.db.q("DELETE FROM trades")
     t.api.money = 1.0
-    t.see(680, .51)
+    t.see(630, .95)
     assert look(t.e, n, tg) == [
         "⏸ MARTINGALE BTC jeda: saldo di bursa kripto kurang"]
     t.api.money = 1000.0
     t.api.fates = ["tolak"]
-    t.see(650, .51)
+    t.rise(501)
+    assert t.see(500, .95)
     [text] = look(t.e, n, tg)
     assert text.startswith("⚠️ Kalshi menolak order MARTINGALE BTC: ")
     assert look(t.e, n, tg) == []
@@ -1197,9 +1188,3 @@ def test_example_settings_mention_it():
     assert "\nTELEGRAM_TOKEN=\nTELEGRAM_CHAT=\n" in text
     c = config.load(config.BASE / ".env.example")
     assert (c.telegram_token, c.telegram_chat) == ("", "")
-
-
-def test_book_constants_used_here():
-    assert FLIPPED == Book([(BACK, 1000)], [(FLIP, 1000)]) and MOST > FLIP
-    assert tickers(SimpleNamespace(api=SimpleNamespace(orders=[("a", 1)]))) == [
-        "a"]

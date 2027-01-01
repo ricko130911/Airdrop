@@ -24,7 +24,7 @@ HELP = """Perintah:
   python -m kbot asli yakin      satu pasar per ronde, di akhir ronde
   python -m kbot asli tengah     unggulan di tengah ronde, 95-99 sen
   python -m kbot asli 5          uang asli di pasar 5 menit
-  python -m kbot asli martingale ikut berbalik di BTC 15 menit
+  python -m kbot asli martingale arah kuat BTC 15 menit, dengan flip
   python -m kbot simulasi berhenti memakai uang asli
   python -m kbot simulasi yakin  berhenti hanya di mode yakin
   python -m kbot simulasi tengah berhenti hanya di mode tengah

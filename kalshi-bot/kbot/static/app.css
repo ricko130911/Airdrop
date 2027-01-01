@@ -112,6 +112,11 @@ footer{margin-top:18px;font-size:13px;color:var(--dim)}
 .split,.split>div{display:grid;gap:16px;align-content:start;grid-template-columns:minmax(0,1fr)}
 .split .panel{margin:0}
 #betT{margin-top:10px;font-size:16px}
+#terms{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}#terms[hidden]{display:none}
+#terms li{--a:var(--dim);display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:10px;background:#ffffff0a;font-size:15px}
+#terms li::before{content:"";flex:none;width:18px;height:18px;border-radius:50%;box-sizing:border-box;border:2px solid var(--a);font-size:12px;font-weight:700;line-height:15px;text-align:center;color:#05040d}
+#terms li.ok{--a:var(--up)}#terms li.ok::before{content:"✓";background:var(--a);box-shadow:0 0 12px var(--a)}
+#terms b{margin-left:auto;flex:none;color:var(--a)}
 #heldT{margin-top:10px;font-size:17px}
 #held{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}#held:empty,#liveN:empty,#heldN:empty{display:none}
 #held div{padding:8px 10px;border-radius:12px;border:1px solid var(--a);background:color-mix(in srgb,var(--a) 11%,transparent)}

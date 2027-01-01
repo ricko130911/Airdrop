@@ -33,7 +33,7 @@ cd ~/Airdrop && git checkout -q -- . && git pull --ff-only && bash kalshi-bot/in
 | `kbot asli yakin` | satu pasar per ronde, di akhir ronde, hanya arah yang hampir pasti; modalnya bisa tumbuh |
 | `kbot asli tengah` | unggulan di tengah ronde 15 menit, dengan modal sendiri |
 | `kbot asli 5` | uang asli di pasar 5 menit, dengan modal sendiri |
-| `kbot asli martingale` | martingale BTC 15 menit dengan uang asli, dengan batas rugi sendiri |
+| `kbot asli martingale` | martingale BTC 15 menit (arah kuat dan flip pengaman) dengan uang asli, dengan batas rugi sendiri |
 | `kbot simulasi` | berhenti memakai uang asli |
 | `kbot simulasi yakin` | berhenti memakai uang asli di mode yakin saja |
 | `kbot simulasi tengah` | berhenti memakai uang asli di mode tengah saja |
@@ -86,11 +86,11 @@ Buka `http://IP-VPS:8088` di browser. Tidak perlu kunci.
 - **Otak bot**: apa yang dilihat bot, seberapa besar tiap alasan menggeser
   tebakannya, kenapa ia membeli atau tidak, bukti untung, apa saja yang sudah
   dipelajari, dan rapor harian. Ketuk arah bot di kartu untuk langsung ke sini.
-- **Martingale**: pembelian yang ikut berbalik di BTC 15 menit, dengan uang
-  mainan atau [uang asli](#martingale-dengan-uang-asli-kbot-asli-martingale):
-  PnL live, hasil hari ini dan sejak mulai, posisi aktif (total kontrak UP dan
-  DOWN, modalnya, dan hasilnya nanti), dan jumlah berikutnya kalau berbalik
-  ([penjelasannya](#martingale-btc-15-menit)).
+- **Martingale**: arah yang sudah kuat di BTC 15 menit, dengan flip pengaman, memakai
+  uang mainan atau [uang asli](#martingale-dengan-uang-asli-kbot-asli-martingale):
+  PnL live, hasil hari ini dan sejak mulai, syarat membeli yang sudah terpenuhi,
+  posisi aktif (total kontrak UP dan DOWN, modalnya, dan hasilnya nanti), dan flip
+  yang disiapkan ([penjelasannya](#martingale-btc-15-menit)).
 - **Selama ada uang asli yang menyala, saldo dan hasil yang tampil hanya uang
   asli.** Yang simulasi disembunyikan, juga di dasbor terminal dan termasuk
   martingale uang mainan. Simulasinya tetap berjalan untuk belajar, dan tampil
@@ -140,17 +140,17 @@ Contohnya:
 
 ```
 🔄 MARTINGALE BTC, 21.00-21.15
-Berbalik: beli 12 DOWN di 80¢, sisa 7:57
-Posisi: UP 2, DOWN 12 kontrak, modal $10.79
-Kalau UP benar -$8.79, DOWN benar +$1.21
+Flip pengaman: beli 12 DOWN di 55¢, sisa 7:57
+Posisi: UP 12, DOWN 12 kontrak, modal $18.25
+Hasil ronde ini pasti -$6.25
 ```
 
 Perintahnya meminta token dari @BotFather, lalu sebuah kode yang dikirim dari HP,
 supaya kabarnya masuk ke chat yang benar. Token itu seperti kata sandi: hanya
 ditempel di VPS, dan hanya disimpan di `.env` di sana.
 
-- Martingale bisa mengirim sekitar 200 pesan sehari. Kalau terlalu ramai, bisukan
-  chat-nya di Telegram.
+- Martingale biasanya mengirim sekitar 16 pesan sehari: satu waktu membeli dan satu
+  waktu rondenya selesai. Kalau terlalu ramai, bisukan chat-nya di Telegram.
 - Pengirimnya berjalan terpisah. Telegram yang lambat atau mati tidak menunda
   pembelian; kabarnya menyusul, kecuali pembelian yang sudah lewat satu jam.
 - Berhenti: `kbot telegram mati`. Tokennya ikut dihapus dari VPS.
@@ -266,81 +266,100 @@ ada uang asli yang menyala.
 
 Yang dibeli di dalam satu ronde:
 
-1. **Pertama.** Antara sisa 14:00 dan 5:00, bot menunggu sampai arah yang
-   peluangnya lebih besar menurutnya dijual 52 sen atau kurang, lalu membeli
-   **2 kontrak**. Kalau tetap lebih mahal, ronde itu dilewati.
-2. **Berbalik, hanya sekali.** Begitu sisi lain dijual 80 sampai 85 sen, sisi itu
-   dibeli, paling lambat di sisa 0:30. Kalau sesudah itu arahnya berbalik lagi
-   (gocek), ruginya diterima: tidak ada pembelian ketiga yang lebih besar.
-3. **Jumlahnya** dihitung dari harga order book saat itu: paling sedikit yang,
-   kalau sisi itu benar, menutup semua modal ronde itu dan masih untung $0,50
-   atau lebih sesudah biaya.
-4. **Dikunci.** Begitu sisi yang satunya cukup murah, selisihnya dibeli. Sesudah
-   itu ronde itu untung $0,50 atau lebih ke arah mana pun.
+1. **Arah yang sudah kuat.** Di sisa 11:00 sampai 7:00 bot membeli arah yang
+   harganya 95 sampai 97 sen, kalau arah itu sudah 90 sen ke atas selama 60 detik
+   tanpa putus. Sekali per ronde. Ronde yang tidak begitu dilewati: yang dibeli
+   sekitar 8 dari 96 ronde sehari.
+2. **Jumlahnya** cukup untuk untung $0,50 sesudah biaya. Kalau untung yang dituju
+   lebih besar, jumlahnya naik sampai ke sana, selama modalnya paling banyak
+   separuh saldo.
+3. **Flip pengaman.** Kalau harga jual arah itu jatuh ke 50 sen atau kurang selama
+   5 detik, sisi lainnya dibeli sama banyak, paling mahal 85 sen dan paling lambat
+   di sisa 3:00. Sepasang UP dan DOWN pasti dibayar $1, jadi ruginya berhenti di
+   sekitar separuh modal, ke arah mana pun rondenya selesai.
 
-Tiap ronde dihitung sendiri: rugi satu ronde tidak dikejar di ronde berikutnya.
-Ronde hanya dimulai kalau saldonya cukup sampai berbalik. Kalau tidak, percobaan
+Dengan untung $0,50 per ronde:
+
+| Harga | Kontrak | Modal | Kalau benar | Kalau patah, sesudah flip di 57 sen |
+|---|---|---|---|---|
+| 95 sen | 11-12 | $10,49-11,44 | +$0,51-0,56 | −$5,95-6,49 |
+| 96 sen | 14-16 | $13,48-15,40 | +$0,52-0,60 | −$7,70-8,80 |
+| 97 sen | 18 | $17,50 | +$0,50 | −$10,07 |
+
+Yang lebih banyak adalah uang asli, karena jumlahnya dihitung di harga batas
+ordernya. Tidak ada pembelian yang makin besar untuk mengejar rugi, dan tiap ronde
+dihitung sendiri. Ronde hanya dimulai kalau saldonya cukup. Kalau tidak, percobaan
 baru mulai dengan $100 lagi.
 
-Aturan yang sama dicoba di 1.407 ronde BTC asli, dipilih acak antara 13 Agustus dan
-23 November 2026, detik demi detik dengan harga yang waktu itu sungguh dibayar
-orang di Kalshi. Arah pertamanya yang dijagokan pasar. 73% ronde sempat cukup
-murah untuk pembelian pertama. Rata-rata 2 pembelian per ronde, terbanyak 3.
-Dengan saldo $100:
+**Hasilnya di data lama.** Aturan yang sama dihitung di 13.222 ronde BTC asli, 13
+Agustus 2026 sampai 1 Januari 2027: hampir semua ronde di masa itu, dengan harga
+Kalshi tiap menit ditambah 0,3 sen, dan biayanya. Yang dibeli 1.097 ronde.
 
-| Untung minimal | $0,50 | $1 | $1,50 |
-|---|---|---|---|
-| Sesudah berbalik, jumlah kontraknya | 9-12 | 11-15 | 14-19 |
-| Ronde untung, dari 100 | 91 | 87 | 88 |
-| Jumlah untungnya | $47 | $85 | $109 |
-| Jumlah ruginya | −$62 | −$99 | −$127 |
-| Hasil akhir 100 ronde | −$15 | −$14 | −$18 |
-| Kalau untung, biasanya | $0,50 | $1,00 | $1,50 |
-| Kalau rugi, rata-rata | −$6,52 | −$7,88 | −$10,14 |
-| Rugi terbesar satu ronde | −$9,38 | −$11,96 | −$15,39 |
-| Saldo $100 sesudah 1 hari | $90 | $91 | $89 |
-| Saldo $100 sesudah 3 hari | $69 | $71 | $63 |
-| Saldo $100 sesudah 7 hari | $25 | $18 | $9,19 |
-| Masih untung sesudah 1 hari | 29% | 37% | 37% |
-| Masih untung sesudah 3 hari | 14% | 25% | 26% |
-| Masih untung sesudah 7 hari | 5% | 15% | 15% |
-| Saldonya habis sesudah 7 hari | 40% | 49% | 63% |
+| Untung per ronde | Saldo atau batas rugi | Untung, dari 100 pembelian | Jumlah untungnya | Jumlah ruginya | Hasil 100 pembelian | Habis dalam 30 hari, dari 100 percobaan | Hasil di tengah sesudah 30 hari |
+|---|---|---|---|---|---|---|---|
+| $0,5 | $20 | 98 | +$52 | −$26 | +$26 | 26 | +$57 |
+| $0,5 | $30 | 98 | +$52 | −$26 | +$26 | 9 | +$62 |
+| $0,5 | $50 | 98 | +$52 | −$26 | +$26 | 1 | +$63 |
+| $0,5 | $100 | 98 | +$52 | −$26 | +$26 | 0 | +$63 |
+| $1 | $20 | 98 | +$83 | −$41 | +$42 | 30 | +$80 |
+| $1 | $30 | 98 | +$89 | −$44 | +$45 | 15 | +$103 |
+| $1 | $50 | 98 | +$97 | −$48 | +$49 | 4 | +$118 |
+| $1 | $100 | 98 | +$102 | −$50 | +$52 | 0 | +$123 |
+| $1,5 | $20 | 98 | +$102 | −$50 | +$52 | 31 | +$82 |
+| $1,5 | $30 | 98 | +$113 | −$56 | +$57 | 15 | +$125 |
+| $1,5 | $50 | 98 | +$131 | −$65 | +$66 | 5 | +$159 |
+| $1,5 | $100 | 98 | +$150 | −$74 | +$76 | 1 | +$183 |
+| $2 | $20 | 98 | +$114 | −$57 | +$57 | 31 | +$74 |
+| $2 | $30 | 98 | +$129 | −$64 | +$65 | 16 | +$133 |
+| $2 | $50 | 98 | +$156 | −$78 | +$78 | 6 | +$186 |
+| $2 | $100 | 98 | +$191 | −$94 | +$97 | 1 | +$235 |
 
-Saldo (nilai tengah), "masih untung", dan "habis" berasal dari ronde-ronde itu
-dalam urutan acak, 40.000 percobaan. Ketelitian hasil akhir 100 ronde: ±$6, ±$9,
-dan ±$12.
+Dua kolom terakhir dari 8.000 percobaan 30 hari, dengan hari-hari itu dalam urutan
+acak. Saldo kecil membeli lebih sedikit, jadi untungnya per ronde baru mencapai
+yang dituju sesudah saldonya cukup.
 
-Jadi sering untung kecil, lalu satu ronde yang kena gocek menghapus delapan ronde
-untung atau lebih. Untung di hari-hari pertama belum berarti caranya berhasil.
+**Yang perlu diingat:**
 
-**Kenapa menunggu 80 sen, dan hanya sekali.** Aturan sebelumnya berbalik di 65
-sampai 75 sen, berapa kali pun. Di ronde yang sama, dengan pembelian pertama yang
-sama (2 kontrak) dan untung minimal $1:
+- **Jarang rugi, tapi sekali rugi besar.** Dengan untung $0,50, yang rugi rata-rata
+  $11,24 dan paling besar $17,50. Satu rugi menghapus sekitar 21 ronde untung.
+- **Jaraknya ke impas tipis.** Di data itu 2 sampai 3 dari 100 pembelian rugi.
+  Impasnya 4 sampai 5. Dari hanya 25 pembelian yang rugi, hasil sebenarnya per 100
+  pembelian bisa di antara +$15 dan +$37.
+- **Kalau ke depan ternyata hanya impas**, saldo $20 habis dalam 30 hari di 73 dari
+  100 percobaan, dan di 79 dari 100 dengan untung $1.
+- **Di ronde yang belum dilihat.** 10.472 ronde acak antara 10 Januari dan 12
+  Agustus 2026 tidak dipakai waktu memilih aturannya. Di sana 1.184 pembelian,
+  97 dari 100 untung, dan hasilnya +$16 per 100 pembelian.
+- **Detik demi detik.** Jalur uang aslinya dijalankan di 1.407 ronde acak antara 13
+  Agustus dan 23 November 2026, dengan harga yang waktu itu sungguh dibayar orang
+  dan order yang sampai satu detik kemudian: 151 pembelian, 150 untung, dan satu
+  rugi $7,06 sesudah flip. Di masa itu ruginya kebetulan lebih jarang daripada di
+  tabel.
 
-| | Dulu | Sekarang |
+**Dibanding aturan yang lama,** dengan untung $0,50 dan order yang tertunda:
+
+| | Dulu | Flip pintar |
 |---|---|---|
-| Balikan pertama ternyata benar | 65 dari 100 | 80 dari 100 |
-| Ronde untung, dari 100 | 95 | 87 |
-| Rugi terbesar satu ronde | −$97 | −$12 |
-| Hasil akhir 100 ronde | −$38 | −$14 |
+| Pembelian pertama | 2 kontrak di 52 sen atau kurang | arah kuat di 95-97 sen |
+| Flip | di 80-85 sen, lebih banyak, untuk membalik jadi untung | begitu arahnya patah, sama banyak, untuk memotong rugi |
+| Ronde yang dibeli | hampir semuanya | sekitar 8 sehari |
+| Untung, dari 100 | 89 | 98 |
+| Hasil 100 ronde | −$20 | +$26 |
 
-Balikan di 65 sen sering hanya gocekan, dan tiap kali tergocek pembelian
-berikutnya dua kali lebih besar. Aturan yang baru juga diperiksa di 3.546 ronde
-antara 23 November dan 30 Desember 2026, yang tidak dipakai waktu memilihnya,
-dengan harga per menit: balikan di 80 sen benar 80 dari 100 kali, dan 86 dari 100
-ronde untung.
+Yang lama rugi karena harga di tengah sudah adil: sisi yang dijual 80 sen menang
+sekitar 80 dari 100 kali, jadi yang tersisa hanya biaya dan selisih harga jual dan
+beli. Yang sedikit lebih sering menang daripada harganya hanya arah yang sudah kuat
+di tengah ronde: 98 dari 100, impasnya 96,5.
 
-Yang juga dicoba dan tidak menolong: menunggu 1 sampai 45 detik sesudah berbalik,
-berhenti berbalik lebih awal, menuruti tebakan bot, dan melihat kecepatan, jarak
-dari target, atau goyangan harga BTC. Tidak ada yang bisa membedakan gocekan dari
-balikan yang sungguhan.
+Flip pengamannya tidak menambah rata-ratanya: di Agustus sampai Desember hasilnya
++$26 per 100 pembelian (tanpa flip +$23), di Januari sampai Agustus +$16
+(tanpa flip +$20). Gunanya mengecilkan rugi: satu ronde yang rugi rata-rata
+$11, bukan $14, dan penurunan terdalamnya $28, bukan $41.
 
-Kenapa tetap rugi: harga di Kalshi sudah adil. Sisi yang dijual 80 sen menang
-sekitar 80 dari 100 kali, jadi pembelian tambahan tidak menambah peluang. Yang
-pasti keluar adalah biaya, $0,10 sampai $0,13 per ronde, dan selisih harga jual
-dan beli.
+Di ETH, SOL, XRP, dan DOGE aturan yang sama kira-kira impas di 1.605 pembelian sejak
+16 November, jadi hanya dipakai di BTC.
 
-Untung minimalnya diatur `MARTINGALE` di `.env` (misalnya `MARTINGALE=1`), dan
+Untung yang dituju diatur `MARTINGALE` di `.env` (misalnya `MARTINGALE=1`), dan
 saldo awalnya mengikuti `PAPER_BALANCE`. `MARTINGALE=0` mematikannya. Sesudah
 diganti, jalankan `kbot ulang`; simulasinya mulai lagi dari awal dengan angka baru.
 Begitu juga kalau versi baru mengubah aturan membelinya, supaya hasil cara yang
@@ -802,42 +821,36 @@ Yang juga diuji di sana dan tidak dipakai:
 ### Martingale dengan uang asli: `kbot asli martingale`
 
 Aturannya sama dengan [simulasinya](#martingale-btc-15-menit): hanya BTC 15 menit,
-pembelian pertama 2 kontrak (sekitar $1,05), lalu berbalik paling banyak sekali di
-ronde yang sama. Satu ronde rugi paling banyak sekitar $9,40 / $12 / $15,40 dengan
-untung minimal $0,50 / $1 / $1,50.
+arah yang sudah kuat, sekitar 8 kali sehari, dengan flip pengaman. Dengan untung
+$0,50 satu pembelian bermodal $11,50 sampai $17,50. Kalau untung yang dituju lebih
+besar, modalnya naik sampai separuh sisa batas ruginya.
 
-**Di data lama cara ini rugi.** Ronde yang sama seperti di sana, dengan order yang
-sampai satu detik kemudian. Untung dan rugi dihitung per 100 ronde, sekitar satu
-setengah hari:
-
-| Untung minimal | Batas rugi | Ronde untung, dari 100 | Jumlah untungnya | Jumlah ruginya | Berhenti karena rugi dalam sehari, dari 100 percobaan | Lebih dulu untung setengah batasnya, dari 100 percobaan |
-|---|---|---|---|---|---|---|
-| $0,50 | $10 | 89 | $47 | −$67 | 88 | 39 |
-| $0,50 | $20 | 89 | $47 | −$67 | 62 | 31 |
-| $0,50 | $30 | 89 | $47 | −$67 | 37 | 21 |
-| $1 | $12 | 86 | $86 | −$106 | 88 | 44 |
-| $1 | $20 | 86 | $86 | −$106 | 73 | 44 |
-| $1 | $30 | 86 | $86 | −$106 | 54 | 40 |
-| $1,50 | $16 | 86 | $109 | −$134 | 87 | 44 |
-| $1,50 | $20 | 86 | $109 | −$134 | 81 | 44 |
-| $1,50 | $30 | 86 | $109 | −$134 | 66 | 44 |
+Seberapa sering untung, seberapa sering batas ruginya habis, dan seberapa tipis
+jaraknya ke impas ada di [tabelnya](#martingale-btc-15-menit). Itu hitungan di data
+lama, bukan janji: mode yakin juga bagus di data lama, lalu rugi dengan uang asli.
 
 Jadi pakai hanya uang yang siap hilang. Perintahnya menanyakan dua hal, lalu
 menunggu kata SETUJU:
 
-1. **Batas rugi total.** Paling sedikit sebesar rugi terburuk satu ronde, paling
-   banyak sebesar rugi maksimum per hari.
+1. **Batas rugi total.** Paling sedikit $18, cukup untuk satu pembelian di 97 sen.
+   Paling banyak sebesar rugi maksimum per hari.
 2. **Berhenti sendiri sesudah untung berapa.** 0 = jalan terus sampai sisa batas
-   ruginya tidak cukup untuk satu ronde.
+   ruginya tidak cukup untuk satu pembelian.
 
 Yang perlu diketahui:
 
-- **Batas ruginya sendiri.** Order yang bisa membuat rugi ronde itu lebih besar
-  daripada sisanya tidak dikirim. Kalau sisanya tidak cukup untuk satu ronde, atau
-  untungnya tercapai, tidak ada ronde baru sampai perintah itu dijalankan lagi.
+- **Batas ruginya sendiri.** Pembelian yang modalnya lebih besar daripada sisanya
+  tidak dikirim. Kalau sisanya tidak cukup lagi, atau untungnya tercapai, tidak ada
+  ronde baru sampai perintah itu dijalankan lagi.
 - **Rugi maksimum per hari** (`DAILY_LOSS_USD`, $30) tetap untuk semua uang asli
-  bersama. Kalau cara lain sudah rugi banyak hari itu, martingale menunggu sampai
-  besok. `MAX_TRADE_USD` tidak berlaku di sini.
+  bersama. Kalau sisanya kurang dari satu pembelian, martingale jeda sampai tengah
+  malam. `MAX_TRADE_USD` tidak berlaku di sini.
+- **Flip pengaman selalu boleh**, juga sesudah batas hari itu tercapai, karena hanya
+  mengecilkan rugi. Kalau harganya langsung melompati 85 sen, atau tidak ada
+  penjualnya, flipnya tidak terjadi dan seluruh modal ronde itu bisa hilang.
+- **Harga batas ordernya** 0,5 sen di atas harga yang terlihat (paling mahal 97
+  sen), dan 3 sen untuk flip (paling mahal 85 sen). Yang dibayar harga penjualnya.
+  Yang baru terisi sebagian dilengkapi selama syaratnya masih terpenuhi.
 - **Satu order dalam satu waktu.** Yang berikutnya menunggu nasib yang sebelumnya
   terbaca di catatan Kalshi. Kalau jawabannya hilang, tidak dibeli lagi.
 - **Posisi aktif** ada di tab Martingale, di kartu BTC, dan di `kbot status`: total
@@ -847,6 +860,8 @@ Yang perlu diketahui:
 - **PnL live** adalah nilai posisi itu di harga sekarang, dikurangi modalnya. Naik
   turun tiap detik, dan bot tidak menjual, jadi hasil pastinya baru keluar sesudah
   rondenya selesai. Baru setelah itu masuk ke hasil hari ini dan sejak mulai.
+- **Jangan menjual posisinya sendiri** di aplikasi Kalshi selama rondenya berjalan.
+  Bot mengira posisi itu masih ada, lalu flip pengamannya menjadi posisi baru.
 - Selama menyala, simulasi martingale berhenti dulu. Cara lain tetap seperti
   sebelumnya, kecuali uang asli penuh di bawah, yang ikut berhenti.
 - **Berhenti:** `kbot simulasi martingale` hanya untuk cara ini, `kbot simulasi`

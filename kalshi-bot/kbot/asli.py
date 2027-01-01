@@ -3,8 +3,8 @@
 langsung: tanpa menunggu simulasi. yakin: satu pasar per ronde, di akhir ronde,
 hanya arah yang hampir pasti, modal lebih besar. tengah: yang dijagokan pasar di
 tengah ronde. 5: pasar 5 menit, dengan cara mode yakin. Keduanya punya modal
-sendiri. martingale: BTC 15 menit, berbalik arah paling banyak sekali per ronde,
-dengan batas rugi sendiri.
+sendiri. martingale: BTC 15 menit, hanya arah yang sudah kuat di tengah ronde,
+dengan flip pengaman kalau arah itu patah, dan batas rugi sendiri.
 kbot simulasi [yakin|tengah|5|martingale]: kembali, semuanya atau satu cara.
 
 Uji ini hanya menyala lewat perintah ini, setelah pengguna mengetik SETUJU.
@@ -19,7 +19,8 @@ import requests
 from . import config, strategy as st
 from .kalshi import Kalshi, KalshiError, fee
 from .kunci import can_buy, explain, insist, restart, settings
-from .martingale import FIRST, FLIP, MOST, TOP, Martingale
+from .martingale import (BREAK, EARLY, FIRM, HELD, LATE, LOW, SPAN, TOP, TRIED,
+                         Martingale, past)
 from .martingale_asli import Real
 from .store import Store
 
@@ -92,25 +93,23 @@ ruginya. Belum terbukti dengan uang asli,
 jadi mulai dari $2.
 """
 FLIPS = f"""UANG ASLI: MARTINGALE BTC 15 MENIT
-• pembelian pertama {FIRST} kontrak, kalau
-  harganya {100 * TOP:.0f} sen atau kurang
-• arahnya berbalik, sisi lain {100 * FLIP:.0f}-{100 * MOST:.0f} sen:
-  sisi itu dibeli lebih banyak, supaya
-  ronde itu tetap untung
-• hanya sekali per ronde. Kalau sesudah
-  itu berbalik lagi (gocek), ruginya
-  diterima, tidak dikejar
+• membeli arah yang sudah kuat: harganya
+  {100 * LOW:.0f}-{100 * TOP:.0f} sen di sisa {EARLY // 60}:00-{LATE // 60}:00, dan sudah
+  {100 * FIRM:.0f} sen ke atas selama {HELD} detik
+• sekitar 8 kali sehari, ronde yang lain
+  dilewati
+• flip pengaman: kalau harga jualnya jatuh
+  ke {100 * BREAK:.0f} sen, sisi lain dibeli sama
+  banyak. Ruginya terpotong sekitar
+  separuh, lalu ronde itu selesai
 • batas ruginya sendiri, tidak dicampur
   dengan mode yang lain
-Di 1.407 ronde BTC asli (Agustus sampai
-November 2026) hasil akhirnya RUGI. Dengan
-untung minimal $1, dari 100 ronde:
-86 untung, jumlahnya +$86; 14 rugi,
-jumlahnya -$106.
-Kalau dibiarkan terus dengan batas rugi
-$20, 73 dari 100 percobaan berhenti karena
-rugi dalam sehari. Pakai hanya uang yang
-siap hilang.
+Dicoba di {TRIED} ronde BTC asli,
+{SPAN}.
+Itu hitungan di data lama, bukan janji:
+mode yakin juga bagus di data lama, lalu
+rugi dengan uang asli. Pakai hanya uang
+yang siap hilang.
 """
 LEVELS = """
 Seberapa sering membeli?
@@ -478,11 +477,9 @@ def middle(cfg, env=config.BASE / ".env"):
     side(cfg, env, TENGAH)
 
 
-def flip_round(goal, price):
-    """Satu ronde yang berbalik di harga ini: (kontrak balikannya, rugi terburuk)."""
-    game = Martingale(Store(":memory:"), 1e12, goal, 0.07, 0)
-    game.back = price
-    return game.path()[1][1], game.least()
+def flip_cost(goal, price):
+    """Modal satu ronde di harga ini, untuk untung yang paling sedikit."""
+    return Martingale(Store(":memory:"), 0.0, goal, 0.07, 0).least(price)
 
 
 def flips(cfg, env=config.BASE / ".env"):
@@ -505,26 +502,31 @@ def flips(cfg, env=config.BASE / ".env"):
     # Paling sedikit cukup untuk satu ronde yang rugi, dan paling banyak sebesar
     # batas rugi harian.
     top = math.floor(min(cash, cfg.daily_loss_usd))
-    (few, _), (many, worst) = flip_round(goal, Real.back), flip_round(goal, MOST)
-    low = max(5, math.ceil(worst + 0.01))
+    few, many = flip_cost(goal, LOW + Real.slip), flip_cost(goal, TOP)
+    low = max(5, math.ceil(many + 0.01))
     if top < low:
         raise SystemExit(f"✗ Butuh batas rugi ${low} atau lebih, tapi yang\n"
                          f"  bisa dipakai hanya ${top}.\n"
                          "Tidak ada yang diubah.")
     try:
-        print(f"\nUntung minimal per ronde: ${goal:g}\n"
-              f"Kalau berbalik: {few}-{many} kontrak\n"
-              f"Rugi terburuk satu ronde: ${worst:.2f}\n"
-              f"Rugi maksimum ${cfg.daily_loss_usd:g} sehari tetap dihitung\n"
+        print(f"\nUntung per ronde: ${min(0.5, goal):.2f}"
+              + f" sampai ${goal:.2f}" * (goal > 0.5) + "\n"
+              f"Modal per ronde: ${few:.2f}-{many:.2f}"
+              + ", lebih\nkalau separuh sisa batasnya cukup" * (goal > 0.5)
+              + f"\nRugi maksimum ${cfg.daily_loss_usd:g} sehari tetap dihitung\n"
               "bersama uang asli di mode lain.")
         usd = ask("Batas rugi total", low, top, max(low, min(20, top)))
+        _, size, win, plus, minus, broke, middle = past(goal, usd)
+        print(f"\nDi data lama, dari 100 pembelian:\n"
+              f"  {win} untung, jumlahnya +${plus}\n"
+              f"  {100 - win} rugi, jumlahnya -${-minus}\n"
+              f"Dengan batas ${size}, dalam 30 hari:\n"
+              f"  {broke} dari 100 percobaan habis\n"
+              f"  hasil yang di tengah {'-' if middle < 0 else '+'}"
+              f"${abs(middle)}")
         print("\nBerhenti sendiri sesudah untung berapa?\n"
-              "0 = jalan terus sampai sisa batas ruginya\n"
-              "tidak cukup untuk satu ronde.\n"
-              "Di data lama paling banyak 4 dari 10\n"
-              "percobaan sampai di untung setengah\n"
-              "batas ruginya; sisanya rugi dulu.", flush=True)
-        most = ask("Untung", 0, 10 * usd, round(usd / 2))
+              "0 = jalan terus.", flush=True)
+        most = ask("Untung", 0, 10 * usd, 0)
     except (KeyboardInterrupt, EOFError):
         print()
         raise SystemExit("Dibatalkan. Tidak ada yang diubah.")

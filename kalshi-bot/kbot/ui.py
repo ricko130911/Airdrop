@@ -187,15 +187,16 @@ def martingale(g, live=None, today=None):
     else:
         out = [f" {paint('w', 'SALDO ' + cash)} {paint('d', 'dari')} "
                f"${g['start']:,.0f}"]
+    how = g["rule"]
     if not o:
-        _, n, cost, _, enough = g["next"][0]
+        enough = g["next"][0][4]
         if not real or real["state"] not in ("untung", "habis", "salah"):
-            out.append(f" pertama: {n} kontrak ≤{cents(g['rule']['top'])} "
-                       f"(±${cost:.2f})" if enough else
-                       " sisa kurang: mulai lagi dari awal"
-                       if g["start"] >= g["rule"].get("least", 0) else
-                       f" saldo terlalu kecil: perlu ${g['rule']['least']:.2f}")
-    elif "have" in o:  # tidak ada sesaat sesudah kbot perbarui
+            out.append(f" beli arah kuat {cents(how['low'])}–"
+                       f"{cents(how['top'])}, mulai ${how['least']:.2f}"
+                       if enough else " sisa kurang: mulai lagi dari awal"
+                       if g["start"] >= how["least"] else
+                       f" saldo terlalu kecil: perlu ${how['least']:.2f}")
+    else:
         have = o["have"]
         if live is not None:
             out.append(f" {paint('w', 'PNL LIVE')} {usd(live)} "
@@ -206,6 +207,10 @@ def martingale(g, live=None, today=None):
                 f"{usd(o['up'])} kalau benar",
                 f" {paint('r', 'DOWN')} {have['no']:g} kontrak: "
                 f"{usd(o['down'])} kalau benar"]
+        for side, n, _, then, _ in g["next"]:
+            buy, own = ("UP", "DOWN") if side == "yes" else ("DOWN", "UP")
+            out.append(f" flip: {n} {buy} kalau {own} ≤{cents(how['flip'])} "
+                       f"({usd(then)})")
     rate = f"{g['win'] / g['n']:.0%}" if g["n"] else "—"
     out.append(paint("d", f" {g['n']} ronde · untung {rate}"
                           + ("" if real else f" · habis {g['empty']}×")))
@@ -321,7 +326,8 @@ def render(cfg, db, now=None, cols=W):
             what = "martingale " + paint("o", "ASLI")
         out.append(box(f" {paint('d', when)} {coin:<5} {what} {res}", w))
     game = v.get("martingale") if alive else None
-    if game and "next" in game:  # tidak ada sesaat sesudah kbot perbarui
+    # Sesaat sesudah kbot perbarui isinya masih dari bot versi lama.
+    if game and "low" in game.get("rule", {}):
         out.append(rule(title="MARTINGALE BTC · UANG "
                         + ("ASLI" if game.get("real") else "MAINAN"), w=w))
         out += [box(x, w) for x in
