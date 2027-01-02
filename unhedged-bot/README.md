@@ -775,6 +775,56 @@ grep "BERBALIK MURAH UANG ASLI AKTIF" logs-akun4/bot.log | tail -1
 Mematikan: ubah `CHEAP_ENABLED=true` menjadi `false` di file `.env` akun itu (`nano .env.akun4`), lalu restart.
 Hasilnya: `node src/index.js bayangan 7` (bagian 4, "BERBALIK MURAH UANG ASLI").
 
+## Kunci Profit: strategi dua kaki di round 5 menit (selalu simulasi)
+
+Di tiap market, 1 kontrak UP + 1 kontrak DOWN selalu dibayar tepat $1. Jadi bila keduanya terbeli dengan total di bawah
+$1 (termasuk fee), untungnya sudah pasti, ke mana pun harga bergerak. Strategi ini tidak membeli keduanya sekaligus:
+
+1. **Kaki 1:** beli satu sisi saat penjualnya **telat** mengubah harga. Syaratnya: harga wajar sudah bergerak dalam 8 detik
+   terakhir, harga jualnya belum, dan untung harapannya ≥ 6¢ per kontrak setelah fee.
+2. **Kaki 2 (kunci):** saat sisi lawan dijual dengan harga wajar, beli jumlah yang sama. Untung terkunci ≥ 3¢ per set.
+
+Contoh: UP 4 @ 0.43, lalu DOWN 4 @ 0.09. Modal $2.15 termasuk fee, pasti dibayar $4 → terkunci +$1.85.
+
+Bila harga kunci yang layak tidak pernah muncul, posisi kaki 1 dibiarkan sampai round selesai dan **bisa kalah penuh**.
+Jadi yang terkunci adalah round yang mendapat kaki 2, bukan semua round.
+
+Bagian "pintar"-nya:
+
+- **Harga wajar** dihitung dari aturan resmi (rata-rata 60 detik) dengan bobot yang dipelajari dari round asli Binance.
+- **Detektor siapa lebih cepat.** Tiap round bot mengukur siapa yang bergerak duluan: harga wajar atau harga pasar. Bila pasar
+  yang duluan, harga "murah" adalah jebakan, sehingga bot diam.
+- **Mengunci hanya bila ongkosnya sepadan.** Selisih bayar di atas harga wajar dibatasi sesuai besarnya ketidakpastian.
+- Order simulasi dicek ulang 0,3 detik setelah "dikirim": hanya terisi bila penjualnya masih ada, sebanyak yang dijual.
+
+**Selalu simulasi.** `src/lock.js` tidak punya jalur pengiriman order, juga saat `DRY_RUN=false`. Hasilnya tampil di kartu
+"Kunci Profit" pada dashboard dan tidak ikut dihitung di kartu PnL Bot.
+
+```bash
+node src/index.js kunci        # hasil 7 hari terakhir
+node src/index.js kunci 1      # 24 jam terakhir
+```
+
+### Hasil uji (`node tools/uji-kunci.mjs`)
+
+Harga dan hasil round **asli** (Binance per detik, 8.565 round BTC/ETH/SOL dalam 10 hari), tetapi order book **tiruan** karena
+riwayat order book Unhedged tidak tersedia:
+
+| Jenis pasar (tiruan) | Round dibeli | Terkunci | Round untung | Rata-rata | Rata-rata tanpa detektor |
+|---|---|---|---|---|---|
+| 3 dtk lebih lambat dari bot | 6.147 | 82% | 90% | +$0.66 | +$0.62 |
+| 1 dtk lebih lambat | 924 | 39% | 69% | +$0.27 | +$0.28 |
+| sama cepat | 96 | 51% | 76% | +$0.33 | +$0.26 |
+| 1 dtk lebih cepat | 28 | 93% | 96% | +$0.33 | −$0.13 (3.990 round) |
+| 3 dtk lebih cepat | 1 | – | – | – | −$0.18 (4.230 round) |
+
+**Ini bukan ramalan untung.** Uji ini hanya menunjukkan bahwa mengunci mengecilkan naik-turun hasil, dan bahwa detektor
+menghindari pasar yang lebih cepat. Jenis pasar Unhedged yang sebenarnya baru terlihat dari simulasi langsung: bila alasan
+"pasar lebih cepat dari bot" mendominasi, berarti tidak ada celah untuk strategi ini. Nilai setelah minimal 100 round dibeli.
+
+Butuh Node 22 atau lebih baru dan `TWAP_STREAM=true` (default). CC tidak disertakan karena belum bisa diuji. Mematikan:
+`LOCK_ENABLED=false` di `.env`, lalu restart.
+
 ## Cek: riwayat hasil sejak awal (hanya membaca)
 
 ```bash
@@ -930,6 +980,9 @@ Hasil dipakai untuk memutuskan arah: tetap di crypto Up/Down, pindah ke market l
 | `MAX_DAILY_LOSS_USD` | `25` | Rem darurat rugi harian |
 | `CHEAP_ENABLED` | `false` | Berbalik murah UANG ASLI (uji kecil, lihat bagian di atas) |
 | `CHEAP_USD` / `CHEAP_MAX_DAILY_LOSS_USD` | `1` / `5` | Modal per pembelian & rem rugi harian berbalik murah |
+| `LOCK_ENABLED` | ikut `DRY_RUN` | Kunci Profit, selalu simulasi (lihat bagian di atas) |
+| `LOCK_USD` / `LOCK_MAX_DAILY_LOSS_USD` | `2` / `10` | Modal kaki 1 per round & rem rugi harian Kunci Profit |
+| `LOCK_MIN_EDGE` / `LOCK_MIN_PROFIT` | `0.06` / `0.03` | Untung harapan minimal kaki 1 & untung terkunci minimal per set |
 | `KELLY_FRACTION` | `0.25` | Agresivitas ukuran posisi |
 | `MIN_EDGE` | `0.05` | Margin minimal (5 sen per kontrak $1) |
 | `MAX_PRICE` / `MIN_PRICE` | `0.92` / `0.05` | Batas harga beli |
@@ -1015,6 +1068,7 @@ src/
   model.js     Model probabilitas (TWAP 60 detik), volatilitas, drift, Kelly
   analytics.js Pembelajaran: kalibrasi peluang, zona rugi, ringkasan hasil
   shadow.js    Mode bayangan: koreksi yakin pembuka, sniper mode pantau, pembuka sampai detik akhir, balik arah & berbalik murah (laporan `bayangan`)
+  lock.js      Kunci Profit: strategi dua kaki di round 5 menit, selalu simulasi (laporan `kunci`)
   strategy.js  Keputusan beli/lewati (fungsi murni)
   markets.js   Pencarian & parsing market dari feed
   prices.js    Sumber harga (Binance, Coinbase, Unhedged)

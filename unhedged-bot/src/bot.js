@@ -59,6 +59,7 @@ export class Bot {
     if (liveBook) liveBook.onChange = (id, kind) => this.onBookChange(id, kind);
     this.lastErrorNotify = 0;
     this.remNotifiedDay = null;
+    this.lock = null; // strategi kunci profit (LockEngine, selalu simulasi), dipasang dari index.js
     this.cfg = cfg;
     this.api = api;
     this.prices = prices;
@@ -890,6 +891,7 @@ export class Bot {
         this.log.warn(`[${this.label(entry)}] market DIBATALKAN (VOIDED) oleh Unhedged${hadPosition ? ': posisi dikembalikan, tidak dihitung menang/kalah' : ''}`);
         if (hadPosition) this.notify(`🚫 ${h(this.label(entry))} <b>DIBATALKAN</b> oleh Unhedged — dana dikembalikan, tidak dihitung`);
         this.log.journal({ kind: 'void', live: this.live, marketId: entry.market.id, asset: entry.asset, endMs: entry.window.endMs, paper: entry.paper ?? null });
+        this.lock?.settle(entry, null);
         return true;
       }
       if (mk?.winningOutcome !== undefined && mk?.winningOutcome !== null) {
@@ -966,6 +968,7 @@ export class Bot {
       paper,
     };
     this.log.journal(record);
+    this.lock?.settle(entry, outcomeUp);
     this.learner.addRecord(record);
     const trade = this.applySettleRecord(record);
     if (trade && this.live) await this.refreshOfficialToday(true).catch(() => {});
@@ -2173,6 +2176,7 @@ export class Bot {
         api: this.api?.timing ?? null,
       },
       liveBook: this.liveBook ? this.liveBook.status() : null,
+      lock: this.lock ? this.lock.status() : null,
       markets,
       prices,
       history: this.history.slice(-200),

@@ -203,6 +203,23 @@ export function loadConfig() {
       .map((s) => s.trim().toUpperCase())
       .filter(Boolean),
     cheapNotify: bool('CHEAP_NOTIFY', true),
+    // KUNCI PROFIT (src/lock.js): strategi dua kaki di round 5 menit. SELALU simulasi, tidak pernah mengirim order.
+    // Default aktif saat DRY_RUN=true, mati di akun uang asli.
+    lockEnabled: bool('LOCK_ENABLED', bool('DRY_RUN', true)),
+    lockUsd: num('LOCK_USD', 2),
+    lockMaxDailyLossUsd: num('LOCK_MAX_DAILY_LOSS_USD', 10),
+    lockAssets: str('LOCK_ASSETS', 'BTC,ETH,SOL')
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean),
+    lockMinEdge: num('LOCK_MIN_EDGE', 0.06),
+    lockMinProfit: num('LOCK_MIN_PROFIT', 0.03),
+    lockRisk: num('LOCK_RISK', 0.05),
+    lockMinLead: num('LOCK_MIN_LEAD', 0.2),
+    lockMaxSec: num('LOCK_MAX_SEC', 240),
+    lockMinSec: num('LOCK_MIN_SEC', 8),
+    lockMinPrice: num('LOCK_MIN_PRICE', 0.1),
+    lockMaxPrice: num('LOCK_MAX_PRICE', 0.9),
     snipeMaxLossesPerDay: num('SNIPE_MAX_LOSSES_PER_DAY', 2),
     dailyProfitTargetUsd: num('DAILY_PROFIT_TARGET_USD', 0),
     // Selalu aktif: bila sniper tidak menembak, kirim order percobaan 1 kontrak di detik akhir.
@@ -299,6 +316,16 @@ export function loadConfig() {
     if (!(cfg.cheapUsd >= 1 && cfg.cheapUsd <= 5)) throw new Error('CHEAP_USD harus 1 sampai 5 (uji kecil berbalik murah)');
     if (!(cfg.cheapMaxDailyLossUsd >= cfg.cheapUsd)) throw new Error('CHEAP_MAX_DAILY_LOSS_USD wajib diisi dan minimal sama dengan CHEAP_USD (rem rugi harian berbalik murah)');
     if (cfg.strategy !== 'sniper') throw new Error('CHEAP_ENABLED hanya untuk STRATEGY=sniper');
+  }
+  if (cfg.lockEnabled) {
+    if (!(cfg.lockUsd >= 1)) throw new Error('LOCK_USD minimal 1');
+    if (!(cfg.lockMaxDailyLossUsd >= cfg.lockUsd)) throw new Error('LOCK_MAX_DAILY_LOSS_USD minimal sama dengan LOCK_USD');
+    if (!(cfg.lockMinEdge >= 0.02)) throw new Error('LOCK_MIN_EDGE minimal 0.02 (di bawah itu fee memakan untung)');
+    if (!(cfg.lockMinProfit > 0)) throw new Error('LOCK_MIN_PROFIT harus > 0 (mis. 0.03 = 3 sen per set)');
+    if (!(cfg.lockRisk >= 0 && cfg.lockRisk <= 1)) throw new Error('LOCK_RISK harus di antara 0 dan 1');
+    if (!(cfg.lockMinLead >= 0 && cfg.lockMinLead < 1)) throw new Error('LOCK_MIN_LEAD harus di antara 0 dan 1');
+    if (!(cfg.lockMinSec >= 2 && cfg.lockMinSec < cfg.lockMaxSec && cfg.lockMaxSec <= 260)) throw new Error('LOCK_MIN_SEC harus >= 2 dan < LOCK_MAX_SEC (maks 260)');
+    if (!(cfg.lockMinPrice > 0 && cfg.lockMinPrice < cfg.lockMaxPrice && cfg.lockMaxPrice < 1)) throw new Error('LOCK_MIN_PRICE harus < LOCK_MAX_PRICE < 1');
   }
   validate(cfg);
   return cfg;

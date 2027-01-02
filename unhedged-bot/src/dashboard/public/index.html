@@ -99,6 +99,39 @@
       <div class="markets" id="markets"></div>
     </section>
 
+    <!-- Kunci profit: strategi dua kaki, selalu simulasi -->
+    <section class="card" id="lockCard" aria-labelledby="hLock" hidden>
+      <div class="section-head tight">
+        <h2 id="hLock">Kunci Profit</h2>
+        <span class="section-note" id="lockNote">—</span>
+      </div>
+      <div class="learn-grid">
+        <div>
+          <dl class="params" id="lockStats"></dl>
+        </div>
+        <div>
+          <div class="sub-head">Round berjalan</div>
+          <div class="table-wrap short">
+            <table class="table compact">
+              <thead><tr><th>Aset</th><th class="num">Wajar UP</th><th class="num">Ask UP / DOWN</th><th>Keadaan</th></tr></thead>
+              <tbody id="lockNow"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="sub-head" style="margin-top:16px">Round terakhir yang dibeli</div>
+      <div class="table-wrap short">
+        <table class="table compact">
+          <thead><tr><th>Round</th><th>Pembelian</th><th>Status</th><th class="num">PnL</th></tr></thead>
+          <tbody id="lockRecent"></tbody>
+        </table>
+      </div>
+      <p class="learn-help">
+        Beli satu sisi saat penjualnya telat mengubah harga, lalu beli sisi lawan saat harganya wajar: salah satu pasti dibayar $1,
+        jadi untungnya terkunci. <b>Selalu simulasi</b> dan tidak ikut dihitung di kartu PnL Bot.
+      </p>
+    </section>
+
     <!-- PnL + riwayat -->
     <section class="split">
       <div class="card">

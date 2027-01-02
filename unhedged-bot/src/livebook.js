@@ -20,8 +20,8 @@ export class LiveBook {
    * @param {{url?:string, WebSocketImpl?:any, log?:any, now?:()=>number, sendGapMs?:number, resnapshotMs?:number,
    *          snapshotTimeoutMs?:number, retryMs?:number, housekeepMs?:number, reconnectMs?:number, onChange?:(marketId:string, kind:string, extra?:any)=>void}} [o]
    */
-  constructor({ url = GATEWAY_URL, WebSocketImpl = globalThis.WebSocket, log = null, now = () => Date.now(), sendGapMs = 100, resnapshotMs = 60_000, snapshotTimeoutMs = 10_000, retryMs = 5000, housekeepMs = 1000, reconnectMs = 1000, connectTimeoutMs = 15_000, onChange = null } = {}) {
-    Object.assign(this, { url, WebSocketImpl, log, now, sendGapMs, resnapshotMs, snapshotTimeoutMs, retryMs, housekeepMs, reconnectMs, connectTimeoutMs, onChange });
+  constructor({ url = GATEWAY_URL, WebSocketImpl = globalThis.WebSocket, log = null, now = () => Date.now(), sendGapMs = 100, resnapshotMs = 60_000, snapshotTimeoutMs = 10_000, retryMs = 5000, housekeepMs = 1000, reconnectMs = 1000, connectTimeoutMs = 15_000, onChange = null, restFallback = true } = {}) {
+    Object.assign(this, { url, WebSocketImpl, log, now, sendGapMs, resnapshotMs, snapshotTimeoutMs, retryMs, housekeepMs, reconnectMs, connectTimeoutMs, onChange, restFallback });
     this.markets = new Map(); // marketId -> state
     this.queue = []; // pesan yang menunggu dikirim (dijaga lajunya)
     this.pending = new Map(); // id request -> {kind, id}
@@ -128,7 +128,7 @@ export class LiveBook {
     if (wasConnected) {
       this.downSince = this.now();
       this.downLogAt = this.downSince;
-      this.log?.warn?.(`Order book langsung terputus: ${reason}. Sementara memakai REST, sambung ulang ${this.backoff / 1000} dtk lagi`);
+      this.log?.warn?.(`Order book langsung terputus: ${reason}. ${this.restFallback ? 'Sementara memakai REST, sambung' : 'Sambung'} ulang ${this.backoff / 1000} dtk lagi`);
     }
     this.scheduleReconnect();
   }
@@ -142,7 +142,7 @@ export class LiveBook {
       this.downLogAt = now;
       this.log?.warn?.(
         `Order book langsung masih terputus sejak ${new Date(this.downSince).toISOString().slice(11, 19)} UTC ` +
-          `(${this.reconnects} percobaan sambung ulang, error terakhir: ${this.lastError ?? '-'}). Bot tetap trading memakai REST`,
+          `(${this.reconnects} percobaan sambung ulang, error terakhir: ${this.lastError ?? '-'})${this.restFallback ? '. Bot tetap trading memakai REST' : ''}`,
       );
     }
     const t = setTimeout(() => {

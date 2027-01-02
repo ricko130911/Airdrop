@@ -5,6 +5,7 @@ import { UnhedgedApi } from './api.js';
 import { PriceFeed } from './prices.js';
 import { Telegram, escapeHtml } from './notify.js';
 import { LatencyMonitor } from './latency.js';
+import { LockEngine, collectLock, formatLock } from './lock.js';
 import { LiveBook } from './livebook.js';
 import { SummaryWatcher, discoverAccounts, collectResults, formatResults, parseEnvFile, reportMode } from './summary.js';
 import { compareAccount, formatCompare, officialHistory, botOrderMarkets } from './reconcile.js';
@@ -60,6 +61,7 @@ Perintah:
                                    Tambah --harga untuk jejak harga per detik di 60 dtk terakhir tiap tembakan yang kalah
   node src/index.js cek-pengaman [jam]   Uji pengaman sniper data segar pada tembakan sniper yang sudah terjadi (default 168 jam)
   node src/index.js riwayat [hari] Hasil per minggu & strategi sejak awal + rincian sniper (harga, taruhan, sisa detik, per hari; default 14 hari)
+  node src/index.js kunci [hari]    KUNCI PROFIT: hasil strategi dua kaki di round 5 menit (selalu simulasi, default 7 hari)
   node src/index.js bayangan [hari] MODE BAYANGAN: bot asli vs pembuka koreksi yakin + sniper mode pantau + pembuka sampai detik akhir, balik arah & berbalik murah (default 7 hari, tanpa uang)
   node src/index.js radar [jam]    Peta aktivitas SEMUA market Unhedged + CTM (default 24 jam terakhir, hanya membaca)
   node src/index.js arbitrase [menit] [batas]
@@ -82,7 +84,7 @@ async function main() {
   const cfg = loadConfig();
   // Proses ringkasan gabungan memakai folder log sendiri agar tidak bercampur dengan log akun
   // Proses pendukung memakai folder log sendiri agar tidak bercampur dengan log akun
-  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', banding: 'logs-radar', luar: 'logs-radar', 'cek-twap': 'logs-radar', 'cek-pengaman': 'logs-radar', riwayat: 'logs-radar', bayangan: 'logs-radar', pembuka: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar', 'cek-akun': 'logs-radar' }[cmd] ?? cfg.logDir;
+  const logDir = { summary: 'logs-summary', record: 'logs-recorder', radar: 'logs-radar', hasil: 'logs-radar', kalah: 'logs-radar', arbitrase: 'logs-arbitrase', 'arbitrase-laporan': 'logs-arbitrase', cocokkan: 'logs-radar', grok: 'logs-radar', banding: 'logs-radar', luar: 'logs-radar', 'cek-twap': 'logs-radar', 'cek-pengaman': 'logs-radar', riwayat: 'logs-radar', bayangan: 'logs-radar', kunci: 'logs-radar', pembuka: 'logs-radar', xp: 'logs-radar', pnl: 'logs-radar', 'cek-akun': 'logs-radar' }[cmd] ?? cfg.logDir;
   const log = createLogger({ level: cfg.logLevel, dir: logDir });
   const api = new UnhedgedApi({ baseUrl: cfg.apiBaseUrl, apiKey: cfg.apiKey, logger: log, publicRps: cfg.publicRps });
   if (cfg.accountName) log.info(`Akun: ${cfg.accountName} (${cfg.envFile}) · log di ${cfg.logDir}`);
@@ -277,6 +279,12 @@ async function main() {
     console.log('\n' + formatRoundCauses(collectRoundCauses(accounts, since, opts), opts));
     return;
   }
+  if (cmd === 'kunci') {
+    // node src/index.js kunci [hari]  -> hasil simulasi strategi kunci profit (hanya membaca log)
+    const days = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 7);
+    console.log(formatLock(collectLock(discoverAccounts(process.cwd()), Date.now() - days * 86_400_000), days, cfg.lockMinLead));
+    return;
+  }
   if (cmd === 'bayangan') {
     // node src/index.js bayangan [hari]  -> bot asli vs versi bayangan (hanya membaca log, tidak memakai uang)
     const days = Number(reportArgs.find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 7);
@@ -426,6 +434,19 @@ async function main() {
     }
   }
   const bot = new Bot({ cfg, api, prices, log, notifier, latency, liveBook });
+  // Kunci profit: strategi dua kaki, SELALU simulasi. Memakai sambungan order book langsung sendiri (hanya membaca),
+  // sehingga cara kerja strategi lain tidak berubah. REST hanya dipakai bila harga acuan resmi belum dibaca bot.
+  let lockBook = null;
+  if (cfg.lockEnabled) {
+    if (typeof globalThis.WebSocket !== 'function' || !cfg.twapStream) log.warn('Kunci profit butuh Node 22 atau lebih baru dan TWAP_STREAM=true: tidak dijalankan');
+    else {
+      const tagged = (lv) => (m, e) => log[lv](`[KUNCI] ${m}`, e);
+      lockBook = new LiveBook({ restFallback: false, log: { info: tagged('info'), warn: tagged('warn'), error: tagged('error'), debug: tagged('debug') } });
+      lockBook.start();
+      bot.lock = new LockEngine({ cfg, api, prices, book: lockBook, log, entries: () => bot.markets.values() });
+      bot.lock.start();
+    }
+  }
 
   let stopping = false;
   const shutdown = async (sig) => {
@@ -434,6 +455,8 @@ async function main() {
     log.info(`${sig} diterima, berhenti...`);
     await bot.stop().catch((e) => log.error(e.message));
     liveBook?.stop();
+    bot.lock?.stop();
+    lockBook?.stop();
     prices.stopStream();
     await notifier.flush().catch(() => {});
     process.exit(0);

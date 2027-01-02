@@ -74,6 +74,18 @@ export class PriceFeed {
     return null;
   }
 
+  /** Harga penutupan TIAP detik dari stream saja (tanpa request, langsung dijawab), atau null bila belum lengkap. */
+  liveSeries(asset, fromMs, toMs) {
+    const src = this.sourceFor(asset);
+    if (!this.stream || !src) return null;
+    if (src.venue === 'binance') return this.stream.binanceSeries(src.symbol, fromMs, toMs);
+    if (src.venue !== 'bybit') return null;
+    const pts = this.stream.bybitPoints(src.symbol, fromMs);
+    if (!pts) return null;
+    const closes = closesArrayFromPoints(mergePoints(this.tradePoints.get(asset) ?? [], pts), fromMs, toMs);
+    return closes.every((c) => c > 0) ? closes : null;
+  }
+
   /**
    * Harga TIAP detik [fromMs, toMs) untuk pengaman sniper: stream real-time bila tersedia & lengkap,
    * selain itu REST (Binance 1s klines / trade Bybit). null bila tidak lengkap.

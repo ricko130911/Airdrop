@@ -126,6 +126,7 @@ function render(s) {
   renderParams(s);
   renderHistory(s);
   renderLearning(s);
+  renderLock(s);
   renderLogs(s);
   $('#uptime').textContent = 'Uptime ' + duration(s.now - s.startedAt);
 }
@@ -625,6 +626,34 @@ function renderLearning(s) {
       </div>`;
     })
     .join('');
+}
+
+function renderLock(s) {
+  const k = s.lock;
+  $('#lockCard').hidden = !k;
+  if (!k) return;
+  $('#lockNote').textContent = `selalu simulasi · ${k.book ? 'order book langsung' : 'order book belum tersambung'}`;
+  const t = k.total;
+  const rows = [
+    ['PnL hari ini', deltaHtml(k.today.pnl, money(k.today.pnl, { sign: true })) + ` (${k.today.n} round)`],
+    ['PnL total', deltaHtml(t.pnl, money(t.pnl, { sign: true })) + ` (${t.n} round)`],
+    ['Round untung', t.n ? `${pct(t.wins / t.n, 0)} (${t.wins}/${t.n})` : '—'],
+    ['Berhasil terkunci', t.n ? `${pct(t.locked / t.n, 0)} · ${money(t.lockedPnl, { sign: true })}` : '—'],
+    ['Tidak sempat terkunci', t.n ? `${t.n - t.locked} round · ${money(t.openPnl, { sign: true })}` : '—'],
+    ['Modal per round', `${money(k.usd)} · rem ${money(k.maxDailyLossUsd)}/hari`],
+    ['Aset', esc(k.assets.join(' · '))],
+    ['Tidak membeli (24 jam)', k.skipped.length ? esc(`${k.skipped.reduce((a, x) => a + x.n, 0)} round · ${k.skipped[0].text}`) : '—'],
+  ];
+  $('#lockStats').innerHTML = rows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${b}</dd>`).join('');
+  const ask = (x) => (isNum(x) ? x.toFixed(2) : '—');
+  $('#lockNow').innerHTML =
+    k.markets
+      .map((m) => `<tr><td>${esc(m.asset)} <span class="muted-txt">${m.left}s</span></td><td class="num">${isNum(m.p) ? pct(m.p, 0) : '—'}</td><td class="num">${ask(m.up)} / ${ask(m.dn)}</td><td>${esc(m.state)}</td></tr>`)
+      .join('') || '<tr><td colspan="4" class="muted-txt">Menunggu round berikutnya.</td></tr>';
+  $('#lockRecent').innerHTML =
+    k.recent
+      .map((r) => `<tr><td>${esc(r.asset)} <span class="muted-txt">${hhmm(r.endMs)}</span></td><td>${r.legs.map((l) => esc(`${l.side.toUpperCase()} ${l.qty} @ ${l.price.toFixed(2)}`)).join('<br>')}</td><td>${r.locked ? '🔒 terkunci' : 'terbuka'}</td><td class="num">${deltaHtml(r.pnl, money(r.pnl, { sign: true }))}</td></tr>`)
+      .join('') || '<tr><td colspan="4" class="muted-txt">Belum ada pembelian.</td></tr>';
 }
 
 function renderHistory(s) {
