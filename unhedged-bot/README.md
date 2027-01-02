@@ -789,6 +789,10 @@ Contoh: UP 4 @ 0.43, lalu DOWN 4 @ 0.09. Modal $2.15 termasuk fee, pasti dibayar
 Bila harga kunci yang layak tidak pernah muncul, posisi kaki 1 dibiarkan sampai round selesai dan **bisa kalah penuh**.
 Jadi yang terkunci adalah round yang mendapat kaki 2, bukan semua round.
 
+**Modal:** `LOCK_USD` ($2) hanya membatasi kaki 1, yaitu kerugian terburuk per round. Kaki 2 membeli jumlah kontrak yang sama
+dan bisa jauh lebih mahal. Contoh: DOWN 12 @ 0.15 ($1.88) lalu UP 12 @ 0.61 ($7.46) = $9.34. Dengan pengaturan default,
+satu round bisa memakai sampai ±$18 per aset, dan tiga aset bisa berjalan bersamaan.
+
 Bagian "pintar"-nya:
 
 - **Harga wajar** dihitung dari aturan resmi (rata-rata 60 detik) dengan bobot yang dipelajari dari round asli Binance.

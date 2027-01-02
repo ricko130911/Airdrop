@@ -668,7 +668,9 @@ function renderLock(s) {
     ['Round untung', t.n ? `${pct(t.wins / t.n, 0)} (${t.wins}/${t.n})` : '—'],
     ['Berhasil terkunci', t.n ? `${pct(t.locked / t.n, 0)} · ${money(t.lockedPnl, { sign: true })}` : '—'],
     ['Tidak sempat terkunci', t.n ? `${t.n - t.locked} round · ${money(t.openPnl, { sign: true })}` : '—'],
-    ['Modal per round', `${money(k.usd)} · rem ${money(k.maxDailyLossUsd)}/hari`],
+    ['Modal kaki 1', `maks ${money(k.usd)} per round`],
+    ['Modal total per round', `${t.n ? `rata² ${money(t.cost / t.n)} · ` : ''}maks ±$${Math.round(k.maxRoundUsd)}`],
+    ['Rem rugi harian', money(k.maxDailyLossUsd)],
     ['Aset', esc(k.assets.join(' · '))],
     ['Tidak membeli (24 jam)', k.skipped.length ? esc(`${k.skipped.reduce((a, x) => a + x.n, 0)} round · ${k.skipped[0].text}`) : '—'],
   ];

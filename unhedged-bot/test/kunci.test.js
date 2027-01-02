@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LockRound, LockEngine, lockProb, lockWeight, collectLock, formatLock, lockStats } from '../src/lock.js';
+import { LockRound, LockEngine, lockProb, lockWeight, lockMaxRoundUsd, collectLock, formatLock, lockStats } from '../src/lock.js';
 import { loadConfig } from '../src/config.js';
 
 const CFG = { lockUsd: 2, lockMaxDailyLossUsd: 10, lockAssets: ['BTC'], lockMinEdge: 0.06, lockMinProfit: 0.03, lockRisk: 0.05, lockMinLead: 0.2, lockMaxSec: 240, lockMinSec: 8, lockMinPrice: 0.1, lockMaxPrice: 0.9, feeModel: 'official' };
@@ -254,6 +254,18 @@ test('harga acuan belum ada: diambil sendiri tanpa mengubah data market milik bo
   assert.ok(e.eng.rounds.get(mk.id).strike?.final);
   assert.equal(calls, 1);
   assert.equal(JSON.stringify(e.entry), before);
+});
+
+test('modal total per round: kaki 2 di luar LOCK_USD, tetapi tidak pernah melewati angka maksimum di dashboard', () => {
+  const most = lockMaxRoundUsd(CFG);
+  assert.ok(Math.abs(most - 19 * 0.97) < 1e-9); // kaki 1 termurah 0.10 -> 19 kontrak, untung terkunci minimal 3 sen per set
+  assert.ok(Math.abs(lockMaxRoundUsd({ ...CFG, lockUsd: 4 }) - 38 * 0.97) < 1e-9);
+  const r = new LockRound(CFG);
+  r.buy('down', 0.1, 19, { left: 200, p: 0.8 }, 1); // kasus terburuk
+  let t = 0;
+  for (let ask = 99; ask >= 50; ask--) r.step({ t: (t += 1000), left: 100, p: 0.99, up: ask / 100, dn: 0.1 });
+  assert.ok(r.locked);
+  assert.ok(r.spent > 10 && r.spent <= most + 1e-9, String(r.spent));
 });
 
 test('modul kunci profit tidak punya jalur pengiriman order', () => {

@@ -63,6 +63,19 @@ function sampleAgo(samples, ageMs) {
   return null;
 }
 
+/**
+ * Uang paling banyak yang bisa terpakai di satu round (kaki 1 + pengunci). LOCK_USD hanya membatasi kaki 1: makin murah
+ * kaki 1, makin banyak kontraknya, dan kaki 2 harus membeli jumlah yang sama di harga yang bisa jauh lebih mahal.
+ */
+export function lockMaxRoundUsd(cfg, feeRate = cfg.feeRate ?? 0.05) {
+  let most = 0;
+  for (let c = Math.ceil(cfg.lockMinPrice * 100 - 1e-9); c <= cfg.lockMaxPrice * 100 + 1e-9; c++) {
+    const price = c / 100;
+    most = Math.max(most, Math.floor(cfg.lockUsd / (price + feeFor(price, feeRate, cfg.feeModel ?? 'official')) + 1e-9));
+  }
+  return most * (1 - cfg.lockMinProfit);
+}
+
 const STEP_MS = 3000;
 const LAG_MS = 8000;
 const MIN_LEAD_SAMPLES = 20;
@@ -292,7 +305,7 @@ export class LockEngine {
     this.load();
     const c = this.cfg;
     this.log.info(
-      `Kunci profit aktif (SELALU SIMULASI, tidak mengirim order): $${c.lockUsd} per round 5 menit | aset ${c.lockAssets.join(',')} | kaki 1 bila untung harapan >= ${(c.lockMinEdge * 100).toFixed(0)}¢` +
+      `Kunci profit aktif (SELALU SIMULASI, tidak mengirim order): kaki 1 maks $${c.lockUsd} per round 5 menit (total dengan pengunci maks ±$${Math.round(lockMaxRoundUsd(c))}) | aset ${c.lockAssets.join(',')} | kaki 1 bila untung harapan >= ${(c.lockMinEdge * 100).toFixed(0)}¢` +
         ` & penjual telat | kaki 2 mengunci >= ${(c.lockMinProfit * 100).toFixed(0)}¢ per set | rem rugi harian $${c.lockMaxDailyLossUsd}`,
     );
     this.timer = setInterval(() => {
@@ -465,6 +478,7 @@ export class LockEngine {
       openUsd: open.reduce((a, s) => a + s.round.spent, 0), // uang simulasi yang sedang terpasang
       open: open.map(({ entry: e, round: r }) => ({ marketId: e.market.id, asset: e.asset, endMs: e.window.endMs, legs: r.legs, locked: r.locked, worst: r.worst() })),
       usd: c.lockUsd,
+      maxRoundUsd: lockMaxRoundUsd(c),
       maxDailyLossUsd: c.lockMaxDailyLossUsd,
       assets: c.lockAssets,
       book: !!this.book.connected,
@@ -520,7 +534,7 @@ export function formatLock({ results, skips, missed, leads }, days, minLead = 0.
   if (t.n) {
     L.push(`  yang terkunci          ${String(t.locked).padStart(4)} round · ${usd(t.lockedPnl)}`);
     L.push(`  tidak sempat terkunci  ${String(t.n - t.locked).padStart(4)} round · ${usd(t.openPnl)}`);
-    L.push(`  modal terpakai $${t.cost.toFixed(2)} · ROI ${((t.pnl / t.cost) * 100).toFixed(1)}%`, '');
+    L.push(`  modal terpakai $${t.cost.toFixed(2)} (rata-rata $${(t.cost / t.n).toFixed(2)} per round) · ROI ${((t.pnl / t.cost) * 100).toFixed(1)}%`, '');
     for (const a of [...new Set(results.map((r) => r.asset))].sort()) L.push(line(a, lockStats(results.filter((r) => r.asset === a))));
     L.push('');
   }
