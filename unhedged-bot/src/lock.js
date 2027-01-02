@@ -66,6 +66,7 @@ function sampleAgo(samples, ageMs) {
 const STEP_MS = 3000;
 const LAG_MS = 8000;
 const MIN_LEAD_SAMPLES = 20;
+const HISTORY_ROWS = 50; // round terakhir di riwayat pembelian dashboard
 /** Jeda sebelum order simulasi dicek ulang. Jawaban API Unhedged dari VPS ±32 ms, jadi 300 ms sengaja dibuat lebih sulit. */
 export const RECHECK_MS = 300;
 
@@ -458,8 +459,11 @@ export class LockEngine {
     const why = {};
     for (const [t, code] of this.skips) if (t >= since) why[code] = (why[code] ?? 0) + 1;
     const c = this.cfg;
+    const open = [...this.rounds.values()].filter((s) => s.round.spent > 0);
     return {
       ...this.sum(now),
+      openUsd: open.reduce((a, s) => a + s.round.spent, 0), // uang simulasi yang sedang terpasang
+      open: open.map(({ entry: e, round: r }) => ({ marketId: e.market.id, asset: e.asset, endMs: e.window.endMs, legs: r.legs, locked: r.locked, worst: r.worst() })),
       usd: c.lockUsd,
       maxDailyLossUsd: c.lockMaxDailyLossUsd,
       assets: c.lockAssets,
@@ -468,7 +472,7 @@ export class LockEngine {
       markets: [...this.rounds.values()]
         .filter((s) => s.entry.window.endMs > now)
         .map((s) => ({ asset: s.entry.asset, left: Math.round((s.entry.window.endMs - now) / 1000), ...s.view, lead: s.round.lead(), state: s.round.locked ? `🔒 terkunci ${usd(s.round.worst())}` : s.round.state, legs: s.round.legs })),
-      recent: this.results.slice(-8).reverse().map((r) => ({ endMs: r.endMs, asset: r.asset, legs: r.legs, locked: r.locked, pnl: r.pnl })),
+      recent: this.results.slice(-HISTORY_ROWS).reverse().map(({ marketId, endMs, asset, legs, locked, pnl, outcomeUp }) => ({ marketId, endMs, asset, legs, locked, pnl, outcomeUp })),
     };
   }
 }

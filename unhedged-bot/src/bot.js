@@ -417,6 +417,18 @@ export class Bot {
     return total;
   }
 
+  /**
+   * Saldo simulasi untuk dashboard: modal awal + PnL semua strategi (termasuk Kunci Profit) - uang yang sedang terpasang.
+   * Hanya tampilan: ukuran taruhan tetap memakai this.bankroll. Uang asli: null (saldo diambil dari Unhedged).
+   */
+  simAccount(lock) {
+    if (this.live) return null;
+    const start = this.bankroll ?? 0;
+    const pnl = (this.cfg.strategy === 'sniper' ? this.botTotals().pnl : this.stats.paperPnl) + (lock?.total.pnl ?? 0);
+    const open = this.exposureUsd() + (lock?.openUsd ?? 0);
+    return { start, pnl, open, available: start + pnl - open };
+  }
+
   // ------------------------------------------------------------------ per market
 
   /**
@@ -2065,6 +2077,7 @@ export class Bot {
     };
     const c = this.cfg;
     const s = this.stats;
+    const lock = this.lock ? this.lock.status() : null;
     const markets = [...this.markets.values()]
       .sort((a, b) => a.window.endMs - b.window.endMs)
       .map((e) => ({
@@ -2117,7 +2130,7 @@ export class Bot {
       paused: this.paused,
       halted: this.halted,
       maintenance: Date.now() < this.tradingPausedUntil ? { until: this.tradingPausedUntil, reason: this.maintenanceReason } : null,
-      account: { ...this.account, dayPnl: this.live ? this.dayPnl : null, bankroll: this.bankroll },
+      account: { ...this.account, dayPnl: this.live ? this.dayPnl : null, bankroll: this.bankroll, sim: this.simAccount(lock) },
       exposureUsd: this.exposureUsd(),
       config: {
         strategy: c.strategy,
@@ -2176,7 +2189,7 @@ export class Bot {
         api: this.api?.timing ?? null,
       },
       liveBook: this.liveBook ? this.liveBook.status() : null,
-      lock: this.lock ? this.lock.status() : null,
+      lock,
       markets,
       prices,
       history: this.history.slice(-200),

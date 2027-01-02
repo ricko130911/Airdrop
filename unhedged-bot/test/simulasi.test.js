@@ -243,3 +243,25 @@ test('dashboard gabungan: berbalik murah ikut total', () => {
   const by = { sniper: { trades: 2, wins: 2, pnl: 1 }, cheap: { trades: 4, wins: 1, pnl: -2.5 }, model: { trades: 9, wins: 1, pnl: -9 } };
   assert.deepEqual(condenseAccount({ name: 'A', port: 1 }, { stats: { byStrategy: by } }, null).total, { pnl: -1.5, n: 6, w: 3 });
 });
+
+test('saldo simulasi = modal + PnL semua strategi termasuk Kunci Profit - uang terpasang; uang asli tidak pernah dicampur', async () => {
+  const { bot, entry } = await setup();
+  const lock = { total: { n: 2, wins: 1, pnl: 1.5 }, today: { n: 2, wins: 1, pnl: 1.5 }, openUsd: 1.77, recent: [], open: [] };
+  bot.lock = { status: () => lock };
+  bot.stratStats = { cheap: { trades: 2, wins: 0, pnl: -3.78, cost: 4 }, model: { trades: 1, wins: 1, pnl: 50, cost: 1 } };
+  entry.paper = { side: 'up', price: 0.5, quantity: 4 };
+  const s = bot.snapshot();
+  const sim = s.account.sim;
+  assert.equal(sim.start, 100);
+  assert.ok(Math.abs(sim.pnl - (1.5 - 3.78)) < 1e-9); // strategi lama (model) tidak dihitung, sama seperti kartu PnL
+  assert.ok(Math.abs(sim.open - (1.77 + 2)) < 1e-9);
+  assert.ok(Math.abs(sim.available - (100 - 2.28 - 3.77)) < 1e-9);
+  assert.equal(s.lock, lock);
+  assert.equal(bot.bankroll, 100); // ukuran taruhan tidak ikut berubah
+  assert.equal(s.exposureUsd, 2); // batas exposure bot tidak termasuk Kunci Profit
+
+  bot.lock = null;
+  assert.ok(Math.abs(bot.snapshot().account.sim.pnl + 3.78) < 1e-9);
+  bot.live = true;
+  assert.equal(bot.snapshot().account.sim, null);
+});

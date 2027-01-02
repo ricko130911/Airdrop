@@ -797,8 +797,10 @@ Bagian "pintar"-nya:
 - **Mengunci hanya bila ongkosnya sepadan.** Selisih bayar di atas harga wajar dibatasi sesuai besarnya ketidakpastian.
 - Order simulasi dicek ulang 0,3 detik setelah "dikirim": hanya terisi bila penjualnya masih ada, sebanyak yang dijual.
 
-**Selalu simulasi.** `src/lock.js` tidak punya jalur pengiriman order, juga saat `DRY_RUN=false`. Hasilnya tampil di kartu
-"Kunci Profit" pada dashboard dan tidak ikut dihitung di kartu PnL Bot.
+**Selalu simulasi.** `src/lock.js` tidak punya jalur pengiriman order, juga saat `DRY_RUN=false`. Hasil dan riwayat
+pembeliannya (50 round terakhir) tampil di kartu "Kunci Profit" pada dashboard. Saat bot juga simulasi, hasilnya ikut
+dihitung di kartu paling atas (PnL, win rate, saldo simulasi), kurva PnL, dan Riwayat Market. Di akun uang asli tidak pernah
+dicampur dengan PnL dan saldo asli.
 
 ```bash
 node src/index.js kunci        # hasil 7 hari terakhir

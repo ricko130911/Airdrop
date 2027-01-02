@@ -61,7 +61,7 @@
         <div class="kpi-foot" id="kpiAccFoot">Brier —</div>
       </article>
       <article class="kpi">
-        <div class="kpi-label">Saldo Tersedia</div>
+        <div class="kpi-label" id="balLabel">Saldo Tersedia</div>
         <div class="kpi-value" id="kpiBal">—</div>
         <div class="kpi-foot" id="kpiBalFoot">—</div>
       </article>
@@ -119,16 +119,16 @@
           </div>
         </div>
       </div>
-      <div class="sub-head" style="margin-top:16px">Round terakhir yang dibeli</div>
-      <div class="table-wrap short">
-        <table class="table compact">
-          <thead><tr><th>Round</th><th>Pembelian</th><th>Status</th><th class="num">PnL</th></tr></thead>
+      <div class="sub-head" style="margin-top:16px">Riwayat pembelian <span class="muted-txt" id="lockCount"></span></div>
+      <div class="table-wrap">
+        <table class="table compact lock-hist">
+          <thead><tr><th>Round</th><th>Pembelian</th><th class="num">Hasil</th></tr></thead>
           <tbody id="lockRecent"></tbody>
         </table>
       </div>
       <p class="learn-help">
         Beli satu sisi saat penjualnya telat mengubah harga, lalu beli sisi lawan saat harganya wajar: salah satu pasti dibayar $1,
-        jadi untungnya terkunci. <b>Selalu simulasi</b> dan tidak ikut dihitung di kartu PnL Bot.
+        jadi untungnya terkunci. <b>Selalu simulasi.</b> <span id="lockHelp"></span>
       </p>
     </section>
 

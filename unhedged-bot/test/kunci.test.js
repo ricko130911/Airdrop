@@ -186,6 +186,9 @@ test('mesin: satu round penuh tanpa satu pun panggilan API, dicatat ke log, dan 
   e.run();
   assert.equal(e.tracked.size, 0); // order book dilepas setelah round selesai
   const st = e.eng.rounds.get('M1').round;
+  const live = e.eng.status(); // belum ada hasil: tampil sebagai pembelian yang masih berjalan
+  assert.deepEqual([live.recent.length, live.open.length, live.open[0].legs.length], [0, 1, st.legs.length]);
+  assert.ok(Math.abs(live.openUsd - st.spent) < 1e-9);
   assert.ok(st.legs.length >= 1, JSON.stringify(st.reasons));
   assert.ok(e.logs.some((t) => /kaki 1: (UP|DOWN) \d+ @ 0\.\d\d .*\(simulasi\)/.test(t)));
   e.eng.settle(e.entry, 1);
@@ -196,6 +199,7 @@ test('mesin: satu round penuh tanpa satu pun panggilan API, dicatat ke log, dan 
   assert.ok(Math.abs(recs[0].pnl - st.pnl(1)) < 1e-3);
   const s = e.eng.status();
   assert.deepEqual([s.total.n, s.today.n, s.recent.length, s.markets.length], [1, 1, 1, 0]);
+  assert.deepEqual([s.recent[0].marketId, s.recent[0].outcomeUp, s.recent[0].legs.length, s.open.length, s.openUsd], ['M1', 1, st.legs.length, 0, 0]);
 
   const again = engine({ logDir: e.logDir });
   again.eng.load();

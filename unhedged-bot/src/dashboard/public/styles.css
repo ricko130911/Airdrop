@@ -475,6 +475,10 @@ h2::before {
 .table-wrap.short { max-height: none; }
 .table.compact { min-width: 420px; }
 .table.compact td { padding: 9px 10px; }
+.lock-hist td { vertical-align: top; }
+.lock-hist td { white-space: nowrap; }
+.lock-hist .leg + .leg { margin-top: 6px; }
+.lock-hist small { display: block; color: var(--text-muted); font-size: 11px; }
 .muted-txt { color: var(--text-muted); font-weight: 400; }
 .wm { min-width: 150px; }
 .wm-track { position: relative; height: 6px; border-radius: 999px; background: var(--surface-3); }
@@ -513,6 +517,8 @@ body.view-only .controls,
 body.view-only [data-action] { display: none !important; }
 
 .legacy-note { margin-top: 6px; font-size: 11px; color: var(--text-muted); }
+.legacy-note b { color: var(--text-primary); }
+.nowrap { white-space: nowrap; }
 
 /* TWAP 60 detik di kartu market */
 .twap { margin: 8px 0; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--hairline); background: rgba(255, 255, 255, 0.02); }
