@@ -4,8 +4,8 @@
 const $ = (s) => document.querySelector(s);
 const SVGNS = 'http://www.w3.org/2000/svg';
 const REDUCE = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const ICON = { sniper: '🎯', 'sniper-probe': '🎯', opener: '🟦', late: '⏱️' };
-const STRAT = { sniper: 'sniper', 'sniper-probe': 'probe', opener: 'pembuka', late: 'akhir', manual: 'manual' };
+const ICON = { sniper: '🎯', 'sniper-probe': '🎯', opener: '🟦', late: '⏱️', cheap: '🔻' };
+const STRAT = { sniper: 'sniper', 'sniper-probe': 'probe', opener: 'pembuka', late: 'akhir', cheap: 'berbalik murah', manual: 'manual' };
 const SNIPE_SEC = 45; // jendela tembak sniper (sisa detik)
 const ACC_COLORS = 4;
 const accColor = (i) => (i < ACC_COLORS ? `var(--acc-${i + 1})` : 'var(--acc-x)');
@@ -559,6 +559,7 @@ function renderAccounts(d) {
     if (isNum(td.sniperPnl)) parts.push(`🎯 ${money(td.sniperPnl, true)}`);
     if (isNum(td.openerPnl)) parts.push(`🟦 ${money(td.openerPnl, true)}`);
     if (a.late || td.latePnl) parts.push(`⏱️ ${money(td.latePnl ?? 0, true)}`);
+    if (td.cheapPnl) parts.push(`🔻 ${money(td.cheapPnl, true)}`);
     setText(f.todaySub, `${td.botTrades ?? 0} posisi${parts.length ? ` · ${parts.join(' · ')}` : ''}`);
     const n = td.botTrades ?? 0;
     const w = td.botWins ?? 0;

@@ -2,7 +2,7 @@
 // (harga beli, besar taruhan, sisa detik, per hari). Tujuannya menjawab "dulu untung, kenapa sekarang rugi?"
 // dengan angka: apa yang berubah antara minggu yang untung dan minggu yang rugi. Hanya membaca log.
 import path from 'node:path';
-import { forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
+import { forEachRecord, isSettleRecord, tradesFromRecords, inMode } from './analytics.js';
 import { SNIPE_REASON_LABEL } from './strategy.js';
 
 const DAY = 86_400_000;
@@ -11,22 +11,22 @@ const BOT = new Set(['sniper', 'opener', 'late', 'cheap']);
 const LABEL = { sniper: 'sniper', opener: 'pembuka', late: 'akhir', cheap: 'berbalik murah', model: 'model awal', manual: 'di luar bot' };
 
 /**
- * Semua posisi live (bukan probe) yang sudah selesai sejak sinceMs, semua akun.
+ * Semua posisi (bukan probe) yang sudah selesai sejak sinceMs, semua akun: uang asli ('live') atau simulasi ('sim').
  * Posisi yang tercatat "di luar bot" di market yang dikirimi order sniper (sisi sama) dihitung sniper:
  * itu terjadi bila bot di-restart sebelum market selesai.
  */
-export function collectHistory(accounts, sinceMs = 0) {
+export function collectHistory(accounts, sinceMs = 0, { mode = 'live' } = {}) {
   const out = [];
   for (const a of accounts) {
     const sniperOrders = new Map(); // marketId -> { side, fast }
     forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
-      if (r?.kind === 'order' && r.live && r.marketId && r.strategy === 'sniper' && !r.probe) {
+      if (r?.kind === 'order' && inMode(r, mode) && r.marketId && r.strategy === 'sniper' && !r.probe) {
         const prev = sniperOrders.get(r.marketId);
         if (!prev) sniperOrders.set(r.marketId, { side: r.side, fast: !!r.fast });
         else if (r.fast && prev.side === r.side) prev.fast = true; // salah satu order di market ini kilat
         return;
       }
-      if (!isSettleRecord(r) || !r.live) return;
+      if (!isSettleRecord(r) || !inMode(r, mode)) return;
       const endMs = Number.isFinite(r.endMs) ? r.endMs : Date.parse(r.ts);
       if (!(endMs >= sinceMs)) return;
       for (const t of tradesFromRecords([r])) {
@@ -181,9 +181,9 @@ function row(label, s) {
   );
 }
 
-export function formatHistory(h) {
+export function formatHistory(h, mode = 'live') {
   const L = [];
-  L.push(`RIWAYAT HASIL UANG ASLI · semua akun · sejak ${h.firstMs ? ddmm(h.firstMs) : '-'} · hanya membaca`);
+  L.push(`RIWAYAT HASIL ${mode === 'sim' ? 'SIMULASI' : 'UANG ASLI'} · semua akun · sejak ${h.firstMs ? ddmm(h.firstMs) : '-'} · hanya membaca`);
   L.push('("perlu" = win rate minimum agar impas pada harga beli itu, sudah termasuk fee)');
   if (!h.total.length) {
     L.push('Belum ada posisi yang selesai.');
@@ -280,7 +280,7 @@ export function collectRoundCauses(accounts, sinceMs, opts = {}) {
   const days = new Map(); // dayStart -> { n, cats, reasons }
   for (const a of accounts) {
     forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
-      if (r?.kind !== 'settle' || !r.live) return;
+      if (r?.kind !== 'settle' || !inMode(r, opts.mode)) return;
       const endMs = Number.isFinite(r.endMs) ? r.endMs : Date.parse(r.ts);
       if (!(endMs >= sinceMs)) return;
       const k = dayStartMs(endMs);

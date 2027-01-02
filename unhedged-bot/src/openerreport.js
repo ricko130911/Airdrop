@@ -1,7 +1,7 @@
 // LAPORAN PEMBUKA: hasil strategi pembuka per aset, rentang harga beli, durasi & hari, serta
 // "yakin model" dibanding menang sebenarnya. Hanya membaca log bot (semua akun).
 import path from 'node:path';
-import { forEachRecord, isSettleRecord, tradesFromRecords, openerBucket } from './analytics.js';
+import { forEachRecord, isSettleRecord, tradesFromRecords, openerBucket, inMode } from './analytics.js';
 
 const ASSETS = ['BTC', 'ETH', 'SOL', 'CC'];
 const BUCKETS = ['0.50-0.70', '0.70-0.85', '0.85+'];
@@ -12,16 +12,16 @@ const DAY = 86_400_000;
  * Pengumpul posisi pembuka satu akun dari catatan bot (bisa diberi catatan bertahap).
  * Memakai bagian bot sendiri (paper.own) bila market juga dibeli bot lain.
  */
-export function openerCollector(account, strategy = 'opener') {
+export function openerCollector(account, strategy = 'opener', mode = 'live') {
   const orders = new Map(); // marketId -> order pembuka pertama
   const mine = new Map(); // marketId -> posisi
   return {
     add(r) {
-      if (r?.kind === 'order' && r.live && r.marketId && r.strategy === strategy && !r.probe) {
+      if (r?.kind === 'order' && inMode(r, mode) && r.marketId && r.strategy === strategy && !r.probe) {
         if (!orders.has(r.marketId)) orders.set(r.marketId, r);
         return;
       }
-      if (!isSettleRecord(r) || !r.live) return;
+      if (!isSettleRecord(r) || !inMode(r, mode)) return;
       const endMs = Number.isFinite(r.endMs) ? r.endMs : Date.parse(r.ts);
       for (const t of tradesFromRecords([r])) {
         if (t.probe || t.strategy !== strategy) continue;
@@ -72,10 +72,10 @@ export function openerCollector(account, strategy = 'opener') {
 }
 
 /** Posisi pembuka semua akun sejak sinceMs (membaca log dari awal). onRecord: dipanggil untuk tiap catatan. */
-export function collectOpener(accounts, sinceMs, strategy = 'opener', onRecord = null) {
+export function collectOpener(accounts, sinceMs, strategy = 'opener', onRecord = null, mode = 'live') {
   const out = [];
   for (const a of accounts) {
-    const c = openerCollector(a.name, strategy);
+    const c = openerCollector(a.name, strategy, mode);
     forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
       c.add(r);
       onRecord?.(r);
@@ -133,8 +133,8 @@ function line(label, s) {
 }
 
 /** Teks laporan perintah `pembuka`. */
-export function formatOpener(sum, { hours, minN = 20 } = {}) {
-  const L = [`HASIL PEMBUKA ${hours} jam terakhir · semua akun (dihitung per akun, bagian bot sendiri)`];
+export function formatOpener(sum, { hours, minN = 20, mode = 'live' } = {}) {
+  const L = [`HASIL PEMBUKA ${mode === 'sim' ? 'SIMULASI ' : ''}${hours} jam terakhir · semua akun (dihitung per akun, bagian bot sendiri)`];
   if (!sum.total.n) {
     L.push('Belum ada posisi pembuka di jendela ini.');
     return L.join('\n');

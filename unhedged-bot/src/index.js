@@ -6,7 +6,7 @@ import { PriceFeed } from './prices.js';
 import { Telegram, escapeHtml } from './notify.js';
 import { LatencyMonitor } from './latency.js';
 import { LiveBook } from './livebook.js';
-import { SummaryWatcher, discoverAccounts, collectResults, formatResults, parseEnvFile } from './summary.js';
+import { SummaryWatcher, discoverAccounts, collectResults, formatResults, parseEnvFile, reportMode } from './summary.js';
 import { compareAccount, formatCompare, officialHistory, botOrderMarkets } from './reconcile.js';
 import { botMarketInfo, splitOutside, summarizeOutside, formatOutside } from './outside.js';
 import { collectOpener, summarizeOpener, formatOpener, strikeBook, summarizeTrend, formatTrend } from './openerreport.js';
@@ -55,7 +55,7 @@ Perintah:
   node src/index.js banding [jam]  Sama dengan grok: perbandingan bot ini (pembuka/sniper) vs Grok per hari, aset, durasi & harga beli
   node src/index.js cek-twap [jam] Cek akurasi TWAP 60 detik bot vs harga resmi Unhedged di market yang sudah selesai (default 3 jam)
   node src/index.js pembuka [jam]  Hasil pembuka per aset, harga beli, durasi & hari + yakin model vs menang (default 168 jam)
-  node src/index.js hasil [jam]    Untung/rugi uang asli per akun & strategi (pembuka/akhir/sniper), default 24 jam
+  node src/index.js hasil [jam]    Untung/rugi per akun & strategi (pembuka/akhir/sniper/berbalik murah), default 24 jam
   node src/index.js kalah [jam]    Detail posisi bot yang kalah per akun (sisa detik, yakin, harga vs acuan), default 168 jam
                                    Tambah --harga untuk jejak harga per detik di 60 dtk terakhir tiap tembakan yang kalah
   node src/index.js cek-pengaman [jam]   Uji pengaman sniper data segar pada tembakan sniper yang sudah terjadi (default 168 jam)
@@ -66,6 +66,9 @@ Perintah:
                                    Cari peluang beli UP + DOWN sekaligus dengan total harga < batas (default 0.96), hanya membaca
   node src/index.js arbitrase-laporan   Ringkasan hasil pemindai arbitrase (logs-arbitrase/arbitrase.jsonl)
   node src/index.js status     Tampilkan saldo, equity, order terbuka, dan posisi (butuh API key)
+
+Laporan hasil, kalah, riwayat, pembuka, bayangan & cek-pengaman memakai data SIMULASI bila semua akun
+DRY_RUN=true, selain itu UANG ASLI. Pilih sendiri dengan --simulasi atau --live.
 
 Konfigurasi lewat file .env (salin dari .env.example).`;
 
@@ -116,16 +119,20 @@ async function main() {
     console.log(formatReport(analyzeRecording(rows, outcomes, cfg)));
     return;
   }
+  // Laporan dari catatan bot: uang asli atau simulasi, tidak pernah dicampur (--live / --simulasi)
+  const REPORTS = ['hasil', 'kalah', 'riwayat', 'bayangan', 'cek-pengaman', 'pembuka'];
+  const { mode, note: modeNote, args: reportArgs } = REPORTS.includes(cmd) ? reportMode(process.argv.slice(3), discoverAccounts(process.cwd())) : { mode: 'live', note: '', args: [] };
+  if (modeNote) console.log(`${modeNote}\n`);
   if (cmd === 'hasil') {
-    // node src/index.js hasil [jam]  -> untung/rugi uang asli per akun & strategi (hanya membaca log)
-    const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 24);
-    console.log(formatResults(collectResults(process.cwd(), Date.now() - hours * 3600_000), hours));
+    // node src/index.js hasil [jam]  -> untung/rugi per akun & strategi (hanya membaca log)
+    const hours = Number(reportArgs.find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 24);
+    console.log(formatResults(collectResults(process.cwd(), Date.now() - hours * 3600_000, { mode }), hours, mode));
     return;
   }
   if (cmd === 'kalah') {
     // node src/index.js kalah [jam]  -> detail posisi bot yang kalah (hanya membaca log)
-    const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 168);
-    const rows = collectLosses(process.cwd(), Date.now() - hours * 3600_000);
+    const hours = Number(reportArgs.find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 168);
+    const rows = collectLosses(process.cwd(), Date.now() - hours * 3600_000, { mode });
     // --harga: jejak harga per detik di 60 dtk terakhir untuk tembakan di jendela TWAP (maks 10 terbaru)
     if (process.argv.includes('--harga')) {
       const prices = new PriceFeed({ api, logger: log });
@@ -149,7 +156,7 @@ async function main() {
         }
       }
     }
-    console.log(formatLosses(rows, hours));
+    console.log(formatLosses(rows, hours, mode));
     return;
   }
   if (cmd === 'cek-akun') {
@@ -262,37 +269,37 @@ async function main() {
   }
   if (cmd === 'riwayat') {
     // node src/index.js riwayat [hari]  -> hasil per minggu & strategi sejak awal + rincian sniper (hanya membaca log)
-    const days = Number(process.argv.slice(3).find((a) => /^\d+$/.test(a)) ?? 14);
+    const days = Number(reportArgs.find((a) => /^\d+$/.test(a)) ?? 14);
     const accounts = discoverAccounts(process.cwd());
-    console.log(formatHistory(summarizeHistory(collectHistory(accounts), { days })));
+    console.log(formatHistory(summarizeHistory(collectHistory(accounts, 0, { mode }), { days }), mode));
     const since = Date.now() - days * 86_400_000;
-    const opts = { maxPrice: cfg.snipeMaxPrice, minProb: cfg.snipeMinProb };
+    const opts = { maxPrice: cfg.snipeMaxPrice, minProb: cfg.snipeMinProb, mode };
     console.log('\n' + formatRoundCauses(collectRoundCauses(accounts, since, opts), opts));
     return;
   }
   if (cmd === 'bayangan') {
     // node src/index.js bayangan [hari]  -> bot asli vs versi bayangan (hanya membaca log, tidak memakai uang)
-    const days = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 7);
+    const days = Number(reportArgs.find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 7);
     const nowMs = Date.now();
     const sinceMs = nowMs - days * 86_400_000;
     const accounts = discoverAccounts(process.cwd());
     // +7 hari sebelum jendela: bahan koreksi walk-forward untuk pembelian paling awal
-    const trades = collectOpener(accounts, sinceMs - 7 * 86_400_000, 'opener');
+    const trades = collectOpener(accounts, sinceMs - 7 * 86_400_000, 'opener', null, mode);
     const minEdge = cfg.openerMinEdge ?? 0.06;
     const rows = openerShadow(trades, { sinceMs, minEdge, feeRate: 0.05, feeModel: cfg.feeModel });
     const calNow = sideCalibration(trades.filter((t) => t.endMs >= nowMs - 7 * 86_400_000));
-    const shots = collectSniperShadow(accounts, sinceMs, { feeModel: cfg.feeModel });
+    const shots = collectSniperShadow(accounts, sinceMs, { feeModel: cfg.feeModel, mode });
     const sniper = { ...summarizeSniperShadow(shots), recent: shots.slice(-10) };
-    const extra = collectShadow(accounts, sinceMs, { feeModel: cfg.feeModel, strategies: ['opener-end', 'opener-flip', 'cheap'] });
+    const extra = collectShadow(accounts, sinceMs, { feeModel: cfg.feeModel, strategies: ['opener-end', 'opener-flip', 'cheap'], mode });
     const endShadow = summarizeEndShadow(extra);
     const cheap = summarizeCheap(extra);
-    const cheapLive = summarizeCheapLive(collectCheapLive(accounts, sinceMs));
-    console.log(formatShadow({ opener: summarizeOpenerShadow(rows), calNow, sniper, endShadow, cheap, cheapLive, days, minEdge, sniperOn: cfg.snipeEnabled !== false }));
+    const cheapLive = summarizeCheapLive(collectCheapLive(accounts, sinceMs, { mode }));
+    console.log(formatShadow({ opener: summarizeOpenerShadow(rows), calNow, sniper, endShadow, cheap, cheapLive, days, minEdge, sniperOn: cfg.snipeEnabled !== false, mode }));
     return;
   }
   if (cmd === 'cek-pengaman') {
     // node src/index.js cek-pengaman [jam] [--z 5] [--frac 0.3] [--sec 10]  -> uji pengaman sniper data segar
-    const args = process.argv.slice(3);
+    const args = reportArgs;
     const opt = (name, def) => {
       const i = args.indexOf(name);
       const v = i >= 0 ? Number(args[i + 1]) : NaN;
@@ -300,7 +307,7 @@ async function main() {
     };
     const hours = Number(args.find((a, i) => /^\d+(\.\d+)?$/.test(a) && !String(args[i - 1] ?? '').startsWith('--')) ?? 168);
     const setting = { minZ: opt('--z', cfg.snipeFreshMinZ), momentumSec: opt('--sec', cfg.snipeMomentumSec), momentumFrac: opt('--frac', cfg.snipeMomentumFrac) };
-    const shots = collectSniperShots(discoverAccounts(process.cwd()), Date.now() - hours * 3600_000);
+    const shots = collectSniperShots(discoverAccounts(process.cwd()), Date.now() - hours * 3600_000, { mode });
     await attachPaths(new PriceFeed({ api, logger: log }), shots);
     const grid = [];
     for (const minZ of [3, 4, 5, 6]) for (const momentumFrac of [0.2, 0.3, 0.5]) grid.push({ minZ, momentumSec: setting.momentumSec, momentumFrac });
@@ -309,18 +316,19 @@ async function main() {
   }
   if (cmd === 'pembuka') {
     // node src/index.js pembuka [jam]  -> hasil strategi pembuka per aset & harga beli (hanya membaca log)
-    const hours = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 168);
+    const hours = Number(reportArgs.find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 168);
     const nowMs = Date.now();
     const smartSince = nowMs - cfg.openerSmartDays * 86_400_000;
     const since = Math.min(nowMs - hours * 3600_000, smartSince);
     const strikes = strikeBook({ sinceMs: since - 3600_000 });
-    const all = collectOpener(discoverAccounts(process.cwd()), since, 'opener', (r) => strikes.add(r));
+    const accounts = discoverAccounts(process.cwd());
+    const all = collectOpener(accounts, since, 'opener', (r) => strikes.add(r), mode);
     const trades = all.filter((t) => t.endMs >= nowMs - hours * 3600_000);
-    console.log(formatOpener(summarizeOpener(trades), { hours, minN: cfg.openerLearnTrades || 20 }));
+    console.log(formatOpener(summarizeOpener(trades), { hours, minN: cfg.openerLearnTrades || 20, mode }));
     // Apakah pembuka yang melawan arah ronde 5 menit sebelumnya lebih sering kalah?
     console.log('\n' + formatTrend(summarizeTrend(trades, strikes), { minN: cfg.openerLearnTrades || 20 }));
-    // Pembuka pintar memakai data OPENER_SMART_DAYS hari terakhir (sama seperti bot)
-    const smartTrades = all.filter((t) => t.endMs >= smartSince);
+    // Pembuka pintar memakai data UANG ASLI OPENER_SMART_DAYS hari terakhir (sama seperti bot)
+    const smartTrades = (mode === 'live' ? all : collectOpener(accounts, smartSince)).filter((t) => t.endMs >= smartSince);
     console.log('\n' + formatSmart(smartTrades, { enabled: cfg.openerEnabled && cfg.openerSmart, base: cfg.openerUsd, max: cfg.openerSmartMaxUsd, minN: cfg.openerSmartMinN, fullRoi: cfg.openerSmartFullRoi, nowMs }));
     return;
   }

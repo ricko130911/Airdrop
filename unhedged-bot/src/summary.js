@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { isSettleRecord, tradesFromRecords, forEachRecord } from './analytics.js';
+import { isSettleRecord, tradesFromRecords, forEachRecord, inMode } from './analytics.js';
 import { durationLabel } from './markets.js';
 import { escapeHtml as h } from './notify.js';
 import { formatIdr } from './fx.js';
@@ -47,8 +47,26 @@ export function discoverAccounts(dir) {
       file: f,
       name: env.ACCOUNT_NAME || fileAccount || 'Utama',
       logDir: path.resolve(dir, env.LOG_DIR || (fileAccount ? `logs-${fileAccount}` : 'logs')),
+      dryRun: env.DRY_RUN ? /^(1|true|yes|ya|on)$/i.test(env.DRY_RUN) : true, // sama dengan config.js: default simulasi
     };
   });
+}
+
+/**
+ * Data yang dipakai laporan: --simulasi atau --live bila ditulis di perintah. Tanpa pilihan: simulasi bila SEMUA akun
+ * berjalan simulasi (DRY_RUN=true), selain itu uang asli.
+ * @returns {{ mode: 'live'|'sim', note: string, args: string[] }} args = argumen tanpa pilihan mode
+ */
+export function reportMode(args, accounts = []) {
+  const isSim = (a) => a === '--simulasi' || a === '--sim';
+  const isLive = (a) => a === '--live' || a === '--asli';
+  const auto = accounts.length > 0 && accounts.every((a) => a.dryRun) ? 'sim' : 'live';
+  const mode = args.some(isSim) ? 'sim' : args.some(isLive) ? 'live' : auto;
+  const note =
+    mode === 'sim'
+      ? 'DATA: SIMULASI, bukan uang asli\n(data uang asli: tambahkan --live)'
+      : 'DATA: UANG ASLI\n(data simulasi: tambahkan --simulasi)';
+  return { mode, note, args: args.filter((a) => !isSim(a) && !isLive(a)) };
 }
 
 /** Membaca baris BARU dari file JSONL yang terus ditambah (mulai dari ukuran file saat dibuat). */
@@ -239,22 +257,22 @@ export class SummaryWatcher {
 }
 
 /**
- * Hasil uang asli per akun & per strategi (opener / sniper / ...) sejak `sinceMs`.
+ * Hasil per akun & per strategi (opener / sniper / ...) sejak `sinceMs`, uang asli ('live') atau simulasi ('sim').
  * Hanya membaca log decisions.jsonl tiap akun.
  */
-export function collectResults(dir, sinceMs) {
+export function collectResults(dir, sinceMs, { mode = 'live' } = {}) {
   return discoverAccounts(dir).map((a) => {
     const by = {};
     const sent = {}; // strategi -> Set(marketId) yang dikirimi order
     let lastOrderMs = null;
     forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
-      if (r?.kind === 'order' && r.live && Date.parse(r.ts) >= sinceMs) {
+      if (r?.kind === 'order' && inMode(r, mode) && Date.parse(r.ts) >= sinceMs) {
         const k = r.probe ? 'probe' : (r.strategy ?? 'model');
         (sent[k] ??= new Set()).add(r.marketId);
         lastOrderMs = Math.max(lastOrderMs ?? 0, Date.parse(r.ts));
         return;
       }
-      if (!isSettleRecord(r) || !r.live || !(Date.parse(r.ts) >= sinceMs)) return;
+      if (!isSettleRecord(r) || !inMode(r, mode) || !(Date.parse(r.ts) >= sinceMs)) return;
       for (const t of tradesFromRecords([r])) {
         const k = t.probe ? 'probe' : t.strategy;
         const s = (by[k] ??= { n: 0, wins: 0, pnl: 0, cost: 0 });
@@ -268,10 +286,10 @@ export function collectResults(dir, sinceMs) {
   });
 }
 
-export function formatResults(rows, hours) {
+export function formatResults(rows, hours, mode = 'live') {
   const usd = (x) => `${x < 0 ? '-' : '+'}$${Math.abs(x).toFixed(2)}`;
   const label = { opener: 'pembuka', late: 'akhir', sniper: 'sniper', cheap: 'berbalik murah' };
-  const L = [`HASIL UANG ASLI ${hours} jam terakhir (per akun & strategi)`];
+  const L = [`HASIL ${mode === 'sim' ? 'SIMULASI' : 'UANG ASLI'} ${hours} jam terakhir (per akun & strategi)`];
   const all = {};
   for (const a of rows) {
     const parts = Object.entries(a.by).map(([k, s]) => {

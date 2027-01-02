@@ -1,25 +1,25 @@
 // KALAH: daftar posisi bot yang kalah per akun, dengan detail order saat membeli (sisa detik, yakin, untung
 // per kontrak) dan seberapa dekat harga terakhir ke harga acuan. Hanya membaca log (decisions.jsonl).
 import path from 'node:path';
-import { forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
+import { forEachRecord, isSettleRecord, tradesFromRecords, inMode } from './analytics.js';
 import { discoverAccounts } from './summary.js';
 
 const BOT = new Set(['sniper', 'opener', 'late', 'cheap']);
 const LABEL = { sniper: 'sniper', opener: 'pembuka', late: 'akhir', cheap: 'berbalik murah', manual: 'manual', model: 'model' };
 
-export function collectLosses(dir, sinceMs) {
+export function collectLosses(dir, sinceMs, { mode = 'live' } = {}) {
   return discoverAccounts(dir).map((a) => {
     const orders = new Map(); // marketId -> [order]
     const losses = [];
     const other = { n: 0, pnl: 0 }; // posisi kalah bukan dari strategi bot (manual / bot lama)
     const byStrategy = {};
     forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
-      if (r?.kind === 'order' && r.live && r.marketId && Date.parse(r.ts) >= sinceMs - 3600_000) {
+      if (r?.kind === 'order' && inMode(r, mode) && r.marketId && Date.parse(r.ts) >= sinceMs - 3600_000) {
         if (!orders.has(r.marketId)) orders.set(r.marketId, []);
         orders.get(r.marketId).push(r);
         return;
       }
-      if (!isSettleRecord(r) || !r.live || !(Date.parse(r.ts) >= sinceMs)) return;
+      if (!isSettleRecord(r) || !inMode(r, mode) || !(Date.parse(r.ts) >= sinceMs)) return;
       for (const t0 of tradesFromRecords([r])) {
         if (t0.probe || !(t0.pnl < 0)) continue;
         // Bot di-restart sebelum market selesai: posisi tercatat "di luar bot", padahal ada order bot di market itu
@@ -80,8 +80,8 @@ function orderLine(o) {
   return parts.join(' · ');
 }
 
-export function formatLosses(rows, hours) {
-  const L = [`POSISI KALAH ${hours} jam terakhir (strategi bot; angka resmi Unhedged bila tersedia)`];
+export function formatLosses(rows, hours, mode = 'live') {
+  const L = [mode === 'sim' ? `POSISI KALAH SIMULASI ${hours} jam terakhir (strategi bot; bukan uang asli)` : `POSISI KALAH ${hours} jam terakhir (strategi bot; angka resmi Unhedged bila tersedia)`];
   const markets = new Map(); // marketId -> akun yang kalah di market itu
   for (const a of rows) {
     L.push('');

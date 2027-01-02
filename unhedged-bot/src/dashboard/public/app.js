@@ -157,21 +157,27 @@ function renderLatency(s) {
   $('#pingDetail').textContent = parts.join(' · ');
 }
 
-/** Gabungan statistik sniper (tembakan + probe) dari statistik per strategi. */
+/** Semua strategi bot yang dihitung di kartu PnL, win rate & kurva (sama dengan BOT_STRATEGIES di bot.js). */
+const BOT_STRATEGIES = ['sniper', 'sniper-probe', 'opener', 'late', 'cheap'];
+const STRAT_LABEL = { sniper: 'sniper', 'sniper-probe': 'probe', opener: 'pembuka', late: 'akhir', cheap: 'berbalik murah' };
+
+/** Gabungan statistik semua strategi bot dari statistik per strategi. */
 function sniperStats(st) {
   const by = st.byStrategy ?? {};
   const a = by.sniper ?? { trades: 0, wins: 0, pnl: 0 };
   const b = by['sniper-probe'] ?? { trades: 0, wins: 0, pnl: 0 };
   const o = by.opener ?? { trades: 0, wins: 0, pnl: 0 };
   const l = by.late ?? { trades: 0, wins: 0, pnl: 0 };
+  const c = by.cheap ?? { trades: 0, wins: 0, pnl: 0 };
   return {
-    trades: a.trades + b.trades + o.trades + l.trades,
-    wins: a.wins + b.wins + o.wins + l.wins,
-    pnl: a.pnl + b.pnl + o.pnl + l.pnl,
+    trades: a.trades + b.trades + o.trades + l.trades + c.trades,
+    wins: a.wins + b.wins + o.wins + l.wins + c.wins,
+    pnl: a.pnl + b.pnl + o.pnl + l.pnl + c.pnl,
     shots: a,
     probes: b,
     opener: o,
     late: l,
+    cheap: c,
     legacy: by.model ?? { trades: 0, wins: 0, pnl: 0 },
   };
 }
@@ -180,16 +186,16 @@ function renderKpis(s) {
   const st = s.stats;
   const live = s.mode === 'LIVE';
   if (s.config.snipe) {
-    // Mode sniper: kartu utama HANYA hasil sniper; strategi lama disebut sebagai catatan
+    // Mode sniper: kartu utama = semua strategi bot; strategi lama disebut sebagai catatan
     const sn = sniperStats(st);
-    $('#pnlLabel').textContent = live ? 'PnL Bot (live)' : 'PnL Bot';
+    $('#pnlLabel').textContent = live ? 'PnL Bot (live)' : 'PnL Bot (simulasi)';
     $('#kpiPnl').textContent = money(sn.pnl, { sign: true });
     const today = st.today ? ` · hari ini ${money(st.today.botPnl ?? st.today.sniperPnl ?? 0, { sign: true })}` : '';
     $('#kpiPnlFoot').innerHTML =
-      deltaHtml(sn.pnl, `${sn.shots.trades} sniper + ${sn.opener.trades} pembuka${sn.late.trades ? ` + ${sn.late.trades} akhir` : ''}${sn.probes.trades ? ` + ${sn.probes.trades} probe` : ''}${today}`) +
+      deltaHtml(sn.pnl, `${sn.shots.trades} sniper + ${sn.opener.trades} pembuka${sn.late.trades ? ` + ${sn.late.trades} akhir` : ''}${sn.cheap.trades ? ` + ${sn.cheap.trades} berbalik murah` : ''}${sn.probes.trades ? ` + ${sn.probes.trades} probe` : ''}${today}`) +
       (sn.legacy.trades ? `<div class="legacy-note">Strategi lama (tidak dihitung): ${money(sn.legacy.pnl, { sign: true })} dari ${sn.legacy.trades} trade</div>` : '');
     $('#kpiWin').textContent = sn.trades ? pct(sn.wins / sn.trades) : '—';
-    $('#kpiWinFoot').textContent = sn.trades ? `${sn.wins} menang dari ${sn.trades} (sniper + pembuka${sn.late.trades ? ' + akhir' : ''})` : 'belum ada posisi';
+    $('#kpiWinFoot').textContent = sn.trades ? `${sn.wins} menang dari ${sn.trades} (sniper + pembuka${sn.late.trades ? ' + akhir' : ''}${sn.cheap.trades ? ' + berbalik murah' : ''})` : 'belum ada posisi';
   } else {
     const pnl = live && isNum(s.account.dayPnl) ? s.account.dayPnl : st.pnl;
     $('#pnlLabel').textContent = live ? 'PnL Hari Ini' : 'PnL Simulasi';
@@ -493,11 +499,15 @@ function drawLine(el) {
 // ---------------------------------------------------------------- PnL, parameter, riwayat, log
 function renderPnl(s) {
   const onlySniper = !!s.config.snipe;
-  const trades = s.history.filter((h) => h.trade && (!onlySniper || String(h.trade.strategy ?? '').startsWith('sniper')));
+  // tradeHistory = posisi terbaru dari riwayat yang lebih panjang: dipakai bila lebih lengkap daripada 200 market terakhir
+  const counted = (list) => (list ?? []).filter((h) => h.trade && (!onlySniper || BOT_STRATEGIES.includes(h.trade.strategy)));
+  const fromHistory = counted(s.history);
+  const fromTrades = counted(s.tradeHistory);
+  const trades = fromTrades.length > fromHistory.length ? fromTrades : fromHistory;
   let cum = 0;
   const pts = trades.map((h) => [h.ts, (cum += h.trade.pnl)]);
   if (pts.length) pts.unshift([pts[0][0] - 60_000, 0]);
-  $('#pnlNote').textContent = trades.length ? `${trades.length} trade${onlySniper ? ' sniper' : ''} · ${s.mode === 'LIVE' ? 'live' : 'simulasi'}` : '—';
+  $('#pnlNote').textContent = trades.length ? `${trades.length} posisi · ${s.mode === 'LIVE' ? 'live' : 'simulasi'}` : '—';
   lineChart($('#pnlChart'), pts, {
     height: 260,
     zero: true,
@@ -540,7 +550,7 @@ function renderParams(s) {
         ],
         ['Rem harian', `${t ? t.snipeLosses : 0} / ${sn.maxLossesPerDay} kalah`],
         ['Target harian', sn.dailyTarget > 0 ? money(sn.dailyTarget) : 'tidak ada'],
-        ['Hari ini', t ? `${t.botTrades ?? t.sniperTrades ?? 0} posisi · ${money(t.botPnl ?? t.sniperPnl ?? 0, { sign: true })}${t.openerPnl || t.latePnl ? ` (${[t.openerPnl ? `pembuka ${money(t.openerPnl, { sign: true })}` : '', t.latePnl ? `akhir ${money(t.latePnl, { sign: true })}` : ''].filter(Boolean).join(', ')})` : ''}` : '—'],
+        ['Hari ini', t ? `${t.botTrades ?? t.sniperTrades ?? 0} posisi · ${money(t.botPnl ?? t.sniperPnl ?? 0, { sign: true })}${t.openerPnl || t.latePnl || t.cheapPnl ? ` (${[t.openerPnl ? `pembuka ${money(t.openerPnl, { sign: true })}` : '', t.latePnl ? `akhir ${money(t.latePnl, { sign: true })}` : '', t.cheapPnl ? `berbalik murah ${money(t.cheapPnl, { sign: true })}` : ''].filter(Boolean).join(', ')})` : ''}` : '—'],
         [
           'Pembeli akhir',
           sn.late
@@ -630,7 +640,7 @@ function renderHistory(s) {
       const predSide = h.pUp >= 0.5 ? 'UP' : 'DOWN';
       const pred = `${predSide} ${pct(Math.max(h.pUp, 1 - h.pUp), 0)} ${h.correct ? '✓' : '✗'}`;
       const pos = h.trade
-        ? `${h.trade.side.toUpperCase()} ${Math.round(h.trade.quantity)} @ ${h.trade.price.toFixed(2)}${isNum(h.trade.secondsLeft) ? ` · sisa ${h.trade.secondsLeft}s` : ''}${h.trade.probe ? ' · probe' : ''}${h.trade.strategy === 'sniper' ? ' · sniper' : ''}`
+        ? `${h.trade.side.toUpperCase()} ${Math.round(h.trade.quantity)} @ ${h.trade.price.toFixed(2)}${isNum(h.trade.secondsLeft) ? ` · sisa ${h.trade.secondsLeft}s` : ''}${h.trade.probe ? ' · probe' : STRAT_LABEL[h.trade.strategy] ? ` · ${STRAT_LABEL[h.trade.strategy]}` : ''}`
         : '—';
       const pnl = h.trade ? deltaHtml(h.trade.pnl, money(h.trade.pnl, { sign: true })) : '—';
       return `<tr><td>${hhmm(h.endMs)}</td><td>${esc(h.asset)}${h.durationSec && h.durationSec !== 300 ? ` <span class="muted-txt">${esc(durLabel(h.durationSec))}</span>` : ''}</td><td>${res}</td><td>${esc(pred)}</td><td>${esc(pos)}</td><td class="num">${pnl}</td></tr>`;

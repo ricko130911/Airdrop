@@ -148,10 +148,11 @@ export class Bot {
         ` | order book: ${this.liveBook ? 'LANGSUNG (WebSocket gateway, mode kilat)' : 'REST'}`,
     );
     if (c.strategy === 'sniper' && c.cheapEnabled) {
-      this.log.warn(
-        `BERBALIK MURAH UANG ASLI AKTIF: $${c.cheapUsd} per pembelian, sisa ${CHEAP.sec} dtk terakhir, yakin >= ${CHEAP.minProb * 100}%, harga < ${CHEAP.maxPrice}` +
-          ` | aset ${c.cheapAssets?.length ? c.cheapAssets.join(',') : 'semua'} | rem rugi harian $${c.cheapMaxDailyLossUsd} (termasuk modal yang sedang dipertaruhkan)`,
-      );
+      const rules =
+        `$${c.cheapUsd} per pembelian, sisa ${CHEAP.sec} dtk terakhir, yakin >= ${CHEAP.minProb * 100}%, harga < ${CHEAP.maxPrice}` +
+        ` | aset ${c.cheapAssets?.length ? c.cheapAssets.join(',') : 'semua'} | rem rugi harian $${c.cheapMaxDailyLossUsd} (termasuk modal yang sedang dipertaruhkan)`;
+      if (this.live) this.log.warn(`BERBALIK MURAH UANG ASLI AKTIF: ${rules}`);
+      else this.log.info(`Berbalik murah aktif (SIMULASI, tidak ada uang asli): ${rules}`);
     }
     if (this.live) {
       const me = await this.api.me().catch((e) => {
@@ -171,7 +172,7 @@ export class Bot {
         `🤖 <b>Unhedged bot aktif</b> · ${this.live ? 'LIVE' : 'SIMULASI'}\n` +
           (this.live ? `Akun ${h(this.account.username ?? '-')} · saldo ${usd(this.account.available)}\n` : '') +
           (c.strategy === 'sniper' && c.snipeEnabled === false ? '🔕 Sniper MATI (mode pantau, tidak membeli)\n' : '') +
-          (c.strategy === 'sniper' && c.cheapEnabled ? `🔻 Berbalik murah UANG ASLI: ${usd(c.cheapUsd)} per pembelian · rem rugi ${usd(c.cheapMaxDailyLossUsd)}/hari\n` : '') +
+          (c.strategy === 'sniper' && c.cheapEnabled ? `🔻 Berbalik murah ${this.live ? 'UANG ASLI' : '(simulasi)'}: ${usd(c.cheapUsd)} per pembelian · rem rugi ${usd(c.cheapMaxDailyLossUsd)}/hari\n` : '') +
           (c.strategy === 'sniper' ? `Sniper ${usd(c.snipeUsd)}–${usd(c.snipeMaxUsd)} per tembakan · market ${c.marketDurations.map((d) => (d >= 3600 ? d / 3600 + 'j' : d / 60 + 'm')).join('/')}` : `Strategi ${h(c.strategy)}`) +
           (this.liveBook ? '\n⚡ Mode kilat: order book langsung (WebSocket)' : ''),
       );
@@ -183,7 +184,7 @@ export class Bot {
       } catch (e) {
         this.log.error(`Error di loop: ${e.message}`);
       }
-      const wait = (this.fastMode ? this.cfg.snipePollMs : this.cfg.pollMs) - (Date.now() - t0);
+      const wait = (this.fastMode || this.dryOrderPending() ? this.cfg.snipePollMs : this.cfg.pollMs) - (Date.now() - t0);
       if (wait > 0) await sleep(wait);
     }
   }
@@ -228,7 +229,8 @@ export class Bot {
       if (Date.now() < entry.window.startMs) continue;
       if (this.foreignMarkets.has(entry.market.id)) continue;
       // Zona pembuka (sebelum jendela sniper): cukup dievaluasi tiap OPENER_POLL_MS per market (hemat request)
-      if (secondsLeft > snipeWatchAt) {
+      // (order simulasi yang baru dikirim dicek ulang segera, tidak menunggu)
+      if (secondsLeft > snipeWatchAt && !entry.order?.dry) {
         if (Date.now() - (entry.openerEvalAt ?? 0) < this.cfg.openerPollMs) continue;
         entry.openerEvalAt = Date.now();
       }
@@ -423,13 +425,17 @@ export class Bot {
    */
   async refreshMarketDetail(entry) {
     const live = this.liveBook?.top(entry.market.id) ?? null;
+    let read = false; // order book benar-benar terbaca sekarang (bukan sisa bacaan lama karena request gagal)
     const needRest = !live || !entry.strike?.final || Date.now() - (entry.restAt ?? 0) >= (this.cfg.liveBookRestMs ?? 15_000);
     if (needRest) {
       entry.restAt = Date.now();
       try {
         const res = await this.api.market(entry.market.id);
         const mk = res?.market ?? res;
-        if (mk && mk.id === entry.market.id) entry.market = { ...entry.market, ...mk };
+        if (mk && mk.id === entry.market.id) {
+          entry.market = { ...entry.market, ...mk };
+          read = true;
+        }
       } catch (e) {
         this.log.debug(`[${this.label(entry)}] gagal ambil detail market: ${e.message}`);
       }
@@ -437,6 +443,7 @@ export class Bot {
     const fresh = this.liveBook?.top(entry.market.id) ?? null;
     entry.book = fresh ?? bookTop(entry.market, entry.sides);
     entry.bookSource = fresh ? 'gateway' : 'rest';
+    if (fresh || read) entry.bookReads = (entry.bookReads ?? 0) + 1;
     entry.feeRate = this.cfg.feeRate ?? marketTakerFee(entry.market);
   }
 
@@ -495,7 +502,18 @@ export class Bot {
     return { pUp, zUp, spot: data.spot, sigma, drift, source: data.source, knownAvg, knownCount: known?.count ?? 0, knownSource: known?.source, dataOk, elapsed };
   }
 
-  /** Simulasi fill (DRY-RUN): order terisi hanya bila ada ask di order book <= harga order. */
+  /** Ada order simulasi yang baru dikirim (< 5 dtk) dan belum dicek ulang? Loop dipercepat agar dicek ±1 detik kemudian. */
+  dryOrderPending() {
+    if (this.live) return false;
+    return [...this.markets.values()].some((e) => e.order?.dry && Date.now() - (e.order.placedAt ?? 0) < 5000);
+  }
+
+  /**
+   * Simulasi fill (DRY-RUN). Order TIDAK dianggap terisi di harga yang terlihat saat memutuskan: penjual sering hilang
+   * sebelum order tiba. Order menunggu evaluasi berikutnya (±1 detik), lalu dicek dengan order book yang BARU dibaca:
+   * terisi hanya bila masih ada penjual <= harga order. Bila tidak, order dibatalkan (tidak dikejar) seperti uang asli,
+   * dan tidak dihitung menang/kalah.
+   */
   simulateFill(entry, tag) {
     const o = entry.order;
     if (!o?.dry) return;
@@ -506,17 +524,31 @@ export class Bot {
       entry.order = null;
       return;
     }
+    // Belum ada order book yang dibaca setelah order dikirim: belum bisa dinilai
+    if (!((entry.bookReads ?? 0) > (o.bookReads ?? 0))) return;
     const ask = entry.book?.[o.side]?.bestAsk ?? null;
-    if (ask === null || ask > o.price) return;
-    const fill = Math.min(ask, o.price);
-    const fee = feeFor(fill, entry.feeRate ?? 0, this.cfg.feeModel) * o.quantity;
-    entry.paper = { side: o.side, price: fill, quantity: o.quantity, fee, probe: !!o.probe, strategy: o.strategy ?? 'model', fill: this.fillInfo(entry, o.side, fill) };
+    // Mode kilat: jumlah yang dijual diketahui, jadi tidak boleh terisi lebih banyak dari itu
+    const depth = entry.bookSource === 'gateway' && this.liveBook ? Math.floor(this.liveBook.depth(entry.market.id, o.side, o.price)) : Infinity;
+    if (ask === null || ask > o.price + 1e-9 || depth < 1) {
+      if (o.ask !== null && !o.missed) {
+        o.missed = true;
+        this.log.info(`[DRY] ${tag} penjual sudah hilang saat dicek ulang (dicari <= ${o.price.toFixed(2)}, sekarang ${ask === null ? 'tidak ada penjual' : ask.toFixed(2)}): order TIDAK terisi`);
+      }
+      return;
+    }
+    const quantity = Math.min(o.quantity, depth);
+    // Tidak pernah lebih murah dari harga yang dilihat saat memutuskan; order yang menunggu terisi di harganya sendiri
+    const price = o.ask !== null ? Math.min(o.price, Math.max(o.ask, ask)) : o.price;
+    const feeEach = feeFor(price, entry.feeRate ?? 0, this.cfg.feeModel);
+    const fee = feeEach * quantity;
+    // Peluang & sisa detik = saat order dikirim (sama dengan catatan uang asli)
+    const f = o.fill ? { ...o.fill, edge: o.fill.prob !== null ? o.fill.prob - price - feeEach : null } : this.fillInfo(entry, o.side, price);
+    entry.paper = { side: o.side, price, quantity, fee, probe: !!o.probe, strategy: o.strategy ?? 'model', fill: f };
     entry.hasPosition = true;
     entry.order = null;
-    const f = entry.paper.fill;
     this.log.info(
-      `[DRY] ${tag} order TERISI: ${o.side.toUpperCase()} ${o.quantity} @ ${fill.toFixed(2)} (fee ~$${fee.toFixed(2)})` +
-        ` | sisa ${f.secondsLeft}s, p=${fmt(f.prob)}, edge ${f.edge !== null ? (f.edge * 100).toFixed(1) + '¢' : '-'}${o.probe ? ' [PROBE]' : ''}`,
+      `[DRY] ${tag} order TERISI (penjual masih ada saat dicek ulang): ${o.side.toUpperCase()} ${quantity} @ ${price.toFixed(2)} (fee ~$${fee.toFixed(2)})` +
+        ` | dikirim sisa ${f.secondsLeft}s, p=${fmt(f.prob)}, edge ${f.edge !== null ? (f.edge * 100).toFixed(1) + '¢' : '-'}${o.probe ? ' [PROBE]' : ''}`,
     );
   }
 
@@ -534,6 +566,7 @@ export class Bot {
     }
     entry.arb = arb;
 
+    // Order simulasi dari evaluasi sebelumnya: dinilai dengan order book yang baru saja dibaca
     this.simulateFill(entry, tag);
 
     const est = await this.computeProbability(entry, secondsLeft);
@@ -651,14 +684,12 @@ export class Bot {
         await this.cancelOrder(entry, 'arah model berbalik');
       } else if (Math.abs(entry.order.price - d.price) >= this.cfg.repriceThreshold - 1e-9) {
         await this.replaceOrder(entry, d, tag, info);
-        this.simulateFill(entry, tag);
         return;
       } else {
         return; // order masih sesuai
       }
     }
     await this.placeOrder(entry, d, tag, info);
-    this.simulateFill(entry, tag);
   }
 
   // ------------------------------------------------------------------ eksekusi
@@ -666,6 +697,19 @@ export class Bot {
   outcomeParam(entry, side) {
     const o = entry.sides[side];
     return o.engineId ?? o.label;
+  }
+
+  /** Isi order simulasi: harga, jumlah, dan keadaan saat dikirim (dipakai simulateFill untuk menilai terisi atau tidak). */
+  dryTerms(entry, d) {
+    return {
+      price: d.price,
+      quantity: d.quantity,
+      placedAt: Date.now(),
+      bookReads: entry.bookReads ?? 0,
+      ask: d.fillsNow ? d.ask : null,
+      fill: d.fillsNow ? this.fillInfo(entry, d.side, d.ask) : null,
+      missed: false,
+    };
   }
 
   async placeOrder(entry, d, tag, info) {
@@ -680,7 +724,8 @@ export class Bot {
     if (!this.live) {
       this.log.info(`[DRY] ${msg}`);
       if (this.cfg.telegramNotifyDry) this.notifyShot(entry, d, d.fillsNow ? d.ask : d.price, 'simulasi');
-      entry.order = { id: `dry-${Date.now()}`, side: d.side, outcome, price: d.price, quantity: d.quantity, dry: true, probe: !!d.probe, strategy: d.strategy ?? 'model' };
+      // Terisi atau tidaknya baru ditentukan di simulateFill, dengan order book yang dibaca SETELAH ini
+      entry.order = { id: `dry-${Date.now()}`, side: d.side, outcome, dry: true, probe: !!d.probe, strategy: d.strategy ?? 'model', ...this.dryTerms(entry, d) };
       return;
     }
 
@@ -735,7 +780,7 @@ export class Bot {
     const priceStr = d.price.toFixed(2);
     if (!this.live || entry.order.dry) {
       this.log.info(`[DRY] ${tag} ${info} -> ubah harga ${entry.order.side.toUpperCase()} ${entry.order.price.toFixed(2)} -> ${priceStr}, qty ${d.quantity}`);
-      entry.order = { ...entry.order, price: d.price, quantity: d.quantity };
+      entry.order = { ...entry.order, ...this.dryTerms(entry, d) };
       return;
     }
     try {
@@ -1444,7 +1489,6 @@ export class Bot {
     if (opts.addSide && entry.opener) entry.opener.added = true;
     entry.snipeAttempts = (entry.snipeAttempts ?? 0) + 1;
     await this.placeOrder(entry, d, `${tag} [SNIPER${d.sizing.scaled ? ' +' : ''}${d.fast ? ' ⚡' : ''}]`, info + sizeNote);
-    this.simulateFill(entry, tag);
   }
 
   /** Pengaman data segar sniper (SNIPE_FRESH_GUARD): hasil freshCheck dengan harga per detik terbaru. */
@@ -1583,7 +1627,6 @@ export class Bot {
     say(`BELI ${side.toUpperCase()} @ ${d.price.toFixed(2)} · $${d.stakeUsd.toFixed(2)} · untung ~${(d.ev * 100).toFixed(1)}¢/kontrak${d.smart?.scale > 0 ? ` · pintar ${Math.round(d.smart.scale * 100)}%` : ''}`);
     await this.placeOrder(entry, d, `${tag} [${late ? 'AKHIR' : 'PEMBUKA'}]`, info);
     if (entry.order?.id && !entry.order.dry) entry.opener.orderIds.push(entry.order.id);
-    this.simulateFill(entry, tag);
   }
 
   /**
@@ -1763,7 +1806,6 @@ export class Bot {
     entry.lastDecision = `${base}berbalik murah: BELI ${d.side.toUpperCase()} @ ${d.price.toFixed(2)} · $${d.stakeUsd.toFixed(2)} · yakin ${(d.prob * 100).toFixed(1)}%`;
     await this.placeOrder(entry, d, `${tag} [BERBALIK MURAH]`, info + this.moveNote(move));
     if (entry.order?.id && !entry.order.dry) entry.cheapLive.orderIds.push(entry.order.id);
-    this.simulateFill(entry, tag);
   }
 
   /** Modal berbalik murah yang sedang dipertaruhkan (order terbuka + posisi yang belum selesai), semua market. */
@@ -1889,7 +1931,6 @@ export class Bot {
     entry.scan.probe = true;
     entry.lastDecision = `probe 1 kontrak ${side.toUpperCase()} @ ${ask.toFixed(2)} (sniper tidak menembak: ${why})`;
     await this.placeOrder(entry, d, `${tag} [PROBE]`, info);
-    this.simulateFill(entry, tag);
   }
 
   /** Detail saat order terisi: sisa waktu, peluang model, ask, dan edge setelah fee. */

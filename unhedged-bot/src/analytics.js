@@ -100,6 +100,12 @@ export function isSettleRecord(r) {
   return r?.kind === 'settle' && (r.v ?? 0) >= RECORD_VERSION && (r.outcomeUp === 0 || r.outcomeUp === 1);
 }
 
+/**
+ * Catatan ini milik mode laporan yang diminta? 'live' = uang asli, 'sim' = simulasi (DRY_RUN=true).
+ * Satu laporan hanya memakai satu mode: hasil simulasi tidak pernah tercampur dengan hasil uang asli.
+ */
+export const inMode = (r, mode = 'live') => (mode === 'sim' ? r?.live === false : !!r?.live);
+
 /** Catatan "settle" versi baru saja. */
 export function settleRecords(records) {
   return records.filter(isSettleRecord);

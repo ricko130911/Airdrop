@@ -98,8 +98,9 @@ Strategi lama tetap tersedia dengan `STRATEGY=model`.
    mencatat **PELUANG ARBITRASE** di log dan dashboard (karena 1 UP + 1 DOWN ditukar $1
    lewat autoBurn). Saat ini hanya dideteksi, tidak dieksekusi otomatis.
 10. **Rem darurat.** Bila rugi hari ini mencapai `MAX_DAILY_LOSS_USD`, bot berhenti trading.
-11. **Simulasi realistis & evaluasi diri.** Di mode DRY_RUN, order baru dianggap terisi bila
-    order book Unhedged benar-benar punya ask ≤ harga order. PnL simulasi sudah dikurangi fee.
+11. **Simulasi realistis & evaluasi diri.** Di mode DRY_RUN, order tidak langsung dianggap terisi: ±1 detik
+    kemudian order book dibaca ulang dan order baru terisi bila penjualnya **masih ada** di harga itu. Bila sudah
+    hilang, order dibatalkan dan tidak dikejar, sama seperti uang asli. PnL simulasi sudah dikurangi fee.
     Hasil resmi dari Unhedged dipakai untuk menghitung akurasi dan **Brier score**
     (`logs/decisions.jsonl`).
 
@@ -611,6 +612,15 @@ default $2) dari penjual yang ada **hanya** di kelompok yang terbukti untung di 
 - Data bot lama berasal dari model lain dan 24 jam terakhirnya rugi; jadi uji di **satu akun** dulu dan lihat
   `node src/index.js hasil` (strategi "akhir") setelah 1-2 hari.
 
+## Laporan: data simulasi atau uang asli?
+
+Perintah `hasil`, `kalah`, `riwayat`, `bayangan`, `pembuka`, dan `cek-pengaman` tidak pernah mencampur keduanya. Baris
+pertama menyebut data mana yang dipakai (`DATA: SIMULASI` / `DATA: UANG ASLI`):
+
+- semua akun `DRY_RUN=true` → otomatis data **simulasi**;
+- ada akun uang asli → data **uang asli**;
+- pilih sendiri: tambahkan `--simulasi` atau `--live`, mis. `node src/index.js hasil --live`.
+
 ## Cek: apakah bot membeli? (hanya membaca)
 
 ```bash
@@ -748,6 +758,8 @@ CHEAP_NOTIFY=true             # Telegram saat membeli & hasilnya
   baru tidak boleh melewati `CHEAP_MAX_DAILY_LOSS_USD`. Rem terpisah dari pembuka; rem darurat `MAX_DAILY_LOSS_USD`
   tetap berlaku. Hari baru mulai 07:00 WIB.
 - Bayangan berbalik murah ($2) tetap dicatat di semua akun untuk perbandingan.
+- Saat `DRY_RUN=true` semuanya hanya simulasi: log awal berbunyi `Berbalik murah aktif (SIMULASI, tidak ada uang
+  asli)`. Peringatan `BERBALIK MURAH UANG ASLI AKTIF` hanya muncul bila `DRY_RUN=false`.
 - Di log: `[BERBALIK MURAH] ... -> BELI UP ...`; Telegram `🔻 BERBALIK MURAH`; di laporan `hasil`, `pnl`, `grok`/`banding`
   dan ringkasan semua akun tercatat sebagai strategi **berbalik murah** (🔻, kolom "Murah").
 
@@ -982,9 +994,9 @@ tidak menemukan market:
 - **Rumus fee belum pasti.** Dokumentasi menyebut fee order book memakai "risk-shaped curve".
   Bot memakai perkiraan konservatif (tarif taker × harga). Setelah live, cek kolom `fee`
   di riwayat trade dan sesuaikan `FEE_RATE` bila perlu.
-- **Simulasi tetap perkiraan.** Fill disimulasikan dari harga teratas order book yang dibaca
-  tiap ~4 detik. Kedalaman order book (jumlah kontrak di tiap harga) tidak diketahui, dan
-  order resting bisa terisi di antara dua pembacaan tanpa terdeteksi.
+- **Simulasi tetap perkiraan.** Order dicek ulang ±1 detik setelah dikirim dengan order book yang baru dibaca. Di
+  mode REST jumlah kontrak di tiap harga tidak diketahui (dianggap cukup); di mode kilat dibatasi jumlah yang dijual.
+  Hasil simulasi sebelum pembaruan ini memakai cara lama (selalu dianggap terisi), jadi cenderung terlalu bagus.
 - **Pasar bisa sangat efisien.** Contoh data asli: 97 detik sebelum tutup, UP sudah dihargai
   0.97. Bila pemain lain sudah secepat ini, edge bisa sangat tipis atau tidak ada.
 - **Sumber harga CC = Bybit CCUSDT.** Penutupan per detik CC dibentuk dari trade Bybit

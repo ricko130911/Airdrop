@@ -3,23 +3,23 @@
 // dihitung: apakah pengaman akan menahan tembakan itu? Hasilnya: kekalahan yang tercegah vs kemenangan
 // yang ikut hilang, untuk beberapa setelan. Hanya membaca log + data harga publik.
 import path from 'node:path';
-import { forEachRecord, isSettleRecord, tradesFromRecords } from './analytics.js';
+import { forEachRecord, isSettleRecord, tradesFromRecords, inMode } from './analytics.js';
 import { freshCheck } from './sniperguard.js';
 
 const BOT = new Set(['sniper', 'opener', 'late', 'cheap']);
 const LOOKBACK_MS = 75_000;
 
-/** Tembakan sniper (live, bukan probe) yang sudah selesai sejak sinceMs, semua akun. */
-export function collectSniperShots(accounts, sinceMs) {
+/** Tembakan sniper (bukan probe) yang sudah selesai sejak sinceMs, semua akun: uang asli ('live') atau simulasi ('sim'). */
+export function collectSniperShots(accounts, sinceMs, { mode = 'live' } = {}) {
   const out = [];
   for (const a of accounts) {
     const orders = new Map(); // marketId -> order sniper pertama
     forEachRecord(path.join(a.logDir, 'decisions.jsonl'), (r) => {
-      if (r?.kind === 'order' && r.live && r.marketId && r.strategy === 'sniper' && !r.probe) {
+      if (r?.kind === 'order' && inMode(r, mode) && r.marketId && r.strategy === 'sniper' && !r.probe) {
         if (!orders.has(r.marketId) && Date.parse(r.ts) >= sinceMs - 3600_000) orders.set(r.marketId, r);
         return;
       }
-      if (!isSettleRecord(r) || !r.live || !orders.has(r.marketId)) return;
+      if (!isSettleRecord(r) || !inMode(r, mode) || !orders.has(r.marketId)) return;
       const o = orders.get(r.marketId);
       const endMs = Number.isFinite(r.endMs) ? r.endMs : Date.parse(r.ts);
       if (!(endMs >= sinceMs)) return;

@@ -16,7 +16,7 @@ const STATIC = {
   '/semua.css': ['semua.css', 'text/css; charset=utf-8'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
 };
-const BOT_STRATEGIES = ['sniper', 'sniper-probe', 'opener', 'late'];
+const BOT_STRATEGIES = ['sniper', 'sniper-probe', 'opener', 'late', 'cheap'];
 const DAY = () => new Date().toISOString().slice(0, 10);
 const r2 = (x) => Math.round(x * 100) / 100;
 
