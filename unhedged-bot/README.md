@@ -784,14 +784,18 @@ $1 (termasuk fee), untungnya sudah pasti, ke mana pun harga bergerak. Strategi i
    terakhir, harga jualnya belum, dan untung harapannya ≥ 6¢ per kontrak setelah fee.
 2. **Kaki 2 (kunci):** saat sisi lawan dijual dengan harga wajar, beli jumlah yang sama. Untung terkunci ≥ 3¢ per set.
 
-Contoh: UP 4 @ 0.43, lalu DOWN 4 @ 0.09. Modal $2.15 termasuk fee, pasti dibayar $4 → terkunci +$1.85.
+Contoh: DOWN 4 @ 0.30, lalu UP 4 @ 0.53. Modal $3.41 termasuk fee, pasti dibayar $4 → terkunci +$0.59.
+
+**Incaran untung:** bot mengincar untung terkunci ≥ `LOCK_TARGET_USD` ($0.50) per round dengan maksimal `LOCK_MAX_QTY` (4)
+kontrak. Di 60 detik terakhir, kuncian yang lebih kecil tetap diterima daripada posisinya dibiarkan terbuka. Di harga asli
+10 hari, ±65% kuncian jatuh di $0.50–$1, sebagian kecil di bawahnya, dan sisanya di atas $1.
 
 Bila harga kunci yang layak tidak pernah muncul, posisi kaki 1 dibiarkan sampai round selesai dan **bisa kalah penuh**.
 Jadi yang terkunci adalah round yang mendapat kaki 2, bukan semua round.
 
 **Modal:** `LOCK_USD` ($2) hanya membatasi kaki 1, yaitu kerugian terburuk per round. Kaki 2 membeli jumlah kontrak yang sama
-dan bisa jauh lebih mahal. Contoh: DOWN 12 @ 0.15 ($1.88) lalu UP 12 @ 0.61 ($7.46) = $9.34. Dengan pengaturan default,
-satu round bisa memakai sampai ±$18 per aset, dan tiga aset bisa berjalan bersamaan.
+dan bisa lebih mahal. Dengan maksimal 4 kontrak, satu round memakai paling banyak ±$4 per aset, dan tiga aset bisa berjalan
+bersamaan (tanpa batas kontrak, `LOCK_MAX_QTY=0`, bisa sampai ±$18 per aset).
 
 Bagian "pintar"-nya:
 
@@ -818,11 +822,14 @@ riwayat order book Unhedged tidak tersedia:
 
 | Jenis pasar (tiruan) | Round dibeli | Terkunci | Round untung | Rata-rata | Rata-rata tanpa detektor |
 |---|---|---|---|---|---|
-| 3 dtk lebih lambat dari bot | 6.147 | 82% | 90% | +$0.66 | +$0.62 |
-| 1 dtk lebih lambat | 924 | 39% | 69% | +$0.27 | +$0.28 |
-| sama cepat | 96 | 51% | 76% | +$0.33 | +$0.26 |
-| 1 dtk lebih cepat | 28 | 93% | 96% | +$0.33 | −$0.13 (3.990 round) |
-| 3 dtk lebih cepat | 1 | – | – | – | −$0.18 (4.230 round) |
+| 3 dtk lebih lambat dari bot | 6.170 | 61% | 79% | +$0.42 | +$0.45 |
+| 1 dtk lebih lambat | 971 | 29% | 64% | +$0.20 | +$0.28 |
+| sama cepat | 98 | 45% | 70% | +$0.26 | +$0.20 |
+| 1 dtk lebih cepat | 29 | 76% | 79% | +$0.28 | −$0.08 (3.976 round) |
+| 3 dtk lebih cepat | 1 | – | – | – | −$0.09 (4.339 round) |
+
+Mengincar $0.50 ada harganya: bila dikunci secepatnya (`LOCK_TARGET_USD=0`), 82% round terkunci dan 90% untung, tetapi
+untung per kuncian biasanya di bawah $0.50. Rata-rata per round hampir sama. Kedua aturan dibandingkan langsung di uji coba.
 
 **Ini bukan ramalan untung.** Uji ini hanya menunjukkan bahwa mengunci mengecilkan naik-turun hasil, dan bahwa detektor
 menghindari pasar yang lebih cepat. Jenis pasar Unhedged yang sebenarnya baru terlihat dari simulasi langsung: bila alasan
@@ -830,6 +837,44 @@ menghindari pasar yang lebih cepat. Jenis pasar Unhedged yang sebenarnya baru te
 
 Butuh Node 22 atau lebih baru dan `TWAP_STREAM=true` (default). CC tidak disertakan karena belum bisa diuji. Mematikan:
 `LOCK_ENABLED=false` di `.env`, lalu restart.
+
+## Uji Coba 24 Jam: semua strategi berdampingan (selalu simulasi)
+
+```bash
+node src/index.js uji
+```
+
+Di tiap round 5 menit BTC/ETH/SOL, semua strategi berjalan bersamaan dengan pembukuan sendiri-sendiri, melihat order book
+dan detik yang sama. Jadi yang satu tidak menghalangi yang lain, dan hasilnya bisa dibandingkan dengan adil. Aktif otomatis
+saat `DRY_RUN=true`, tampil di kartu "Uji Coba Strategi", dan **tidak** dihitung di PnL paling atas.
+
+| Strategi | Cara | Jalur uang asli |
+|---|---|---|
+| Kunci Profit | beli saat penjual telat, kunci di ≥ $0.50 | belum ada |
+| Kunci Cepat | sama, tetapi dikunci secepatnya | belum ada |
+| Kunci Berulang | Kunci Profit sampai 3x per round | belum ada |
+| Kunci Gabungan | harga wajar = gabungan bot & pasar | belum ada |
+| Penjual Telat | kaki 1 saja, tanpa mengunci | belum ada |
+| Nilai Murni | beli bila untung harapan ≥ 8¢ | belum ada |
+| Ikut Unggulan | ikut pasar: unggulan 0.70–0.90 di 90 detik terakhir | belum ada |
+| Pembuka / Pembeli Akhir | yakin sejak awal / di detik-detik akhir | `OPENER_ENABLED` / `LATE_ENABLED` |
+| Berbalik Murah | 60 detik terakhir, sisi unggul masih < 0.50 | `CHEAP_ENABLED` |
+| Sniper | hampir pasti menang, di detik-detik akhir | `SNIPE_ENABLED` |
+
+Empat strategi terakhir memakai rumus peluang, kalibrasi, dan syarat harga yang sama dengan bot, tetapi modalnya disamakan
+($2), berlaku untuk BTC/ETH/SOL, dan tanpa blokir hasil belajar per rentang harga.
+
+**LULUS** hanya bila keempatnya terpenuhi: minimal 50 round dibeli; untungnya di luar batas kebetulan (2,5 simpangan, dan
+posisi di round yang sama dihitung sebagai satu bukti); tetap untung bila tiap harga beli 1¢ lebih mahal; dan untung di kedua
+paruh masa uji. Diuji di 10 hari harga asli dengan pasar tiruan yang lebih cepat dari bot, tidak ada strategi yang salah
+dinyatakan lulus. Sebaliknya, satu hari sering **tidak cukup**: strategi yang jarang membeli (Pembuka, Pembeli Akhir, Sniper)
+biasanya masih "DATA KURANG". Data terus ditambah setelah 24 jam, sampai 14 hari.
+
+Round yang terpotong karena bot restart atau data terputus tidak dihitung. Masa uji diperpanjang sampai minimal 80% round
+terekam. Hasil simulasi tetap bisa lebih bagus dari kenyataan, karena order asli bisa kalah cepat dari pembeli lain.
+
+**Tanpa rem harian di simulasi.** Saat `DRY_RUN=true`, semua rem harian dimatikan supaya aktivitas strategi terlihat penuh.
+Saat `DRY_RUN=false`, semua rem di `.env` otomatis berlaku lagi. Ingin simulasi dengan rem: `SIM_NO_DAILY_LIMIT=false`.
 
 ## Cek: riwayat hasil sejak awal (hanya membaca)
 
@@ -988,6 +1033,9 @@ Hasil dipakai untuk memutuskan arah: tetap di crypto Up/Down, pindah ke market l
 | `CHEAP_USD` / `CHEAP_MAX_DAILY_LOSS_USD` | `1` / `5` | Modal per pembelian & rem rugi harian berbalik murah |
 | `LOCK_ENABLED` | ikut `DRY_RUN` | Kunci Profit, selalu simulasi (lihat bagian di atas) |
 | `LOCK_USD` / `LOCK_MAX_DAILY_LOSS_USD` | `2` / `10` | Modal kaki 1 per round & rem rugi harian Kunci Profit |
+| `LOCK_TARGET_USD` / `LOCK_MAX_QTY` | `0.5` / `4` | Untung terkunci yang diincar per round & kontrak paling banyak per sisi (0 = tanpa) |
+| `TRIAL_ENABLED` / `TRIAL_HOURS` | ikut `DRY_RUN` / `24` | Uji coba semua strategi berdampingan, selalu simulasi (laporan `uji`) |
+| `SIM_NO_DAILY_LIMIT` | `true` | Simulasi tanpa rem harian. Tidak berpengaruh di uang asli |
 | `LOCK_MIN_EDGE` / `LOCK_MIN_PROFIT` | `0.06` / `0.03` | Untung harapan minimal kaki 1 & untung terkunci minimal per set |
 | `KELLY_FRACTION` | `0.25` | Agresivitas ukuran posisi |
 | `MIN_EDGE` | `0.05` | Margin minimal (5 sen per kontrak $1) |
@@ -1075,6 +1123,7 @@ src/
   analytics.js Pembelajaran: kalibrasi peluang, zona rugi, ringkasan hasil
   shadow.js    Mode bayangan: koreksi yakin pembuka, sniper mode pantau, pembuka sampai detik akhir, balik arah & berbalik murah (laporan `bayangan`)
   lock.js      Kunci Profit: strategi dua kaki di round 5 menit, selalu simulasi (laporan `kunci`)
+  trial.js     Uji coba semua strategi berdampingan & putusannya, selalu simulasi (laporan `uji`)
   strategy.js  Keputusan beli/lewati (fungsi murni)
   markets.js   Pencarian & parsing market dari feed
   prices.js    Sumber harga (Binance, Coinbase, Unhedged)

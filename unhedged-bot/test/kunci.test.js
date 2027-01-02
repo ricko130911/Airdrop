@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { LockRound, LockEngine, lockProb, lockWeight, lockMaxRoundUsd, collectLock, formatLock, lockStats } from '../src/lock.js';
+import { Trial } from '../src/trial.js';
 import { loadConfig } from '../src/config.js';
 
 const CFG = { lockUsd: 2, lockMaxDailyLossUsd: 10, lockAssets: ['BTC'], lockMinEdge: 0.06, lockMinProfit: 0.03, lockRisk: 0.05, lockMinLead: 0.2, lockMaxSec: 240, lockMinSec: 8, lockMinPrice: 0.1, lockMaxPrice: 0.9, feeModel: 'official' };
@@ -139,7 +140,7 @@ test('kunci langsung: UP + DOWN di bawah $1 dibeli sekaligus; bila satu kaki hil
 });
 
 /** Mesin + bot tiruan: harga per detik mengikuti `wave`, order book tertinggal 3 detik. */
-function engine({ cfg = {}, asset = 'BTC', durationSec = 300, logDir = tmp(), stream = true } = {}) {
+function engine({ cfg = {}, asset = 'BTC', durationSec = 300, logDir = tmp(), stream = true, trial = false } = {}) {
   const clock = { now: 1_800_000_000_000 };
   const end = clock.now + 290_000;
   const left = () => (end - clock.now) / 1000;
@@ -177,7 +178,9 @@ function engine({ cfg = {}, asset = 'BTC', durationSec = 300, logDir = tmp(), st
   const api = new Proxy({}, { get: (_, k) => () => { throw new Error(`API tidak boleh dipanggil: ${String(k)}`); } });
   const log = { info: (m) => logs.push(m), warn: (m) => logs.push(m), debug() {}, journal: (r) => fs.appendFileSync(path.join(logDir, 'decisions.jsonl'), JSON.stringify(r) + '\n') };
   const entry = { asset, durationSec, market: { id: 'M1' }, sides: {}, window: { startMs: end - 300_000, endMs: end }, strike: { value: 100, final: true } };
-  const eng = new LockEngine({ cfg: { ...CFG, logDir, ...cfg }, api, prices, book, log, entries: () => [entry], now: () => clock.now });
+  const now = () => clock.now;
+  const full = { ...(trial ? loadConfig() : {}), ...CFG, logDir, ...cfg };
+  const eng = new LockEngine({ cfg: full, api, prices, book, log, entries: () => [entry], trial: trial ? new Trial({ cfg: full, log, now }) : null, now });
   return { eng, entry, clock, logs, logDir, tracked, left, run: (to = 0) => { while (left() > to) { eng.tick(); clock.now += 1000; } eng.tick(); } };
 }
 
@@ -266,6 +269,62 @@ test('modal total per round: kaki 2 di luar LOCK_USD, tetapi tidak pernah melewa
   for (let ask = 99; ask >= 50; ask--) r.step({ t: (t += 1000), left: 100, p: 0.99, up: ask / 100, dn: 0.1 });
   assert.ok(r.locked);
   assert.ok(r.spent > 10 && r.spent <= most + 1e-9, String(r.spent));
+});
+
+test('incaran untung per round: kunci >= $0.50 dengan maks 4 kontrak, kuncian kecil hanya diterima di 60 detik terakhir', () => {
+  const cfg = { ...CFG, lockTargetUsd: 0.5, lockTargetUntilSec: 60, lockMaxQty: 4 };
+  const hold = (left, up, o = {}) => {
+    const r = new LockRound({ ...cfg, ...o });
+    r.buy('down', 0.3, o.n ?? 4, { left: 200, p: 0.6 }, 1); // 31 sen per kontrak termasuk fee
+    r.step({ t: 0, left, p: up + 0.02, up, dn: 0.3 });
+    r.step({ t: 1000, left: left - 1, p: up + 0.02, up, dn: 0.3 });
+    return r;
+  };
+  assert.equal(hold(150, 0.6).locked, false); // baru +$0.30: ditunggu
+  const ok = hold(150, 0.53);
+  assert.ok(ok.locked && ok.worst() >= 0.5, String(ok.worst()));
+  assert.ok(hold(60, 0.6).locked); // waktu hampir habis: untung kecil yang pasti lebih baik daripada terbuka
+  assert.ok(hold(150, 0.6, { lockTargetUsd: 0 }).locked); // tanpa incaran = aturan lama
+  assert.equal(hold(150, 0.45, { n: 1 }).locked, false);
+  assert.ok(hold(150, 0.41, { n: 1 }).locked); // hanya dapat 1 kontrak: incarannya 25 sen, bukan $0.50 yang mustahil
+  const { round, events } = play(2, { cfg });
+  assert.ok(events.find((e) => e.leg === 1).qty <= 4);
+  assert.ok(round.spent <= lockMaxRoundUsd(cfg) + 1e-9);
+  assert.ok(Math.abs(lockMaxRoundUsd(cfg) - 4 * 0.97) < 1e-9);
+});
+
+test('tanpa rem harian (0): tetap membeli walau hari ini sudah rugi besar', () => {
+  const x = engine({ cfg: { lockMaxDailyLossUsd: 0 } });
+  x.eng.results.push({ endMs: x.clock.now, legs: [{ cost: 10 }], pnl: -500, locked: false });
+  x.run();
+  assert.ok(x.eng.rounds.get('M1').round.spent > 0);
+});
+
+test('uji coba berdampingan: hasil Kunci Profit tidak berubah, dan strategi "kunci" di dalamnya sama persis', () => {
+  const plain = engine();
+  const both = engine({ trial: true });
+  for (const e of [plain, both]) {
+    e.run();
+    e.eng.settle(e.entry, 1);
+  }
+  const read = (e) => fs.readFileSync(path.join(e.logDir, 'decisions.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const lock = read(both).find((r) => r.kind === 'lock');
+  assert.deepEqual(lock, read(plain)[0]);
+  const t = read(both).find((r) => r.kind === 'trial');
+  assert.ok(Math.abs(t.r.kunci.pnl - lock.pnl) < 1e-9);
+  assert.deepEqual(t.r.kunci.legs.map((l) => l.slice(0, 3)), lock.legs.map((l) => [l.side, l.qty, l.price]));
+  assert.equal(both.eng.status().trial.rounds, 1);
+  assert.equal(plain.eng.status().trial, null);
+  assert.ok(!both.logs.some((l) => /kesalahan/.test(l)), both.logs.join('\n'));
+
+  const broken = engine({ trial: true }); // kesalahan di uji coba tidak boleh menghentikan Kunci Profit
+  broken.eng.trial.step = () => {
+    throw new Error('rusak');
+  };
+  broken.run();
+  broken.eng.settle(broken.entry, 1);
+  assert.deepEqual(read(broken).find((r) => r.kind === 'lock'), lock);
+  assert.equal(broken.logs.filter((l) => /kesalahan di uji coba strategi: rusak/.test(l)).length, 1);
 });
 
 test('modul kunci profit tidak punya jalur pengiriman order', () => {

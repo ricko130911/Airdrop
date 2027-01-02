@@ -14,7 +14,7 @@ import { LockRound, lockProb } from '../src/lock.js';
 const days = Number(process.argv[2] ?? 10);
 const dir = process.argv[3] ?? 'data-uji-kunci';
 const SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'];
-const CFG = { lockUsd: 2, lockMinEdge: 0.06, lockMinProfit: 0.03, lockRisk: 0.05, lockMinLead: 0.2, lockMaxSec: 240, lockMinSec: 8, lockMinPrice: 0.1, lockMaxPrice: 0.9, feeModel: 'official' };
+const CFG = { lockUsd: 2, lockMinEdge: 0.06, lockMinProfit: 0.03, lockRisk: 0.05, lockMinLead: 0.2, lockMaxSec: 240, lockMinSec: 8, lockMinPrice: 0.1, lockMaxPrice: 0.9, lockTargetUsd: 0.5, lockTargetUntilSec: 60, lockMaxQty: 4, feeModel: 'official' };
 
 async function download(symbol, start, end) {
   const closes = new Float64Array((end - start) / 1000).fill(NaN);
@@ -131,6 +131,7 @@ for (const [name, o] of [
 ]) {
   console.log(`   ${name}`);
   console.log(`     kunci profit          ${run(rounds, o)}`);
+  console.log(`     kunci secepatnya      ${run(rounds, { ...o, cfg: { lockTargetUsd: 0 } })}`);
   console.log(`     tanpa mengunci        ${run(rounds, { ...o, cfg: HOLD })}`);
   console.log(`     tanpa detektor cepat  ${run(rounds, { ...o, cfg: { lockMinLead: -2 } })}`);
 }

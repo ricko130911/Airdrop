@@ -478,7 +478,9 @@ h2::before {
 .lock-hist td { vertical-align: top; }
 .lock-hist td { white-space: nowrap; }
 .lock-hist .leg + .leg { margin-top: 6px; }
-.lock-hist small { display: block; color: var(--text-muted); font-size: 11px; }
+.trial-wrap { max-height: none; margin-top: 14px; }
+.trial td { vertical-align: top; }
+.trial small, .lock-hist small { display: block; color: var(--text-muted); font-size: 11px; }
 .muted-txt { color: var(--text-muted); font-weight: 400; }
 .wm { min-width: 150px; }
 .wm-track { position: relative; height: 6px; border-radius: 999px; background: var(--surface-3); }

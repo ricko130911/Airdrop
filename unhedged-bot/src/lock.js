@@ -12,7 +12,7 @@
 //
 // Uji ulang angka-angkanya: node tools/uji-kunci.mjs
 import path from 'node:path';
-import { twapZ, estimateVolatility } from './model.js';
+import { twapZ, estimateVolatility, estimateDrift } from './model.js';
 import { feeFor } from './strategy.js';
 import { extractStrike, marketTakerFee, resolverInfo } from './markets.js';
 import { forEachRecord } from './analytics.js';
@@ -73,6 +73,7 @@ export function lockMaxRoundUsd(cfg, feeRate = cfg.feeRate ?? 0.05) {
     const price = c / 100;
     most = Math.max(most, Math.floor(cfg.lockUsd / (price + feeFor(price, feeRate, cfg.feeModel ?? 'official')) + 1e-9));
   }
+  if (cfg.lockMaxQty > 0) most = Math.min(most, cfg.lockMaxQty);
   return most * (1 - cfg.lockMinProfit);
 }
 
@@ -232,7 +233,7 @@ export class LockRound {
     const before = best.side === 'up' ? from.up : from.dn;
     const moved = sign * (q.p - from.p);
     if (q.t - from.t < STEP_MS || before === null || before - best.ask > 0.02 + 1e-9 || moved < 0.5 * best.edge) return this.skip('not_late');
-    const qty = size(best.ask, best.side);
+    const qty = Math.min(size(best.ask, best.side), c.lockMaxQty > 0 ? c.lockMaxQty : Infinity);
     if (qty < 1) return this.skip('budget');
     return this.send([{ side: best.side, price: best.ask, qty, leg: 1 }], { edge: best.edge, lead });
   }
@@ -247,6 +248,9 @@ export class LockRound {
     const total = Math.max(this.qty.up, this.qty.down);
     const perSet = (total - this.spent - need * (ask + this.fee(ask))) / total;
     if (perSet < c.lockMinProfit) return [];
+    // Incar untung terkunci LOCK_TARGET_USD per round. Menjelang akhir, kuncian lebih kecil diterima daripada dibiarkan terbuka.
+    // Jumlah kontrak yang didapat sedikit: target disesuaikan (maks 25 sen per set), jika tidak ia tidak akan pernah tercapai.
+    if (c.lockTargetUsd > 0 && q.left > c.lockTargetUntilSec && perSet * total < Math.min(c.lockTargetUsd, 0.25 * total) - 1e-9) return [];
     // Ongkos mengunci = kelebihan bayar di atas harga wajar. Makin tidak pasti hasilnya, makin besar yang boleh dibayar.
     const fair = side === 'up' ? q.p : 1 - q.p;
     if (ask + this.fee(ask) - fair > c.lockRisk * q.p * (1 - q.p)) return [];
@@ -277,9 +281,9 @@ export const LOCK_REASONS = {
 
 /** Menjalankan LockRound untuk semua market 5 menit yang dipantau bot, memakai harga & order book real-time. */
 export class LockEngine {
-  /** @param {{cfg:any, api:any, prices:any, book:any, log:any, entries:()=>Iterable<any>, now?:()=>number}} o */
-  constructor({ cfg, api, prices, book, log, entries, now = () => Date.now() }) {
-    Object.assign(this, { cfg, api, prices, book, log, entries, now });
+  /** @param {{cfg:any, api:any, prices:any, book:any, log:any, entries:()=>Iterable<any>, trial?:any, now?:()=>number}} o trial = uji coba semua strategi (src/trial.js) */
+  constructor({ cfg, api, prices, book, log, entries, trial = null, now = () => Date.now() }) {
+    Object.assign(this, { cfg, api, prices, book, log, entries, trial, now });
     this.rounds = new Map(); // marketId -> { round, entry, strikeAt }
     this.results = []; // round yang ada posisinya
     this.skips = []; // [endMs, kode] alasan utama round tanpa posisi
@@ -303,10 +307,11 @@ export class LockEngine {
 
   start() {
     this.load();
+    this.withTrial((t) => t.load());
     const c = this.cfg;
     this.log.info(
-      `Kunci profit aktif (SELALU SIMULASI, tidak mengirim order): kaki 1 maks $${c.lockUsd} per round 5 menit (total dengan pengunci maks ±$${Math.round(lockMaxRoundUsd(c))}) | aset ${c.lockAssets.join(',')} | kaki 1 bila untung harapan >= ${(c.lockMinEdge * 100).toFixed(0)}¢` +
-        ` & penjual telat | kaki 2 mengunci >= ${(c.lockMinProfit * 100).toFixed(0)}¢ per set | rem rugi harian $${c.lockMaxDailyLossUsd}`,
+      `Kunci profit aktif (SELALU SIMULASI, tidak mengirim order): kaki 1 maks $${c.lockUsd} per round 5 menit (total dengan pengunci maks ±$${Math.round(lockMaxRoundUsd(c))})${c.lockMaxQty > 0 ? `, maks ${c.lockMaxQty} kontrak` : ''} | aset ${c.lockAssets.join(',')} | kaki 1 bila untung harapan >= ${(c.lockMinEdge * 100).toFixed(0)}¢` +
+        ` & penjual telat | kaki 2 mengunci ${c.lockTargetUsd > 0 ? `>= $${c.lockTargetUsd.toFixed(2)} per round (sisa ${c.lockTargetUntilSec} dtk: ` : '('}>= ${(c.lockMinProfit * 100).toFixed(0)}¢ per set) | ${c.lockMaxDailyLossUsd > 0 ? `rem rugi harian $${c.lockMaxDailyLossUsd}` : 'tanpa rem harian'}`,
     );
     this.timer = setInterval(() => {
       try {
@@ -322,12 +327,24 @@ export class LockEngine {
     clearInterval(this.timer);
   }
 
+  /** Uji coba tidak boleh mengganggu: bila ada yang salah, dicatat sekali lalu Kunci Profit tetap jalan. */
+  withTrial(fn) {
+    if (!this.trial) return null;
+    try {
+      return fn(this.trial);
+    } catch (e) {
+      if (!this.trialError) this.log.warn(`[UJI] kesalahan di uji coba strategi: ${e.message}`);
+      this.trialError = e.message;
+      return null;
+    }
+  }
+
   tag(entry, left) {
     return `[KUNCI] [${entry.asset}${left === undefined ? '' : ` ${Math.round(left)}s`}]`;
   }
 
-  /** Harga wajar UP sekarang dari data per detik real-time, atau null bila ada data yang belum lengkap. */
-  fair(entry, now, strike = entry.strike) {
+  /** Bahan hitungan harga wajar dari data per detik real-time, atau null bila ada data yang belum lengkap. */
+  inputs(entry, now, strike) {
     const c = this.prices.cache?.get(entry.asset);
     if (!c || now - c.at > 15_000) Promise.resolve(this.prices.series(entry.asset)).catch(() => {}); // segarkan di latar belakang
     if (!c || now - c.at > 60_000) return null;
@@ -338,7 +355,7 @@ export class LockEngine {
     if (!closes?.length) return null;
     const known = Math.max(0, Math.round((sec - (entry.window.endMs - avgSeconds * 1000)) / 1000));
     const inWindow = known ? closes.slice(-known) : [];
-    return lockProb({
+    return {
       spot: closes.at(-1),
       threshold: strike.value,
       secondsLeft: (entry.window.endMs - now) / 1000,
@@ -346,7 +363,8 @@ export class LockEngine {
       knownSum: inWindow.reduce((a, b) => a + b, 0),
       knownCount: inWindow.length,
       sigma: estimateVolatility(c.data.series),
-    });
+      drift: estimateDrift(c.data.series, { lookbackSec: 300 }),
+    };
   }
 
   /**
@@ -383,37 +401,43 @@ export class LockEngine {
       }
       let st = this.rounds.get(id);
       if (!st) {
-        st = { entry, round: new LockRound(c, c.feeRate ?? marketTakerFee(entry.market)), strikeAt: 0 };
+        const feeRate = c.feeRate ?? marketTakerFee(entry.market);
+        st = { entry, round: new LockRound(c, feeRate), strikeAt: 0, trial: this.withTrial((t) => t.open(left, feeRate)) };
         this.rounds.set(id, st);
         this.book.track(id, { upId: entry.sides?.up?.engineId ?? 'out_0', downId: entry.sides?.down?.engineId ?? 'out_1' });
       }
       const strike = this.ensureStrike(st, entry, now);
       const top = this.book.top(id);
-      const p = strike ? this.fair(entry, now, strike) : null;
+      const args = strike ? this.inputs(entry, now, strike) : null;
+      const p = args ? lockProb(args) : null;
       if (!top || p === null) {
         if (left <= c.lockMaxSec && !st.round.spent) st.round.skip('data');
         continue;
       }
       st.view = { p, up: top.up.bestAsk, dn: top.down.bestAsk };
-      const events = st.round.step({ t: now, left, ...st.view, depth: (side, price) => this.book.depth(id, side, price), budget: this.budget(now) });
+      const q = { t: now, left, ...st.view, depth: (side, price) => this.book.depth(id, side, price) };
+      const events = st.round.step({ ...q, budget: this.budget(now) });
       for (const e of events) this.announce(entry, left, e);
-      if (st.round.pending && this.timer) setTimeout(() => this.recheck(id), RECHECK_MS).unref?.();
+      const waiting = st.trial && this.withTrial((t) => t.step(st.trial, { ...q, ...t.probs(args) }));
+      if ((st.round.pending || waiting) && this.timer) setTimeout(() => this.recheck(id), RECHECK_MS).unref?.();
     }
   }
 
   /** Order simulasi yang baru dikirim: dinilai dengan order book sesaat kemudian. Order book terputus = tidak terisi. */
   recheck(id) {
     const st = this.rounds.get(id);
-    if (!st?.round.pending) return;
+    if (!st) return;
     const now = this.now();
     const left = (st.entry.window.endMs - now) / 1000;
     const top = this.book.top(id);
     const q = { t: now, left, p: st.view.p, up: top?.up.bestAsk ?? null, dn: top?.down.bestAsk ?? null, depth: (side, price) => this.book.depth(id, side, price) };
-    for (const e of st.round.settlePending(q)) this.announce(st.entry, left, e);
+    if (st.round.pending) for (const e of st.round.settlePending(q)) this.announce(st.entry, left, e);
+    if (st.trial) this.withTrial((t) => t.recheck(st.trial, q));
   }
 
-  /** Sisa modal sebelum rem rugi harian: hasil hari ini dikurangi kemungkinan rugi posisi yang masih terbuka. */
+  /** Sisa modal sebelum rem rugi harian: hasil hari ini dikurangi kemungkinan rugi posisi yang masih terbuka. 0 = tanpa rem. */
   budget(now) {
+    if (!(this.cfg.lockMaxDailyLossUsd > 0)) return Infinity;
     let b = this.cfg.lockMaxDailyLossUsd + this.sum(now).today.pnl;
     for (const { round } of this.rounds.values()) if (round.spent > 0) b += Math.min(0, round.worst());
     return b;
@@ -435,6 +459,7 @@ export class LockEngine {
     this.rounds.delete(entry.market.id);
     if (this.book.isTracked(entry.market.id)) this.book.untrack(entry.market.id);
     if (outcomeUp === null) return;
+    if (st.trial) this.withTrial((t) => t.settle(st.trial, entry, outcomeUp));
     const { round } = st;
     const lead = round.lead();
     const rec = {
@@ -480,8 +505,10 @@ export class LockEngine {
       usd: c.lockUsd,
       maxRoundUsd: lockMaxRoundUsd(c),
       maxDailyLossUsd: c.lockMaxDailyLossUsd,
+      targetUsd: c.lockTargetUsd ?? 0,
       assets: c.lockAssets,
       book: !!this.book.connected,
+      trial: this.withTrial((t) => t.status()),
       skipped: Object.entries(why).sort((a, b) => b[1] - a[1]).map(([code, n]) => ({ n, text: LOCK_REASONS[code] ?? code })),
       markets: [...this.rounds.values()]
         .filter((s) => s.entry.window.endMs > now)

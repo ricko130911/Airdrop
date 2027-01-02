@@ -205,7 +205,7 @@ test('config: CHEAP_* default mati, divalidasi bila diaktifkan', () => {
     process.env.ENV_FILE = path.join(dir, '.env');
     for (const k of keys.slice(0, 4)) delete process.env[k];
     const d = loadConfig();
-    assert.deepEqual([d.cheapEnabled, d.cheapUsd, d.cheapMaxDailyLossUsd, d.cheapAssets, d.cheapNotify], [false, 1, 5, [], true]);
+    assert.deepEqual([d.cheapEnabled, d.cheapUsd, d.cheapMaxDailyLossUsd, d.cheapAssets, d.cheapNotify], [false, 1, 0, [], true]); // simulasi: tanpa rem harian (uang asli tetap $5, lihat uji.test.js)
     process.env.CHEAP_ENABLED = 'true';
     process.env.CHEAP_ASSETS = 'btc, cc';
     assert.deepEqual(loadConfig().cheapAssets, ['BTC', 'CC']);

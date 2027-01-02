@@ -99,6 +99,26 @@
       <div class="markets" id="markets"></div>
     </section>
 
+    <!-- Uji coba semua strategi berdampingan, selalu simulasi -->
+    <section class="card" id="trialCard" aria-labelledby="hTrial" hidden>
+      <div class="section-head tight">
+        <h2 id="hTrial">Uji Coba Strategi</h2>
+        <span class="section-note" id="trialNote">—</span>
+      </div>
+      <dl class="params" id="trialStats"></dl>
+      <div class="table-wrap trial-wrap">
+        <table class="table compact trial">
+          <thead><tr><th>Strategi</th><th class="num">Hasil</th><th>Putusan</th></tr></thead>
+          <tbody id="trialRows"></tbody>
+        </table>
+      </div>
+      <p class="learn-help">
+        Semua strategi berjalan bersamaan di round yang sama dengan pembukuan sendiri-sendiri. <b>Selalu simulasi</b> dan tidak
+        dihitung di PnL paling atas. Lulus = minimal 50 round, untungnya di luar batas kebetulan, tetap untung bila harga beli
+        1¢ lebih mahal, dan untung di kedua paruh masa uji.
+      </p>
+    </section>
+
     <!-- Kunci profit: strategi dua kaki, selalu simulasi -->
     <section class="card" id="lockCard" aria-labelledby="hLock" hidden>
       <div class="section-head tight">

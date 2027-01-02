@@ -208,6 +208,11 @@ export function loadConfig() {
     lockEnabled: bool('LOCK_ENABLED', bool('DRY_RUN', true)),
     lockUsd: num('LOCK_USD', 2),
     lockMaxDailyLossUsd: num('LOCK_MAX_DAILY_LOSS_USD', 10),
+    // Untung terkunci yang diincar per round (USD, 0 = kunci secepatnya). Di LOCK_TARGET_UNTIL_SEC detik terakhir, kuncian
+    // yang lebih kecil tetap diterima. LOCK_MAX_QTY = kontrak paling banyak per sisi (0 = hanya dibatasi LOCK_USD).
+    lockTargetUsd: num('LOCK_TARGET_USD', 0.5),
+    lockTargetUntilSec: num('LOCK_TARGET_UNTIL_SEC', 60),
+    lockMaxQty: num('LOCK_MAX_QTY', 4),
     lockAssets: str('LOCK_ASSETS', 'BTC,ETH,SOL')
       .split(',')
       .map((s) => s.trim().toUpperCase())
@@ -220,6 +225,9 @@ export function loadConfig() {
     lockMinSec: num('LOCK_MIN_SEC', 8),
     lockMinPrice: num('LOCK_MIN_PRICE', 0.1),
     lockMaxPrice: num('LOCK_MAX_PRICE', 0.9),
+    // UJI COBA SEMUA STRATEGI (src/trial.js): dijalankan berdampingan, SELALU simulasi. Memakai mesin Kunci Profit.
+    trialEnabled: bool('TRIAL_ENABLED', bool('DRY_RUN', true)),
+    trialHours: num('TRIAL_HOURS', 24),
     snipeMaxLossesPerDay: num('SNIPE_MAX_LOSSES_PER_DAY', 2),
     dailyProfitTargetUsd: num('DAILY_PROFIT_TARGET_USD', 0),
     // Selalu aktif: bila sniper tidak menembak, kirim order percobaan 1 kontrak di detik akhir.
@@ -319,17 +327,26 @@ export function loadConfig() {
   }
   if (cfg.lockEnabled) {
     if (!(cfg.lockUsd >= 1)) throw new Error('LOCK_USD minimal 1');
-    if (!(cfg.lockMaxDailyLossUsd >= cfg.lockUsd)) throw new Error('LOCK_MAX_DAILY_LOSS_USD minimal sama dengan LOCK_USD');
+    if (!(cfg.lockMaxDailyLossUsd === 0 || cfg.lockMaxDailyLossUsd >= cfg.lockUsd)) throw new Error('LOCK_MAX_DAILY_LOSS_USD minimal sama dengan LOCK_USD (0 = tanpa rem)');
+    if (!(cfg.lockTargetUsd >= 0 && cfg.lockMaxQty >= 0 && Number.isInteger(cfg.lockMaxQty))) throw new Error('LOCK_TARGET_USD & LOCK_MAX_QTY harus >= 0 (LOCK_MAX_QTY bilangan bulat)');
     if (!(cfg.lockMinEdge >= 0.02)) throw new Error('LOCK_MIN_EDGE minimal 0.02 (di bawah itu fee memakan untung)');
     if (!(cfg.lockMinProfit > 0)) throw new Error('LOCK_MIN_PROFIT harus > 0 (mis. 0.03 = 3 sen per set)');
     if (!(cfg.lockRisk >= 0 && cfg.lockRisk <= 1)) throw new Error('LOCK_RISK harus di antara 0 dan 1');
     if (!(cfg.lockMinLead >= 0 && cfg.lockMinLead < 1)) throw new Error('LOCK_MIN_LEAD harus di antara 0 dan 1');
     if (!(cfg.lockMinSec >= 2 && cfg.lockMinSec < cfg.lockMaxSec && cfg.lockMaxSec <= 260)) throw new Error('LOCK_MIN_SEC harus >= 2 dan < LOCK_MAX_SEC (maks 260)');
     if (!(cfg.lockMinPrice > 0 && cfg.lockMinPrice < cfg.lockMaxPrice && cfg.lockMaxPrice < 1)) throw new Error('LOCK_MIN_PRICE harus < LOCK_MAX_PRICE < 1');
+    if (cfg.trialEnabled && !(cfg.trialHours >= 1 && cfg.trialHours <= 336)) throw new Error('TRIAL_HOURS harus 1 sampai 336 (jam)');
   }
   validate(cfg);
+  // SIMULASI: semua rem harian dimatikan agar aktivitas tiap strategi terlihat penuh. Angka remnya di .env tetap divalidasi
+  // di atas dan otomatis berlaku lagi begitu DRY_RUN=false: uang asli tidak pernah berjalan tanpa rem karena pilihan ini.
+  cfg.noDailyLimit = cfg.dryRun && bool('SIM_NO_DAILY_LIMIT', true);
+  if (cfg.noDailyLimit) for (const k of DAILY_LIMITS) cfg[k] = 0;
   return cfg;
 }
+
+/** Rem harian per strategi (0 = mati). Rem total uang asli (MAX_DAILY_LOSS_USD) tidak termasuk: hanya dipakai di mode LIVE. */
+const DAILY_LIMITS = ['lockMaxDailyLossUsd', 'cheapMaxDailyLossUsd', 'openerMaxDailyLossUsd', 'lateMaxDailyLossUsd', 'snipeMaxLossesPerDay', 'dailyProfitTargetUsd'];
 
 function validate(cfg) {
   const errs = [];

@@ -151,7 +151,7 @@ export class Bot {
     if (c.strategy === 'sniper' && c.cheapEnabled) {
       const rules =
         `$${c.cheapUsd} per pembelian, sisa ${CHEAP.sec} dtk terakhir, yakin >= ${CHEAP.minProb * 100}%, harga < ${CHEAP.maxPrice}` +
-        ` | aset ${c.cheapAssets?.length ? c.cheapAssets.join(',') : 'semua'} | rem rugi harian $${c.cheapMaxDailyLossUsd} (termasuk modal yang sedang dipertaruhkan)`;
+        ` | aset ${c.cheapAssets?.length ? c.cheapAssets.join(',') : 'semua'} | ${c.cheapMaxDailyLossUsd > 0 ? `rem rugi harian $${c.cheapMaxDailyLossUsd} (termasuk modal yang sedang dipertaruhkan)` : 'tanpa rem harian'}`;
       if (this.live) this.log.warn(`BERBALIK MURAH UANG ASLI AKTIF: ${rules}`);
       else this.log.info(`Berbalik murah aktif (SIMULASI, tidak ada uang asli): ${rules}`);
     }
@@ -173,7 +173,7 @@ export class Bot {
         `🤖 <b>Unhedged bot aktif</b> · ${this.live ? 'LIVE' : 'SIMULASI'}\n` +
           (this.live ? `Akun ${h(this.account.username ?? '-')} · saldo ${usd(this.account.available)}\n` : '') +
           (c.strategy === 'sniper' && c.snipeEnabled === false ? '🔕 Sniper MATI (mode pantau, tidak membeli)\n' : '') +
-          (c.strategy === 'sniper' && c.cheapEnabled ? `🔻 Berbalik murah ${this.live ? 'UANG ASLI' : '(simulasi)'}: ${usd(c.cheapUsd)} per pembelian · rem rugi ${usd(c.cheapMaxDailyLossUsd)}/hari\n` : '') +
+          (c.strategy === 'sniper' && c.cheapEnabled ? `🔻 Berbalik murah ${this.live ? 'UANG ASLI' : '(simulasi)'}: ${usd(c.cheapUsd)} per pembelian · ${c.cheapMaxDailyLossUsd > 0 ? `rem rugi ${usd(c.cheapMaxDailyLossUsd)}/hari` : 'tanpa rem harian'}\n` : '') +
           (c.strategy === 'sniper' ? `Sniper ${usd(c.snipeUsd)}–${usd(c.snipeMaxUsd)} per tembakan · market ${c.marketDurations.map((d) => (d >= 3600 ? d / 3600 + 'j' : d / 60 + 'm')).join('/')}` : `Strategi ${h(c.strategy)}`) +
           (this.liveBook ? '\n⚡ Mode kilat: order book langsung (WebSocket)' : ''),
       );

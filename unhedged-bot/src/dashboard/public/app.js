@@ -127,6 +127,7 @@ function render(s) {
   renderHistory(s);
   renderLearning(s);
   renderLock(s);
+  renderTrial(s);
   renderLogs(s);
   $('#uptime').textContent = 'Uptime ' + duration(s.now - s.startedAt);
 }
@@ -577,7 +578,7 @@ function renderParams(s) {
             ? `${sn.scan.eligible} peluang dari ${sn.scan.rounds} round (${sn.scan.eligibleWithSeller} ada penjual saat yakin)`
             : 'menunggu data round',
         ],
-        ['Rem harian', `${t ? t.snipeLosses : 0} / ${sn.maxLossesPerDay} kalah`],
+        ['Rem harian', sn.maxLossesPerDay > 0 ? `${t ? t.snipeLosses : 0} / ${sn.maxLossesPerDay} kalah` : 'tidak ada'],
         ['Target harian', sn.dailyTarget > 0 ? money(sn.dailyTarget) : 'tidak ada'],
         ['Hari ini', t ? `${t.botTrades ?? t.sniperTrades ?? 0} posisi · ${money(t.botPnl ?? t.sniperPnl ?? 0, { sign: true })}${t.openerPnl || t.latePnl || t.cheapPnl ? ` (${[t.openerPnl ? `pembuka ${money(t.openerPnl, { sign: true })}` : '', t.latePnl ? `akhir ${money(t.latePnl, { sign: true })}` : '', t.cheapPnl ? `berbalik murah ${money(t.cheapPnl, { sign: true })}` : ''].filter(Boolean).join(', ')})` : ''}` : '—'],
         [
@@ -670,7 +671,8 @@ function renderLock(s) {
     ['Tidak sempat terkunci', t.n ? `${t.n - t.locked} round · ${money(t.openPnl, { sign: true })}` : '—'],
     ['Modal kaki 1', `maks ${money(k.usd)} per round`],
     ['Modal total per round', `${t.n ? `rata² ${money(t.cost / t.n)} · ` : ''}maks ±$${Math.round(k.maxRoundUsd)}`],
-    ['Rem rugi harian', money(k.maxDailyLossUsd)],
+    ['Incaran untung', k.targetUsd > 0 ? `≥ ${money(k.targetUsd)} per round` : 'kunci secepatnya'],
+    ['Rem rugi harian', k.maxDailyLossUsd > 0 ? money(k.maxDailyLossUsd) : 'tidak ada'],
     ['Aset', esc(k.assets.join(' · '))],
     ['Tidak membeli (24 jam)', k.skipped.length ? esc(`${k.skipped.reduce((a, x) => a + x.n, 0)} round · ${k.skipped[0].text}`) : '—'],
   ];
@@ -695,6 +697,29 @@ function renderLock(s) {
       .map((r) => (r.locked ? row(r, money(r.worst, { sign: true }), '🔒 sudah pasti') : row(r, '⏳ berjalan', 'belum terkunci')))
       .concat(k.recent.map((r) => row(r, deltaHtml(r.pnl, money(r.pnl, { sign: true })), `${r.locked ? '🔒 terkunci' : r.pnl > 0 ? '✅ menang' : '❌ kalah'} · ${r.outcomeUp ? 'UP' : 'DOWN'}`)))
       .join('') || '<tr><td colspan="3" class="muted-txt">Belum ada pembelian.</td></tr>';
+}
+
+const VERDICT = { lulus: '🟢 Lulus', gagal: '🔴 Gagal', belum: '🟡 Belum terbukti', kurang: '⚪ Data kurang' };
+
+function renderTrial(s) {
+  const t = s.lock?.trial;
+  $('#trialCard').hidden = !t;
+  if (!t) return;
+  const started = isNum(t.startMs);
+  $('#trialNote').textContent = !started ? 'menunggu round pertama' : t.done ? `selesai · ${t.hours} jam` : `${Math.min(t.elapsedHours, t.hours).toFixed(1)} dari ${t.hours} jam`;
+  const day = (ms) => `${new Date(ms).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })} ${hhmm(ms)}`;
+  const f = t.fair;
+  const rows = [
+    ['Selesai', !started ? '—' : t.done ? 'sudah selesai' : t.elapsedHours >= t.hours ? 'diperpanjang: data belum cukup' : esc(day(t.endMs))],
+    ['Round terekam', started ? `${t.rounds} (${pct(t.coverage, 0)} lengkap)` : '—'],
+    ['Lebih tepat menebak', f ? { bot: 'bot', pasar: 'pasar', seri: 'seimbang' }[f.better] ?? 'data masih kurang' : '—'],
+  ];
+  $('#trialStats').innerHTML = rows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${b}</dd>`).join('');
+  const rank = { lulus: 0, belum: 1, kurang: 1, gagal: 2 };
+  $('#trialRows').innerHTML = [...t.strategies]
+    .sort((a, b) => rank[a.code] - rank[b.code] || (b.n > 0) - (a.n > 0) || b.pnl - a.pnl)
+    .map((x) => `<tr><td>${esc(x.name)}<small>${esc(x.about)}</small></td><td class="num">${x.n ? deltaHtml(x.pnl, money(x.pnl, { sign: true })) : '—'}<small>${x.n ? `${x.n} round</small><small>untung ${pct(x.wins / x.n, 0)}` : 'belum membeli'}</small></td><td>${VERDICT[x.code]}${!t.done && x.n && x.code !== 'kurang' ? '<small>sementara</small>' : ''}</td></tr>`)
+    .join('');
 }
 
 function renderHistory(s) {

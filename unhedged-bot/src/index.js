@@ -6,6 +6,7 @@ import { PriceFeed } from './prices.js';
 import { Telegram, escapeHtml } from './notify.js';
 import { LatencyMonitor } from './latency.js';
 import { LockEngine, collectLock, formatLock } from './lock.js';
+import { Trial, collectTrial, formatTrial, summarizeTrial } from './trial.js';
 import { LiveBook } from './livebook.js';
 import { SummaryWatcher, discoverAccounts, collectResults, formatResults, parseEnvFile, reportMode } from './summary.js';
 import { compareAccount, formatCompare, officialHistory, botOrderMarkets } from './reconcile.js';
@@ -62,6 +63,7 @@ Perintah:
   node src/index.js cek-pengaman [jam]   Uji pengaman sniper data segar pada tembakan sniper yang sudah terjadi (default 168 jam)
   node src/index.js riwayat [hari] Hasil per minggu & strategi sejak awal + rincian sniper (harga, taruhan, sisa detik, per hari; default 14 hari)
   node src/index.js kunci [hari]    KUNCI PROFIT: hasil strategi dua kaki di round 5 menit (selalu simulasi, default 7 hari)
+  node src/index.js uji              UJI COBA: putusan semua strategi yang dijalankan berdampingan (selalu simulasi, default 24 jam)
   node src/index.js bayangan [hari] MODE BAYANGAN: bot asli vs pembuka koreksi yakin + sniper mode pantau + pembuka sampai detik akhir, balik arah & berbalik murah (default 7 hari, tanpa uang)
   node src/index.js radar [jam]    Peta aktivitas SEMUA market Unhedged + CTM (default 24 jam terakhir, hanya membaca)
   node src/index.js arbitrase [menit] [batas]
@@ -279,6 +281,11 @@ async function main() {
     console.log('\n' + formatRoundCauses(collectRoundCauses(accounts, since, opts), opts));
     return;
   }
+  if (cmd === 'uji') {
+    // node src/index.js uji  -> putusan uji coba semua strategi (hanya membaca log)
+    console.log(formatTrial(summarizeTrial(collectTrial(discoverAccounts(process.cwd())), { hours: cfg.trialHours })));
+    return;
+  }
   if (cmd === 'kunci') {
     // node src/index.js kunci [hari]  -> hasil simulasi strategi kunci profit (hanya membaca log)
     const days = Number(process.argv.slice(3).find((a) => /^\d+(\.\d+)?$/.test(a)) ?? 7);
@@ -443,7 +450,8 @@ async function main() {
       const tagged = (lv) => (m, e) => log[lv](`[KUNCI] ${m}`, e);
       lockBook = new LiveBook({ restFallback: false, log: { info: tagged('info'), warn: tagged('warn'), error: tagged('error'), debug: tagged('debug') } });
       lockBook.start();
-      bot.lock = new LockEngine({ cfg, api, prices, book: lockBook, log, entries: () => bot.markets.values() });
+      const trial = cfg.trialEnabled ? new Trial({ cfg, log, calibrate: (p, left) => bot.learner.calibrate(p, left), notify: (html) => bot.notify(html) }) : null;
+      bot.lock = new LockEngine({ cfg, api, prices, book: lockBook, log, trial, entries: () => bot.markets.values() });
       bot.lock.start();
     }
   }
